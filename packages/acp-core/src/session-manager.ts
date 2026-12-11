@@ -74,6 +74,17 @@ export interface AcpSessionManagerOptions {
   maxRecentEvents?: number;
 }
 
+export interface AcpSetModelOptions {
+  /**
+   * `auto` (default) keeps the historical behaviour: when the agent advertises a model
+   * config option the change goes through `session/set_config_option`.
+   * `session_set_model` always uses the `session/set_model` extension and never touches
+   * `session/set_config_option` (required when a model change must not rewrite an
+   * agent's persisted defaults).
+   */
+  transport?: 'auto' | 'session_set_model';
+}
+
 interface SessionEntry {
   conn: AcpConnection;
   info: ManagedAcpSession;
@@ -366,11 +377,12 @@ export class AcpSessionManager {
     return result;
   }
 
-  async setModel(id: string, modelId: string): Promise<void> {
+  async setModel(id: string, modelId: string, options?: AcpSetModelOptions): Promise<void> {
     const entry = this.requireOpenEntry(id);
-    const modelOption = entry.info.configOptions?.find(
-      (opt) => opt.category === 'model' || opt.id === 'model',
-    );
+    const modelOption =
+      (options?.transport ?? 'auto') === 'auto'
+        ? entry.info.configOptions?.find((opt) => opt.category === 'model' || opt.id === 'model')
+        : undefined;
     if (modelOption) {
       await this.setConfigOption(id, modelOption.id, modelId);
       return;

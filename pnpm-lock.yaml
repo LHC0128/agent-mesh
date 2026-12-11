@@ -43,11 +43,21 @@ importers:
       '@agent-mesh/skill-sync':
         specifier: workspace:*
         version: link:../skill-sync
+      '@agent-mesh/swarm':
+        specifier: workspace:*
+        version: link:../swarm
+      '@agent-mesh/swarm-mcp':
+        specifier: workspace:*
+        version: link:../swarm-mcp
       '@agent-mesh/worktree-manager':
         specifier: workspace:*
         version: link:../worktree-manager
 
   packages/skill-sync: {}
+
+  packages/swarm: {}
+
+  packages/swarm-mcp: {}
 
   packages/worktree-manager: {}
 

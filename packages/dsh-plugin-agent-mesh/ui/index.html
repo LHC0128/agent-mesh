@@ -24,6 +24,9 @@
           <button type="button" class="tab" data-tab="skills" aria-selected="false">
             Skill 软链同步
           </button>
+          <button type="button" class="tab" data-tab="swarm" aria-selected="false">
+            Swarm 协同
+          </button>
         </nav>
         <button id="refresh-btn" type="button" class="btn secondary">刷新</button>
       </div>
@@ -267,6 +270,46 @@
           </div>
           <div id="skills-summary" class="stack"></div>
         </div>
+      </section>
+      <!-- Tab 4: Swarm collaboration -->
+      <section id="tab-swarm" class="tab-panel" hidden>
+        <div class="card">
+          <div class="card-header">
+            <h2>启动 Swarm</h2>
+            <span class="meta-text">协调者 = 已有会话；Worker 由 swarm_spawn 创建</span>
+          </div>
+          <form id="swarm-start-form" class="form-grid">
+            <label>
+              协调者会话
+              <select id="swarm-coordinator" required></select>
+            </label>
+            <label>
+              标题（可选）
+              <input id="swarm-title" type="text" placeholder="例如：并行实现 parser" />
+            </label>
+            <label class="full-span">
+              目标（作为首条 brief 写入共享看板）
+              <textarea id="swarm-goal" rows="2" required></textarea>
+            </label>
+            <label>
+              允许的适配器（逗号分隔，留空 = 全部已发现）
+              <input id="swarm-adapters" type="text" placeholder="qoder, antigravity, dsh" />
+            </label>
+            <label>
+              权限上限
+              <select id="swarm-ceiling">
+                <option value="workspace_full">workspace_full</option>
+                <option value="read_only">read_only</option>
+              </select>
+            </label>
+            <div class="form-actions row-between">
+              <span id="swarm-start-status" class="meta-text"></span>
+              <button type="submit" class="btn primary">启动 Swarm</button>
+            </div>
+          </form>
+        </div>
+
+        <div id="swarm-list" class="stack"></div>
       </section>
     </main>
 

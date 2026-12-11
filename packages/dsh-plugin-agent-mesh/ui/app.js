@@ -5,6 +5,8 @@ const state = {
   pendingApprovals: [],
   selectedSessionId: null,
   eventsBySession: new Map(),
+  swarms: [],
+  swarmDetails: new Map(),
 };
 
 const viewMode = new URLSearchParams(location.search).get('mode') || 'board';
@@ -21,6 +23,7 @@ const els = {
     config: document.getElementById('tab-config'),
     console: document.getElementById('tab-console'),
     skills: document.getElementById('tab-skills'),
+    swarm: document.getElementById('tab-swarm'),
   },
   adaptersGrid: document.getElementById('adapters-grid'),
   probeOutput: document.getElementById('probe-output'),
@@ -70,6 +73,14 @@ const els = {
   skillsDryBtn: document.getElementById('skills-dry-btn'),
   skillsSyncBtn: document.getElementById('skills-sync-btn'),
   skillsSummary: document.getElementById('skills-summary'),
+  swarmStartForm: document.getElementById('swarm-start-form'),
+  swarmCoordinator: document.getElementById('swarm-coordinator'),
+  swarmTitle: document.getElementById('swarm-title'),
+  swarmGoal: document.getElementById('swarm-goal'),
+  swarmAdapters: document.getElementById('swarm-adapters'),
+  swarmCeiling: document.getElementById('swarm-ceiling'),
+  swarmStartStatus: document.getElementById('swarm-start-status'),
+  swarmList: document.getElementById('swarm-list'),
 };
 
 function switchTab(tabName) {
@@ -335,6 +346,7 @@ function renderSessions() {
 
   updateSelectedControls();
   renderBoardSessions();
+  populateSwarmCoordinatorSelect();
 }
 
 function renderBoardSessions() {
@@ -597,6 +609,208 @@ async function runSkillsSync(dryRun) {
   renderSkillsReport(res.inspectionAfter, res);
 }
 
+function populateSwarmCoordinatorSelect() {
+  if (!els.swarmCoordinator) return;
+  const prev = els.swarmCoordinator.value;
+  els.swarmCoordinator.innerHTML = '';
+  for (const view of state.sessions) {
+    if (view.session.status === 'closed') continue;
+    const opt = document.createElement('option');
+    opt.value = view.session.id;
+    opt.textContent = `${view.session.adapterId} · ${view.session.id.slice(0, 8)} · ${view.session.cwd}`;
+    els.swarmCoordinator.append(opt);
+  }
+  if (prev && Array.from(els.swarmCoordinator.options).some((o) => o.value === prev)) {
+    els.swarmCoordinator.value = prev;
+  }
+}
+
+async function refreshSwarms() {
+  if (!els.swarmList) return;
+  try {
+    const data = await apiJson('/agent-mesh/api/swarms');
+    state.swarms = data.swarms || [];
+    const details = new Map();
+    for (const entry of state.swarms) {
+      try {
+        details.set(
+          entry.swarm.id,
+          await apiJson(`/agent-mesh/api/swarms/${encodeURIComponent(entry.swarm.id)}`),
+        );
+      } catch {
+        // The swarm may have been shut down between the list and the detail call.
+      }
+    }
+    state.swarmDetails = details;
+    renderSwarms();
+  } catch (error) {
+    els.swarmList.innerHTML = '';
+    const box = document.createElement('div');
+    box.className = 'meta-text';
+    box.textContent = `Swarm 读取失败: ${error.message}`;
+    els.swarmList.append(box);
+  }
+}
+
+function swarmAction(swarmId, suffix, payload) {
+  return apiJson(`/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}${suffix}`, {
+    method: 'POST',
+    body: JSON.stringify(payload ?? {}),
+  });
+}
+
+function renderSwarms() {
+  if (!els.swarmList) return;
+  els.swarmList.innerHTML = '';
+  if (state.swarms.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'meta-text';
+    empty.textContent = '暂无活跃 Swarm。';
+    els.swarmList.append(empty);
+    return;
+  }
+
+  for (const entry of state.swarms) {
+    const swarmId = entry.swarm.id;
+    const detail = state.swarmDetails.get(swarmId) || {
+      members: entry.members,
+      board: [],
+      pendingRestores: [],
+    };
+
+    const card = document.createElement('div');
+    card.className = 'card swarm-card';
+
+    const head = document.createElement('div');
+    head.className = 'row-between';
+    const title = document.createElement('strong');
+    title.textContent = `${entry.swarm.title || swarmId}`;
+    const pills = document.createElement('div');
+    pills.className = 'toolbar';
+    const statusPill = document.createElement('span');
+    statusPill.className = `pill ${entry.swarm.status === 'active' ? 'ok' : 'warn'}`;
+    statusPill.textContent = entry.swarm.attentionReason
+      ? `${entry.swarm.status} · ${entry.swarm.attentionReason}`
+      : entry.swarm.status;
+    const budgetPill = document.createElement('span');
+    budgetPill.className = 'pill muted';
+    budgetPill.textContent = `唤醒预算 ${entry.budget.remaining}/${entry.budget.limit}`;
+    pills.append(statusPill, budgetPill);
+    head.append(title, pills);
+
+    const goal = document.createElement('div');
+    goal.className = 'meta-text';
+    goal.textContent = `目标: ${entry.swarm.goal || ''}`;
+
+    const table = document.createElement('table');
+    table.className = 'swarm-members';
+    const thead = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    for (const label of ['成员', '适配器', '模型', '状态']) {
+      const th = document.createElement('th');
+      th.textContent = label;
+      headRow.append(th);
+    }
+    thead.append(headRow);
+    const tbody = document.createElement('tbody');
+    for (const member of detail.members || entry.members) {
+      const row = document.createElement('tr');
+      for (const value of [
+        `${member.name} (d${member.depth})`,
+        member.adapterId,
+        member.model || '-',
+        member.lastError ? `${member.state} · ${member.lastError}` : member.state,
+      ]) {
+        const td = document.createElement('td');
+        td.textContent = value;
+        row.append(td);
+      }
+      tbody.append(row);
+    }
+    table.append(thead, tbody);
+
+    const board = document.createElement('div');
+    board.className = 'swarm-board';
+    for (const message of detail.board || []) {
+      const post = document.createElement('div');
+      post.className = 'swarm-post';
+      const postHead = document.createElement('div');
+      postHead.className = 'swarm-post-head';
+      postHead.textContent = `#${message.seq} · ${message.sender ?? 'host'} · ${message.kind} · ${(message.mentions || []).join(',') || '-'}`;
+      const postBody = document.createElement('div');
+      postBody.className = 'swarm-post-body';
+      postBody.textContent = message.body;
+      post.append(postHead, postBody);
+      board.append(post);
+    }
+
+    card.append(head, goal, table, board);
+
+    const restores = detail.pendingRestores || [];
+    if (restores.length > 0) {
+      const warn = document.createElement('div');
+      warn.className = 'swarm-restores';
+      warn.textContent = `待恢复的适配器默认值: ${restores
+        .map((r) => `${r.adapterId} ${r.kind} ${r.previousValue ?? '?'} ← ${r.appliedValue}`)
+        .join(' | ')}`;
+      card.append(warn);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'inline-form';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.placeholder = '向协调者追加一条看板消息...';
+    const sendBtn = document.createElement('button');
+    sendBtn.type = 'button';
+    sendBtn.className = 'btn primary';
+    sendBtn.textContent = '发送';
+    sendBtn.addEventListener('click', async () => {
+      const body = input.value.trim();
+      if (!body) return;
+      sendBtn.disabled = true;
+      try {
+        await swarmAction(swarmId, '/send', { body, mentions: ['coordinator'] });
+        input.value = '';
+        await refreshSwarms();
+      } catch (error) {
+        alert(`发送失败: ${error.message}`);
+      } finally {
+        sendBtn.disabled = false;
+      }
+    });
+    const refillBtn = document.createElement('button');
+    refillBtn.type = 'button';
+    refillBtn.className = 'btn secondary';
+    refillBtn.textContent = '补充预算';
+    refillBtn.addEventListener('click', async () => {
+      try {
+        await swarmAction(swarmId, '/refill', {});
+        await refreshSwarms();
+      } catch (error) {
+        alert(`补充预算失败: ${error.message}`);
+      }
+    });
+    const shutdownBtn = document.createElement('button');
+    shutdownBtn.type = 'button';
+    shutdownBtn.className = 'btn danger';
+    shutdownBtn.textContent = '关闭 Swarm';
+    shutdownBtn.addEventListener('click', async () => {
+      try {
+        await swarmAction(swarmId, '/shutdown', {});
+        await refreshSwarms();
+        await refreshState();
+      } catch (error) {
+        alert(`关闭 Swarm 失败: ${error.message}`);
+      }
+    });
+    actions.append(input, sendBtn, refillBtn, shutdownBtn);
+    card.append(actions);
+
+    els.swarmList.append(card);
+  }
+}
+
 els.configForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   els.configSaveStatus.textContent = '保存中...';
@@ -717,6 +931,38 @@ els.skillsRefreshBtn.addEventListener('click', () => void refreshSkills());
 els.skillsDryBtn.addEventListener('click', () => void runSkillsSync(true));
 els.skillsSyncBtn.addEventListener('click', () => void runSkillsSync(false));
 
+if (els.swarmStartForm) {
+  els.swarmStartForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const coordinatorSessionId = els.swarmCoordinator.value;
+    const goal = els.swarmGoal.value.trim();
+    if (!coordinatorSessionId || !goal) return;
+    els.swarmStartStatus.textContent = '启动中...';
+    try {
+      const allowedAdapters = els.swarmAdapters.value
+        .split(',')
+        .map((id) => id.trim())
+        .filter(Boolean);
+      const started = await apiJson('/agent-mesh/api/swarms', {
+        method: 'POST',
+        body: JSON.stringify({
+          coordinatorSessionId,
+          goal,
+          title: els.swarmTitle.value.trim() || undefined,
+          allowedAdapters: allowedAdapters.length > 0 ? allowedAdapters : undefined,
+          permissionCeiling: els.swarmCeiling.value,
+        }),
+      });
+      els.swarmStartStatus.textContent = `已启动 ${started.swarm.id}`;
+      els.swarmGoal.value = '';
+      els.swarmTitle.value = '';
+      await refreshSwarms();
+    } catch (error) {
+      els.swarmStartStatus.textContent = `启动失败: ${error.message}`;
+    }
+  });
+}
+
 function connectSse() {
   const es = new EventSource('/agent-mesh/api/events');
   es.onopen = () => {
@@ -739,6 +985,7 @@ function connectSse() {
         renderAdapters();
         renderApprovals();
         renderSessions();
+        void refreshSwarms();
         return;
       }
       if (ev.type === 'turn_event') {
@@ -769,6 +1016,9 @@ function connectSse() {
       if (ev.type === 'session_spawned' || ev.type === 'session_status' || ev.type === 'session_closed' || ev.type === 'session_merged') {
         void refreshState();
       }
+      if (typeof ev.type === 'string' && ev.type.startsWith('swarm_')) {
+        void refreshSwarms();
+      }
     } catch {
       // Ignore malformed SSE payload.
     }
@@ -777,4 +1027,5 @@ function connectSse() {
 
 void refreshState();
 void refreshSkills();
+void refreshSwarms();
 connectSse();

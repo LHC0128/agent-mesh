@@ -1,0 +1,429 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+export interface SwarmMcpMemberContext {
+  swarmId: string;
+  memberName: string;
+  role: 'coordinator' | 'worker';
+  depth: 0 | 1 | 2;
+}
+
+export interface SwarmMcpPostInput {
+  idempotency_key: string;
+  kind: string;
+  body: string;
+  mentions?: string[];
+  priority?: string;
+  reply_to_seq?: number;
+}
+
+export interface SwarmMcpReadBoardInput {
+  from_seq?: number;
+  to_seq?: number;
+  limit?: number;
+  sender?: string;
+  mentions_me?: boolean;
+}
+
+export interface SwarmMcpSpawnInput {
+  idempotency_key: string;
+  name: string;
+  brief: string;
+  adapter_id: string;
+  permission: string;
+  workspace_mode?: string;
+  model?: string;
+  reasoning_effort?: string;
+}
+
+export interface SwarmMcpBackend {
+  resolve(token: string): SwarmMcpMemberContext | null;
+  status(ctx: SwarmMcpMemberContext): Promise<unknown>;
+  post(ctx: SwarmMcpMemberContext, input: SwarmMcpPostInput): Promise<unknown>;
+  readBoard(ctx: SwarmMcpMemberContext, input: SwarmMcpReadBoardInput): Promise<unknown>;
+  spawn(ctx: SwarmMcpMemberContext, input: SwarmMcpSpawnInput): Promise<unknown>;
+}
+
+export interface SwarmMcpToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: {
+    type: 'object';
+    properties: Record<string, unknown>;
+    required?: string[];
+    additionalProperties: boolean;
+  };
+}
+
+export interface SwarmMcpLogEntry {
+  httpMethod: string;
+  path: string;
+  member: string | null;
+  rpcMethods: string[];
+  status: number;
+}
+
+const STATUS_TOOL: SwarmMcpToolDefinition = {
+  name: 'swarm_status',
+  description:
+    'Show this swarm: goal, roster with states, board head sequence and remaining wake budget.',
+  inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+};
+
+const POST_TOOL: SwarmMcpToolDefinition = {
+  name: 'swarm_post',
+  description:
+    'Append a message to the shared swarm board. Use structured mentions to wake members; mentioning yourself is ignored.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      idempotency_key: { type: 'string', description: 'Stable key so a retried post is not duplicated.' },
+      kind: {
+        type: 'string',
+        enum: [
+          'brief',
+          'directive',
+          'handoff',
+          'question',
+          'blocker',
+          'review_request',
+          'result',
+          'ack',
+          'status_update',
+        ],
+      },
+      body: { type: 'string', description: 'Message body (max 16000 characters).' },
+      mentions: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Member names to wake. "all" is only allowed for the coordinator.',
+      },
+      priority: { type: 'string', enum: ['normal', 'urgent'] },
+      reply_to_seq: { type: 'integer', description: 'Board sequence this message replies to.' },
+    },
+    required: ['idempotency_key', 'kind', 'body'],
+    additionalProperties: false,
+  },
+};
+
+const READ_BOARD_TOOL: SwarmMcpToolDefinition = {
+  name: 'swarm_read_board',
+  description:
+    'Read board messages by sequence range, sender or mention. Use it to recover posts that were folded out of a wake delta.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      from_seq: { type: 'integer' },
+      to_seq: { type: 'integer' },
+      limit: { type: 'integer', description: '1-200, default 50.' },
+      sender: { type: 'string' },
+      mentions_me: { type: 'boolean' },
+    },
+    additionalProperties: false,
+  },
+};
+
+const SPAWN_TOOL: SwarmMcpToolDefinition = {
+  name: 'swarm_spawn',
+  description:
+    'Spawn a worker member with a brief. Depth is limited to 2; members at depth 2 cannot spawn.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      idempotency_key: { type: 'string' },
+      name: { type: 'string', description: 'Lowercase member name, e.g. "frontend".' },
+      brief: { type: 'string', description: 'Assignment brief (max 16000 characters).' },
+      adapter_id: { type: 'string', description: 'Adapter to run, e.g. qoder / antigravity / dsh.' },
+      permission: { type: 'string', enum: ['read_only', 'workspace_full'] },
+      workspace_mode: { type: 'string', enum: ['inherit', 'worktree'] },
+      model: { type: 'string' },
+      reasoning_effort: { type: 'string' },
+    },
+    required: ['idempotency_key', 'name', 'brief', 'adapter_id', 'permission'],
+    additionalProperties: false,
+  },
+};
+
+export const SWARM_MCP_TOOLS: readonly SwarmMcpToolDefinition[] = [
+  STATUS_TOOL,
+  POST_TOOL,
+  READ_BOARD_TOOL,
+  SPAWN_TOOL,
+];
+
+export function toolsForMember(ctx: SwarmMcpMemberContext): SwarmMcpToolDefinition[] {
+  return SWARM_MCP_TOOLS.filter((tool) => (tool.name === 'swarm_spawn' ? ctx.depth < 2 : true));
+}
+
+interface JsonRpcMessage {
+  jsonrpc?: string;
+  id?: string | number | null;
+  method?: string;
+  params?: Record<string, unknown>;
+}
+
+function readBody(req: http.IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+function extractToken(header: string | undefined): string | null {
+  if (!header) return null;
+  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
+  return match ? match[1].trim() : null;
+}
+
+function toolResult(value: unknown, isError = false): Record<string, unknown> {
+  return {
+    content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }],
+    isError,
+  };
+}
+
+function requireString(args: Record<string, unknown>, key: string): string {
+  const value = args[key];
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error(`"${key}" must be a non-empty string.`);
+  }
+  return value;
+}
+
+function optionalString(args: Record<string, unknown>, key: string): string | undefined {
+  const value = args[key];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'string') throw new Error(`"${key}" must be a string.`);
+  return value;
+}
+
+function optionalNumber(args: Record<string, unknown>, key: string): number | undefined {
+  const value = args[key];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(`"${key}" must be a number.`);
+  }
+  return value;
+}
+
+export class SwarmMcpHttpServer {
+  private readonly backend: SwarmMcpBackend;
+  private readonly onLog?: (entry: SwarmMcpLogEntry) => void;
+  private readonly server: http.Server;
+  private readonly openStreams = new Set<http.ServerResponse>();
+  private baseUrlValue = '';
+
+  constructor(options: { backend: SwarmMcpBackend; onLog?: (entry: SwarmMcpLogEntry) => void }) {
+    this.backend = options.backend;
+    this.onLog = options.onLog;
+    this.server = http.createServer((req, res) => {
+      void this.handle(req, res).catch((error) => {
+        if (!res.headersSent) {
+          res.writeHead(500, { 'content-type': 'application/json' });
+        }
+        res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+      });
+    });
+  }
+
+  get baseUrl(): string {
+    return this.baseUrlValue;
+  }
+
+  async listen(host = '127.0.0.1', port = 0): Promise<string> {
+    await new Promise<void>((resolve, reject) => {
+      this.server.once('error', reject);
+      this.server.listen(port, host, () => {
+        this.server.removeListener('error', reject);
+        resolve();
+      });
+    });
+    const address = this.server.address() as AddressInfo;
+    this.baseUrlValue = `http://${host}:${address.port}`;
+    return this.baseUrlValue;
+  }
+
+  async close(): Promise<void> {
+    for (const stream of this.openStreams) {
+      stream.end();
+    }
+    this.openStreams.clear();
+    await new Promise<void>((resolve) => this.server.close(() => resolve()));
+  }
+
+  private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const rpcMethods: string[] = [];
+    const token = extractToken(req.headers.authorization);
+    const ctx = token ? this.backend.resolve(token) : null;
+    const path = req.url ?? '/';
+
+    if (!ctx) {
+      this.log(req.method ?? 'UNKNOWN', path, null, rpcMethods, 401);
+      res.writeHead(401, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'unauthorized' }));
+      return;
+    }
+
+    if (req.method === 'GET') {
+      res.writeHead(200, {
+        'content-type': 'text/event-stream',
+        'cache-control': 'no-cache',
+        connection: 'keep-alive',
+      });
+      this.openStreams.add(res);
+      req.on('close', () => this.openStreams.delete(res));
+      this.log('GET', path, ctx.memberName, rpcMethods, 200);
+      return;
+    }
+
+    if (req.method === 'DELETE') {
+      this.log('DELETE', path, ctx.memberName, rpcMethods, 200);
+      res.writeHead(200).end();
+      return;
+    }
+
+    if (req.method !== 'POST') {
+      this.log(req.method ?? 'UNKNOWN', path, ctx.memberName, rpcMethods, 405);
+      res.writeHead(405).end();
+      return;
+    }
+
+    const raw = await readBody(req);
+    let parsed: JsonRpcMessage | JsonRpcMessage[];
+    try {
+      parsed = JSON.parse(raw) as JsonRpcMessage | JsonRpcMessage[];
+    } catch {
+      this.log('POST', path, ctx.memberName, rpcMethods, 400);
+      res.writeHead(400, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'invalid json' }));
+      return;
+    }
+
+    const messages = Array.isArray(parsed) ? parsed : [parsed];
+    const responses: unknown[] = [];
+    for (const message of messages) {
+      if (typeof message.method === 'string') rpcMethods.push(message.method);
+      if (message.id === undefined || message.id === null) continue;
+      responses.push(await this.dispatch(ctx, message));
+    }
+
+    this.log('POST', path, ctx.memberName, rpcMethods, responses.length > 0 ? 200 : 202);
+    if (responses.length === 0) {
+      res.writeHead(202).end();
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(Array.isArray(parsed) ? responses : responses[0]));
+  }
+
+  private async dispatch(
+    ctx: SwarmMcpMemberContext,
+    message: JsonRpcMessage,
+  ): Promise<Record<string, unknown>> {
+    const id = message.id as string | number;
+    const params = (message.params ?? {}) as Record<string, unknown>;
+
+    switch (message.method) {
+      case 'initialize':
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            protocolVersion:
+              typeof params.protocolVersion === 'string' ? params.protocolVersion : '2025-06-18',
+            capabilities: { tools: { listChanged: true } },
+            serverInfo: { name: 'agent-mesh-swarm', version: '0.1.0' },
+          },
+        };
+      case 'ping':
+        return { jsonrpc: '2.0', id, result: {} };
+      case 'tools/list':
+        return { jsonrpc: '2.0', id, result: { tools: toolsForMember(ctx) } };
+      case 'tools/call': {
+        const name = typeof params.name === 'string' ? params.name : '';
+        const args = (params.arguments ?? {}) as Record<string, unknown>;
+        const allowed = toolsForMember(ctx).some((tool) => tool.name === name);
+        if (!allowed) {
+          return {
+            jsonrpc: '2.0',
+            id,
+            result: toolResult(`Tool "${name}" is not available to member "${ctx.memberName}".`, true),
+          };
+        }
+        try {
+          return { jsonrpc: '2.0', id, result: toolResult(await this.callTool(ctx, name, args)) };
+        } catch (error) {
+          const text = error instanceof Error ? error.message : String(error);
+          return { jsonrpc: '2.0', id, result: toolResult(text, true) };
+        }
+      }
+      default:
+        return {
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32601, message: `Method not found: ${message.method ?? '(none)'}` },
+        };
+    }
+  }
+
+  private async callTool(
+    ctx: SwarmMcpMemberContext,
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<unknown> {
+    switch (name) {
+      case 'swarm_status':
+        return this.backend.status(ctx);
+      case 'swarm_post': {
+        const mentions = args.mentions;
+        if (mentions !== undefined && !Array.isArray(mentions)) {
+          throw new Error('"mentions" must be an array of member names.');
+        }
+        return this.backend.post(ctx, {
+          idempotency_key: requireString(args, 'idempotency_key'),
+          kind: requireString(args, 'kind'),
+          body: requireString(args, 'body'),
+          mentions: (mentions ?? []).map((m) => {
+            if (typeof m !== 'string') throw new Error('"mentions" must contain only strings.');
+            return m;
+          }),
+          priority: optionalString(args, 'priority'),
+          reply_to_seq: optionalNumber(args, 'reply_to_seq'),
+        });
+      }
+      case 'swarm_read_board':
+        return this.backend.readBoard(ctx, {
+          from_seq: optionalNumber(args, 'from_seq'),
+          to_seq: optionalNumber(args, 'to_seq'),
+          limit: optionalNumber(args, 'limit'),
+          sender: optionalString(args, 'sender'),
+          mentions_me: typeof args.mentions_me === 'boolean' ? args.mentions_me : undefined,
+        });
+      case 'swarm_spawn':
+        return this.backend.spawn(ctx, {
+          idempotency_key: requireString(args, 'idempotency_key'),
+          name: requireString(args, 'name'),
+          brief: requireString(args, 'brief'),
+          adapter_id: requireString(args, 'adapter_id'),
+          permission: requireString(args, 'permission'),
+          workspace_mode: optionalString(args, 'workspace_mode'),
+          model: optionalString(args, 'model'),
+          reasoning_effort: optionalString(args, 'reasoning_effort'),
+        });
+      default:
+        throw new Error(`Unhandled tool "${name}".`);
+    }
+  }
+
+  private log(
+    httpMethod: string,
+    path: string,
+    member: string | null,
+    rpcMethods: string[],
+    status: number,
+  ): void {
+    this.onLog?.({ httpMethod, path, member, rpcMethods, status });
+  }
+}

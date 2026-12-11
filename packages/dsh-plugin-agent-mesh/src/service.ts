@@ -15,6 +15,7 @@ import {
   type AcpPromptTurnResult,
   type AcpSetConfigOptionResult,
   type AcpSetModeResult,
+  type AcpSetModelOptions,
   type ManagedAcpSession,
   type ManagedSessionEvent,
   type McpServer,
@@ -69,6 +70,29 @@ export interface AgentMeshPluginConfig {
   trustedHosts?: string[];
   /** Override config file path (pass null to keep settings in-memory only). */
   configFile?: string | null;
+  /** Override the directory that holds swarm state files (defaults to `<config dir>/swarms`). */
+  swarmDir?: string;
+}
+
+/**
+ * MCP entries a provider wants to attach to one `session/new` call.
+ * ACP has no "add MCP server to an existing session", so entries must be known
+ * before the session is created; `bind` receives the managed session id afterwards.
+ */
+export interface SessionMcpAttachment {
+  entries: McpServer[];
+  bind(sessionId: string): void;
+  discard(): void;
+}
+
+export interface SessionMcpProvider {
+  createAttachment(context: {
+    adapterId: string;
+    cwd: string;
+    /** MCP entries the caller already requested for this session. */
+    existing: McpServer[];
+  }): Promise<SessionMcpAttachment | null> | SessionMcpAttachment | null;
+  onSessionClosed?(sessionId: string): void;
 }
 
 export interface AdapterDetailView {
@@ -133,6 +157,11 @@ export interface MeshSpawnOptions {
   modelId?: string;
   reasoningEffort?: string;
   metadata?: Record<string, unknown>;
+  /**
+   * Apply adapter-level default mode/model/effort after the session exists (default true).
+   * Pass false when the caller applies and records those changes itself.
+   */
+  applySessionPreferences?: boolean;
 }
 
 export interface MeshSessionView {
@@ -380,6 +409,7 @@ export function normalizePromptContent(raw: unknown): AcpPromptContent[] {
 export class AgentMeshService {
   private readonly sessionManager = new AcpSessionManager();
   private readonly customSpecs = new Map<string, AcpLaunchSpec>();
+  private readonly sessionMcpProviders = new Set<SessionMcpProvider>();
   private readonly meshMeta = new Map<
     string,
     { workspaceMode: 'inherit' | 'worktree'; worktree?: ManagedWorktree; boardFile?: string }
@@ -551,6 +581,17 @@ export class AgentMeshService {
   registerCustomAdapter(spec: AcpLaunchSpec): void {
     this.assertNotDisposed();
     this.customSpecs.set(spec.id, spec);
+  }
+
+  /**
+   * Registers a provider that attaches extra MCP servers to every external session
+   * this plugin creates. Returns a disposer.
+   */
+  addSessionMcpProvider(provider: SessionMcpProvider): () => void {
+    this.sessionMcpProviders.add(provider);
+    return () => {
+      this.sessionMcpProviders.delete(provider);
+    };
   }
 
   resolveLaunchSpec(id: string): AcpLaunchSpec | undefined {
@@ -748,6 +789,26 @@ export class AgentMeshService {
       override?.permissionPolicy ??
       this.settings.defaultPermissionPolicy ??
       'auto_allow';
+
+    const attachments: SessionMcpAttachment[] = [];
+    try {
+      for (const provider of this.sessionMcpProviders) {
+        const attachment = await provider.createAttachment({
+          adapterId: options.adapterId,
+          cwd: effectiveCwd,
+          existing: mcpServers,
+        });
+        if (!attachment || attachment.entries.length === 0) continue;
+        attachments.push(attachment);
+        mcpServers.push(...attachment.entries);
+      }
+    } catch (error) {
+      if (worktree) {
+        await removeWorktree(worktree, { deleteBranch: true, force: true }).catch(() => {});
+      }
+      throw error;
+    }
+
     const sessionBox: { sessionId?: string } = {};
     const earlyApprovals: PendingPermissionView[] = [];
     const permissionHandler: AcpPermissionDecisionHandler | undefined =
@@ -793,11 +854,19 @@ export class AgentMeshService {
         metadata: {
           ...(options.metadata ?? {}),
           workspaceMode,
+          permissionPolicy: effectivePolicy,
           ...(worktree ? { worktreePath: worktree.worktreePath, branch: worktree.branch } : {}),
           ...(boardFile ? { boardFile } : {}),
         },
       });
       sessionBox.sessionId = session.id;
+      for (const attachment of attachments) {
+        try {
+          attachment.bind(session.id);
+        } catch {
+          // A provider that fails to bind must not invalidate an otherwise usable session.
+        }
+      }
       for (const view of earlyApprovals) {
         view.sessionId = session.id;
       }
@@ -807,14 +876,23 @@ export class AgentMeshService {
         models: session.models,
         configOptions: session.configOptions,
       });
-      await this.applySessionPreferences(session.id, {
-        modeId: options.modeId ?? override?.defaultModeId,
-        modelId: options.modelId ?? override?.defaultModelId,
-        reasoningEffort: options.reasoningEffort ?? override?.defaultReasoningEffort,
-      });
+      if (options.applySessionPreferences !== false) {
+        await this.applySessionPreferences(session.id, {
+          modeId: options.modeId ?? override?.defaultModeId,
+          modelId: options.modelId ?? override?.defaultModelId,
+          reasoningEffort: options.reasoningEffort ?? override?.defaultReasoningEffort,
+        });
+      }
       const updatedSession = this.sessionManager.get(session.id) ?? session;
       return { session: updatedSession, workspaceMode, worktree, boardFile };
     } catch (error) {
+      for (const attachment of attachments) {
+        try {
+          attachment.discard();
+        } catch {
+          // Ignore provider cleanup errors; the spawn failure is the important signal.
+        }
+      }
       for (const view of earlyApprovals) {
         this.resolveApproval(view.id, { outcome: 'cancelled' });
       }
@@ -962,9 +1040,13 @@ export class AgentMeshService {
     return this.sessionManager.setMode(sessionId, modeId);
   }
 
-  async setModel(sessionId: string, modelId: string): Promise<void> {
+  async setModel(
+    sessionId: string,
+    modelId: string,
+    options?: AcpSetModelOptions,
+  ): Promise<void> {
     this.assertNotDisposed();
-    await this.sessionManager.setModel(sessionId, modelId);
+    await this.sessionManager.setModel(sessionId, modelId, options);
   }
 
   async setConfigOption(
@@ -1048,6 +1130,13 @@ export class AgentMeshService {
     const meta = this.meshMeta.get(sessionId);
     await this.sessionManager.close(sessionId);
     this.meshMeta.delete(sessionId);
+    for (const provider of this.sessionMcpProviders) {
+      try {
+        provider.onSessionClosed?.(sessionId);
+      } catch {
+        // Provider bookkeeping errors must not break session teardown.
+      }
+    }
     if (options.removeWorktree && meta?.worktree) {
       await removeWorktree(meta.worktree, {
         deleteBranch: options.deleteBranch,
@@ -1064,6 +1153,7 @@ export class AgentMeshService {
     }
     this.unsubManager();
     this.meshListeners.clear();
+    this.sessionMcpProviders.clear();
     await this.sessionManager.closeAll();
     this.meshMeta.clear();
   }

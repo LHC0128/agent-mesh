@@ -364,3 +364,54 @@ select {
   color: var(--muted);
   word-break: break-all;
 }
+
+.swarm-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.swarm-members {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.swarm-members th,
+.swarm-members td {
+  text-align: left;
+  padding: 3px 6px;
+  border-bottom: 0.5px solid var(--border);
+}
+
+.swarm-board {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 260px;
+  overflow: auto;
+}
+
+.swarm-post {
+  border: 0.5px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 6px;
+}
+
+.swarm-post-head {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.swarm-post-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.swarm-restores {
+  border: 0.5px solid var(--warn-border);
+  background: var(--warn-bg);
+  border-radius: 6px;
+  padding: 4px 6px;
+  font-size: 12px;
+}

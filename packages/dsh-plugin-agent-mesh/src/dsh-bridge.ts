@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import type { AcpPermissionPolicy } from '@agent-mesh/acp-core';
 import type { AgentMeshService } from './service.js';
+import type { SwarmService } from './swarm-service.js';
 
 export interface DshWebRoute {
   kind: 'exact' | 'prefix';
@@ -20,6 +21,7 @@ export interface CordisLikeContext {
     error?: (...args: unknown[]) => void;
   };
   agentMesh?: AgentMeshService;
+  agentMeshSwarm?: SwarmService;
   subagents?: {
     registerProvider(provider: DshSubagentProvider): () => void;
   };

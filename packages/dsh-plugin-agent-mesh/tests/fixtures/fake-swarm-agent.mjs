@@ -1,0 +1,381 @@
+// Raw ACP v1 (ndjson JSON-RPC over stdio) fake agent used by the swarm tests.
+// It records everything it receives in a per-process JSONL log and can drive the
+// attached swarm MCP endpoint, request permissions and emit tool calls.
+import * as fs from 'node:fs/promises';
+import path from 'node:path';
+import readline from 'node:readline';
+
+const logDir = process.env.FAKE_SWARM_LOG_DIR;
+const logFile = logDir ? path.join(logDir, `agent-${process.pid}.jsonl`) : null;
+const disableLoadSession = process.env.FAKE_SWARM_DISABLE_LOAD_SESSION === '1';
+
+const sessions = new Map();
+const pendingRequests = new Map();
+const pendingPrompts = new Map();
+let sessionCounter = 0;
+let rpcId = 1;
+
+function send(message) {
+  process.stdout.write(`${JSON.stringify(message)}\n`);
+}
+
+function sendResult(id, result) {
+  send({ jsonrpc: '2.0', id, result });
+}
+
+function sendError(id, code, message) {
+  send({ jsonrpc: '2.0', id, error: { code, message } });
+}
+
+function notify(method, params) {
+  send({ jsonrpc: '2.0', method, params });
+}
+
+function request(method, params) {
+  return new Promise((resolve, reject) => {
+    const id = rpcId++;
+    pendingRequests.set(id, { resolve, reject });
+    send({ jsonrpc: '2.0', id, method, params });
+  });
+}
+
+async function log(record) {
+  if (!logFile) return;
+  await fs.appendFile(logFile, `${JSON.stringify({ at: Date.now(), pid: process.pid, ...record })}\n`, 'utf8');
+}
+
+function createSessionState(sessionId, params) {
+  return {
+    id: sessionId,
+    cwd: params.cwd,
+    mcpServers: Array.isArray(params.mcpServers) ? params.mcpServers : [],
+    cancelled: false,
+    modes: {
+      currentModeId: 'default',
+      availableModes: [
+        { id: 'default', name: 'Default' },
+        { id: 'plan', name: 'Plan' },
+      ],
+    },
+    models: {
+      currentModelId: 'fake-model-a',
+      availableModels: [
+        { modelId: 'fake-model-a', name: 'Fake Model A' },
+        { modelId: 'fake-model-b', name: 'Fake Model B' },
+      ],
+    },
+    configOptions: [
+      {
+        id: 'thought_level',
+        name: 'Thought Level',
+        type: 'select',
+        category: 'thought_level',
+        currentValue: 'medium',
+        options: [
+          { value: 'low', name: 'Low' },
+          { value: 'medium', name: 'Medium' },
+          { value: 'high', name: 'High' },
+        ],
+      },
+    ],
+  };
+}
+
+function sessionView(state) {
+  return {
+    modes: structuredClone(state.modes),
+    models: structuredClone(state.models),
+    configOptions: structuredClone(state.configOptions),
+  };
+}
+
+function update(sessionId, update) {
+  notify('session/update', { sessionId, update });
+}
+
+function textChunk(sessionId, text) {
+  update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+}
+
+function findSwarmEntry(state) {
+  return state.mcpServers.find((entry) => entry?.name === 'agent-mesh-swarm') ?? null;
+}
+
+async function callSwarmMcp(state, toolName, args) {
+  const entry = findSwarmEntry(state);
+  if (!entry) {
+    await log({ type: 'swarm_call_missing', sessionId: state.id, tool: toolName });
+    return { ok: false, text: 'NO_SWARM_MCP_ENTRY' };
+  }
+
+  const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
+  for (const header of entry.headers ?? []) {
+    headers[String(header.name).toLowerCase()] = header.value;
+  }
+
+  const post = async (body) => {
+    const res = await fetch(entry.url, { method: 'POST', headers, body: JSON.stringify(body) });
+    const raw = await res.text();
+    return { status: res.status, body: raw ? JSON.parse(raw) : null };
+  };
+
+  const init = await post({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: {
+      protocolVersion: '2025-06-18',
+      capabilities: {},
+      clientInfo: { name: 'fake-swarm-agent', version: '0.1.0' },
+    },
+  });
+  const list = await post({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
+  const call = await post({
+    jsonrpc: '2.0',
+    id: 3,
+    method: 'tools/call',
+    params: { name: toolName, arguments: args },
+  });
+
+  const result = call.body?.result;
+  const text = result?.content?.[0]?.text ?? '';
+  await log({
+    type: 'swarm_call',
+    sessionId: state.id,
+    tool: toolName,
+    args,
+    initStatus: init.status,
+    toolNames: (list.body?.result?.tools ?? []).map((tool) => tool.name),
+    isError: Boolean(result?.isError),
+    text,
+  });
+  return { ok: !result?.isError, text };
+}
+
+async function handlePrompt(params) {
+  const state = sessions.get(params.sessionId);
+  if (!state) {
+    sendError(params.__id, -32002, 'Session not found');
+    return;
+  }
+  const promptText = (params.prompt ?? [])
+    .filter((block) => block.type === 'text')
+    .map((block) => block.text)
+    .join('\n');
+  await log({ type: 'prompt', sessionId: state.id, cwd: state.cwd, text: promptText });
+
+  // Directives are scoped to one member (`TAG@member:...`) because board bodies are
+  // visible to every member; a turn only executes the directives addressed to itself.
+  const memberName = /<swarm_protocol[^>]*\sname="([a-z0-9_-]+)"/i.exec(promptText)?.[1] ?? null;
+  const mine = (tag, suffix = '') =>
+    new RegExp(`\\b${tag}@([a-z0-9_-]+)${suffix}`, 'gi');
+  const isMine = (value) => memberName !== null && value === memberName;
+
+  for (const match of promptText.matchAll(mine('SLEEP_MS', ':(\\d+)'))) {
+    if (!isMine(match[1])) continue;
+    await new Promise((resolve) => setTimeout(resolve, Number(match[2])));
+  }
+
+  for (const match of promptText.matchAll(mine('SWARM_CALL', ':([a-z_]+):(\\{[^\\n]*\\})'))) {
+    const [, owner, toolName, rawArgs] = match;
+    if (!isMine(owner)) continue;
+    let args = {};
+    try {
+      args = JSON.parse(rawArgs);
+    } catch {
+      await log({ type: 'swarm_call_parse_error', sessionId: state.id, raw: rawArgs });
+    }
+    const result = await callSwarmMcp(state, toolName, args);
+    update(state.id, {
+      sessionUpdate: 'tool_call',
+      toolCallId: `call-${toolName}-${Date.now()}`,
+      title: toolName,
+      kind: 'other',
+      status: result.ok ? 'completed' : 'failed',
+    });
+    textChunk(state.id, `swarm:${toolName}:${result.text}`);
+  }
+
+  for (const match of promptText.matchAll(mine('NATIVE_TOOL'))) {
+    if (!isMine(match[1])) continue;
+    update(state.id, {
+      sessionUpdate: 'tool_call',
+      toolCallId: `call-native-${Date.now()}`,
+      title: 'Read workspace file',
+      kind: 'read',
+      status: 'completed',
+    });
+  }
+
+  for (const match of promptText.matchAll(mine('REQUEST_PERMISSION'))) {
+    if (!isMine(match[1])) continue;
+    const response = await request('session/request_permission', {
+      sessionId: state.id,
+      toolCall: {
+        toolCallId: 'call-perm-1',
+        title: 'Write file',
+        kind: 'edit',
+        status: 'pending',
+      },
+      options: [
+        { optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' },
+        { optionId: 'reject_once', name: 'Reject once', kind: 'reject_once' },
+      ],
+    });
+    const outcome =
+      response?.outcome?.outcome === 'selected'
+        ? response.outcome.optionId
+        : response?.outcome?.outcome;
+    await log({ type: 'permission', sessionId: state.id, outcome: String(outcome) });
+    textChunk(state.id, `permission:${outcome}`);
+  }
+
+  textChunk(state.id, `echo:${promptText}`);
+  await log({ type: 'turn_done', sessionId: state.id, cancelled: state.cancelled });
+  sendResult(params.__id, { stopReason: state.cancelled ? 'cancelled' : 'end_turn' });
+  pendingPrompts.delete(state.id);
+}
+
+async function handleRequest(id, method, params) {
+  if (method === 'initialize') {
+    sendResult(id, {
+      protocolVersion: 1,
+      agentInfo: { name: 'fake-swarm-agent', version: '0.1.0' },
+      agentCapabilities: {
+        loadSession: !disableLoadSession,
+        sessionCapabilities: { close: {} },
+        promptCapabilities: { image: false, embeddedContext: true },
+      },
+    });
+    return;
+  }
+
+  if (method === 'session/new') {
+    const sessionId = `swarm-sess-${process.pid}-${++sessionCounter}`;
+    const state = createSessionState(sessionId, params);
+    sessions.set(sessionId, state);
+    await log({
+      type: 'session_new',
+      sessionId,
+      cwd: params.cwd,
+      mcpServers: state.mcpServers,
+    });
+    sendResult(id, { sessionId, ...sessionView(state), _meta: { cwd: params.cwd } });
+    return;
+  }
+
+  if (method === 'session/load') {
+    const state = sessions.get(params.sessionId) ?? createSessionState(params.sessionId, params);
+    sessions.set(params.sessionId, state);
+    await log({
+      type: 'session_load',
+      sessionId: params.sessionId,
+      cwd: params.cwd,
+      mcpServers: state.mcpServers,
+    });
+    textChunk(params.sessionId, `loaded:${params.sessionId}`);
+    sendResult(id, { ...sessionView(state), _meta: { resumed: true, cwd: params.cwd } });
+    return;
+  }
+
+  if (method === 'session/prompt') {
+    pendingPrompts.set(params.sessionId, id);
+    void handlePrompt({ ...params, __id: id }).catch(async (error) => {
+      await log({ type: 'prompt_error', sessionId: params.sessionId, error: String(error) });
+      sendError(id, -32000, String(error));
+    });
+    return;
+  }
+
+  if (method === 'session/close') {
+    await log({ type: 'session_close', sessionId: params?.sessionId });
+    sessions.delete(params?.sessionId);
+    sendResult(id, {});
+    return;
+  }
+
+  if (method === 'session/set_mode') {
+    const state = sessions.get(params.sessionId);
+    if (state) state.modes.currentModeId = params.modeId;
+    await log({ type: 'set_mode', sessionId: params.sessionId, modeId: params.modeId });
+    update(params.sessionId, { sessionUpdate: 'current_mode_update', currentModeId: params.modeId });
+    sendResult(id, {});
+    return;
+  }
+
+  if (method === 'session/set_config_option') {
+    const state = sessions.get(params.sessionId) ?? createSessionState(params.sessionId, { cwd: process.cwd() });
+    sessions.set(params.sessionId, state);
+    state.configOptions = state.configOptions.map((option) =>
+      option.id === params.configId ? { ...option, currentValue: String(params.value) } : option,
+    );
+    await log({
+      type: 'set_config_option',
+      sessionId: params.sessionId,
+      configId: params.configId,
+      value: params.value,
+    });
+    sendResult(id, { configOptions: structuredClone(state.configOptions) });
+    return;
+  }
+
+  if (method === 'session/set_model') {
+    const state = sessions.get(params?.sessionId);
+    if (state && typeof params?.modelId === 'string') {
+      state.models.currentModelId = params.modelId;
+    }
+    await log({ type: 'set_model', sessionId: params?.sessionId, modelId: params?.modelId });
+    sendResult(id, {});
+    return;
+  }
+
+  if (method === 'authenticate') {
+    sendResult(id, {});
+    return;
+  }
+
+  sendError(id, -32601, `Method not found: ${method}`);
+}
+
+function handleNotification(method, params) {
+  if (method === 'session/cancel') {
+    const state = sessions.get(params?.sessionId);
+    if (state) state.cancelled = true;
+    void log({ type: 'cancel', sessionId: params?.sessionId });
+  }
+}
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  let message;
+  try {
+    message = JSON.parse(line);
+  } catch {
+    return;
+  }
+
+  // Responses to agent -> client requests.
+  if (message.id !== undefined && message.method === undefined) {
+    const pending = pendingRequests.get(message.id);
+    if (!pending) return;
+    pendingRequests.delete(message.id);
+    if (message.error) pending.reject(new Error(message.error.message ?? 'request failed'));
+    else pending.resolve(message.result);
+    return;
+  }
+
+  if (message.method === undefined) return;
+
+  if (message.id === undefined || message.id === null) {
+    handleNotification(message.method, message.params ?? {});
+    return;
+  }
+
+  void handleRequest(message.id, message.method, message.params ?? {}).catch((error) => {
+    sendError(message.id, -32000, error instanceof Error ? error.message : String(error));
+  });
+});
+
+process.on('SIGTERM', () => process.exit(0));

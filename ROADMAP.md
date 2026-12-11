@@ -102,3 +102,14 @@ flowchart TB
 
 ### Phase 4（可选）：无侵入式 SSH 远程互联
 - **目标**：在本地协同打磨成熟后，如需把计算放到 SSH 服务器，在 `acp-core` Transport 层增加 `SshStdioTransport`，直接连向远端代码仓所在目录的 ACP CLI / DSH ACP Server，保持本地与远程同构。
+
+### Phase 5：Swarm 自主协同（最小闭环）
+- **目标**：从「主控 Agent 手动一轮一轮派活」升级到「成员靠共享留言板互相唤醒、自主推进」，并保留本仓库的零阉割 / 零代工红线。
+- **交付**：
+  - [x] `packages/swarm`：成员名册与角色/深度（0/1/2）、只追加留言板、四游标、唤醒路由、三层防循环（纯文本互 @ 计数 + 单对硬顶 + epoch 预算与速率限制）、幂等键、增量折叠
+  - [x] `packages/swarm-mcp`：成员侧 HTTP MCP 工具（`swarm_status` / `swarm_post` / `swarm_read_board` / `swarm_spawn`），身份由每成员 Bearer 令牌在服务端判定
+  - [x] 插件侧 `SwarmService`：统筹者 = 入口会话；回合 = 常驻 ACP 会话的一次 `session/prompt`；成员在独立 Worktree 用原生工具工作；worker 不弹审批；成员模型切换记录原值并在结束时恢复
+  - [x] 面板 Swarm 视图与 `/agent-mesh/api/swarms*` 路由
+  - [x] 真实三方协同验收（Antigravity 统筹 / Qoder M4 / DSH，见 [docs/ADAPTER_MATRIX.md](docs/ADAPTER_MATRIX.md)）
+- **明确不搬（参考实现的坏模式）**：宿主代工写与执行、砍原生工具、双轨 grant/lease/unknown 围栏、每回合重启 provider 进程、超长 prompt 规训、12 工具 / 18 RPC / 10 表的表面积。
+- **后续可选**：证据查证、Staging 合流流水线、0-Token 看门狗、`unknown` 围栏、原生入口（DSH agent preset）。

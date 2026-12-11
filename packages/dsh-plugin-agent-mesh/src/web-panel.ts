@@ -9,6 +9,8 @@ import {
   type AgentMeshService,
   type PermissionResolution,
 } from './service.js';
+import type { SwarmService } from './swarm-service.js';
+import type { SwarmPostKind } from '@agent-mesh/swarm';
 import { inspectSkillSync, syncSkills, type SkillSyncScope } from '@agent-mesh/skill-sync';
 
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
@@ -116,10 +118,17 @@ function buildStateSnapshot(service: AgentMeshService) {
   };
 }
 
+function stringList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out = value.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()));
+  return out.length > 0 ? out : undefined;
+}
+
 export function registerDshWebPanel(
   ctx: CordisLikeContext,
   service: AgentMeshService,
   config: AgentMeshPluginConfig = {},
+  swarmService?: SwarmService,
 ): Array<() => void> {
   if (!ctx.webServer) return [];
 
@@ -268,18 +277,22 @@ export function registerDshWebPanel(
           `data: ${JSON.stringify({
             type: 'snapshot',
             ...buildStateSnapshot(service),
+            swarms: swarmService?.list() ?? [],
             timestamp: new Date().toISOString(),
           })}\n\n`,
         );
 
-        const unsub = service.subscribe((event) => {
+        const write = (payload: unknown): void => {
           if (res.writableEnded || res.destroyed) return;
           try {
-            res.write(`data: ${JSON.stringify(event)}\n\n`);
+            res.write(`data: ${JSON.stringify(payload)}\n\n`);
           } catch {
             entry.cleanup();
           }
-        });
+        };
+
+        const unsub = service.subscribe((event) => write(event));
+        const unsubSwarm = swarmService?.subscribe((event) => write(event));
 
         const heartbeat = setInterval(() => {
           if (res.writableEnded || res.destroyed) {
@@ -302,6 +315,7 @@ export function registerDshWebPanel(
             cleaned = true;
             clearInterval(heartbeat);
             unsub();
+            unsubSwarm?.();
             sseClients.delete(entry);
             if (!res.writableEnded && !res.destroyed) {
               res.end();
@@ -505,6 +519,91 @@ export function registerDshWebPanel(
           prune: Boolean(body.prune),
           includeOptional: Boolean(body.includeOptional),
         });
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (pathname === '/agent-mesh/api/swarms') {
+        if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
+        if (method === 'GET') {
+          sendJson(res, 200, { swarms: swarmService.list() });
+          return;
+        }
+        if (method === 'POST') {
+          const body = await readJsonBody(req);
+          const permissionCeiling =
+            body.permissionCeiling === 'read_only' || body.permissionCeiling === 'workspace_full'
+              ? body.permissionCeiling
+              : undefined;
+          const started = await swarmService.start({
+            coordinatorSessionId: requiredString(body, 'coordinatorSessionId'),
+            goal: requiredString(body, 'goal'),
+            ...(optionalString(body, 'title') ? { title: optionalString(body, 'title') } : {}),
+            ...(stringList(body.allowedAdapters) ? { allowedAdapters: stringList(body.allowedAdapters) } : {}),
+            ...(permissionCeiling ? { permissionCeiling } : {}),
+          });
+          sendJson(res, 201, started);
+          return;
+        }
+      }
+
+      const swarmDetailMatch = /^\/agent-mesh\/api\/swarms\/([^/]+)$/.exec(pathname);
+      if (swarmDetailMatch && method === 'GET') {
+        if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
+        const swarmId = decodeURIComponent(swarmDetailMatch[1]);
+        let detail;
+        try {
+          detail = swarmService.detail(swarmId);
+        } catch (error) {
+          throw new HttpError(404, error instanceof Error ? error.message : String(error));
+        }
+        sendJson(res, 200, detail);
+        return;
+      }
+
+      const swarmSendMatch = /^\/agent-mesh\/api\/swarms\/([^/]+)\/send$/.exec(pathname);
+      if (swarmSendMatch && method === 'POST') {
+        if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
+        const swarmId = decodeURIComponent(swarmSendMatch[1]);
+        const body = await readJsonBody(req);
+        const kind = optionalString(body, 'kind');
+        const priority = optionalString(body, 'priority');
+        const result = await swarmService.send(swarmId, {
+          body: requiredString(body, 'body'),
+          ...(kind ? { kind: kind as SwarmPostKind } : {}),
+          ...(stringList(body.mentions) ? { mentions: stringList(body.mentions) } : {}),
+          ...(priority === 'normal' || priority === 'urgent' ? { priority } : {}),
+          ...(typeof body.replyToSeq === 'number' ? { replyToSeq: body.replyToSeq } : {}),
+          ...(optionalString(body, 'idempotencyKey')
+            ? { idempotencyKey: optionalString(body, 'idempotencyKey') }
+            : {}),
+        });
+        sendJson(res, 200, {
+          seq: result.message.seq,
+          plannedWakes: result.plannedWakes,
+          skipped: result.skipped,
+          warnings: result.warnings,
+          breakers: result.breakers,
+        });
+        return;
+      }
+
+      const swarmRefillMatch = /^\/agent-mesh\/api\/swarms\/([^/]+)\/refill$/.exec(pathname);
+      if (swarmRefillMatch && method === 'POST') {
+        if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
+        const swarmId = decodeURIComponent(swarmRefillMatch[1]);
+        const body = await readJsonBody(req);
+        const extra = typeof body.extra === 'number' && Number.isFinite(body.extra) ? body.extra : undefined;
+        const snapshot = await swarmService.refill(swarmId, extra);
+        sendJson(res, 200, { swarm: snapshot.swarm, budget: snapshot.budget });
+        return;
+      }
+
+      const swarmShutdownMatch = /^\/agent-mesh\/api\/swarms\/([^/]+)\/shutdown$/.exec(pathname);
+      if (swarmShutdownMatch && method === 'POST') {
+        if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
+        const swarmId = decodeURIComponent(swarmShutdownMatch[1]);
+        const result = await swarmService.shutdown(swarmId);
         sendJson(res, 200, result);
         return;
       }
