@@ -1,0 +1,423 @@
+import { Readable, Writable } from 'node:stream';
+import {
+  ClientSideConnection,
+  PROTOCOL_VERSION,
+  ndJsonStream,
+  type Client,
+  type InitializeResponse,
+  type McpServer,
+  type RequestPermissionRequest,
+  type RequestPermissionResponse,
+  type SessionNotification,
+} from '@agentclientprotocol/sdk';
+import { normalizeSessionUpdate, type AcpTurnEvent } from './events.js';
+import { spawnAcpProcess, type AcpChildProcess } from './process.js';
+import type {
+  AcpConnectionOptions,
+  AcpLaunchSpec,
+  AcpLoadSessionResult,
+  AcpModelState,
+  AcpNewSessionResult,
+  AcpPermissionPolicy,
+  AcpPromptResult,
+  AcpPromptTurnOptions,
+  AcpPromptTurnResult,
+  AcpSetConfigOptionResult,
+  AcpSetModeResult,
+  AcpTurnEventListener,
+  AcpTurnToolCall,
+} from './types.js';
+
+const DEFAULT_RPC_TIMEOUT_MS = 25_000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  if (!Number.isFinite(ms) || ms <= 0) return promise;
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${ms}ms`));
+    }, ms);
+    timer.unref();
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+function isReadOnlyPermissionRequest(request: RequestPermissionRequest): boolean {
+  const kind = request.toolCall?.kind;
+  return kind === 'read' || kind === 'search' || kind === 'think' || kind === 'fetch';
+}
+
+export function decidePermissionByPolicy(
+  policy: AcpPermissionPolicy,
+  request: RequestPermissionRequest,
+): RequestPermissionResponse {
+  const options = request.options ?? [];
+  const allowOpt =
+    options.find((opt) => opt.kind === 'allow_once') ??
+    options.find((opt) => opt.kind === 'allow_always');
+  const rejectOpt =
+    options.find((opt) => opt.kind === 'reject_once') ??
+    options.find((opt) => opt.kind === 'reject_always');
+
+  const shouldAllow =
+    policy === 'auto_allow' ||
+    (policy === 'read_only' && isReadOnlyPermissionRequest(request));
+
+  if (shouldAllow && allowOpt) {
+    return { outcome: { outcome: 'selected', optionId: allowOpt.optionId } };
+  }
+  if (rejectOpt) {
+    return { outcome: { outcome: 'selected', optionId: rejectOpt.optionId } };
+  }
+  return { outcome: { outcome: 'cancelled' } };
+}
+
+export class AcpConnection {
+  readonly spec: AcpLaunchSpec;
+  readonly cwd: string;
+  private readonly proc: AcpChildProcess;
+  private readonly conn: ClientSideConnection;
+  private readonly requestTimeoutMs: number;
+  private readonly listeners = new Set<(notification: SessionNotification) => void>();
+  private readonly turnEventListeners = new Set<AcpTurnEventListener>();
+  private closing = false;
+  private initInfo: InitializeResponse | undefined;
+
+  private constructor(
+    spec: AcpLaunchSpec,
+    cwd: string,
+    proc: AcpChildProcess,
+    conn: ClientSideConnection,
+    requestTimeoutMs: number,
+  ) {
+    this.spec = spec;
+    this.cwd = cwd;
+    this.proc = proc;
+    this.conn = conn;
+    this.requestTimeoutMs = requestTimeoutMs;
+  }
+
+  static connect(spec: AcpLaunchSpec, options: AcpConnectionOptions): AcpConnection {
+    const proc = spawnAcpProcess(spec, { cwd: options.cwd });
+    const policy = options.permissionPolicy ?? 'deny_all';
+    const timeoutMs = options.requestTimeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
+
+    const writable = Writable.toWeb(proc.child.stdin) as unknown as WritableStream<Uint8Array>;
+    const readable = Readable.toWeb(proc.child.stdout) as unknown as ReadableStream<Uint8Array>;
+    const stream = ndJsonStream(writable, readable);
+
+    let instance: AcpConnection | undefined;
+
+    const clientHandler = (): Client => ({
+      async requestPermission(params: RequestPermissionRequest): Promise<RequestPermissionResponse> {
+        if (instance?.closing) {
+          return { outcome: { outcome: 'cancelled' } };
+        }
+        const toolCallId = params.toolCall?.toolCallId ?? '';
+        const title = params.toolCall?.title ?? '';
+        const kind = params.toolCall?.kind ?? undefined;
+        instance?.emitTurnEvent({
+          type: 'permission_requested',
+          sessionId: params.sessionId,
+          toolCallId,
+          title,
+          ...(kind ? { kind } : {}),
+        });
+
+        let response: RequestPermissionResponse;
+        try {
+          response = options.onPermissionRequest
+            ? await options.onPermissionRequest(params)
+            : decidePermissionByPolicy(policy, params);
+        } catch (error) {
+          instance?.emitTurnEvent({
+            type: 'permission_decided',
+            sessionId: params.sessionId,
+            toolCallId,
+            outcome: 'error',
+          });
+          throw error;
+        }
+
+        const outcome =
+          response.outcome.outcome === 'selected'
+            ? response.outcome.optionId
+            : response.outcome.outcome;
+        instance?.emitTurnEvent({
+          type: 'permission_decided',
+          sessionId: params.sessionId,
+          toolCallId,
+          outcome,
+        });
+        return response;
+      },
+      sessionUpdate(params: SessionNotification): void {
+        if (options.onSessionUpdate) {
+          options.onSessionUpdate(params);
+        }
+        if (instance) {
+          for (const listener of instance.listeners) {
+            listener(params);
+          }
+          const event = normalizeSessionUpdate(params);
+          if (event) {
+            instance.emitTurnEvent(event);
+          }
+        }
+      },
+    });
+
+    const conn = new ClientSideConnection(clientHandler, stream);
+    instance = new AcpConnection(spec, options.cwd, proc, conn, timeoutMs);
+    return instance;
+  }
+
+  private emitTurnEvent(event: AcpTurnEvent): void {
+    for (const listener of this.turnEventListeners) {
+      try {
+        listener(event);
+      } catch {
+        // Observer errors must not block protocol handling.
+      }
+    }
+  }
+
+  onSessionUpdate(listener: (notification: SessionNotification) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  onTurnEvent(listener: AcpTurnEventListener): () => void {
+    this.turnEventListeners.add(listener);
+    return () => {
+      this.turnEventListeners.delete(listener);
+    };
+  }
+
+  stderrTail(): string {
+    return this.proc.stderrTail();
+  }
+
+  get exited(): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
+    return this.proc.exited;
+  }
+
+  get initialized(): InitializeResponse | undefined {
+    return this.initInfo;
+  }
+
+  async initialize(clientInfo = { name: 'agent-mesh', version: '0.1.0' }): Promise<InitializeResponse> {
+    const response = await withTimeout(
+      this.conn.initialize({
+        protocolVersion: PROTOCOL_VERSION,
+        clientInfo,
+        clientCapabilities: {},
+      }),
+      this.requestTimeoutMs,
+      `${this.spec.id}.initialize`,
+    );
+    this.initInfo = response;
+    return response;
+  }
+
+  async newSession(cwd = this.cwd, mcpServers: McpServer[] = []): Promise<AcpNewSessionResult> {
+    const raw = await withTimeout(
+      this.conn.newSession({ cwd, mcpServers }),
+      this.requestTimeoutMs,
+      `${this.spec.id}.session/new`,
+    );
+    const maybeWithModels = raw as typeof raw & { models?: AcpModelState | null };
+    return {
+      sessionId: raw.sessionId,
+      modes: raw.modes ?? null,
+      models: maybeWithModels.models ?? null,
+      configOptions: raw.configOptions ?? null,
+      _meta: raw._meta ?? null,
+    };
+  }
+
+  async loadSession(
+    sessionId: string,
+    cwd = this.cwd,
+    mcpServers: McpServer[] = [],
+  ): Promise<AcpLoadSessionResult> {
+    if (this.initInfo?.agentCapabilities?.loadSession !== true) {
+      throw new Error(
+        `${this.spec.id} does not support session/load (agentCapabilities.loadSession !== true)`,
+      );
+    }
+    const raw = await withTimeout(
+      this.conn.loadSession({ sessionId, cwd, mcpServers }),
+      this.requestTimeoutMs,
+      `${this.spec.id}.session/load`,
+    );
+    const maybeWithModels = raw as typeof raw & { models?: AcpModelState | null };
+    return {
+      sessionId,
+      modes: raw.modes ?? null,
+      models: maybeWithModels.models ?? null,
+      configOptions: raw.configOptions ?? null,
+      _meta: raw._meta ?? null,
+    };
+  }
+
+  async setMode(sessionId: string, modeId: string): Promise<AcpSetModeResult> {
+    const raw = await withTimeout(
+      this.conn.setSessionMode({ sessionId, modeId }),
+      this.requestTimeoutMs,
+      `${this.spec.id}.session/set_mode`,
+    );
+    return {
+      _meta: raw._meta ?? null,
+    };
+  }
+
+  async setConfigOption(
+    sessionId: string,
+    configId: string,
+    value: string,
+  ): Promise<AcpSetConfigOptionResult> {
+    const raw = await withTimeout(
+      this.conn.setSessionConfigOption({ sessionId, configId, value }),
+      this.requestTimeoutMs,
+      `${this.spec.id}.session/set_config_option`,
+    );
+    return {
+      configOptions: raw.configOptions,
+      _meta: raw._meta ?? null,
+    };
+  }
+
+  async prompt(sessionId: string, text: string): Promise<AcpPromptResult> {
+    const res = await this.conn.prompt({
+      sessionId,
+      prompt: [{ type: 'text', text }],
+    });
+    return {
+      stopReason: res.stopReason,
+      _meta: res._meta ?? null,
+    };
+  }
+
+  async promptTurn(
+    sessionId: string,
+    text: string,
+    options?: AcpPromptTurnOptions,
+  ): Promise<AcpPromptTurnResult> {
+    const textChunks: string[] = [];
+    const thoughtChunks: string[] = [];
+    const events: AcpTurnEvent[] = [];
+    const toolCallMap = new Map<string, AcpTurnToolCall>();
+
+    const unsubscribe = this.onTurnEvent((event) => {
+      if (event.sessionId !== sessionId) return;
+      events.push(event);
+      switch (event.type) {
+        case 'text_delta':
+          textChunks.push(event.text);
+          break;
+        case 'thought_delta':
+          thoughtChunks.push(event.text);
+          break;
+        case 'tool_call':
+          toolCallMap.set(event.toolCallId, {
+            toolCallId: event.toolCallId,
+            title: event.title,
+            ...(event.kind !== undefined ? { kind: event.kind } : {}),
+            ...(event.status !== undefined ? { status: event.status } : {}),
+          });
+          break;
+        case 'tool_update': {
+          const existing = toolCallMap.get(event.toolCallId);
+          if (existing) {
+            if (event.title !== undefined) existing.title = event.title;
+            if (event.status !== undefined) existing.status = event.status;
+          } else {
+            toolCallMap.set(event.toolCallId, {
+              toolCallId: event.toolCallId,
+              title: event.title ?? '',
+              ...(event.status !== undefined ? { status: event.status } : {}),
+            });
+          }
+          break;
+        }
+        default:
+          break;
+      }
+      if (options?.onEvent) {
+        try {
+          options.onEvent(event);
+        } catch {
+          // Observer errors must not abort the turn.
+        }
+      }
+    });
+
+    let cancelSent = false;
+    const onAbort = () => {
+      if (cancelSent) return;
+      cancelSent = true;
+      void this.cancel(sessionId).catch(() => {});
+    };
+
+    const signal = options?.signal;
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    try {
+      const promptPromise = this.conn.prompt({
+        sessionId,
+        prompt: [{ type: 'text', text }],
+      });
+      if (signal?.aborted) {
+        onAbort();
+      }
+      const res = await promptPromise;
+      return {
+        stopReason: res.stopReason,
+        text: textChunks.join(''),
+        thoughts: thoughtChunks.join(''),
+        toolCalls: Array.from(toolCallMap.values()),
+        events,
+        _meta: res._meta ?? null,
+      };
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+      unsubscribe();
+    }
+  }
+
+  async cancel(sessionId: string): Promise<void> {
+    await this.conn.cancel({ sessionId });
+  }
+
+  async closeSessionBestEffort(sessionId: string): Promise<void> {
+    const canClose = Boolean(this.initInfo?.agentCapabilities?.sessionCapabilities?.close);
+    if (!canClose) return;
+    try {
+      await withTimeout(
+        this.conn.closeSession({ sessionId }),
+        3000,
+        `${this.spec.id}.session/close`,
+      );
+    } catch {
+      // Best-effort during teardown.
+    }
+  }
+
+  async close(): Promise<void> {
+    this.closing = true;
+    await this.proc.terminate(3000);
+  }
+}

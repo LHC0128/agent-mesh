@@ -1,0 +1,103 @@
+# Agent 互联（Agent Mesh）路线图
+
+> **开发目录**：`D:\Code\Agent 互联`  
+> **核心宿主**：DeepSeek Harness（DSH）Cordis 插件生态  
+> **首要协同阵容**：**DSH + Qoder CLI CN + Antigravity (`agy`)**（预留 Codex / Claude 官方 ACP 适配器扩展槽）
+
+---
+
+## 1. 北极星目标（North Star）
+
+构建一套 **DeepSeek Harness 插件套件（`@agent-mesh/*`）**：以 **DeepSeek Harness 作为统一主控台与编排宿主**，通过 **标准 ACP v1（Agent Client Protocol）** 将本机已安装的各类官方 Coding Agent **原生、合规、无损地互联协同**，实现：
+
+- **零违规**：每个 Agent 直接运行官方 CLI / 官方 SDK，使用用户本机已有的官方登录态与配额，绝不做反代或协议伪装。
+- **零阉割**：每个 Agent 的 `cwd` 就是真实项目或独立 Git Worktree，100% 保留其原生文件/终端工具、原生 Skills、原生 MCP、原生 Hooks 与环境变量。
+- **高并发**：通过独立 Git Worktree 实现多厂商 Worker 并行开发，通过极薄协作 MCP 沟通契约与阻塞，再由只读审查 Agent 交叉 Review 后一键合并落地。
+- **不重造轮子**：复用 DSH Desktop / Web 的会话、渲染、审批与插件框架，聚焦做精「ACP 互联引擎 + Worktree 编排 + 协同面板」。
+
+### 明确的非目标
+- 不自研桌面壳或重造聊天基础界面。
+- 不做任何反代 API、账号共享、OAuth 中转或劫持原生历史数据库。
+- 核心阶段不做“远端 Agent 隔空代理本机文件”（若未来需要 SSH 远程开发，仅作为 Phase 4 的可选 `SshStdioTransport` 扩展）。
+
+---
+
+## 2. 黄金三角架构
+
+```mermaid
+flowchart TB
+    User["用户（DSH Desktop / Web / TUI）"] --> DSH["DeepSeek Harness 主控 Agent + 协同面板"]
+    DSH --> Hub["DSH 插件：@agent-mesh/dsh-plugin-agent-mesh"]
+
+    subgraph ACP["控制面：标准 ACP v1 (JSON-RPC over stdio)"]
+        A1["DSH ACP (dsh --profile acp)"]
+        A2["Qoder CLI CN (qoderclicn --acp)"]
+        A3["Antigravity (agy acp --stdio)"]
+        A4["可选扩展：codex-acp / claude-agent-acp"]
+    end
+
+    Hub <-->|"session/new, prompt, update, cancel, request_permission"| A1 & A2 & A3 & A4
+    Hub -.->|"通过 ACP mcpServers 增量挂载（不覆盖用户自有 MCP）"| CollabMCP["极薄协作 MCP (仅 board / handoff / status)"]
+    A1 & A2 & A3 & A4 -.-> CollabMCP
+    A1 & A2 & A3 & A4 -->|"100% 原生工具直连真实目录 / Worktree"| Repo["本机 Git 仓库 / 专属 Worktree"]
+```
+
+---
+
+## 3. 架构红线：彻底放弃的 7 个坏模式
+
+1. **禁止代工文件/命令虚拟层**：绝不用 MCP 接管文件读写或命令执行（不限文件大小、不限修改文件数、不限制命令并发槽）。
+2. **禁止没收原生工具或降格只读**：绝不传 `--tools ""`、绝不在 Worktree 写任务里禁用 `Edit`/`Write`/`Bash`。
+3. **禁止空隔离 `cwd` 与伪造 `HOME`**：绝不将进程 `cwd` 扔进空白运行目录，绝不覆盖 `HOME`/`USERPROFILE`/`APPDATA` 或封杀原生自定义项。
+4. **禁止中心化强导 Skill/MCP**：绝不强制把 Skill 导入私有 SQLite 再通过工具转发；跨 CLI 共享 Skill 仅靠文件系统原生目录或符号链接。
+5. **禁止独立 ESBuild 远端 Bundle 与磁盘文件信箱轮询**：进程内直连，通过 stdio 管道双向 JSON-RPC 通信。
+6. **禁止双轨权限仪式**：不叠第二套 Grant/Lease/Reconciliation 门禁，直接透传或按策略响应 ACP `session/request_permission`，以 Git 作为可逆安全网。
+7. **禁止将未公开私有目录 Hack 焊死在核心**：能力协商严格以 ACP `initialize` / `session/new` 通告为准，优雅降级。
+
+---
+
+## 4. 分阶段路线图
+
+### Phase 0：地基与真实环境探明
+- **目标**：在 `D:\Code\Agent 互联` 建立 monorepo，完成标准 ACP v1 Client 核心与本机 CLI 发现/只读探针，并在本机实测验证 `DSH + Qoder + Antigravity` 三方只读握手。
+- **交付**：
+  - `packages/acp-core`（进程生命周期、stdio NDJSON `ClientSideConnection`、超时/树清理、权限策略、`probeAcpAgent` + Fake ACP 测试套件）
+  - `packages/adapters`（`DSH` / `Qoder` / `Antigravity` 本地发现 + `pnpm probe` 只读探针 CLI）
+  - `packages/dsh-plugin-agent-mesh`（最小 Cordis 插件骨架与 `cordis.patch.yml`）
+  - `docs/ADAPTER_MATRIX.md`（实测能力矩阵）
+- **Phase 0 验收清单**：
+  - [x] 初始化 monorepo 与文档基线
+  - [x] `pnpm build`、`pnpm typecheck`、`pnpm test` 全部通过（5/5 Fake ACP 与插件脚手架测试）
+  - [x] `pnpm probe dsh` 实测通过（`3802ms`，`deepseek-harness-acp 0.0.1`，只读握手，零付费推理调用）
+  - [x] `pnpm probe qoder` 实测通过（`5547ms`，`qoder-cli-cn 1.1.110`，不带 `--tools ""`，不改持久化偏好）
+  - [x] `pnpm probe antigravity` 实测通过（`4605ms`，`Antigravity ACP Server 1.5.28`，真实 `HOME` 环境，保留原生 Skills）
+
+### Phase 1：ACP 核心引擎与 DSH 一次性委派闭环
+- **目标**：在 DSH 中挂载 `@agent-mesh/dsh-plugin-agent-mesh`，注册 `ctx.subagents` 外部 ACP Provider，使 DSH 主控能够一次性委派 Qoder / Antigravity 在真实项目目录用**原生工具**完成任务并回传结果。
+- **交付**：
+  - 完善 `acp-core` 流式事件归一化（思考、正文、工具调用、错误处理）与权限桥接（`auto_allow` / `read_only` / `deny_all`）。
+  - 在 `dsh-plugin-agent-mesh` 中注册 `ctx.subagents` 一次性 Provider（`acp:dsh` / `acp:qoder` / `acp:antigravity`）。
+- **当前状态**：
+  - [x] 代码实现与 Fake ACP 回归测试通过（`acp-core` 9/9、`dsh-plugin-agent-mesh` 集成测试通过）
+  - [ ] 挂入真实 DSH Desktop profile 执行真实推理端到端验收（待用户显式授权后挂接测试）
+
+### Phase 2：多轮常驻会话 + Git Worktree 并发隔离 + 跨厂商 Review
+- **目标**：突破一次性子任务限制，建立多轮 ACP 会话池与 `packages/worktree-manager`，支持同时拉起多个不同厂商 Agent 在各自独立 Worktree 中全速并行编码、由只读 Agent 审查 Git Diff 并安全合并。
+- **交付**：
+  - `packages/worktree-manager`（Worktree 创建、状态/Diff、冲突预检与安全合并回主分支、清理）
+  - `AcpSessionManager` 多轮会话管理（多轮 `prompt`、`cancel`、`setMode`、`setConfigOption`、`loadSession`）
+  - 面向 DSH 模型的协同工具（`agent_list` / `agent_spawn` / `agent_send` / `agent_cancel` / `agent_diff` / `agent_merge` / `agent_close`）
+- **当前状态**：
+  - [x] 代码实现与真实临时 Git 仓库并发/冲突/合并回归测试通过（`worktree-manager` 3/3、`dsh-plugin-agent-mesh` 双 Worker 并发 Worktree + 合并端到端测试通过）
+  - [ ] 真实多模型（Qoder + Antigravity + DSH）端到端协同实测
+
+### Phase 3：横向协作 MCP + DSH 可视化面板 + Skill 原生软链同步
+- **目标**：补齐 Agent 间横向通信与日常可视化操作体验。
+- **交付**：
+  - [x] `packages/collab-mcp`（极薄协作 MCP，仅提供 `board_post` / `board_read` / `handoff_write` / `handoff_read` / `task_status_update`，通过 ACP `mcpServers` 增量挂载；双进程并发读写测试通过）
+  - [ ] DSH Web/Desktop 插件 UI 面板（活跃 Agent、Worktree 状态、实时流、审批队列、Diff 与一键 Merge）
+  - [ ] 一键 Skill 目录软链同步助手（`~/.agents/skills` ↔ 各家原生 skills 目录）
+  - [ ] 如有需要，补齐非原生 ACP CLI（如 MiniMax）的极薄外围 Shim
+
+### Phase 4（可选）：无侵入式 SSH 远程互联
+- **目标**：在本地协同打磨成熟后，如需把计算放到 SSH 服务器，在 `acp-core` Transport 层增加 `SshStdioTransport`，直接连向远端代码仓所在目录的 ACP CLI / DSH ACP Server，保持本地与远程同构。

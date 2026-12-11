@@ -1,0 +1,414 @@
+import path from 'node:path';
+import type { AcpPermissionPolicy } from '@agent-mesh/acp-core';
+import type { AgentMeshService } from './service.js';
+
+export interface CordisLikeContext {
+  on(event: 'dispose', listener: () => void | Promise<void>): () => void;
+  agentMesh?: AgentMeshService;
+  subagents?: {
+    registerProvider(provider: DshSubagentProvider): () => void;
+  };
+  tools?: {
+    register(definition: DshToolDefinition): () => void;
+  };
+  workingDirectory?: {
+    cwd?: string;
+  };
+}
+
+export interface DshSubagentCapabilities {
+  readonly agentOptions: boolean;
+  readonly outputSchema: boolean;
+  readonly depthLimit: boolean;
+  readonly toolFilter: boolean;
+  readonly persona: boolean;
+}
+
+export interface DshSubagentResult {
+  readonly output: Array<{ type: 'text'; text: string }>;
+  readonly diagnostic?: string;
+  readonly stopReason: 'completed' | 'aborted' | 'error' | 'max-tokens' | 'refusal';
+}
+
+export interface DshSubagentRun {
+  readonly id: string;
+  readonly localAgent: undefined;
+  readonly result: Promise<DshSubagentResult>;
+  dispose(): Promise<void>;
+}
+
+export interface DshSubagentStartRequest {
+  readonly label?: string;
+  readonly prompt: Array<{ type: string; text?: string }>;
+  readonly parent?: {
+    readonly id?: string;
+    readonly cwd?: string;
+    readonly workingDirectory?: string;
+  };
+  readonly signal: AbortSignal;
+  readonly descriptor: {
+    readonly label?: string;
+  };
+}
+
+export interface DshSubagentProvider {
+  readonly name: string;
+  readonly capabilities: DshSubagentCapabilities;
+  readonly inheritsParentContext: boolean;
+  start(request: DshSubagentStartRequest): Promise<DshSubagentRun>;
+}
+
+export interface DshToolDefinition {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+  output: {
+    readonly schema: Record<string, unknown>;
+    render(args: unknown, value: unknown): Array<{ type: 'text'; text: string }>;
+  };
+  execute(args: unknown, exec: { signal: AbortSignal }): Promise<unknown>;
+  isConcurrencySafe?(args: unknown): boolean;
+}
+
+const NO_CAPABILITIES: DshSubagentCapabilities = {
+  agentOptions: false,
+  outputSchema: false,
+  depthLimit: false,
+  toolFilter: false,
+  persona: false,
+};
+
+function extractPromptText(blocks: Array<{ type: string; text?: string }>): string {
+  return blocks
+    .map((block) => (typeof block.text === 'string' ? block.text : ''))
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+function resolveParentCwd(request: DshSubagentStartRequest, ctx: CordisLikeContext): string {
+  const candidate =
+    request.parent?.cwd ?? request.parent?.workingDirectory ?? ctx.workingDirectory?.cwd;
+  if (candidate && path.isAbsolute(candidate)) {
+    return candidate;
+  }
+  return process.cwd();
+}
+
+export function registerDshSubagentProviders(
+  ctx: CordisLikeContext,
+  service: AgentMeshService,
+  options: { permissionPolicy?: AcpPermissionPolicy } = {},
+): Array<() => void> {
+  if (!ctx.subagents) return [];
+
+  const disposers: Array<() => void> = [];
+  const adapters = service.listDiscoveredAdapters().filter((entry) => entry.found && entry.spec);
+
+  for (const adapter of adapters) {
+    const providerName = `acp:${adapter.id}`;
+    const provider: DshSubagentProvider = {
+      name: providerName,
+      capabilities: NO_CAPABILITIES,
+      inheritsParentContext: false,
+      async start(request: DshSubagentStartRequest): Promise<DshSubagentRun> {
+        const cwd = resolveParentCwd(request, ctx);
+        const view = await service.spawnSession({
+          adapterId: adapter.id,
+          cwd,
+          workspaceMode: 'inherit',
+          permissionPolicy: options.permissionPolicy ?? 'auto_allow',
+        });
+
+        let disposed = false;
+        let disposePromise: Promise<void> | undefined;
+        const doDispose = () => {
+          if (disposePromise) return disposePromise;
+          disposed = true;
+          disposePromise = service.closeSession(view.session.id).catch(() => {});
+          return disposePromise;
+        };
+
+        const promptText = extractPromptText(request.prompt);
+        const resultPromise: Promise<DshSubagentResult> = (async () => {
+          try {
+            const turn = await service.send(view.session.id, promptText, {
+              signal: request.signal,
+            });
+            if (request.signal.aborted || turn.stopReason === 'cancelled') {
+              return {
+                output: turn.text ? [{ type: 'text', text: turn.text }] : [],
+                stopReason: 'aborted',
+              };
+            }
+            if (turn.stopReason === 'max_tokens') {
+              return {
+                output: turn.text ? [{ type: 'text', text: turn.text }] : [],
+                stopReason: 'max-tokens',
+              };
+            }
+            if (turn.stopReason === 'refusal') {
+              return {
+                output: turn.text ? [{ type: 'text', text: turn.text }] : [],
+                stopReason: 'refusal',
+              };
+            }
+            return {
+              output: [{ type: 'text', text: turn.text }],
+              stopReason: 'completed',
+            };
+          } catch (error) {
+            if (request.signal.aborted || disposed) {
+              return { output: [], stopReason: 'aborted' };
+            }
+            const message = error instanceof Error ? error.message : String(error);
+            return {
+              output: [],
+              diagnostic: message.slice(0, 2000),
+              stopReason: 'error',
+            };
+          } finally {
+            await doDispose();
+          }
+        })();
+
+        return {
+          id: view.session.id,
+          localAgent: undefined,
+          result: resultPromise,
+          dispose: doDispose,
+        };
+      },
+    };
+    disposers.push(ctx.subagents.registerProvider(provider));
+  }
+
+  return disposers;
+}
+
+const genericOutput = {
+  schema: { type: 'object', additionalProperties: true },
+  render(_args: unknown, value: unknown): Array<{ type: 'text'; text: string }> {
+    return [{ type: 'text', text: JSON.stringify(value, null, 2) }];
+  },
+};
+
+function asObj(args: unknown): Record<string, unknown> {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) {
+    throw new Error('Tool arguments must be an object.');
+  }
+  return args as Record<string, unknown>;
+}
+
+function asStr(obj: Record<string, unknown>, key: string): string {
+  const val = obj[key];
+  if (typeof val !== 'string' || !val.trim()) {
+    throw new Error(`Missing required string argument '${key}'.`);
+  }
+  return val;
+}
+
+function optStr(obj: Record<string, unknown>, key: string): string | undefined {
+  const val = obj[key];
+  return typeof val === 'string' && val.trim() ? val : undefined;
+}
+
+export function registerDshMeshTools(
+  ctx: CordisLikeContext,
+  service: AgentMeshService,
+): Array<() => void> {
+  if (!ctx.tools) return [];
+
+  const definitions: DshToolDefinition[] = [
+    {
+      name: 'agent_list',
+      description: 'List discovered native ACP adapters and active Agent Mesh sessions.',
+      parameters: {
+        type: 'object',
+        properties: {},
+        additionalProperties: false,
+      },
+      output: genericOutput,
+      isConcurrencySafe: () => true,
+      async execute() {
+        return {
+          adapters: service.listDiscoveredAdapters().map((a) => ({
+            id: a.id,
+            title: a.title,
+            tier: a.tier,
+            found: a.found,
+          })),
+          sessions: service.listSessions(),
+        };
+      },
+    },
+    {
+      name: 'agent_spawn',
+      description:
+        'Spawn a persistent multi-turn native ACP Agent session in the project directory or an isolated Git worktree.',
+      parameters: {
+        type: 'object',
+        required: ['adapter_id', 'cwd'],
+        properties: {
+          adapter_id: { type: 'string', description: 'Adapter ID (e.g. qoder, antigravity, dsh).' },
+          cwd: { type: 'string', description: 'Absolute repository or project path.' },
+          workspace_mode: {
+            type: 'string',
+            enum: ['inherit', 'worktree'],
+            description: 'Use inherit for shared dir or worktree for isolated parallel Git branch.',
+          },
+          label: { type: 'string', description: 'Short label used to name the worktree branch.' },
+          permission_policy: {
+            type: 'string',
+            enum: ['auto_allow', 'read_only', 'deny_all'],
+          },
+          enable_collab_board: {
+            type: 'boolean',
+            description: 'Incrementally attach the lightweight 5-tool collab board MCP.',
+          },
+          board_file: { type: 'string', description: 'Optional shared collab board JSON path.' },
+          agent_name: { type: 'string', description: 'Agent display name on the collab board.' },
+        },
+        additionalProperties: false,
+      },
+      output: genericOutput,
+      async execute(args) {
+        const obj = asObj(args);
+        const workspaceMode = obj.workspace_mode === 'worktree' ? 'worktree' : 'inherit';
+        const permissionPolicy =
+          obj.permission_policy === 'read_only' || obj.permission_policy === 'deny_all'
+            ? obj.permission_policy
+            : 'auto_allow';
+        return service.spawnSession({
+          adapterId: asStr(obj, 'adapter_id'),
+          cwd: asStr(obj, 'cwd'),
+          workspaceMode,
+          label: optStr(obj, 'label'),
+          permissionPolicy,
+          enableCollabBoard: Boolean(obj.enable_collab_board),
+          boardFile: optStr(obj, 'board_file'),
+          agentName: optStr(obj, 'agent_name'),
+        });
+      },
+    },
+    {
+      name: 'agent_send',
+      description: 'Send a prompt turn to an active Agent Mesh session and wait for completion.',
+      parameters: {
+        type: 'object',
+        required: ['session_id', 'prompt'],
+        properties: {
+          session_id: { type: 'string' },
+          prompt: { type: 'string' },
+        },
+        additionalProperties: false,
+      },
+      output: genericOutput,
+      async execute(args, exec) {
+        const obj = asObj(args);
+        return service.send(asStr(obj, 'session_id'), asStr(obj, 'prompt'), {
+          signal: exec.signal,
+        });
+      },
+    },
+    {
+      name: 'agent_cancel',
+      description: 'Send ACP session/cancel to an active running Agent Mesh session.',
+      parameters: {
+        type: 'object',
+        required: ['session_id'],
+        properties: {
+          session_id: { type: 'string' },
+        },
+        additionalProperties: false,
+      },
+      output: genericOutput,
+      async execute(args) {
+        const obj = asObj(args);
+        const sessionId = asStr(obj, 'session_id');
+        await service.cancel(sessionId);
+        return { ok: true, sessionId };
+      },
+    },
+    {
+      name: 'agent_diff',
+      description: 'Inspect git status and diff for an Agent Mesh session worktree or directory.',
+      parameters: {
+        type: 'object',
+        required: ['session_id'],
+        properties: {
+          session_id: { type: 'string' },
+          max_diff_bytes: { type: 'integer' },
+        },
+        additionalProperties: false,
+      },
+      output: genericOutput,
+      isConcurrencySafe: () => true,
+      async execute(args) {
+        const obj = asObj(args);
+        const maxDiffBytes =
+          typeof obj.max_diff_bytes === 'number' ? obj.max_diff_bytes : undefined;
+        return service.diff(asStr(obj, 'session_id'), { maxDiffBytes });
+      },
+    },
+    {
+      name: 'agent_merge',
+      description:
+        'Dry-run or execute merging an isolated Agent Mesh session worktree back to the target branch.',
+      parameters: {
+        type: 'object',
+        required: ['session_id'],
+        properties: {
+          session_id: { type: 'string' },
+          target_branch: { type: 'string' },
+          strategy: { type: 'string', enum: ['merge', 'ff-only', 'squash'] },
+          dry_run: { type: 'boolean' },
+          auto_commit_dirty: { type: 'boolean' },
+          commit_message: { type: 'string' },
+        },
+        additionalProperties: false,
+      },
+      output: genericOutput,
+      async execute(args) {
+        const obj = asObj(args);
+        const strategy =
+          obj.strategy === 'ff-only' || obj.strategy === 'squash' ? obj.strategy : 'merge';
+        return service.merge(asStr(obj, 'session_id'), {
+          targetBranch: optStr(obj, 'target_branch'),
+          strategy,
+          dryRun: Boolean(obj.dry_run),
+          autoCommitDirty:
+            typeof obj.auto_commit_dirty === 'boolean' ? obj.auto_commit_dirty : true,
+          commitMessage: optStr(obj, 'commit_message'),
+        });
+      },
+    },
+    {
+      name: 'agent_close',
+      description: 'Close an Agent Mesh session and optionally clean up its Git worktree.',
+      parameters: {
+        type: 'object',
+        required: ['session_id'],
+        properties: {
+          session_id: { type: 'string' },
+          remove_worktree: { type: 'boolean' },
+          delete_branch: { type: 'boolean' },
+          force: { type: 'boolean' },
+        },
+        additionalProperties: false,
+      },
+      output: genericOutput,
+      async execute(args) {
+        const obj = asObj(args);
+        const sessionId = asStr(obj, 'session_id');
+        await service.closeSession(sessionId, {
+          removeWorktree: Boolean(obj.remove_worktree),
+          deleteBranch: Boolean(obj.delete_branch),
+          force: Boolean(obj.force),
+        });
+        return { ok: true, sessionId };
+      },
+    },
+  ];
+
+  return definitions.map((def) => ctx.tools!.register(def));
+}

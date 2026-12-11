@@ -1,0 +1,153 @@
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { promisify } from 'node:util';
+import type { AcpLaunchSpec } from './types.js';
+
+const execFileAsync = promisify(execFile);
+const MAX_STDERR_BYTES = 16 * 1024;
+
+export interface AcpChildProcess {
+  readonly child: ChildProcessWithoutNullStreams;
+  readonly pid: number | undefined;
+  readonly exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
+  stderrTail(): string;
+  terminate(graceMs?: number): Promise<void>;
+}
+
+function quoteCmdArg(arg: string): string {
+  if (!/[\s"&|<>^()]/.test(arg)) return arg;
+  return `"${arg.replace(/"/g, '\\"')}"`;
+}
+
+/**
+ * Spawn an ACP server process in the real workspace `cwd` with the user's real
+ * inherited environment (HOME, USERPROFILE, APPDATA, LOCALAPPDATA, auth tokens, etc.).
+ */
+export function spawnAcpProcess(spec: AcpLaunchSpec, options: { cwd: string }): AcpChildProcess {
+  const isWindowsBatch =
+    process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(spec.command.trim());
+
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...(spec.env ?? {}),
+  };
+
+  const child = isWindowsBatch
+    ? spawn(
+        process.env.ComSpec ?? 'cmd.exe',
+        ['/d', '/s', '/c', [quoteCmdArg(spec.command), ...spec.args.map(quoteCmdArg)].join(' ')],
+        {
+          cwd: options.cwd,
+          env,
+          shell: false,
+          windowsVerbatimArguments: true,
+          windowsHide: true,
+          stdio: ['pipe', 'pipe', 'pipe'],
+        },
+      )
+    : spawn(spec.command, spec.args, {
+        cwd: options.cwd,
+        env,
+        shell: false,
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+
+  let stderrChunks: Buffer[] = [];
+  let stderrBytes = 0;
+  let closed = false;
+  let terminatePromise: Promise<void> | undefined;
+
+  child.stdin.on('error', () => {
+    // Ignore EPIPE when child exits while closing stdin.
+  });
+
+  child.stderr.on('data', (chunk: Buffer) => {
+    stderrChunks.push(chunk);
+    stderrBytes += chunk.length;
+    while (stderrBytes > MAX_STDERR_BYTES && stderrChunks.length > 1) {
+      const dropped = stderrChunks.shift()!;
+      stderrBytes -= dropped.length;
+    }
+    if (stderrBytes > MAX_STDERR_BYTES && stderrChunks.length === 1) {
+      const only = stderrChunks[0]!;
+      stderrChunks = [only.subarray(only.length - MAX_STDERR_BYTES)];
+      stderrBytes = stderrChunks[0]!.length;
+    }
+  });
+
+  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
+    child.once('close', (code, signal) => {
+      closed = true;
+      resolve({ code, signal });
+    });
+  });
+
+  const stderrTail = () => Buffer.concat(stderrChunks).toString('utf8').trim();
+
+  const killTree = async () => {
+    if (closed || !child.pid) return;
+    if (process.platform === 'win32') {
+      try {
+        await execFileAsync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+          windowsHide: true,
+          timeout: 5000,
+        });
+        return;
+      } catch {
+        // Fallback to direct kill if taskkill fails (e.g., process already exited).
+      }
+    }
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      // Already exited.
+    }
+  };
+
+  const terminate = (graceMs = 3000): Promise<void> => {
+    if (terminatePromise) return terminatePromise;
+    terminatePromise = (async () => {
+      if (closed) return;
+      try {
+        if (!child.stdin.writableEnded) {
+          child.stdin.end();
+        }
+      } catch {
+        // Ignore stdin close error.
+      }
+
+      const waitExit = async (ms: number) =>
+        Promise.race([
+          exited.then(() => true),
+          new Promise<boolean>((resolve) => {
+            const timer = setTimeout(() => resolve(false), ms);
+            timer.unref();
+          }),
+        ]);
+
+      if (await waitExit(Math.min(graceMs, 1000))) return;
+
+      if (!closed && child.pid) {
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          // Ignore if already dead.
+        }
+      }
+
+      if (await waitExit(Math.max(500, graceMs - 1000))) return;
+
+      await killTree();
+      await waitExit(2000);
+    })();
+    return terminatePromise;
+  };
+
+  return {
+    child,
+    pid: child.pid,
+    exited,
+    stderrTail,
+    terminate,
+  };
+}
