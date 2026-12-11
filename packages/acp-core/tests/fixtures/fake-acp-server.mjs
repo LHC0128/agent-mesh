@@ -22,6 +22,13 @@ function createDefaultSessionState(cwd) {
         { id: 'plan', name: 'Plan' },
       ],
     },
+    models: {
+      currentModelId: 'fake-model-a',
+      availableModels: [
+        { modelId: 'fake-model-a', name: 'Fake Model A' },
+        { modelId: 'fake-model-b', name: 'Fake Model B' },
+      ],
+    },
     configOptions: [
       {
         id: 'thought_level',
@@ -73,6 +80,7 @@ new AgentSideConnection(
       return {
         sessionId,
         modes: structuredClone(state.modes),
+        models: structuredClone(state.models),
         configOptions: structuredClone(state.configOptions),
         _meta: { cwd: params.cwd },
       };
@@ -92,6 +100,7 @@ new AgentSideConnection(
       });
       return {
         modes: structuredClone(state.modes),
+        models: structuredClone(state.models),
         configOptions: structuredClone(state.configOptions),
         _meta: { resumed: true, cwd: params.cwd },
       };
@@ -119,6 +128,16 @@ new AgentSideConnection(
       return {
         configOptions: structuredClone(state.configOptions),
       };
+    },
+    async extMethod(method, params) {
+      if (method === 'session/set_model') {
+        const state = sessions.get(params?.sessionId);
+        if (state && typeof params?.modelId === 'string') {
+          state.models.currentModelId = params.modelId;
+        }
+        return {};
+      }
+      throw new Error(`Unsupported ext method: ${method}`);
     },
     async authenticate() {
       return {};

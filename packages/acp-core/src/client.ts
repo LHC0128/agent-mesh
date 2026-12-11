@@ -286,6 +286,25 @@ export class AcpConnection {
     };
   }
 
+  async setModel(sessionId: string, modelId: string): Promise<{ _meta?: Record<string, unknown> | null }> {
+    const extConn = this.conn as unknown as {
+      unstable_setSessionModel?: (params: { sessionId: string; modelId: string }) => Promise<Record<string, unknown>>;
+      extMethod?: (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    };
+    const raw = await withTimeout(
+      typeof extConn.unstable_setSessionModel === 'function'
+        ? extConn.unstable_setSessionModel({ sessionId, modelId })
+        : typeof extConn.extMethod === 'function'
+          ? extConn.extMethod('session/set_model', { sessionId, modelId })
+          : Promise.reject(new Error(`${this.spec.id} does not support session/set_model`)),
+      this.requestTimeoutMs,
+      `${this.spec.id}.session/set_model`,
+    );
+    return {
+      _meta: (raw?._meta as Record<string, unknown> | null | undefined) ?? null,
+    };
+  }
+
   async setConfigOption(
     sessionId: string,
     configId: string,

@@ -6,6 +6,7 @@ import {
   AcpSessionManager,
   probeAcpAgent,
   type AcpLaunchSpec,
+  type AcpModelState,
   type AcpPermissionDecisionHandler,
   type AcpPermissionPolicy,
   type AcpProbeReport,
@@ -19,6 +20,8 @@ import {
   type PermissionOption,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
+  type SessionConfigOption,
+  type SessionModeState,
 } from '@agent-mesh/acp-core';
 import {
   discoverAllAdapters,
@@ -44,10 +47,14 @@ import {
 } from '@agent-mesh/worktree-manager';
 
 import {
+  loadBindingsSync,
   loadSettingsSync,
+  normalizeBindingRecord,
   normalizeSettings,
+  saveBindings,
   saveSettings,
   type AgentMeshSettings,
+  type SessionBindingRecord,
 } from './config-store.js';
 
 export interface AgentMeshPluginConfig {
@@ -56,6 +63,13 @@ export interface AgentMeshPluginConfig {
   trustedHosts?: string[];
   /** Override config file path (pass null to keep settings in-memory only). */
   configFile?: string | null;
+}
+
+export interface AdapterCapabilitySnapshot {
+  modes: SessionModeState | null;
+  models: AcpModelState | null;
+  configOptions: SessionConfigOption[] | null;
+  updatedAt: string;
 }
 
 export interface AdapterDetailView {
@@ -69,6 +83,10 @@ export interface AdapterDetailView {
   command: string;
   args: string[];
   overriddenCommand?: string;
+  defaultModelId?: string;
+  defaultReasoningEffort?: string;
+  defaultModeId?: string;
+  capabilities?: AdapterCapabilitySnapshot;
   notes?: string;
 }
 
@@ -79,6 +97,9 @@ export interface QuickAskOptions {
   sessionId?: string;
   workspaceMode?: 'inherit' | 'worktree';
   permissionPolicy?: AcpPermissionPolicy;
+  modeId?: string;
+  modelId?: string;
+  reasoningEffort?: string;
   reuseSession?: boolean;
   signal?: AbortSignal;
 }
@@ -106,6 +127,9 @@ export interface MeshSpawnOptions {
   agentName?: string;
   mcpServers?: McpServer[];
   resumeSessionId?: string;
+  modeId?: string;
+  modelId?: string;
+  reasoningEffort?: string;
   metadata?: Record<string, unknown>;
 }
 
@@ -151,6 +175,11 @@ export type MeshEvent =
       type: 'config_updated';
       settings: AgentMeshSettings;
       timestamp: string;
+    }
+  | {
+      type: 'bindings_updated';
+      bindings: Record<string, SessionBindingRecord>;
+      timestamp: string;
     };
 
 export interface MeshCloseOptions extends RemoveWorktreeOptions {
@@ -169,12 +198,15 @@ export class AgentMeshService {
     string,
     { view: PendingPermissionView; resolve: (response: RequestPermissionResponse) => void }
   >();
+  private readonly capabilityCache = new Map<string, AdapterCapabilitySnapshot>();
   private readonly unsubManager: () => void;
   private settings: AgentMeshSettings;
+  private bindings: Record<string, SessionBindingRecord>;
   private disposed = false;
 
   constructor(readonly config: AgentMeshPluginConfig = {}) {
     this.settings = loadSettingsSync(config.configFile);
+    this.bindings = loadBindingsSync(config.configFile);
     if (config.defaultPermissionPolicy) {
       this.settings = {
         ...this.settings,
@@ -189,6 +221,58 @@ export class AgentMeshService {
     this.unsubManager = this.sessionManager.onEvent((event) => {
       this.emitEvent(event);
     });
+  }
+
+  listBindings(): Record<string, SessionBindingRecord> {
+    return structuredClone(this.bindings);
+  }
+
+  getBinding(dshSessionId: string): SessionBindingRecord | undefined {
+    const rec = this.bindings[dshSessionId];
+    return rec ? structuredClone(rec) : undefined;
+  }
+
+  async upsertBinding(
+    dshSessionId: string,
+    input: Partial<SessionBindingRecord> & { adapterId: string },
+  ): Promise<SessionBindingRecord> {
+    this.assertNotDisposed();
+    const existing = this.bindings[dshSessionId];
+    const merged = normalizeBindingRecord(dshSessionId, {
+      ...existing,
+      ...input,
+      dshSessionId,
+      updatedAt: new Date().toISOString(),
+    });
+    if (!merged) {
+      throw new Error(`Invalid session binding payload for '${dshSessionId}'.`);
+    }
+    this.bindings = {
+      ...this.bindings,
+      [dshSessionId]: merged,
+    };
+    await saveBindings(this.config.configFile, this.bindings);
+    this.emitEvent({
+      type: 'bindings_updated',
+      bindings: this.listBindings(),
+      timestamp: merged.updatedAt,
+    });
+    return structuredClone(merged);
+  }
+
+  async deleteBinding(dshSessionId: string): Promise<boolean> {
+    this.assertNotDisposed();
+    if (!this.bindings[dshSessionId]) return false;
+    const next = { ...this.bindings };
+    delete next[dshSessionId];
+    this.bindings = next;
+    await saveBindings(this.config.configFile, this.bindings);
+    this.emitEvent({
+      type: 'bindings_updated',
+      bindings: this.listBindings(),
+      timestamp: new Date().toISOString(),
+    });
+    return true;
   }
 
   getSettings(): AgentMeshSettings {
@@ -336,6 +420,7 @@ export class AgentMeshService {
       const enabled = override?.enabled !== false;
       const effectiveSpec = this.resolveLaunchSpec(entry.id);
       const found = entry.found || Boolean(override?.command);
+      const cached = this.capabilityCache.get(entry.id);
       return {
         id: entry.id,
         title: entry.title,
@@ -347,8 +432,30 @@ export class AgentMeshService {
         command: effectiveSpec?.command ?? entry.spec?.command ?? entry.searchedPaths[0] ?? entry.id,
         args: effectiveSpec?.args ?? entry.spec?.args ?? [],
         ...(override?.command ? { overriddenCommand: override.command } : {}),
+        ...(override?.defaultModelId ? { defaultModelId: override.defaultModelId } : {}),
+        ...(override?.defaultReasoningEffort
+          ? { defaultReasoningEffort: override.defaultReasoningEffort }
+          : {}),
+        ...(override?.defaultModeId ? { defaultModeId: override.defaultModeId } : {}),
+        ...(cached ? { capabilities: structuredClone(cached) } : {}),
         notes: entry.notes,
       };
+    });
+  }
+
+  private recordCapabilities(
+    adapterId: string,
+    caps: {
+      modes?: SessionModeState | null;
+      models?: AcpModelState | null;
+      configOptions?: SessionConfigOption[] | null;
+    },
+  ): void {
+    this.capabilityCache.set(adapterId, {
+      modes: caps.modes ?? null,
+      models: caps.models ?? null,
+      configOptions: caps.configOptions ?? null,
+      updatedAt: new Date().toISOString(),
     });
   }
 
@@ -382,7 +489,15 @@ export class AgentMeshService {
         error: { code: 'NOT_FOUND', message: `Adapter '${id}' was not found on this machine.` },
       };
     }
-    return probeAcpAgent(spec, cwd ? { cwd } : {});
+    const report = await probeAcpAgent(spec, cwd ? { cwd } : {});
+    if (report.ok) {
+      this.recordCapabilities(id, {
+        modes: report.modes ?? null,
+        models: report.models ?? null,
+        configOptions: report.configOptions ?? null,
+      });
+    }
+    return report;
   }
 
   async spawnSession(options: MeshSpawnOptions): Promise<MeshSessionView> {
@@ -483,7 +598,18 @@ export class AgentMeshService {
         view.sessionId = session.id;
       }
       this.meshMeta.set(session.id, { workspaceMode, worktree, boardFile });
-      return { session, workspaceMode, worktree, boardFile };
+      this.recordCapabilities(options.adapterId, {
+        modes: session.modes,
+        models: session.models,
+        configOptions: session.configOptions,
+      });
+      await this.applySessionPreferences(session.id, {
+        modeId: options.modeId,
+        modelId: options.modelId,
+        reasoningEffort: options.reasoningEffort,
+      });
+      const updatedSession = this.sessionManager.get(session.id) ?? session;
+      return { session: updatedSession, workspaceMode, worktree, boardFile };
     } catch (error) {
       for (const view of earlyApprovals) {
         this.resolveApproval(view.id, { outcome: 'cancelled' });
@@ -504,6 +630,36 @@ export class AgentMeshService {
     return this.sessionManager.send(sessionId, prompt, options);
   }
 
+  private async applySessionPreferences(
+    sessionId: string,
+    prefs: { modeId?: string; modelId?: string; reasoningEffort?: string },
+  ): Promise<void> {
+    const current = this.sessionManager.get(sessionId);
+    if (!current) return;
+
+    if (prefs.modeId && current.modes?.currentModeId !== prefs.modeId) {
+      await this.setMode(sessionId, prefs.modeId);
+    }
+    if (prefs.modelId) {
+      const modelOpt = current.configOptions?.find(
+        (opt) => opt.category === 'model' || opt.id === 'model',
+      );
+      const currentModel = modelOpt?.currentValue ?? current.models?.currentModelId;
+      if (currentModel !== prefs.modelId) {
+        await this.setModel(sessionId, prefs.modelId);
+      }
+    }
+    if (prefs.reasoningEffort) {
+      const latest = this.sessionManager.get(sessionId) ?? current;
+      const effortOpt = latest.configOptions?.find(
+        (opt) => opt.category === 'thought_level' || /reason|thought|effort/i.test(opt.id),
+      );
+      if (effortOpt && effortOpt.currentValue !== prefs.reasoningEffort) {
+        await this.setConfigOption(sessionId, effortOpt.id, prefs.reasoningEffort);
+      }
+    }
+  }
+
   async quickAsk(options: QuickAskOptions): Promise<QuickAskResult> {
     this.assertNotDisposed();
     const effectiveCwd =
@@ -514,6 +670,11 @@ export class AgentMeshService {
       if (!existing) {
         throw new Error(`Managed session not found: ${options.sessionId}`);
       }
+      await this.applySessionPreferences(existing.session.id, {
+        modeId: options.modeId,
+        modelId: options.modelId,
+        reasoningEffort: options.reasoningEffort,
+      });
       const turn = await this.send(existing.session.id, options.prompt, {
         signal: options.signal,
       });
@@ -538,6 +699,11 @@ export class AgentMeshService {
           norm(view.session.cwd) === norm(effectiveCwd),
       );
       if (idleMatch) {
+        await this.applySessionPreferences(idleMatch.session.id, {
+          modeId: options.modeId,
+          modelId: options.modelId,
+          reasoningEffort: options.reasoningEffort,
+        });
         const turn = await this.send(idleMatch.session.id, options.prompt, {
           signal: options.signal,
         });
@@ -552,12 +718,16 @@ export class AgentMeshService {
       }
     }
 
+    const override = this.settings.adapters[options.adapterId];
     const workspaceMode = options.workspaceMode ?? 'inherit';
     const spawned = await this.spawnSession({
       adapterId: options.adapterId,
       cwd: effectiveCwd,
       workspaceMode,
       permissionPolicy: options.permissionPolicy ?? this.settings.defaultPermissionPolicy,
+      modeId: options.modeId ?? override?.defaultModeId,
+      modelId: options.modelId ?? override?.defaultModelId,
+      reasoningEffort: options.reasoningEffort ?? override?.defaultReasoningEffort,
     });
     const turn = await this.send(spawned.session.id, options.prompt, {
       signal: options.signal,
@@ -580,6 +750,11 @@ export class AgentMeshService {
   async setMode(sessionId: string, modeId: string): Promise<AcpSetModeResult> {
     this.assertNotDisposed();
     return this.sessionManager.setMode(sessionId, modeId);
+  }
+
+  async setModel(sessionId: string, modelId: string): Promise<void> {
+    this.assertNotDisposed();
+    await this.sessionManager.setModel(sessionId, modelId);
   }
 
   async setConfigOption(

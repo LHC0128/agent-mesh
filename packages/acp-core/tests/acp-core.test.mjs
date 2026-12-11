@@ -262,6 +262,9 @@ test('AcpSessionManager supports multi-turn, setMode, setConfigOption, loadSessi
     assert.equal(cfgRes.configOptions[0]?.currentValue, 'high');
     assert.equal(manager.get(session.id)?.configOptions?.[0]?.currentValue, 'high');
 
+    await manager.setModel(session.id, 'fake-model-b');
+    assert.equal(manager.get(session.id)?.models?.currentModelId, 'fake-model-b');
+
     const resumed = await manager.spawn(fakeSpec, {
       cwd: here,
       permissionPolicy: 'auto_allow',

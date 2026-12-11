@@ -7,6 +7,9 @@ import type { AcpPermissionPolicy } from '@agent-mesh/acp-core';
 export interface AdapterOverrideConfig {
   enabled?: boolean;
   command?: string;
+  defaultModelId?: string;
+  defaultReasoningEffort?: string;
+  defaultModeId?: string;
 }
 
 export interface AgentMeshSettings {
@@ -15,6 +18,26 @@ export interface AgentMeshSettings {
   defaultCwd: string;
   defaultEnableCollabBoard: boolean;
   adapters: Record<string, AdapterOverrideConfig>;
+}
+
+export interface SessionBindingMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'thought' | 'tool' | 'error';
+  text: string;
+}
+
+export interface SessionBindingRecord {
+  dshSessionId: string;
+  adapterId: string;
+  acpSessionId?: string;
+  title: string;
+  cwd: string;
+  workspaceMode: 'inherit' | 'worktree';
+  modelId?: string;
+  reasoningEffort?: string;
+  modeId?: string;
+  updatedAt: string;
+  messages: SessionBindingMessage[];
 }
 
 export const DEFAULT_CONFIG_FILE = path.join(os.homedir(), '.dsh', 'agent-mesh', 'config.json');
@@ -38,6 +61,12 @@ function isValidPolicy(value: unknown): value is AcpPermissionPolicy {
   );
 }
 
+function optTrimmedString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+}
+
 export function normalizeSettings(
   raw: unknown,
   fallback: AgentMeshSettings = createDefaultSettings(),
@@ -56,11 +85,22 @@ export function normalizeSettings(
     const rec = entry as Record<string, unknown>;
     const normalized: AdapterOverrideConfig = {};
     if (typeof rec.enabled === 'boolean') normalized.enabled = rec.enabled;
-    if (typeof rec.command === 'string') {
-      const trimmed = rec.command.trim();
-      if (trimmed) normalized.command = trimmed;
-    }
-    if (normalized.enabled !== undefined || normalized.command !== undefined) {
+    const cmd = optTrimmedString(rec.command);
+    if (cmd) normalized.command = cmd;
+    const defaultModelId = optTrimmedString(rec.defaultModelId);
+    if (defaultModelId) normalized.defaultModelId = defaultModelId;
+    const defaultReasoningEffort = optTrimmedString(rec.defaultReasoningEffort);
+    if (defaultReasoningEffort) normalized.defaultReasoningEffort = defaultReasoningEffort;
+    const defaultModeId = optTrimmedString(rec.defaultModeId);
+    if (defaultModeId) normalized.defaultModeId = defaultModeId;
+
+    if (
+      normalized.enabled !== undefined ||
+      normalized.command !== undefined ||
+      normalized.defaultModelId !== undefined ||
+      normalized.defaultReasoningEffort !== undefined ||
+      normalized.defaultModeId !== undefined
+    ) {
       adapters[id] = normalized;
     }
   }
@@ -109,5 +149,92 @@ export async function saveSettings(
   await fs.mkdir(dir, { recursive: true });
   const tmpFile = path.join(dir, `.config-${process.pid}-${Date.now()}.tmp`);
   await fs.writeFile(tmpFile, JSON.stringify(settings, null, 2) + '\n', 'utf8');
+  await fs.rename(tmpFile, target);
+}
+
+function resolveBindingsFile(configFile: string | null | undefined): string | null {
+  if (configFile === null) return null;
+  const baseConfig = configFile === undefined ? DEFAULT_CONFIG_FILE : configFile;
+  return path.join(path.dirname(baseConfig), 'bindings.json');
+}
+
+export function normalizeBindingRecord(
+  dshSessionId: string,
+  raw: unknown,
+): SessionBindingRecord | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const adapterId = optTrimmedString(obj.adapterId);
+  if (!adapterId) return undefined;
+
+  const messagesRaw = Array.isArray(obj.messages) ? obj.messages : [];
+  const messages: SessionBindingMessage[] = [];
+  for (const item of messagesRaw) {
+    if (!item || typeof item !== 'object') continue;
+    const m = item as Record<string, unknown>;
+    const role =
+      m.role === 'user' ||
+      m.role === 'assistant' ||
+      m.role === 'thought' ||
+      m.role === 'tool' ||
+      m.role === 'error'
+        ? m.role
+        : undefined;
+    if (!role || typeof m.text !== 'string') continue;
+    messages.push({
+      id: typeof m.id === 'string' && m.id ? m.id : `${messages.length}`,
+      role,
+      text: m.text,
+    });
+  }
+  const trimmedMessages = messages.length > 150 ? messages.slice(-150) : messages;
+
+  return {
+    dshSessionId,
+    adapterId,
+    ...(optTrimmedString(obj.acpSessionId) ? { acpSessionId: optTrimmedString(obj.acpSessionId) } : {}),
+    title: optTrimmedString(obj.title) ?? adapterId,
+    cwd: typeof obj.cwd === 'string' ? obj.cwd.trim() : '',
+    workspaceMode: obj.workspaceMode === 'worktree' ? 'worktree' : 'inherit',
+    ...(optTrimmedString(obj.modelId) ? { modelId: optTrimmedString(obj.modelId) } : {}),
+    ...(optTrimmedString(obj.reasoningEffort)
+      ? { reasoningEffort: optTrimmedString(obj.reasoningEffort) }
+      : {}),
+    ...(optTrimmedString(obj.modeId) ? { modeId: optTrimmedString(obj.modeId) } : {}),
+    updatedAt: optTrimmedString(obj.updatedAt) ?? new Date().toISOString(),
+    messages: trimmedMessages,
+  };
+}
+
+export function loadBindingsSync(
+  configFile: string | null | undefined,
+): Record<string, SessionBindingRecord> {
+  const target = resolveBindingsFile(configFile);
+  if (!target) return {};
+  try {
+    const raw = JSON.parse(fsSync.readFileSync(target, 'utf8')) as unknown;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out: Record<string, SessionBindingRecord> = {};
+    for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+      const normalized = normalizeBindingRecord(id, value);
+      if (normalized) out[id] = normalized;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export async function saveBindings(
+  configFile: string | null | undefined,
+  bindings: Record<string, SessionBindingRecord>,
+): Promise<void> {
+  const target = resolveBindingsFile(configFile);
+  if (!target) return;
+
+  const dir = path.dirname(target);
+  await fs.mkdir(dir, { recursive: true });
+  const tmpFile = path.join(dir, `.bindings-${process.pid}-${Date.now()}.tmp`);
+  await fs.writeFile(tmpFile, JSON.stringify(bindings, null, 2) + '\n', 'utf8');
   await fs.rename(tmpFile, target);
 }

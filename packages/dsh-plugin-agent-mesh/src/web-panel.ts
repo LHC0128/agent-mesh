@@ -89,6 +89,7 @@ function buildStateSnapshot(service: AgentMeshService) {
     settings: service.getSettings(),
     sessions: service.listSessions(),
     pendingApprovals: service.listPendingApprovals(),
+    bindings: service.listBindings(),
   };
 }
 
@@ -178,10 +179,38 @@ export function registerDshWebPanel(
           sessionId: optionalString(body, 'sessionId'),
           workspaceMode,
           permissionPolicy,
+          modeId: optionalString(body, 'modeId'),
+          modelId: optionalString(body, 'modelId'),
+          reasoningEffort: optionalString(body, 'reasoningEffort'),
           reuseSession: typeof body.reuseSession === 'boolean' ? body.reuseSession : true,
         });
         sendJson(res, 200, result);
         return;
+      }
+
+      if (pathname === '/agent-mesh/api/bindings' && method === 'GET') {
+        sendJson(res, 200, { bindings: service.listBindings() });
+        return;
+      }
+
+      const bindingMatch = /^\/agent-mesh\/api\/bindings\/([^/]+)$/.exec(pathname);
+      if (bindingMatch) {
+        const dshSessionId = decodeURIComponent(bindingMatch[1]);
+        if (method === 'POST') {
+          const body = await readJsonBody(req);
+          const adapterId = requiredString(body, 'adapterId');
+          const record = await service.upsertBinding(dshSessionId, {
+            ...body,
+            adapterId,
+          });
+          sendJson(res, 200, { binding: record });
+          return;
+        }
+        if (method === 'DELETE') {
+          const deleted = await service.deleteBinding(dshSessionId);
+          sendJson(res, 200, { ok: true, deleted });
+          return;
+        }
       }
 
       if (pathname === '/agent-mesh/api/events' && method === 'GET') {
@@ -273,8 +302,42 @@ export function registerDshWebPanel(
           enableCollabBoard: Boolean(body.enableCollabBoard),
           boardFile: optionalString(body, 'boardFile'),
           agentName: optionalString(body, 'agentName'),
+          modeId: optionalString(body, 'modeId'),
+          modelId: optionalString(body, 'modelId'),
+          reasoningEffort: optionalString(body, 'reasoningEffort'),
         });
         sendJson(res, 201, view);
+        return;
+      }
+
+      const modeMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/mode$/.exec(pathname);
+      if (modeMatch && method === 'POST') {
+        const sessionId = decodeURIComponent(modeMatch[1]);
+        const body = await readJsonBody(req);
+        const resMode = await service.setMode(sessionId, requiredString(body, 'modeId'));
+        sendJson(res, 200, { ok: true, session: service.getSession(sessionId), result: resMode });
+        return;
+      }
+
+      const modelMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/model$/.exec(pathname);
+      if (modelMatch && method === 'POST') {
+        const sessionId = decodeURIComponent(modelMatch[1]);
+        const body = await readJsonBody(req);
+        await service.setModel(sessionId, requiredString(body, 'modelId'));
+        sendJson(res, 200, { ok: true, session: service.getSession(sessionId) });
+        return;
+      }
+
+      const cfgOptMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/config-option$/.exec(pathname);
+      if (cfgOptMatch && method === 'POST') {
+        const sessionId = decodeURIComponent(cfgOptMatch[1]);
+        const body = await readJsonBody(req);
+        const result = await service.setConfigOption(
+          sessionId,
+          requiredString(body, 'configId'),
+          requiredString(body, 'value'),
+        );
+        sendJson(res, 200, { ok: true, session: service.getSession(sessionId), result });
         return;
       }
 

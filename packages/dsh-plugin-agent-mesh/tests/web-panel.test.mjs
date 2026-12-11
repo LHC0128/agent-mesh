@@ -166,11 +166,79 @@ test('web-panel serves UI, rejects untrusted Host, streams SSE, resolves ask_use
     const askRes = await fetch(`${baseUrl}/agent-mesh/api/ask`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ adapterId: 'perm-worker', prompt: 'hello-via-http-ask' }),
+      body: JSON.stringify({
+        adapterId: 'perm-worker',
+        prompt: 'hello-via-http-ask',
+        modelId: 'fake-model-b',
+        modeId: 'plan',
+        reasoningEffort: 'high',
+      }),
     });
     assert.equal(askRes.status, 200);
     const askJson = await askRes.json();
     assert.equal(askJson.turn.text, 'echo:hello-via-http-ask');
+
+    // Verify capability cache in /api/state and live session control endpoints
+    const probeAfter = await fetch(`${baseUrl}/agent-mesh/api/adapters/perm-worker/probe`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(probeAfter.status, 200);
+    const stateWithCaps = await (await fetch(`${baseUrl}/agent-mesh/api/state`)).json();
+    const cachedAdapter = stateWithCaps.adapters.find((a) => a.id === 'perm-worker');
+    assert.ok(cachedAdapter?.capabilities?.models?.availableModels?.length >= 2);
+    assert.ok(cachedAdapter?.capabilities?.modes?.availableModes?.length >= 2);
+    assert.ok(cachedAdapter?.capabilities?.configOptions?.length >= 1);
+
+    const modeRes = await fetch(`${baseUrl}/agent-mesh/api/sessions/${askJson.sessionId}/mode`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ modeId: 'default' }),
+    });
+    assert.equal(modeRes.status, 200);
+
+    const modelRes = await fetch(`${baseUrl}/agent-mesh/api/sessions/${askJson.sessionId}/model`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ modelId: 'fake-model-a' }),
+    });
+    assert.equal(modelRes.status, 200);
+
+    const cfgOptRes = await fetch(
+      `${baseUrl}/agent-mesh/api/sessions/${askJson.sessionId}/config-option`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ configId: 'thought_level', value: 'low' }),
+      },
+    );
+    assert.equal(cfgOptRes.status, 200);
+
+    // Verify session binding persistence CRUD
+    const bindPost = await fetch(`${baseUrl}/agent-mesh/api/bindings/dsh-sess-1`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        adapterId: 'perm-worker',
+        acpSessionId: askJson.sessionId,
+        title: 'Test Binding',
+        cwd: repo,
+        workspaceMode: 'inherit',
+        modelId: 'fake-model-a',
+        messages: [{ id: '1', role: 'user', text: 'hi' }],
+      }),
+    });
+    assert.equal(bindPost.status, 200);
+    const bindList = await (await fetch(`${baseUrl}/agent-mesh/api/bindings`)).json();
+    assert.equal(bindList.bindings['dsh-sess-1']?.adapterId, 'perm-worker');
+    assert.equal(bindList.bindings['dsh-sess-1']?.title, 'Test Binding');
+
+    const bindDel = await fetch(`${baseUrl}/agent-mesh/api/bindings/dsh-sess-1`, {
+      method: 'DELETE',
+    });
+    assert.equal(bindDel.status, 200);
+    assert.equal((await bindDel.json()).deleted, true);
 
     const skillsRes = await fetch(`${baseUrl}/agent-mesh/api/skills/status`);
     assert.equal(skillsRes.status, 200);

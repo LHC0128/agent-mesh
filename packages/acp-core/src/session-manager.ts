@@ -318,7 +318,35 @@ export class AcpSessionManager {
       ? { ...entry.info.modes, currentModeId: modeId }
       : { currentModeId: modeId, availableModes: [] };
     entry.info.updatedAt = new Date().toISOString();
+    this.emit({
+      type: 'session_status',
+      sessionId: id,
+      status: entry.info.status,
+      timestamp: entry.info.updatedAt,
+    });
     return result;
+  }
+
+  async setModel(id: string, modelId: string): Promise<void> {
+    const entry = this.requireOpenEntry(id);
+    const modelOption = entry.info.configOptions?.find(
+      (opt) => opt.category === 'model' || opt.id === 'model',
+    );
+    if (modelOption) {
+      await this.setConfigOption(id, modelOption.id, modelId);
+      return;
+    }
+    await entry.conn.setModel(entry.info.acpSessionId, modelId);
+    entry.info.models = entry.info.models
+      ? { ...entry.info.models, currentModelId: modelId }
+      : { currentModelId: modelId };
+    entry.info.updatedAt = new Date().toISOString();
+    this.emit({
+      type: 'session_status',
+      sessionId: id,
+      status: entry.info.status,
+      timestamp: entry.info.updatedAt,
+    });
   }
 
   async setConfigOption(
@@ -330,6 +358,12 @@ export class AcpSessionManager {
     const result = await entry.conn.setConfigOption(entry.info.acpSessionId, configId, value);
     entry.info.configOptions = result.configOptions;
     entry.info.updatedAt = new Date().toISOString();
+    this.emit({
+      type: 'session_status',
+      sessionId: id,
+      status: entry.info.status,
+      timestamp: entry.info.updatedAt,
+    });
     return result;
   }
 
