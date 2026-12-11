@@ -59,6 +59,10 @@ export function decidePermissionByPolicy(
   policy: AcpPermissionPolicy,
   request: RequestPermissionRequest,
 ): RequestPermissionResponse {
+  if (policy === 'ask_user') {
+    return { outcome: { outcome: 'cancelled' } };
+  }
+
   const options = request.options ?? [];
   const allowOpt =
     options.find((opt) => opt.kind === 'allow_once') ??

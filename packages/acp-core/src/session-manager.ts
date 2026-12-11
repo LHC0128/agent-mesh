@@ -25,6 +25,17 @@ const DEFAULT_MAX_RECENT_EVENTS = 200;
 
 export type ManagedAcpSessionStatus = 'idle' | 'running' | 'closed' | 'error';
 
+export type ManagedSessionEvent =
+  | { type: 'session_spawned'; session: ManagedAcpSession; timestamp: string }
+  | {
+      type: 'session_status';
+      sessionId: string;
+      status: ManagedAcpSessionStatus;
+      timestamp: string;
+    }
+  | { type: 'turn_event'; sessionId: string; event: AcpTurnEvent; timestamp: string }
+  | { type: 'session_closed'; sessionId: string; timestamp: string };
+
 export interface ManagedAcpSession {
   id: string;
   adapterId: AcpAgentId;
@@ -70,11 +81,29 @@ interface SessionEntry {
  */
 export class AcpSessionManager {
   private readonly sessions = new Map<string, SessionEntry>();
+  private readonly eventListeners = new Set<(event: ManagedSessionEvent) => void>();
   private readonly maxRecentEvents: number;
 
   constructor(options: AcpSessionManagerOptions = {}) {
     const limit = options.maxRecentEvents ?? DEFAULT_MAX_RECENT_EVENTS;
     this.maxRecentEvents = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : DEFAULT_MAX_RECENT_EVENTS;
+  }
+
+  onEvent(listener: (event: ManagedSessionEvent) => void): () => void {
+    this.eventListeners.add(listener);
+    return () => {
+      this.eventListeners.delete(listener);
+    };
+  }
+
+  private emit(event: ManagedSessionEvent): void {
+    for (const listener of this.eventListeners) {
+      try {
+        listener(event);
+      } catch {
+        // Observer errors must not disrupt session lifecycle.
+      }
+    }
   }
 
   private snapshot(entry: SessionEntry): ManagedAcpSession {
@@ -85,12 +114,20 @@ export class AcpSessionManager {
     };
   }
 
-  private pushEvent(info: ManagedAcpSession, event: AcpTurnEvent): void {
+  private pushEvent(info: ManagedAcpSession, event: AcpTurnEvent, live = true): void {
     info.recentEvents.push(event);
     if (info.recentEvents.length > this.maxRecentEvents) {
       info.recentEvents.splice(0, info.recentEvents.length - this.maxRecentEvents);
     }
     info.updatedAt = new Date().toISOString();
+    if (live) {
+      this.emit({
+        type: 'turn_event',
+        sessionId: info.id,
+        event,
+        timestamp: info.updatedAt,
+      });
+    }
   }
 
   private applySessionUpdate(info: ManagedAcpSession, notification: SessionNotification): void {
@@ -184,7 +221,7 @@ export class AcpSessionManager {
       }
       for (const event of preSpawnEvents) {
         if (event.sessionId === info.acpSessionId) {
-          this.pushEvent(info, event);
+          this.pushEvent(info, event, false);
         }
       }
 
@@ -196,15 +233,23 @@ export class AcpSessionManager {
       };
       attachedEntry = entry;
       this.sessions.set(info.id, entry);
+      const snap = this.snapshot(entry);
+      this.emit({ type: 'session_spawned', session: snap, timestamp: info.createdAt });
 
       void conn.exited.then(() => {
         if (entry.info.status !== 'closed') {
           entry.info.status = 'error';
           entry.info.updatedAt = new Date().toISOString();
+          this.emit({
+            type: 'session_status',
+            sessionId: entry.info.id,
+            status: 'error',
+            timestamp: entry.info.updatedAt,
+          });
         }
       });
 
-      return this.snapshot(entry);
+      return snap;
     } catch (error) {
       unsubTurn();
       unsubUpdate();
@@ -225,18 +270,36 @@ export class AcpSessionManager {
 
     entry.info.status = 'running';
     entry.info.updatedAt = new Date().toISOString();
+    this.emit({
+      type: 'session_status',
+      sessionId: id,
+      status: 'running',
+      timestamp: entry.info.updatedAt,
+    });
 
     try {
       const result = await entry.conn.promptTurn(entry.info.acpSessionId, prompt, options);
       if (!this.isClosed(entry)) {
         entry.info.status = 'idle';
         entry.info.updatedAt = new Date().toISOString();
+        this.emit({
+          type: 'session_status',
+          sessionId: id,
+          status: 'idle',
+          timestamp: entry.info.updatedAt,
+        });
       }
       return result;
     } catch (error) {
       if (!this.isClosed(entry)) {
         entry.info.status = 'error';
         entry.info.updatedAt = new Date().toISOString();
+        this.emit({
+          type: 'session_status',
+          sessionId: id,
+          status: 'error',
+          timestamp: entry.info.updatedAt,
+        });
       }
       throw error;
     }
@@ -294,6 +357,11 @@ export class AcpSessionManager {
     entry.info.updatedAt = new Date().toISOString();
     entry.unsubTurn();
     entry.unsubUpdate();
+    this.emit({
+      type: 'session_closed',
+      sessionId: id,
+      timestamp: entry.info.updatedAt,
+    });
 
     entry.closePromise = (async () => {
       try {

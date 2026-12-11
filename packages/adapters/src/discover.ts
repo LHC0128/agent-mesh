@@ -22,6 +22,15 @@ function existsFile(filePath: string): boolean {
   }
 }
 
+function existsPath(targetPath: string): boolean {
+  try {
+    fs.statSync(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function findInPath(names: string[]): string | undefined {
   const rawPath = process.env.PATH ?? '';
   const dirs = rawPath.split(path.delimiter).filter(Boolean);
@@ -60,7 +69,7 @@ export function discoverDshAdapter(): DiscoveredAcpAdapter {
 
   const searchedPaths = [electronExe, appAsar, cmdFallback, ...(pathFallback ? [pathFallback] : [])];
 
-  if (process.platform === 'win32' && existsFile(electronExe) && existsFile(appAsar)) {
+  if (process.platform === 'win32' && existsFile(electronExe) && existsPath(appAsar)) {
     return {
       id: 'dsh',
       title: 'DeepSeek Harness (ACP)',

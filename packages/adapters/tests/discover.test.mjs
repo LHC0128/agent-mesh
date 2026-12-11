@@ -14,6 +14,12 @@ test('discoverAllAdapters returns primary trio with non-crippling flags', () => 
     assert.ok(!qoder.spec.args.includes('--tools'));
   }
 
+  const dsh = findAdapter('dsh');
+  if (process.platform === 'win32' && dsh?.spec) {
+    assert.match(dsh.spec.command, /DeepSeek Harness\.exe$/i);
+    assert.equal(dsh.spec.env?.ELECTRON_RUN_AS_NODE, '1');
+  }
+
   const agy = findAdapter('antigravity');
   if (agy?.spec) {
     assert.ok(!agy.spec.args.includes('--include-default-customizations=false'));

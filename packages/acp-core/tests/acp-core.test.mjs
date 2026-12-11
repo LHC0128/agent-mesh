@@ -351,3 +351,49 @@ test('AcpSessionManager runs concurrent independent sessions and closeAll cleans
     await manager.closeAll();
   }
 });
+
+test('AcpConnection ask_user without custom handler cancels permission and AcpSessionManager emits live events', async () => {
+  const conn = AcpConnection.connect(fakeSpec, {
+    cwd: here,
+    permissionPolicy: 'ask_user',
+  });
+  const chunks = [];
+  conn.onSessionUpdate((notification) => {
+    if (
+      notification.update.sessionUpdate === 'agent_message_chunk' &&
+      notification.update.content.type === 'text'
+    ) {
+      chunks.push(notification.update.content.text);
+    }
+  });
+  try {
+    await conn.initialize();
+    const s = await conn.newSession(here, []);
+    await conn.prompt(s.sessionId, 'NEED_PERMISSION_WRITE');
+    assert.ok(chunks.includes('permission:cancelled'));
+  } finally {
+    await conn.close();
+  }
+
+  const manager = new AcpSessionManager();
+  const observed = [];
+  const unsub = manager.onEvent((ev) => observed.push(ev));
+  try {
+    const s = await manager.spawn(fakeSpec, { cwd: here, permissionPolicy: 'auto_allow' });
+    await manager.send(s.id, 'live-event-check');
+    await manager.close(s.id);
+
+    assert.ok(observed.some((e) => e.type === 'session_spawned' && e.session.id === s.id));
+    assert.ok(observed.some((e) => e.type === 'session_status' && e.sessionId === s.id && e.status === 'running'));
+    assert.ok(observed.some((e) => e.type === 'session_status' && e.sessionId === s.id && e.status === 'idle'));
+    assert.ok(
+      observed.some(
+        (e) => e.type === 'turn_event' && e.sessionId === s.id && e.event.type === 'text_delta',
+      ),
+    );
+    assert.ok(observed.some((e) => e.type === 'session_closed' && e.sessionId === s.id));
+  } finally {
+    unsub();
+    await manager.closeAll();
+  }
+});

@@ -3,6 +3,7 @@ import type {
   AvailableCommand,
   Implementation,
   McpServer,
+  PermissionOption,
   ProtocolVersion,
   RequestPermissionRequest,
   RequestPermissionResponse,
@@ -28,7 +29,7 @@ export interface AcpLaunchSpec {
   notes?: string;
 }
 
-export type AcpPermissionPolicy = 'auto_allow' | 'read_only' | 'deny_all';
+export type AcpPermissionPolicy = 'auto_allow' | 'read_only' | 'deny_all' | 'ask_user';
 
 export type AcpPermissionDecisionHandler = (
   request: RequestPermissionRequest,
@@ -139,6 +140,7 @@ export type {
   AvailableCommand,
   Implementation,
   McpServer,
+  PermissionOption,
   RequestPermissionRequest,
   RequestPermissionResponse,
   SessionConfigOption,
