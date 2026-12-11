@@ -40,9 +40,14 @@ importers:
       '@agent-mesh/collab-mcp':
         specifier: workspace:*
         version: link:../collab-mcp
+      '@agent-mesh/skill-sync':
+        specifier: workspace:*
+        version: link:../skill-sync
       '@agent-mesh/worktree-manager':
         specifier: workspace:*
         version: link:../worktree-manager
+
+  packages/skill-sync: {}
 
   packages/worktree-manager: {}
 

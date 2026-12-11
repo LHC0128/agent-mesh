@@ -6,7 +6,8 @@
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
-    "probe": "node packages/adapters/dist/cli-probe.js"
+    "probe": "node packages/adapters/dist/cli-probe.js",
+    "skills:sync": "node packages/skill-sync/dist/cli.js"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
