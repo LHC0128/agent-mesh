@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type {
   AgentCapabilities,
+  AvailableCommand,
   Implementation,
   McpServer,
+  PlanEntry,
   SessionConfigOption,
   SessionModeState,
   SessionNotification,
@@ -19,6 +21,7 @@ import type {
   AcpPromptTurnResult,
   AcpSetConfigOptionResult,
   AcpSetModeResult,
+  AcpUsageSnapshot,
 } from './types.js';
 
 const DEFAULT_MAX_RECENT_EVENTS = 200;
@@ -48,6 +51,9 @@ export interface ManagedAcpSession {
   modes: SessionModeState | null;
   models: AcpModelState | null;
   configOptions: SessionConfigOption[] | null;
+  availableCommands?: AvailableCommand[];
+  usage?: AcpUsageSnapshot;
+  plan?: PlanEntry[];
   recentEvents: AcpTurnEvent[];
   metadata?: Record<string, unknown>;
   createdAt: string;
@@ -132,14 +138,47 @@ export class AcpSessionManager {
 
   private applySessionUpdate(info: ManagedAcpSession, notification: SessionNotification): void {
     const { update } = notification;
-    if (update.sessionUpdate === 'current_mode_update') {
-      info.modes = info.modes
-        ? { ...info.modes, currentModeId: update.currentModeId }
-        : { currentModeId: update.currentModeId, availableModes: [] };
-      info.updatedAt = new Date().toISOString();
-    } else if (update.sessionUpdate === 'config_option_update') {
-      info.configOptions = update.configOptions;
-      info.updatedAt = new Date().toISOString();
+    const now = new Date().toISOString();
+    switch (update.sessionUpdate) {
+      case 'current_mode_update':
+        info.modes = info.modes
+          ? { ...info.modes, currentModeId: update.currentModeId }
+          : { currentModeId: update.currentModeId, availableModes: [] };
+        info.updatedAt = now;
+        break;
+      case 'config_option_update':
+        info.configOptions = update.configOptions;
+        info.updatedAt = now;
+        break;
+      case 'available_commands_update':
+        info.availableCommands = update.availableCommands;
+        info.updatedAt = now;
+        break;
+      case 'usage_update':
+        info.usage = {
+          used: update.used,
+          size: update.size,
+          cost: update.cost ? { amount: update.cost.amount, currency: update.cost.currency } : null,
+          updatedAt: now,
+        };
+        info.updatedAt = now;
+        break;
+      case 'plan':
+        info.plan = update.entries;
+        info.updatedAt = now;
+        break;
+      case 'plan_update':
+        if (update.plan.type === 'items') {
+          info.plan = update.plan.entries;
+          info.updatedAt = now;
+        }
+        break;
+      case 'plan_removed':
+        delete info.plan;
+        info.updatedAt = now;
+        break;
+      default:
+        break;
     }
   }
 

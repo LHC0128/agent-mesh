@@ -4,6 +4,7 @@ import {
   PROTOCOL_VERSION,
   ndJsonStream,
   type Client,
+  type ContentBlock,
   type InitializeResponse,
   type McpServer,
   type RequestPermissionRequest,
@@ -398,10 +399,18 @@ export class AcpConnection {
       signal.addEventListener('abort', onAbort, { once: true });
     }
 
+    const promptBlocks = [
+      ...(text.trim() ? [{ type: 'text' as const, text }] : []),
+      ...(options?.content ?? []),
+    ] as ContentBlock[];
+    if (promptBlocks.length === 0) {
+      promptBlocks.push({ type: 'text', text });
+    }
+
     try {
       const promptPromise = this.conn.prompt({
         sessionId,
-        prompt: [{ type: 'text', text }],
+        prompt: promptBlocks,
       });
       if (signal?.aborted) {
         onAbort();
@@ -413,6 +422,7 @@ export class AcpConnection {
         thoughts: thoughtChunks.join(''),
         toolCalls: Array.from(toolCallMap.values()),
         events,
+        usage: res.usage ?? null,
         _meta: res._meta ?? null,
       };
     } finally {

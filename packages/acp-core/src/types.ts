@@ -4,6 +4,7 @@ import type {
   Implementation,
   McpServer,
   PermissionOption,
+  PlanEntry,
   ProtocolVersion,
   RequestPermissionRequest,
   RequestPermissionResponse,
@@ -11,6 +12,8 @@ import type {
   SessionModeState,
   SessionNotification,
   StopReason,
+  ToolCallContent,
+  Usage,
 } from '@agentclientprotocol/sdk';
 import type { AcpTurnEvent } from './events.js';
 
@@ -80,9 +83,29 @@ export interface AcpTurnToolCall {
   status?: string;
 }
 
+/** Extra prompt blocks sent next to the text block of a `session/prompt` turn. */
+export type AcpPromptContent =
+  | { type: 'text'; text: string }
+  | { type: 'image'; data: string; mimeType: string; uri?: string }
+  | { type: 'resource_link'; uri: string; name: string; mimeType?: string; size?: number }
+  | {
+      type: 'resource';
+      resource: { uri: string; mimeType?: string; text?: string; blob?: string };
+    };
+
+export interface AcpUsageSnapshot {
+  /** Tokens currently in context. */
+  used: number;
+  /** Total context window size in tokens. */
+  size: number;
+  cost?: { amount: number; currency: string } | null;
+  updatedAt: string;
+}
+
 export interface AcpPromptTurnOptions {
   signal?: AbortSignal;
   onEvent?: AcpTurnEventListener;
+  content?: AcpPromptContent[];
 }
 
 export interface AcpPromptTurnResult {
@@ -91,6 +114,7 @@ export interface AcpPromptTurnResult {
   thoughts: string;
   toolCalls: AcpTurnToolCall[];
   events: AcpTurnEvent[];
+  usage?: Usage | null;
   _meta?: Record<string, unknown> | null;
 }
 
@@ -141,10 +165,13 @@ export type {
   Implementation,
   McpServer,
   PermissionOption,
+  PlanEntry,
   RequestPermissionRequest,
   RequestPermissionResponse,
   SessionConfigOption,
   SessionModeState,
   SessionNotification,
   StopReason,
+  ToolCallContent,
+  Usage,
 };

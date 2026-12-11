@@ -148,6 +148,17 @@ new AgentSideConnection(
       const state = sessions.get(params.sessionId);
       const modePrefix = state ? `[mode:${state.modes.currentModeId}]` : '';
 
+      if (promptText.includes('REPORT_BLOCKS')) {
+        await conn.sessionUpdate({
+          sessionId: params.sessionId,
+          update: {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: `blocks:${params.prompt.map((b) => b.type).join(',')}` },
+          },
+        });
+        return { stopReason: 'end_turn' };
+      }
+
       if (promptText.includes('SLOW_CANCEL')) {
         await conn.sessionUpdate({
           sessionId: params.sessionId,

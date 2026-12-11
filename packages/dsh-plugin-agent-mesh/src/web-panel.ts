@@ -1,10 +1,17 @@
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { AcpPromptContent } from '@agent-mesh/acp-core';
 import type { CordisLikeContext } from './dsh-bridge.js';
-import type { AgentMeshPluginConfig, AgentMeshService, PermissionResolution } from './service.js';
+import {
+  listProjectFiles,
+  normalizePromptContent,
+  type AgentMeshPluginConfig,
+  type AgentMeshService,
+  type PermissionResolution,
+} from './service.js';
 import { inspectSkillSync, syncSkills, type SkillSyncScope } from '@agent-mesh/skill-sync';
 
-const MAX_BODY_BYTES = 64 * 1024;
+const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const SSE_HEARTBEAT_MS = 25_000;
 
 class HttpError extends Error {
@@ -81,6 +88,22 @@ function requiredString(obj: Record<string, unknown>, key: string): string {
 function optionalString(obj: Record<string, unknown>, key: string): string | undefined {
   const val = obj[key];
   return typeof val === 'string' && val.trim() ? val : undefined;
+}
+
+function parsePromptContent(body: Record<string, unknown>): AcpPromptContent[] {
+  try {
+    return normalizePromptContent(body.content);
+  } catch (error) {
+    throw new HttpError(400, error instanceof Error ? error.message : String(error));
+  }
+}
+
+function readPromptText(body: Record<string, unknown>, content: AcpPromptContent[]): string {
+  const prompt = typeof body.prompt === 'string' ? body.prompt : '';
+  if (!prompt.trim() && content.length === 0) {
+    throw new HttpError(400, "Missing required string field 'prompt'.");
+  }
+  return prompt;
 }
 
 function buildStateSnapshot(service: AgentMeshService) {
@@ -160,7 +183,8 @@ export function registerDshWebPanel(
       if (pathname === '/agent-mesh/api/ask' && method === 'POST') {
         const body = await readJsonBody(req);
         const adapterId = requiredString(body, 'adapterId');
-        const prompt = requiredString(body, 'prompt');
+        const content = parsePromptContent(body);
+        const prompt = readPromptText(body, content);
         const workspaceMode =
           body.workspaceMode === 'worktree' || body.workspaceMode === 'inherit'
             ? body.workspaceMode
@@ -175,6 +199,7 @@ export function registerDshWebPanel(
         const result = await service.quickAsk({
           adapterId,
           prompt,
+          content,
           cwd: optionalString(body, 'cwd'),
           sessionId: optionalString(body, 'sessionId'),
           workspaceMode,
@@ -185,6 +210,25 @@ export function registerDshWebPanel(
           reuseSession: typeof body.reuseSession === 'boolean' ? body.reuseSession : true,
         });
         sendJson(res, 200, result);
+        return;
+      }
+
+      if (pathname === '/agent-mesh/api/files' && method === 'GET') {
+        const cwd = url.searchParams.get('cwd');
+        if (!cwd || !cwd.trim()) {
+          throw new HttpError(400, "Missing required query parameter 'cwd'.");
+        }
+        const limitRaw = Number(url.searchParams.get('limit'));
+        try {
+          const result = await listProjectFiles({
+            cwd,
+            query: url.searchParams.get('q') ?? undefined,
+            limit: Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : 50,
+          });
+          sendJson(res, 200, result);
+        } catch (error) {
+          throw new HttpError(400, error instanceof Error ? error.message : String(error));
+        }
         return;
       }
 
@@ -345,8 +389,9 @@ export function registerDshWebPanel(
       if (sendMatch && method === 'POST') {
         const sessionId = decodeURIComponent(sendMatch[1]);
         const body = await readJsonBody(req);
-        const prompt = requiredString(body, 'prompt');
-        const turn = await service.send(sessionId, prompt);
+        const content = parsePromptContent(body);
+        const prompt = readPromptText(body, content);
+        const turn = await service.send(sessionId, prompt, { content });
         sendJson(res, 200, turn);
         return;
       }

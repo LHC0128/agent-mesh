@@ -26,3 +26,14 @@
   - `qoder`：`200`，`ok=true`（`qoder-cli-cn`，`6724ms`）。
   - `antigravity`：`200`，`ok=true`（`Antigravity ACP Server`，`5584ms`）。
 - **待实测项**：真实 LLM 多轮并发编码与 Worktree 合并闭环（需用户显式授权后执行真实 `session/prompt` 推理调用），以及正式挂入 `~/.dsh/profiles/desktop/`。
+
+## 统一对话工作台实机验收（2026-12-11，真实推理）
+
+- **环境**：`dsh --profile agent-mesh --no-open --port 7891 --host 127.0.0.1`（隔离 Profile；未改动 `~/.dsh/profiles/desktop/`）。被测适配器：`qoder`（`promptCapabilities`: `image, embeddedContext`）。
+- **真实 `session/prompt` 推理结果**：
+  - 纯文本回合：回复 `OK`。
+  - 图片附件（`image` 内容块，64×64 纯绿 PNG）：回复「绿色」，证明内容块真实送达 Agent。
+  - 排队与插队：长任务进行中入队，第二条以「插队」取消当前回合并立即发送，回复 `STEERED`。
+- **工作台功能实测通过**：像素形象（合成器顶边、切换器、助手消息）、`@` 文件菜单（`GET /agent-mesh/api/files`）、`/` 命令菜单（Agent `available_commands_update`）、用量条、右侧并排面板（`sidebarRight.openTab`）。
+- **第二轮调整实测（重启隔离宿主后）**：能力快照写入 `~/.dsh/agent-mesh/capabilities.json` 后模型列表秒开（不再每次探测）；默认工作区模式改为「当前目录」；模式/思考强度选项汉化；用量条与模型选择都在合成器下方；「结束外部会话」移入切换器菜单并实测可关闭进程、清理绑定。
+- **未实测项**：`plan` / `notice` / 工具 `diff` 渲染（被测 Agent 本轮未发出对应事件）；浏览器端无本机路径时的内嵌上下文分支；`dsh` 与 `antigravity` 适配器的新内容块路径。

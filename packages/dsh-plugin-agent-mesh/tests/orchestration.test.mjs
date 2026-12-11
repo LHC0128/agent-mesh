@@ -62,6 +62,7 @@ test('full DSH plugin orchestration: subagents, parallel worktrees, collab MCP, 
   };
 
   const service = apply(fakeCtx, {
+    configFile: null,
     customSpecs: {
       'worker-a': {
         id: 'worker-a',

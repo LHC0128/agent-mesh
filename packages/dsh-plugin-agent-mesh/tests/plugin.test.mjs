@@ -19,7 +19,7 @@ test('Cordis plugin scaffold attaches agentMesh and disposes cleanly', async () 
     },
   };
 
-  const service = apply(fakeCtx);
+  const service = apply(fakeCtx, { configFile: null });
   const list = service.listDiscoveredAdapters();
   assert.ok(list.length >= 3);
 
@@ -41,6 +41,7 @@ test('AgentMeshService ask_user queues approval, resolves via resolveApproval, a
   };
 
   const service = apply(fakeCtx, {
+    configFile: null,
     customSpecs: {
       'fake-perm': {
         id: 'fake-perm',
@@ -220,6 +221,61 @@ test('AgentMesh configFile persistence, adapter disable/override, agent_ask reus
     }
   } finally {
     for (const fn of disposers) await fn();
+    await fs.rm(cfgDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test('capability cache never persists entries for adapters that no longer exist', async () => {
+  const cfgDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-caps-'));
+  const configFile = path.join(cfgDir, 'config.json');
+  const capabilitiesFile = path.join(cfgDir, 'capabilities.json');
+  await fs.writeFile(
+    capabilitiesFile,
+    JSON.stringify({
+      'ghost-adapter': {
+        modes: { currentModeId: 'default', availableModes: [] },
+        models: null,
+        configOptions: null,
+        updatedAt: new Date().toISOString(),
+      },
+    }),
+    'utf8',
+  );
+
+  const disposers = [];
+  const fakeCtx = {
+    on(event, listener) {
+      if (event === 'dispose') disposers.push(listener);
+      return () => {};
+    },
+  };
+
+  const service = apply(fakeCtx, {
+    configFile,
+    customSpecs: {
+      'quick-worker': {
+        id: 'quick-worker',
+        title: 'Quick ACP Worker',
+        tier: 'native-acp',
+        command: process.execPath,
+        args: [fakeAcpServer],
+      },
+    },
+  });
+
+  try {
+    const report = await service.probeAdapter('quick-worker');
+    assert.equal(report.ok, true);
+
+    const saved = JSON.parse(await fs.readFile(capabilitiesFile, 'utf8'));
+    assert.deepEqual(
+      Object.keys(saved),
+      ['quick-worker'],
+      'stale entries for adapters that are not discovered must not be written back',
+    );
+  } finally {
+    for (const fn of disposers) await fn();
+    await service.dispose().catch(() => {});
     await fs.rm(cfgDir, { recursive: true, force: true }).catch(() => {});
   }
 });

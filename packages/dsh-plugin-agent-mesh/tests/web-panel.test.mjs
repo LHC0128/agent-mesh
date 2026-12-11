@@ -389,3 +389,72 @@ test('web-panel serves UI, rejects untrusted Host, streams SSE, resolves ask_use
     await fs.rm(cfgDir, { recursive: true, force: true }).catch(() => {});
   }
 });
+
+test('web-panel forwards attachment content blocks and rejects unsupported ones', async () => {
+  const { server, ctx, disposers } = createFakeWebHost();
+  const cfgDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-web-cfg-'));
+  const configFile = path.join(cfgDir, 'config.json');
+
+  const service = apply(ctx, {
+    configFile,
+    customSpecs: {
+      'echo-worker': {
+        id: 'echo-worker',
+        title: 'Echo Worker',
+        tier: 'native-acp',
+        command: process.execPath,
+        args: [fakeAcpServer],
+      },
+    },
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  const ask = (body) =>
+    fetch(`${baseUrl}/agent-mesh/api/ask`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+  try {
+    // A ~200 KB payload: the old 64 KB body cap rejected attachments with 413.
+    const okRes = await ask({
+      adapterId: 'echo-worker',
+      prompt: 'REPORT_BLOCKS',
+      content: [
+        { type: 'image', data: 'A'.repeat(200 * 1024), mimeType: 'image/png' },
+        { type: 'resource_link', uri: 'file:///tmp/a.txt', name: 'a.txt' },
+      ],
+    });
+    assert.equal(okRes.status, 200);
+    const okJson = await okRes.json();
+    assert.equal(okJson.turn.text, 'blocks:text,image,resource_link');
+
+    const badMime = await ask({
+      adapterId: 'echo-worker',
+      prompt: 'REPORT_BLOCKS',
+      content: [{ type: 'image', data: 'AAAA', mimeType: 'application/pdf' }],
+    });
+    assert.equal(badMime.status, 400);
+    assert.match((await badMime.json()).error, /mimeType/);
+
+    const badType = await ask({
+      adapterId: 'echo-worker',
+      prompt: 'REPORT_BLOCKS',
+      content: [{ type: 'video', data: 'AAAA' }],
+    });
+    assert.equal(badType.status, 400);
+    assert.match((await badType.json()).error, /not supported/);
+
+    const emptyPrompt = await ask({ adapterId: 'echo-worker', prompt: '   ' });
+    assert.equal(emptyPrompt.status, 400);
+    assert.match((await emptyPrompt.json()).error, /prompt/);
+  } finally {
+    for (const fn of disposers) await fn();
+    await service.dispose().catch(() => {});
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(cfgDir, { recursive: true, force: true }).catch(() => {});
+  }
+});

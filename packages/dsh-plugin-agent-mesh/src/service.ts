@@ -10,6 +10,7 @@ import {
   type AcpPermissionDecisionHandler,
   type AcpPermissionPolicy,
   type AcpProbeReport,
+  type AcpPromptContent,
   type AcpPromptTurnOptions,
   type AcpPromptTurnResult,
   type AcpSetConfigOptionResult,
@@ -48,14 +49,19 @@ import {
 
 import {
   loadBindingsSync,
+  loadCapabilitiesSync,
   loadSettingsSync,
   normalizeBindingRecord,
   normalizeSettings,
   saveBindings,
+  saveCapabilities,
   saveSettings,
+  type AdapterCapabilitySnapshot,
   type AgentMeshSettings,
   type SessionBindingRecord,
 } from './config-store.js';
+
+export type { AdapterCapabilitySnapshot };
 
 export interface AgentMeshPluginConfig {
   defaultPermissionPolicy?: AcpPermissionPolicy;
@@ -63,13 +69,6 @@ export interface AgentMeshPluginConfig {
   trustedHosts?: string[];
   /** Override config file path (pass null to keep settings in-memory only). */
   configFile?: string | null;
-}
-
-export interface AdapterCapabilitySnapshot {
-  modes: SessionModeState | null;
-  models: AcpModelState | null;
-  configOptions: SessionConfigOption[] | null;
-  updatedAt: string;
 }
 
 export interface AdapterDetailView {
@@ -86,6 +85,8 @@ export interface AdapterDetailView {
   defaultModelId?: string;
   defaultReasoningEffort?: string;
   defaultModeId?: string;
+  permissionPolicy?: AcpPermissionPolicy;
+  workspaceMode?: 'worktree' | 'inherit';
   capabilities?: AdapterCapabilitySnapshot;
   notes?: string;
 }
@@ -93,6 +94,7 @@ export interface AdapterDetailView {
 export interface QuickAskOptions {
   adapterId: string;
   prompt: string;
+  content?: AcpPromptContent[];
   cwd?: string;
   sessionId?: string;
   workspaceMode?: 'inherit' | 'worktree';
@@ -186,6 +188,195 @@ export interface MeshCloseOptions extends RemoveWorktreeOptions {
   removeWorktree?: boolean;
 }
 
+const IGNORED_PROJECT_DIRS = new Set([
+  'node_modules',
+  '.git',
+  '.hg',
+  '.svn',
+  'dist',
+  'build',
+  'out',
+  '.next',
+  '.nuxt',
+  'target',
+  '.venv',
+  'venv',
+  '__pycache__',
+  '.cache',
+  '.turbo',
+  'coverage',
+]);
+
+const MAX_FILE_SCAN = 20_000;
+const MAX_FILE_DEPTH = 8;
+
+export interface ProjectFileEntry {
+  /** Path relative to the searched root, always with forward slashes. */
+  path: string;
+  name: string;
+}
+
+/** Lists project files under `cwd` for `@` mentions; never follows symlinks or leaves the root. */
+export async function listProjectFiles(options: {
+  cwd: string;
+  query?: string;
+  limit?: number;
+}): Promise<{ files: ProjectFileEntry[]; truncated: boolean }> {
+  const root = path.resolve(options.cwd);
+  const stat = await fs.stat(root);
+  if (!stat.isDirectory()) {
+    throw new Error(`Not a directory: ${root}`);
+  }
+
+  const limit = Math.min(200, Math.max(1, Math.floor(options.limit ?? 50)));
+  const query = (options.query ?? '').trim().toLowerCase();
+  const files: ProjectFileEntry[] = [];
+  let scanned = 0;
+  let truncated = false;
+
+  const walk = async (dir: string, rel: string, depth: number): Promise<void> => {
+    if (truncated || depth > MAX_FILE_DEPTH) return;
+    let entries;
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (truncated) return;
+      if (entry.isDirectory()) {
+        if (IGNORED_PROJECT_DIRS.has(entry.name)) continue;
+        await walk(path.join(dir, entry.name), rel ? `${rel}/${entry.name}` : entry.name, depth + 1);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      scanned += 1;
+      if (scanned > MAX_FILE_SCAN) {
+        truncated = true;
+        return;
+      }
+      const relPath = rel ? `${rel}/${entry.name}` : entry.name;
+      if (query && !relPath.toLowerCase().includes(query)) continue;
+      files.push({ path: relPath, name: entry.name });
+      if (files.length >= limit) {
+        truncated = true;
+        return;
+      }
+    }
+  };
+
+  await walk(root, '', 0);
+  files.sort((a, b) => a.path.length - b.path.length || a.path.localeCompare(b.path));
+  return { files, truncated };
+}
+
+const MAX_CONTENT_BLOCKS = 12;
+const MAX_TEXT_CHARS = 200_000;
+const MAX_BASE64_CHARS = 12 * 1024 * 1024;
+const IMAGE_MIME = /^image\/(png|jpe?g|gif|webp|bmp)$/i;
+
+/** Validates prompt content blocks before they reach `session/prompt`. */
+export function normalizePromptContent(raw: unknown): AcpPromptContent[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) throw new Error("Field 'content' must be an array.");
+  if (raw.length > MAX_CONTENT_BLOCKS) {
+    throw new Error(`Field 'content' accepts at most ${MAX_CONTENT_BLOCKS} blocks.`);
+  }
+
+  const out: AcpPromptContent[] = [];
+  for (const [index, item] of raw.entries()) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error(`content[${index}] must be an object.`);
+    }
+    const block = item as Record<string, unknown>;
+    const label = `content[${index}]`;
+
+    if (block.type === 'text') {
+      if (typeof block.text !== 'string' || block.text.length > MAX_TEXT_CHARS) {
+        throw new Error(`${label}.text must be a string of at most ${MAX_TEXT_CHARS} characters.`);
+      }
+      out.push({ type: 'text', text: block.text });
+      continue;
+    }
+
+    if (block.type === 'image') {
+      if (typeof block.data !== 'string' || !block.data) {
+        throw new Error(`${label}.data must be a non-empty base64 string.`);
+      }
+      if (block.data.length > MAX_BASE64_CHARS) {
+        throw new Error(`${label}.data exceeds the attachment size limit.`);
+      }
+      if (typeof block.mimeType !== 'string' || !IMAGE_MIME.test(block.mimeType)) {
+        throw new Error(`${label}.mimeType must be a supported image type.`);
+      }
+      out.push({
+        type: 'image',
+        data: block.data,
+        mimeType: block.mimeType,
+        ...(typeof block.uri === 'string' && block.uri ? { uri: block.uri } : {}),
+      });
+      continue;
+    }
+
+    if (block.type === 'resource_link') {
+      if (typeof block.uri !== 'string' || !block.uri.trim() || block.uri.length > 4096) {
+        throw new Error(`${label}.uri must be a non-empty string.`);
+      }
+      if (typeof block.name !== 'string' || !block.name.trim() || block.name.length > 512) {
+        throw new Error(`${label}.name must be a non-empty string.`);
+      }
+      out.push({
+        type: 'resource_link',
+        uri: block.uri.trim(),
+        name: block.name.trim(),
+        ...(typeof block.mimeType === 'string' && block.mimeType
+          ? { mimeType: block.mimeType }
+          : {}),
+        ...(typeof block.size === 'number' && Number.isFinite(block.size)
+          ? { size: block.size }
+          : {}),
+      });
+      continue;
+    }
+
+    if (block.type === 'resource') {
+      const resource = block.resource;
+      if (!resource || typeof resource !== 'object' || Array.isArray(resource)) {
+        throw new Error(`${label}.resource must be an object.`);
+      }
+      const rec = resource as Record<string, unknown>;
+      if (typeof rec.uri !== 'string' || !rec.uri.trim()) {
+        throw new Error(`${label}.resource.uri must be a non-empty string.`);
+      }
+      const text = typeof rec.text === 'string' ? rec.text : undefined;
+      const blob = typeof rec.blob === 'string' ? rec.blob : undefined;
+      if (text === undefined && blob === undefined) {
+        throw new Error(`${label}.resource needs either 'text' or 'blob'.`);
+      }
+      if (text !== undefined && text.length > MAX_TEXT_CHARS) {
+        throw new Error(`${label}.resource.text exceeds the size limit.`);
+      }
+      if (blob !== undefined && blob.length > MAX_BASE64_CHARS) {
+        throw new Error(`${label}.resource.blob exceeds the attachment size limit.`);
+      }
+      out.push({
+        type: 'resource',
+        resource: {
+          uri: rec.uri.trim(),
+          ...(typeof rec.mimeType === 'string' && rec.mimeType ? { mimeType: rec.mimeType } : {}),
+          ...(text !== undefined ? { text } : {}),
+          ...(blob !== undefined ? { blob } : {}),
+        },
+      });
+      continue;
+    }
+
+    throw new Error(`${label}.type '${String(block.type)}' is not supported.`);
+  }
+
+  return out;
+}
+
 export class AgentMeshService {
   private readonly sessionManager = new AcpSessionManager();
   private readonly customSpecs = new Map<string, AcpLaunchSpec>();
@@ -198,7 +389,7 @@ export class AgentMeshService {
     string,
     { view: PendingPermissionView; resolve: (response: RequestPermissionResponse) => void }
   >();
-  private readonly capabilityCache = new Map<string, AdapterCapabilitySnapshot>();
+  private readonly capabilityCache: Map<string, AdapterCapabilitySnapshot>;
   private readonly unsubManager: () => void;
   private settings: AgentMeshSettings;
   private bindings: Record<string, SessionBindingRecord>;
@@ -207,6 +398,7 @@ export class AgentMeshService {
   constructor(readonly config: AgentMeshPluginConfig = {}) {
     this.settings = loadSettingsSync(config.configFile);
     this.bindings = loadBindingsSync(config.configFile);
+    this.capabilityCache = new Map(Object.entries(loadCapabilitiesSync(config.configFile)));
     if (config.defaultPermissionPolicy) {
       this.settings = {
         ...this.settings,
@@ -437,26 +629,34 @@ export class AgentMeshService {
           ? { defaultReasoningEffort: override.defaultReasoningEffort }
           : {}),
         ...(override?.defaultModeId ? { defaultModeId: override.defaultModeId } : {}),
+        ...(override?.permissionPolicy ? { permissionPolicy: override.permissionPolicy } : {}),
+        ...(override?.workspaceMode ? { workspaceMode: override.workspaceMode } : {}),
         ...(cached ? { capabilities: structuredClone(cached) } : {}),
         notes: entry.notes,
       };
     });
   }
 
-  private recordCapabilities(
+  private async recordCapabilities(
     adapterId: string,
     caps: {
       modes?: SessionModeState | null;
       models?: AcpModelState | null;
       configOptions?: SessionConfigOption[] | null;
     },
-  ): void {
+  ): Promise<void> {
     this.capabilityCache.set(adapterId, {
       modes: caps.modes ?? null,
       models: caps.models ?? null,
       configOptions: caps.configOptions ?? null,
       updatedAt: new Date().toISOString(),
     });
+
+    const known = new Set(this.listDiscoveredAdapters().map((entry) => entry.id));
+    const persisted = Object.fromEntries(
+      [...this.capabilityCache].filter(([id]) => known.has(id)),
+    );
+    await saveCapabilities(this.config.configFile, persisted).catch(() => {});
   }
 
   async probeAdapter(id: string, cwd?: string): Promise<AcpProbeReport> {
@@ -491,7 +691,7 @@ export class AgentMeshService {
     }
     const report = await probeAcpAgent(spec, cwd ? { cwd } : {});
     if (report.ok) {
-      this.recordCapabilities(id, {
+      await this.recordCapabilities(id, {
         modes: report.modes ?? null,
         models: report.models ?? null,
         configOptions: report.configOptions ?? null,
@@ -510,7 +710,8 @@ export class AgentMeshService {
       throw new Error(`Adapter '${options.adapterId}' is not available on this machine.`);
     }
 
-    const workspaceMode = options.workspaceMode ?? 'inherit';
+    const override = this.settings.adapters[options.adapterId];
+    const workspaceMode = options.workspaceMode ?? override?.workspaceMode ?? 'inherit';
     let worktree: ManagedWorktree | undefined;
     let effectiveCwd = options.cwd;
 
@@ -543,7 +744,10 @@ export class AgentMeshService {
     }
 
     const effectivePolicy =
-      options.permissionPolicy ?? this.settings.defaultPermissionPolicy ?? 'auto_allow';
+      options.permissionPolicy ??
+      override?.permissionPolicy ??
+      this.settings.defaultPermissionPolicy ??
+      'auto_allow';
     const sessionBox: { sessionId?: string } = {};
     const earlyApprovals: PendingPermissionView[] = [];
     const permissionHandler: AcpPermissionDecisionHandler | undefined =
@@ -598,15 +802,15 @@ export class AgentMeshService {
         view.sessionId = session.id;
       }
       this.meshMeta.set(session.id, { workspaceMode, worktree, boardFile });
-      this.recordCapabilities(options.adapterId, {
+      await this.recordCapabilities(options.adapterId, {
         modes: session.modes,
         models: session.models,
         configOptions: session.configOptions,
       });
       await this.applySessionPreferences(session.id, {
-        modeId: options.modeId,
-        modelId: options.modelId,
-        reasoningEffort: options.reasoningEffort,
+        modeId: options.modeId ?? override?.defaultModeId,
+        modelId: options.modelId ?? override?.defaultModelId,
+        reasoningEffort: options.reasoningEffort ?? override?.defaultReasoningEffort,
       });
       const updatedSession = this.sessionManager.get(session.id) ?? session;
       return { session: updatedSession, workspaceMode, worktree, boardFile };
@@ -677,6 +881,7 @@ export class AgentMeshService {
       });
       const turn = await this.send(existing.session.id, options.prompt, {
         signal: options.signal,
+        content: options.content,
       });
       return {
         sessionId: existing.session.id,
@@ -706,6 +911,7 @@ export class AgentMeshService {
         });
         const turn = await this.send(idleMatch.session.id, options.prompt, {
           signal: options.signal,
+          content: options.content,
         });
         return {
           sessionId: idleMatch.session.id,
@@ -719,18 +925,22 @@ export class AgentMeshService {
     }
 
     const override = this.settings.adapters[options.adapterId];
-    const workspaceMode = options.workspaceMode ?? 'inherit';
+    const workspaceMode = options.workspaceMode ?? override?.workspaceMode ?? 'inherit';
     const spawned = await this.spawnSession({
       adapterId: options.adapterId,
       cwd: effectiveCwd,
       workspaceMode,
-      permissionPolicy: options.permissionPolicy ?? this.settings.defaultPermissionPolicy,
+      permissionPolicy:
+        options.permissionPolicy ??
+        override?.permissionPolicy ??
+        this.settings.defaultPermissionPolicy,
       modeId: options.modeId ?? override?.defaultModeId,
       modelId: options.modelId ?? override?.defaultModelId,
       reasoningEffort: options.reasoningEffort ?? override?.defaultReasoningEffort,
     });
     const turn = await this.send(spawned.session.id, options.prompt, {
       signal: options.signal,
+      content: options.content,
     });
     return {
       sessionId: spawned.session.id,
