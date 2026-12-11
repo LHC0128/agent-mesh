@@ -18,8 +18,8 @@
           <button type="button" class="tab active" data-tab="config" aria-selected="true">
             ACP 连接与配置
           </button>
-          <button type="button" class="tab" data-tab="console" aria-selected="false">
-            快速发消息 &amp; 会话
+          <button type="button" id="console-tab-btn" class="tab" data-tab="console" aria-selected="false">
+            会话流 &amp; Diff 合并
           </button>
           <button type="button" class="tab" data-tab="skills" aria-selected="false">
             Skill 软链同步
@@ -39,25 +39,33 @@
 
       <!-- Tab 1: ACP Connections & Persistent Config -->
       <section id="tab-config" class="tab-panel">
+        <div id="board-sessions-card" class="card" hidden>
+          <div class="card-header">
+            <h2>当前活跃外部 Agent 会话与 Worktree</h2>
+            <button id="jump-console-btn" type="button" class="btn tiny secondary">查看实时流 &amp; Diff</button>
+          </div>
+          <div id="board-sessions-summary" class="adapters-grid"></div>
+        </div>
+
         <div class="card">
           <div class="card-header">
-            <h2>如何让 DSH 给 Qoder / Antigravity 发消息</h2>
+            <h2>如何直接用 Qoder / Antigravity 对话或协作</h2>
             <span class="pill ok">均已通过标准 ACP v1 (stdio JSON-RPC) 直连</span>
           </div>
           <div class="guide-grid">
             <div class="guide-box">
-              <strong>方式一：在 DSH 对话框直接说自然语言</strong>
+              <strong>方式一：就在输入框上方切换 Agent（推荐）</strong>
               <p class="meta-text">
-                插件已注入 <code>agent_ask</code> 工具与系统提示词，你在普通对话中直接让 DSH 调用即可：
+                新建会话或任意对话的输入框上方都有 <code>Agent: [ DSH (默认) | Qoder | Antigravity ]</code> 切换条。选中 <b>Qoder</b> 或 <b>Antigravity</b>，自动带入当前项目目录，直接打字回车即可直连对话。
               </p>
-              <code class="example-cmd">用 agent_ask 让 qoder 回复“你好，请汇报你当前的工作目录”</code>
-              <code class="example-cmd">用 antigravity 和 qoder 在各自 worktree 并行实现并交叉 review</code>
             </div>
             <div class="guide-box">
-              <strong>方式二：在本页「快速发消息 &amp; 会话」直接发</strong>
+              <strong>方式二：在 DSH 对话框里随时点名协作</strong>
               <p class="meta-text">
-                切换到上方 <b>快速发消息 &amp; 会话</b> 标签，选择 <code>qoder</code> 或 <code>antigravity</code>，输入提示词点「发送消息」，无需主控大模型中转即可直连测试。
+                主控模型已挂载 <code>agent_ask</code> / <code>agent_spawn</code> 等协作工具，在日常对话中直接说明需求即可：
               </p>
+              <code class="example-cmd">用 agent_ask 让 qoder 回复“你好，请汇报你当前的工作目录”</code>
+              <code class="example-cmd">让 Qoder 和 Antigravity 在各自 Worktree 并行实现再交叉 Review</code>
             </div>
           </div>
         </div>

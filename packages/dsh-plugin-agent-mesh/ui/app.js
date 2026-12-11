@@ -7,9 +7,15 @@ const state = {
   eventsBySession: new Map(),
 };
 
+const viewMode = new URLSearchParams(location.search).get('mode') || 'board';
+
 const els = {
   sseStatus: document.getElementById('sse-status'),
   refreshBtn: document.getElementById('refresh-btn'),
+  consoleTabBtn: document.getElementById('console-tab-btn'),
+  boardSessionsCard: document.getElementById('board-sessions-card'),
+  boardSessionsSummary: document.getElementById('board-sessions-summary'),
+  jumpConsoleBtn: document.getElementById('jump-console-btn'),
   tabs: Array.from(document.querySelectorAll('.tab')),
   tabPanels: {
     config: document.getElementById('tab-config'),
@@ -79,6 +85,13 @@ function switchTab(tabName) {
 
 for (const btn of els.tabs) {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+}
+
+if (viewMode === 'settings') {
+  if (els.consoleTabBtn) els.consoleTabBtn.hidden = true;
+  if (els.boardSessionsCard) els.boardSessionsCard.hidden = true;
+} else if (els.jumpConsoleBtn) {
+  els.jumpConsoleBtn.addEventListener('click', () => switchTab('console'));
 }
 
 window.addEventListener('message', (event) => {
@@ -321,6 +334,54 @@ function renderSessions() {
   }
 
   updateSelectedControls();
+  renderBoardSessions();
+}
+
+function renderBoardSessions() {
+  if (viewMode === 'settings' || !els.boardSessionsCard || !els.boardSessionsSummary) return;
+  const activeSessions = state.sessions.filter((v) => v.session?.status !== 'closed');
+  els.boardSessionsCard.hidden = false;
+  els.boardSessionsSummary.innerHTML = '';
+
+  if (activeSessions.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'meta-text';
+    empty.textContent = '当前没有运行中的外部 Agent 会话。可在对话输入框上方直接切换 Qoder / Antigravity 开聊，或在「会话流 & Diff 合并」中发起 Worktree 任务。';
+    els.boardSessionsSummary.append(empty);
+    return;
+  }
+
+  for (const view of activeSessions) {
+    const s = view.session;
+    const card = document.createElement('div');
+    card.className = 'adapter-card';
+    const top = document.createElement('div');
+    top.className = 'row-between';
+    const title = document.createElement('strong');
+    title.textContent = `${s.adapterId} · ${s.id.slice(0, 8)}`;
+    const pill = document.createElement('span');
+    pill.className = `pill ${s.status === 'running' ? 'warn' : 'ok'}`;
+    pill.textContent = s.status;
+    top.append(title, pill);
+
+    const meta = document.createElement('div');
+    meta.className = 'meta-text';
+    meta.textContent = view.worktree ? `Worktree: ${view.worktree.branch}` : `目录: ${s.cwd}`;
+
+    const btnRow = document.createElement('div');
+    btnRow.className = 'toolbar';
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'btn tiny secondary';
+    openBtn.textContent = '打开控制台';
+    openBtn.addEventListener('click', () => {
+      selectSession(s.id);
+      switchTab('console');
+    });
+    btnRow.append(openBtn);
+    card.append(top, meta, btnRow);
+    els.boardSessionsSummary.append(card);
+  }
 }
 
 function getSelectedView() {
