@@ -49,6 +49,16 @@ export interface ReadMessagesOptions {
   limit?: number;
 }
 
+export interface BoardView {
+  messages: CollabMessage[];
+  tasks: Record<string, CollabTask>;
+}
+
+export interface ReadStats {
+  fileReads: number;
+  cacheHits: number;
+}
+
 export interface WriteHandoffInput {
   key: string;
   author: string;
@@ -88,6 +98,28 @@ function createEmptyBoard(): CollabBoardData {
   };
 }
 
+function selectMessages(messages: CollabMessage[], options: ReadMessagesOptions): CollabMessage[] {
+  let result = messages.slice();
+
+  if (options.sinceId) {
+    const idx = result.findIndex((msg) => msg.id === options.sinceId);
+    if (idx !== -1) {
+      result = result.slice(idx + 1);
+    }
+  }
+
+  if (options.limit !== undefined && options.limit >= 0) {
+    const limit = Math.floor(options.limit);
+    result = options.sinceId ? result.slice(0, limit) : limit === 0 ? [] : result.slice(-limit);
+  }
+
+  return result;
+}
+
+function statKey(stat: { mtimeMs: number; size: number; ctimeMs: number }): string {
+  return `${stat.mtimeMs}:${stat.size}:${stat.ctimeMs}`;
+}
+
 function normalizeBoard(raw: unknown): CollabBoardData {
   if (typeof raw !== 'object' || raw === null) {
     return createEmptyBoard();
@@ -113,6 +145,10 @@ function normalizeBoard(raw: unknown): CollabBoardData {
 export class CollabBoardStore {
   readonly boardFile: string;
   private readonly lockFile: string;
+  private cache: { key: string; data: CollabBoardData } | null = null;
+  private inFlightRead: Promise<CollabBoardData> | null = null;
+  private fileReads = 0;
+  private cacheHits = 0;
 
   constructor(boardFile: string) {
     if (!boardFile || !boardFile.trim()) {
@@ -146,22 +182,17 @@ export class CollabBoardStore {
   }
 
   async readMessages(options: ReadMessagesOptions = {}): Promise<CollabMessage[]> {
-    const board = await this.readBoardWithRetry();
-    let result = board.messages;
+    const board = await this.readBoardSnapshot();
+    return selectMessages(board.messages, options);
+  }
 
-    if (options.sinceId) {
-      const idx = result.findIndex((msg) => msg.id === options.sinceId);
-      if (idx !== -1) {
-        result = result.slice(idx + 1);
-      }
-    }
-
-    if (options.limit !== undefined && options.limit >= 0) {
-      const limit = Math.floor(options.limit);
-      result = options.sinceId ? result.slice(0, limit) : limit === 0 ? [] : result.slice(-limit);
-    }
-
-    return result;
+  /** Single-read variant of `readMessages` + `snapshot` used by the `board_read` tool. */
+  async readBoardView(options: ReadMessagesOptions = {}): Promise<BoardView> {
+    const board = await this.readBoardSnapshot();
+    return {
+      messages: selectMessages(board.messages, options),
+      tasks: { ...board.tasks },
+    };
   }
 
   async writeHandoff(input: WriteHandoffInput): Promise<CollabHandoff> {
@@ -189,7 +220,7 @@ export class CollabBoardStore {
   async readHandoff(key: string): Promise<CollabHandoff | null>;
   async readHandoff(key?: string): Promise<CollabHandoff | Record<string, CollabHandoff> | null>;
   async readHandoff(key?: string): Promise<CollabHandoff | Record<string, CollabHandoff> | null> {
-    const board = await this.readBoardWithRetry();
+    const board = await this.readBoardSnapshot();
     if (key !== undefined) {
       return board.handoffs[key] ?? null;
     }
@@ -217,8 +248,22 @@ export class CollabBoardStore {
     return task;
   }
 
+  /**
+   * Structural copy of the cached board. The nested message, handoff and task objects are shared
+   * with the cache and must be treated as read-only.
+   */
   async snapshot(): Promise<CollabBoardData> {
-    return this.readBoardWithRetry();
+    const board = await this.readBoardSnapshot();
+    return {
+      messages: board.messages.slice(),
+      handoffs: { ...board.handoffs },
+      tasks: { ...board.tasks },
+    };
+  }
+
+  /** Counters for the lock-free read path; used to verify that reads are cached and deduplicated. */
+  readStats(): ReadStats {
+    return { fileReads: this.fileReads, cacheHits: this.cacheHits };
   }
 
   private async ensureParentDir(): Promise<void> {
@@ -301,11 +346,43 @@ export class CollabBoardStore {
     }
   }
 
-  private async readBoardWithRetry(): Promise<CollabBoardData> {
+  /**
+   * Lock-free read path: concurrent readers share one load, and an unchanged file (same mtime,
+   * size and ctime) is served from memory instead of being parsed again.
+   */
+  private readBoardSnapshot(): Promise<CollabBoardData> {
+    if (this.inFlightRead) return this.inFlightRead;
+    const tracked = this.loadBoardSnapshot().finally(() => {
+      if (this.inFlightRead === tracked) this.inFlightRead = null;
+    });
+    this.inFlightRead = tracked;
+    return tracked;
+  }
+
+  private async loadBoardSnapshot(): Promise<CollabBoardData> {
     let attempt = 0;
     while (true) {
       try {
-        return await this.readBoardUnlocked();
+        const stat = await fs.stat(this.boardFile).catch((err) => {
+          if (getErrnoCode(err) === 'ENOENT') return null;
+          throw err;
+        });
+        if (!stat) {
+          this.cache = null;
+          return createEmptyBoard();
+        }
+
+        const key = statKey(stat);
+        if (this.cache && this.cache.key === key) {
+          this.cacheHits += 1;
+          return this.cache.data;
+        }
+
+        this.fileReads += 1;
+        const raw = await fs.readFile(this.boardFile, 'utf8');
+        const data = raw.trim() ? normalizeBoard(JSON.parse(raw)) : createEmptyBoard();
+        this.cache = { key, data };
+        return data;
       } catch (err) {
         const code = getErrnoCode(err);
         if (TRANSIENT_FS_CODES.has(code ?? '') && attempt < RENAME_MAX_ATTEMPTS) {
@@ -331,7 +408,7 @@ export class CollabBoardStore {
       while (true) {
         try {
           await fs.rename(tempFile, this.boardFile);
-          return;
+          break;
         } catch (err) {
           const code = getErrnoCode(err);
           if (TRANSIENT_FS_CODES.has(code ?? '') && attempt < RENAME_MAX_ATTEMPTS) {
@@ -345,5 +422,9 @@ export class CollabBoardStore {
     } finally {
       await fs.unlink(tempFile).catch(() => undefined);
     }
+
+    // The board we just wrote is authoritative for this process until another writer changes the file.
+    const stat = await fs.stat(this.boardFile).catch(() => null);
+    this.cache = stat ? { key: statKey(stat), data: board } : null;
   }
 }

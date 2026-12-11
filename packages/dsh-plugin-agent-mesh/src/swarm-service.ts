@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type {
-  AcpPermissionPolicy,
+  AcpPrewarmedSession,
   AcpPromptTurnResult,
   ManagedAcpSession,
   McpServer,
@@ -28,14 +28,18 @@ import {
   type SwarmTurnEnvelope,
   type SwarmWorkspaceMode,
 } from '@agent-mesh/swarm';
-import {
-  SwarmMcpHttpServer,
-  type SwarmMcpBackend,
-  type SwarmMcpMemberContext,
-  type SwarmMcpPostInput,
-  type SwarmMcpReadBoardInput,
-  type SwarmMcpSpawnInput,
+import type {
+  SwarmMcpBackend,
+  SwarmMcpMemberContext,
+  SwarmMcpPostInput,
+  SwarmMcpReadBoardInput,
+  SwarmMcpSpawnInput,
 } from '@agent-mesh/swarm-mcp';
+import {
+  createWorktree,
+  removeWorktree,
+  type ManagedWorktree,
+} from '@agent-mesh/worktree-manager';
 
 import { DEFAULT_CONFIG_FILE } from './config-store.js';
 import type {
@@ -46,15 +50,19 @@ import type {
 } from './service.js';
 import {
   SwarmMcpGateway,
+  createSwarmMcpDispatcher,
   createSwarmMcpServerEntry,
+  type SwarmMcpDispatcher,
   type SwarmMcpGatewayRoute,
+  type SwarmMcpJsonRpcMessage,
 } from './swarm-mcp-gateway.js';
 
 export const SWARM_MCP_SERVER_NAME = 'agent-mesh-swarm';
 const SWARM_TOOL_TITLE_RE = /\bswarm_(status|post|read_board|spawn)\b/i;
 const BOARD_VIEW_LIMIT = 50;
-const IDLE_POLL_MS = 20;
-const IDLE_MAX_ROUNDS = 400;
+const WARM_WORKTREE_LABEL = 'swarm-prewarm';
+/** Safety net for `idle()`; it throws when it expires instead of silently returning. */
+const IDLE_TIMEOUT_MS = 60_000;
 
 export interface SwarmStartInput {
   /** Mesh session id of the existing entry conversation that becomes the coordinator. */
@@ -113,7 +121,16 @@ export interface SwarmDetailView {
 }
 
 export type SwarmEvent =
-  | { type: 'swarm_started'; swarmId: string; swarm: SwarmRecord; timestamp: string }
+  | {
+      type: 'swarm_started';
+      swarmId: string;
+      swarm: SwarmRecord;
+      /** Appended so a client can render the roster without refetching the swarm. */
+      members: SwarmMemberRecord[];
+      budget: SwarmSnapshot['budget'];
+      coordinatorSessionId: string;
+      timestamp: string;
+    }
   | {
       type: 'swarm_board_posted';
       swarmId: string;
@@ -122,6 +139,9 @@ export type SwarmEvent =
       skipped: SwarmPostResult['skipped'];
       breakers: SwarmPostResult['breakers'];
       warnings: string[];
+      /** Appended: breaker posts this message produced, and the board head after them. */
+      breakerMessages: SwarmBoardMessage[];
+      boardHeadSeq: number;
       timestamp: string;
     }
   | { type: 'swarm_member_state'; swarmId: string; member: SwarmMemberRecord; timestamp: string }
@@ -135,6 +155,8 @@ export type SwarmEvent =
       outcome?: string;
       hadExternalEvidence?: boolean;
       error?: string;
+      /** Appended: the managed session the turn ran on, when the member has one. */
+      sessionId?: string | null;
       timestamp: string;
     }
   | {
@@ -155,6 +177,24 @@ interface TokenRecord {
   sessionId: string | null;
 }
 
+/**
+ * One prewarmed worker slot: a worktree plus an agent process that already finished
+ * `spawn` → `initialize` → `session/new` against this slot's unbound swarm token.
+ */
+interface SwarmWarmSlot {
+  adapterId: string;
+  /** Resolves once the slot is warm, failed or abandoned. Never rejects. */
+  ready: Promise<void>;
+  token: string | null;
+  worktree: ManagedWorktree | null;
+  /** The exact MCP entry the process was warmed with; acquire must match it byte for byte. */
+  mcpServers: McpServer[] | null;
+  entry: AcpPrewarmedSession | null;
+  /** True once a member took the slot; the entry and worktree belong to that member then. */
+  claimed: boolean;
+  failed: boolean;
+}
+
 interface SwarmRuntime {
   id: string;
   filePath: string;
@@ -163,6 +203,7 @@ interface SwarmRuntime {
   coordinatorSessionId: string;
   tokens: Set<string>;
   memberSessions: Map<string, string>;
+  warmSlots: Map<string, SwarmWarmSlot>;
   timers: Map<string, { timer: NodeJS.Timeout; due: number }>;
   inFlight: Set<string>;
   turns: Set<Promise<void>>;
@@ -180,7 +221,7 @@ export interface SwarmServiceOptions {
 }
 
 export interface SwarmMcpLogRecord {
-  source: 'gateway' | 'server';
+  source: 'gateway';
   httpMethod: string;
   path: string;
   member: string | null;
@@ -208,24 +249,8 @@ function currentModelId(session: ManagedAcpSession): string | null {
   return typeof value === 'string' ? value : null;
 }
 
-function isPermissionPolicy(value: unknown): value is AcpPermissionPolicy {
-  return (
-    value === 'auto_allow' ||
-    value === 'read_only' ||
-    value === 'deny_all' ||
-    value === 'ask_user'
-  );
-}
-
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    timer.unref();
-  });
 }
 
 /** True when the turn used at least one tool that is not a `swarm_*` tool. */
@@ -281,12 +306,12 @@ export class SwarmService implements SessionMcpProvider {
   private readonly tokens = new Map<string, TokenRecord>();
   private readonly sessionTokens = new Map<string, string>();
   private readonly listeners = new Set<(event: SwarmEvent) => void>();
+  private readonly backend: SwarmMcpBackend;
+  private readonly dispatch: SwarmMcpDispatcher;
+  private readonly idleWaiters = new Set<() => void>();
   private gateway: SwarmMcpGateway | null = null;
   private gatewayBaseUrl = '';
   private gatewayPromise: Promise<string> | null = null;
-  private mcpServer: SwarmMcpHttpServer | null = null;
-  private mcpServerBaseUrl = '';
-  private mcpServerPromise: Promise<string> | null = null;
   private disposed = false;
 
   constructor(service: AgentMeshService, options: SwarmServiceOptions = {}) {
@@ -294,6 +319,8 @@ export class SwarmService implements SessionMcpProvider {
     this.swarmDir = options.swarmDir ?? resolveSwarmDir(service.config.configFile);
     this.now = options.now ?? (() => new Date());
     this.onMcpLog = options.onMcpLog;
+    this.backend = this.createBackend();
+    this.dispatch = createSwarmMcpDispatcher(this.backend);
   }
 
   subscribe(listener: (event: SwarmEvent) => void): () => void {
@@ -311,6 +338,9 @@ export class SwarmService implements SessionMcpProvider {
         // Observer errors must never break swarm orchestration.
       }
     }
+    // Every swarm state change is observable as an event, so this is the one place that
+    // reliably tells `idle()` waiters to re-check.
+    this.notifyIdleChanged();
   }
 
   private timestamp(): string {
@@ -412,36 +442,11 @@ export class SwarmService implements SessionMcpProvider {
     }
   }
 
-  private async ensureMcpServer(): Promise<string> {
-    if (this.mcpServerBaseUrl) return this.mcpServerBaseUrl;
-    if (!this.mcpServerPromise) {
-      this.mcpServerPromise = (async () => {
-        const server = new SwarmMcpHttpServer({
-          backend: this.createBackend(),
-          ...(this.onMcpLog
-            ? { onLog: (entry) => this.onMcpLog?.({ source: 'server', ...entry }) }
-            : {}),
-        });
-        const baseUrl = await server.listen('127.0.0.1', 0);
-        server.unref();
-        this.mcpServer = server;
-        this.mcpServerBaseUrl = baseUrl;
-        return baseUrl;
-      })();
-    }
-    try {
-      return await this.mcpServerPromise;
-    } catch (error) {
-      this.mcpServerPromise = null;
-      throw error;
-    }
-  }
-
   private routeToken(token: string): SwarmMcpGatewayRoute {
     const record = this.tokens.get(token);
     if (!record) return { kind: 'unauthorized' };
     const rt = record.swarmId ? this.runtimes.get(record.swarmId) : undefined;
-    if (!rt || rt.closing || !record.memberName || !this.mcpServerBaseUrl) {
+    if (!rt || rt.closing || !record.memberName) {
       return { kind: 'idle' };
     }
     let member: SwarmMemberRecord;
@@ -451,10 +456,21 @@ export class SwarmService implements SessionMcpProvider {
       return { kind: 'idle' };
     }
     if (member.state === 'killed') return { kind: 'idle' };
-    return { kind: 'bound', baseUrl: this.mcpServerBaseUrl, memberName: member.name };
+    const ctx: SwarmMcpMemberContext = {
+      swarmId: rt.id,
+      memberName: member.name,
+      role: member.role,
+      depth: member.depth,
+    };
+    return {
+      kind: 'bound',
+      memberName: member.name,
+      dispatch: (message: SwarmMcpJsonRpcMessage) => this.dispatch(ctx, message),
+    };
   }
 
-  private createBackend(): SwarmMcpBackend {    return {
+  private createBackend(): SwarmMcpBackend {
+    return {
       resolve: (token) => this.resolveMemberToken(token),
       status: async (ctx) => this.memberStatus(ctx),
       post: async (ctx, input) => this.memberPost(ctx, input),
@@ -497,17 +513,17 @@ export class SwarmService implements SessionMcpProvider {
 
   private memberStatus(ctx: SwarmMcpMemberContext): unknown {
     const rt = this.requireMemberContext(ctx);
-    const snapshot = rt.store.snapshot();
+    const swarm = rt.store.readSwarmRecord();
     return {
-      swarmId: snapshot.swarm.id,
-      title: snapshot.swarm.title,
-      goal: snapshot.swarm.goal,
-      status: snapshot.swarm.status,
-      attentionReason: snapshot.swarm.attentionReason,
-      boardHeadSeq: snapshot.swarm.boardHeadSeq,
-      budget: snapshot.budget,
+      swarmId: swarm.id,
+      title: swarm.title,
+      goal: swarm.goal,
+      status: swarm.status,
+      attentionReason: swarm.attentionReason,
+      boardHeadSeq: swarm.boardHeadSeq,
+      budget: rt.store.readBudget(),
       you: { name: ctx.memberName, role: ctx.role, depth: ctx.depth },
-      members: snapshot.members.map((member) => ({
+      members: rt.store.readRoster().map((member) => ({
         name: member.name,
         role: member.role,
         depth: member.depth,
@@ -522,9 +538,9 @@ export class SwarmService implements SessionMcpProvider {
       })),
       ...(ctx.role === 'coordinator'
         ? {
-            allowedAdapters: snapshot.swarm.allowedAdapters,
-            permissionCeiling: snapshot.swarm.permissionCeiling,
-            maxActiveWorkers: snapshot.swarm.maxActiveWorkers,
+            allowedAdapters: swarm.allowedAdapters,
+            permissionCeiling: swarm.permissionCeiling,
+            maxActiveWorkers: swarm.maxActiveWorkers,
           }
         : {}),
     };
@@ -594,25 +610,12 @@ export class SwarmService implements SessionMcpProvider {
       idempotencyKey: input.idempotency_key,
     });
 
-    // An idempotent replay returns the cached kernel result; never create a second session.
-    if (rt.memberSessions.has(spawned.member.name)) {
-      const existing = rt.store.getMember(spawned.member.name);
-      return {
-        name: existing.name,
-        depth: existing.depth,
-        adapterId: existing.adapterId,
-        permission: existing.permission,
-        workspaceMode: existing.workspaceMode,
-        worktreePath: existing.worktreePath,
-        branch: existing.branch,
-        state: existing.state,
-        briefSeq: spawned.briefMessage.seq,
-      };
-    }
-
     let createdSessionId: string | null = null;
+    let slot: SwarmWarmSlot | null = null;
     try {
-      const { view, token } = await this.createMemberSession(rt, spawned.member);
+      const created = await this.createMemberSession(rt, spawned.member);
+      slot = created.slot;
+      const { view, token } = created;
       createdSessionId = view.session.id;
       this.sessionTokens.set(view.session.id, token);
       const record = this.tokens.get(token);
@@ -650,6 +653,9 @@ export class SwarmService implements SessionMcpProvider {
         const record = this.tokens.get(token);
         if (record?.memberName === spawned.member.name) this.unbindToken(token);
       }
+      // The warm entry went back to the pool and the token is unbound again, so the slot
+      // stays usable for the next member of this adapter.
+      if (slot) slot.claimed = false;
       const failed = await rt.store
         .setMemberState(spawned.member.name, 'failed', message)
         .catch(() => null);
@@ -676,6 +682,14 @@ export class SwarmService implements SessionMcpProvider {
           `Agent Mesh session ${view.session.id} already coordinates swarm ${existing.id}.`,
         );
       }
+    }
+    const coordinatorToken = this.sessionTokens.get(view.session.id);
+    if (!coordinatorToken || !this.tokens.has(coordinatorToken)) {
+      throw new Error(
+        `Swarm cannot start: session ${view.session.id} has no Agent Mesh swarm MCP endpoint, so the swarm_* ` +
+          'tools can never become visible to it. Start a new session from Agent Mesh (sessions created there carry ' +
+          'the swarm endpoint) and run the swarm from that session.',
+      );
     }
 
     const allowedAdapters = Array.from(
@@ -713,6 +727,7 @@ export class SwarmService implements SessionMcpProvider {
       coordinatorSessionId: view.session.id,
       tokens: new Set(),
       memberSessions: new Map(),
+      warmSlots: new Map(),
       timers: new Map(),
       inFlight: new Set(),
       turns: new Set(),
@@ -723,7 +738,8 @@ export class SwarmService implements SessionMcpProvider {
     this.runtimes.set(swarmId, rt);
 
     try {
-      await this.ensureMcpServer();
+      // Fire and forget: the coordinator's first turn must never wait for worker processes.
+      this.startPrewarm(rt, allowedAdapters);
       await this.attachCoordinator(rt, view);
 
       const posted = await rt.store.post({
@@ -732,10 +748,14 @@ export class SwarmService implements SessionMcpProvider {
         body: goal,
         mentions: [SWARM_COORDINATOR_NAME],
       });
+      const swarm = rt.store.readSwarmRecord();
       this.emit({
         type: 'swarm_started',
         swarmId,
-        swarm: rt.store.snapshot().swarm,
+        swarm,
+        members: rt.store.listMembers(),
+        budget: rt.store.readBudget(),
+        coordinatorSessionId: rt.coordinatorSessionId,
         timestamp: this.timestamp(),
       });
       this.afterPost(rt, posted);
@@ -744,6 +764,102 @@ export class SwarmService implements SessionMcpProvider {
       await this.abandonRuntime(rt);
       throw error;
     }
+  }
+
+  /**
+   * Pre-creates one worktree and one warm agent process per allowed adapter. Nothing here is
+   * awaited by `start()`: a member that arrives before its slot is warm cold-starts explicitly.
+   */
+  private startPrewarm(rt: SwarmRuntime, adapterIds: string[]): void {
+    for (const adapterId of adapterIds) {
+      if (rt.warmSlots.has(adapterId)) continue;
+      const slot: SwarmWarmSlot = {
+        adapterId,
+        ready: Promise.resolve(),
+        token: null,
+        worktree: null,
+        mcpServers: null,
+        entry: null,
+        claimed: false,
+        failed: false,
+      };
+      slot.ready = (async () => {
+        try {
+          const baseUrl = await this.ensureGateway();
+          const worktree = await createWorktree(rt.projectRoot, { label: WARM_WORKTREE_LABEL });
+          slot.worktree = worktree;
+          const token = randomBytes(24).toString('hex');
+          this.tokens.set(token, { swarmId: null, memberName: null, sessionId: null });
+          slot.token = token;
+          slot.mcpServers = [
+            createSwarmMcpServerEntry({ baseUrl, token }) as unknown as McpServer,
+          ];
+          slot.entry = await this.service.prewarmSession({
+            adapterId,
+            cwd: worktree.worktreePath,
+            mcpServers: slot.mcpServers,
+          });
+        } catch (error) {
+          slot.failed = true;
+          this.emitWarning(
+            rt.id,
+            `Prewarm for '${adapterId}' failed; its members cold-start instead: ${errorMessage(error)}`,
+          );
+        }
+      })();
+      rt.warmSlots.set(adapterId, slot);
+    }
+  }
+
+  /** Takes the warm entry of this member's adapter, or null when the member must cold-start. */
+  private async takeWarmSlot(
+    rt: SwarmRuntime,
+    member: SwarmMemberRecord,
+  ): Promise<{
+    entry: AcpPrewarmedSession;
+    slot: SwarmWarmSlot;
+    token: string;
+    worktree: ManagedWorktree;
+    mcpServers: McpServer[];
+  } | null> {
+    if (member.workspaceMode !== 'worktree') return null;
+    if (rt.closing || this.disposed) return null;
+    const slot = rt.warmSlots.get(member.adapterId);
+    if (!slot || slot.claimed) return null;
+    await slot.ready;
+    const { entry, token, worktree, mcpServers } = slot;
+    if (slot.failed || !entry || !token || !worktree || !mcpServers) return null;
+    if (!this.tokens.has(token)) return null;
+    const acquired = this.service.acquireWarmSession({
+      adapterId: member.adapterId,
+      cwd: worktree.worktreePath,
+      mcpServers,
+    });
+    if (!acquired) return null;
+    slot.claimed = true;
+    this.bindSessionToken(token, rt, member.name);
+    return { entry: acquired, slot, token, worktree, mcpServers };
+  }
+
+  private async releaseWarmSlots(rt: SwarmRuntime): Promise<void> {
+    const slots = Array.from(rt.warmSlots.values());
+    rt.warmSlots.clear();
+    await Promise.all(
+      slots.map(async (slot) => {
+        // A claimed slot belongs to a live member: its session and worktree are that member's.
+        if (slot.claimed) return;
+        await slot.ready;
+        if (slot.token) this.tokens.delete(slot.token);
+        if (slot.entry) await this.service.destroyWarmSession(slot.entry);
+        if (slot.worktree) {
+          await removeWorktree(slot.worktree, { deleteBranch: true, force: true }).catch(() => {});
+        }
+      }),
+    );
+  }
+
+  private emitWarning(swarmId: string, message: string): void {
+    this.emit({ type: 'swarm_warning', swarmId, message, timestamp: this.timestamp() });
   }
 
   private defaultAllowedAdapters(): string[] {
@@ -755,62 +871,15 @@ export class SwarmService implements SessionMcpProvider {
 
   private async attachCoordinator(rt: SwarmRuntime, view: MeshSessionView): Promise<void> {
     const existingToken = this.sessionTokens.get(view.session.id);
-    if (existingToken && this.tokens.has(existingToken)) {
-      this.bindSessionToken(existingToken, rt, SWARM_COORDINATOR_NAME);
-      rt.coordinatorSessionId = view.session.id;
-      rt.memberSessions.set(SWARM_COORDINATOR_NAME, view.session.id);
-      await rt.store.setMemberSession(SWARM_COORDINATOR_NAME, { sessionId: view.session.id });
-      return;
-    }
-
-    if (view.session.agentCapabilities?.loadSession !== true) {
+    if (!existingToken || !this.tokens.has(existingToken)) {
       throw new Error(
-        `Swarm cannot start: session ${view.session.id} was created without the swarm MCP endpoint and ` +
-          `adapter "${view.session.adapterId}" does not advertise session/load, so the swarm_* tools cannot be ` +
-          'attached to it. Start a new session from Agent Mesh (it is created with the swarm endpoint) or use an ' +
-          'adapter that supports session/load.',
+        `Swarm cannot start: session ${view.session.id} has no Agent Mesh swarm MCP endpoint.`,
       );
     }
-
-    const baseUrl = await this.ensureGateway();
-    const token = this.issueMemberToken(rt, SWARM_COORDINATOR_NAME);
-    const metadataPolicy = view.session.metadata?.permissionPolicy;
-    const fallbackPolicy = this.service.getSettings().defaultPermissionPolicy ?? 'ask_user';
-    const permissionPolicy = isPermissionPolicy(metadataPolicy) ? metadataPolicy : fallbackPolicy;
-    if (!isPermissionPolicy(metadataPolicy)) {
-      this.emit({
-        type: 'swarm_warning',
-        swarmId: rt.id,
-        message:
-          `Coordinator session ${view.session.id} has no recorded permission policy; the re-attached session uses ` +
-          `"${permissionPolicy}".`,
-        timestamp: this.timestamp(),
-      });
-    }
-
-    const resumed = await this.service.spawnSession({
-      adapterId: view.session.adapterId,
-      cwd: view.session.cwd,
-      workspaceMode: 'inherit',
-      resumeSessionId: view.session.acpSessionId,
-      permissionPolicy,
-      mcpServers: [createSwarmMcpServerEntry({ baseUrl, token }) as unknown as McpServer],
-      metadata: {
-        swarmId: rt.id,
-        memberName: SWARM_COORDINATOR_NAME,
-        reattachedFrom: view.session.id,
-      },
-      // The entry conversation keeps its own mode / model / effort.
-      applySessionPreferences: false,
-    });
-    this.sessionTokens.set(resumed.session.id, token);
-    const record = this.tokens.get(token);
-    if (record) record.sessionId = resumed.session.id;
-
-    rt.coordinatorSessionId = resumed.session.id;
-    rt.memberSessions.set(SWARM_COORDINATOR_NAME, resumed.session.id);
-    await rt.store.setMemberSession(SWARM_COORDINATOR_NAME, { sessionId: resumed.session.id });
-    await this.service.closeSession(view.session.id).catch(() => {});
+    this.bindSessionToken(existingToken, rt, SWARM_COORDINATOR_NAME);
+    rt.coordinatorSessionId = view.session.id;
+    rt.memberSessions.set(SWARM_COORDINATOR_NAME, view.session.id);
+    await rt.store.setMemberSession(SWARM_COORDINATOR_NAME, { sessionId: view.session.id });
   }
 
   private async abandonRuntime(rt: SwarmRuntime): Promise<void> {
@@ -819,14 +888,35 @@ export class SwarmService implements SessionMcpProvider {
     for (const token of Array.from(rt.tokens)) this.unbindToken(token);
     rt.tokens.clear();
     this.runtimes.delete(rt.id);
+    await this.releaseWarmSlots(rt);
     await rt.store.close().catch(() => {});
+    this.notifyIdleChanged();
   }
 
   private async createMemberSession(
     rt: SwarmRuntime,
     member: SwarmMemberRecord,
-  ): Promise<{ view: MeshSessionView; token: string }> {
+  ): Promise<{ view: MeshSessionView; token: string; slot: SwarmWarmSlot | null }> {
     const baseUrl = await this.ensureGateway();
+    const warm = await this.takeWarmSlot(rt, member);
+    if (warm) {
+      const view = await this.service.spawnSession({
+        adapterId: member.adapterId,
+        cwd: rt.projectRoot,
+        workspaceMode: 'worktree',
+        label: `swarm-${member.name}`,
+        permissionPolicy: member.permission === 'read_only' ? 'read_only' : 'auto_allow',
+        mcpServers: warm.mcpServers,
+        metadata: { swarmId: rt.id, memberName: member.name },
+        // Model / reasoning effort are applied by the swarm itself so every change is
+        // recorded and restored; never let the generic preference pass touch them.
+        applySessionPreferences: false,
+        prewarmed: warm.entry,
+        worktree: warm.worktree,
+      });
+      return { view, token: warm.token, slot: warm.slot };
+    }
+
     const token = this.issueMemberToken(rt, member.name);
     const view = await this.service.spawnSession({
       adapterId: member.adapterId,
@@ -836,11 +926,9 @@ export class SwarmService implements SessionMcpProvider {
       permissionPolicy: member.permission === 'read_only' ? 'read_only' : 'auto_allow',
       mcpServers: [createSwarmMcpServerEntry({ baseUrl, token }) as unknown as McpServer],
       metadata: { swarmId: rt.id, memberName: member.name },
-      // Model / reasoning effort are applied by the swarm itself so every change is
-      // recorded and restored; never let the generic preference pass touch them.
       applySessionPreferences: false,
     });
-    return { view, token };
+    return { view, token, slot: null };
   }
 
   private async applyMemberPreferences(
@@ -933,10 +1021,12 @@ export class SwarmService implements SessionMcpProvider {
     }
     const timer = setTimeout(() => {
       rt.timers.delete(memberName);
+      this.notifyIdleChanged();
       void this.runTurn(rt, memberName);
     }, Math.max(0, delayMs));
     timer.unref();
     rt.timers.set(memberName, { timer, due });
+    this.notifyIdleChanged();
   }
 
   private async runTurn(rt: SwarmRuntime, memberName: string): Promise<void> {
@@ -945,6 +1035,7 @@ export class SwarmService implements SessionMcpProvider {
     // Claim the member synchronously so a wake that lands while `beginTurn` is still
     // awaited can never start a second concurrent turn (and `idle()` never misses it).
     rt.inFlight.add(memberName);
+    this.notifyIdleChanged();
 
     let envelope: SwarmTurnEnvelope | null;
     try {
@@ -961,10 +1052,12 @@ export class SwarmService implements SessionMcpProvider {
           timestamp: this.timestamp(),
         });
       }
+      this.notifyIdleChanged();
       return;
     }
     if (!envelope) {
       rt.inFlight.delete(memberName);
+      this.notifyIdleChanged();
       return;
     }
 
@@ -984,6 +1077,7 @@ export class SwarmService implements SessionMcpProvider {
     rt.turns.add(turn);
     void turn.finally(() => {
       rt.turns.delete(turn);
+      this.notifyIdleChanged();
     });
   }
 
@@ -993,6 +1087,7 @@ export class SwarmService implements SessionMcpProvider {
     envelope: SwarmTurnEnvelope,
   ): Promise<boolean> {
     const member = rt.store.getMember(memberName);
+    const sessionId = member.sessionId ?? rt.memberSessions.get(memberName) ?? null;
     this.emitMember(rt, member);
     this.emit({
       type: 'swarm_turn',
@@ -1001,10 +1096,10 @@ export class SwarmService implements SessionMcpProvider {
       phase: 'started',
       fromSeq: envelope.fromSeq,
       toSeq: envelope.toSeq,
+      sessionId,
       timestamp: this.timestamp(),
     });
 
-    const sessionId = member.sessionId ?? rt.memberSessions.get(memberName);
     if (!sessionId) {
       await this.settleFailed(rt, memberName, 'Member has no ACP session.');
       return false;
@@ -1026,6 +1121,7 @@ export class SwarmService implements SessionMcpProvider {
         phase: 'settled',
         outcome,
         hadExternalEvidence: evidence,
+        sessionId,
         timestamp: this.timestamp(),
       });
       this.emitBudgetIfChanged(rt);
@@ -1071,6 +1167,8 @@ export class SwarmService implements SessionMcpProvider {
       skipped: result.skipped,
       breakers: result.breakers,
       warnings: result.warnings,
+      breakerMessages: result.breakerMessages,
+      boardHeadSeq: rt.store.readBoardStats().headSeq,
       timestamp: this.timestamp(),
     });
     this.scheduleWakes(rt, result.plannedWakes);
@@ -1078,34 +1176,37 @@ export class SwarmService implements SessionMcpProvider {
   }
 
   private emitBudgetIfChanged(rt: SwarmRuntime): void {
-    const snapshot = rt.store.snapshot();
-    const key = [
-      snapshot.swarm.status,
-      snapshot.swarm.attentionReason ?? '',
-      snapshot.budget.used,
-      snapshot.budget.limit,
-    ].join('|');
+    const swarm = rt.store.readSwarmRecord();
+    const budget = rt.store.readBudget();
+    const key = [swarm.status, swarm.attentionReason ?? '', budget.used, budget.limit].join('|');
     if (key === rt.lastBudgetKey) return;
     rt.lastBudgetKey = key;
     this.emit({
       type: 'swarm_budget',
       swarmId: rt.id,
-      status: snapshot.swarm.status,
-      attentionReason: snapshot.swarm.attentionReason,
-      budget: snapshot.budget,
+      status: swarm.status,
+      attentionReason: swarm.attentionReason,
+      budget,
       timestamp: this.timestamp(),
     });
   }
 
+  /** Wakes every `idle()` waiter so it can re-check whether the swarm settled. */
+  private notifyIdleChanged(): void {
+    for (const notify of [...this.idleWaiters]) notify();
+  }
+
   list(): Array<{ swarm: SwarmRecord; members: SwarmMemberRecord[]; budget: SwarmSnapshot['budget'] }> {
-    return Array.from(this.runtimes.values(), (rt) => {
-      const snapshot = rt.store.snapshot();
-      return { swarm: snapshot.swarm, members: snapshot.members, budget: snapshot.budget };
-    });
+    return Array.from(this.runtimes.values(), (rt) => ({
+      swarm: rt.store.readSwarmRecord(),
+      members: rt.store.listMembers(),
+      budget: rt.store.readBudget(),
+    }));
   }
 
   detail(swarmId: string): SwarmDetailView {
     const rt = this.requireRuntime(swarmId);
+    // One snapshot, not one per field: loop edges have no narrow read in @agent-mesh/swarm.
     const snapshot = rt.store.snapshot();
     const head = snapshot.swarm.boardHeadSeq;
     return {
@@ -1121,6 +1222,11 @@ export class SwarmService implements SessionMcpProvider {
       coordinatorSessionId: rt.coordinatorSessionId,
       filePath: rt.filePath,
     };
+  }
+
+  /** Full detail per swarm, so a client can list swarms without an N+1 detail round trip. */
+  listDetails(): SwarmDetailView[] {
+    return Array.from(this.runtimes.keys(), (swarmId) => this.detail(swarmId));
   }
 
   listPendingRestores(swarmId?: string): SwarmPendingRestore[] {
@@ -1155,18 +1261,61 @@ export class SwarmService implements SessionMcpProvider {
     return snapshot;
   }
 
-  /** Waits until no turn is running and no wake timer is pending. */
-  async idle(swarmId?: string): Promise<void> {
-    for (let round = 0; round < IDLE_MAX_ROUNDS; round += 1) {
-      const runtimes = swarmId
-        ? [this.runtimes.get(swarmId)].filter((rt): rt is SwarmRuntime => Boolean(rt))
-        : Array.from(this.runtimes.values());
-      const turns = runtimes.flatMap((rt) => Array.from(rt.turns));
-      const busy = runtimes.some((rt) => rt.inFlight.size > 0 || rt.timers.size > 0);
-      if (turns.length === 0 && !busy) return;
-      if (turns.length > 0) await Promise.allSettled(turns);
-      else await sleep(IDLE_POLL_MS);
+  /**
+   * Waits until no turn is running and no wake timer is pending. Event-driven: it resolves as
+   * soon as the swarm settles, and it throws instead of silently giving up on a timeout.
+   */
+  async idle(swarmId?: string, options: { timeoutMs?: number } = {}): Promise<void> {
+    const timeoutMs = options.timeoutMs ?? IDLE_TIMEOUT_MS;
+    const deadline = timeoutMs > 0 ? Date.now() + timeoutMs : null;
+    for (;;) {
+      // Register before checking, so a change between the check and the wait can never be missed.
+      const waiter = this.createIdleWaiter(deadline, timeoutMs);
+      if (this.isSettled(swarmId)) {
+        waiter.cancel();
+        return;
+      }
+      await waiter.promise;
     }
+  }
+
+  private isSettled(swarmId?: string): boolean {
+    const runtimes = swarmId
+      ? [this.runtimes.get(swarmId)].filter((rt): rt is SwarmRuntime => Boolean(rt))
+      : Array.from(this.runtimes.values());
+    return runtimes.every(
+      (rt) => rt.turns.size === 0 && rt.inFlight.size === 0 && rt.timers.size === 0,
+    );
+  }
+
+  private createIdleWaiter(
+    deadline: number | null,
+    timeoutMs: number,
+  ): { promise: Promise<void>; cancel: () => void } {
+    let finish: (action: 'resolve' | 'reject') => void = () => {};
+    const promise = new Promise<void>((resolve, reject) => {
+      let timer: NodeJS.Timeout | undefined;
+      const notify = (): void => finish('resolve');
+      finish = (action) => {
+        this.idleWaiters.delete(notify);
+        if (timer) clearTimeout(timer);
+        if (action === 'resolve') {
+          resolve();
+          return;
+        }
+        reject(
+          new Error(
+            `Swarm did not settle within ${timeoutMs}ms: a turn is still running or a wake is still pending.`,
+          ),
+        );
+      };
+      if (deadline !== null) {
+        timer = setTimeout(() => finish('reject'), Math.max(0, deadline - Date.now()));
+        timer.unref();
+      }
+      this.idleWaiters.add(notify);
+    });
+    return { promise, cancel: () => finish('resolve') };
   }
 
   async shutdown(swarmId: string): Promise<SwarmShutdownResult> {
@@ -1180,11 +1329,14 @@ export class SwarmService implements SessionMcpProvider {
   private async performShutdown(rt: SwarmRuntime): Promise<SwarmShutdownResult> {
     for (const entry of rt.timers.values()) clearTimeout(entry.timer);
     rt.timers.clear();
+    this.notifyIdleChanged();
 
-    for (const memberName of Array.from(rt.inFlight)) {
-      const sessionId = rt.memberSessions.get(memberName);
-      if (sessionId) await this.service.cancel(sessionId).catch(() => {});
-    }
+    await Promise.allSettled(
+      Array.from(rt.inFlight, (memberName) => {
+        const sessionId = rt.memberSessions.get(memberName);
+        return sessionId ? this.service.cancel(sessionId) : Promise.resolve();
+      }),
+    );
     await Promise.allSettled(Array.from(rt.turns));
 
     const { restored, failures } = await this.restorePreferences(rt);
@@ -1192,6 +1344,7 @@ export class SwarmService implements SessionMcpProvider {
 
     const closedSessions: string[] = [];
     const keptWorktrees: string[] = [];
+    const closes: Array<Promise<void>> = [];
     for (const [memberName, sessionId] of Array.from(rt.memberSessions.entries())) {
       const member = (() => {
         try {
@@ -1202,38 +1355,39 @@ export class SwarmService implements SessionMcpProvider {
       })();
       if (member?.worktreePath) keptWorktrees.push(member.worktreePath);
       if (memberName === SWARM_COORDINATOR_NAME) continue;
-      try {
-        await this.service.closeSession(sessionId);
-        closedSessions.push(sessionId);
-      } catch (error) {
-        this.emit({
-          type: 'swarm_warning',
-          swarmId: rt.id,
-          message: `Failed to close session ${sessionId} of "${memberName}": ${errorMessage(error)}`,
-          timestamp: this.timestamp(),
-        });
-      }
+      closes.push(
+        this.service.closeSession(sessionId).then(
+          () => {
+            closedSessions.push(sessionId);
+          },
+          (error) => {
+            this.emitWarning(
+              rt.id,
+              `Failed to close session ${sessionId} of "${memberName}": ${errorMessage(error)}`,
+            );
+          },
+        ),
+      );
     }
+    // Tearing a process tree down costs a fixed ~400ms on Windows, so every close runs at once,
+    // and the unclaimed prewarm leftovers are reclaimed while those closes are in flight.
+    const slotCleanup = this.releaseWarmSlots(rt);
+    await Promise.all(closes);
 
     for (const token of Array.from(rt.tokens)) this.unbindToken(token);
     rt.tokens.clear();
     rt.memberSessions.clear();
+    await slotCleanup;
 
     let storeClosed = true;
     try {
       await rt.store.close();
     } catch (error) {
       storeClosed = false;
-      this.emit({
-        type: 'swarm_warning',
-        swarmId: rt.id,
-        message: `Failed to close the swarm store: ${errorMessage(error)}`,
-        timestamp: this.timestamp(),
-      });
+      this.emitWarning(rt.id, `Failed to close the swarm store: ${errorMessage(error)}`);
     }
 
     this.runtimes.delete(rt.id);
-    await this.closeMcpServerIfIdle();
 
     const result: SwarmShutdownResult = {
       swarmId: rt.id,
@@ -1315,19 +1469,6 @@ export class SwarmService implements SessionMcpProvider {
     return { restored, failures };
   }
 
-  private async closeMcpServerIfIdle(): Promise<void> {
-    if (this.runtimes.size > 0) return;
-    await this.closeMcpServer();
-  }
-
-  private async closeMcpServer(): Promise<void> {
-    const server = this.mcpServer;
-    this.mcpServer = null;
-    this.mcpServerBaseUrl = '';
-    this.mcpServerPromise = null;
-    if (server) await server.close().catch(() => {});
-  }
-
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
@@ -1338,7 +1479,6 @@ export class SwarmService implements SessionMcpProvider {
         // Keep tearing down the remaining swarms.
       }
     }
-    await this.closeMcpServer();
     const gateway = this.gateway;
     this.gateway = null;
     this.gatewayBaseUrl = '';
@@ -1347,5 +1487,7 @@ export class SwarmService implements SessionMcpProvider {
     this.tokens.clear();
     this.sessionTokens.clear();
     this.listeners.clear();
+    // Release anything still waiting on `idle()` instead of leaving it hanging forever.
+    this.notifyIdleChanged();
   }
 }

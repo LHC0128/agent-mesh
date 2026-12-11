@@ -380,13 +380,10 @@ export class CollabMcpServer {
             }
             limit = args.limit;
           }
-          const [messages, snapshot] = await Promise.all([
-            this.store.readMessages({ sinceId, limit }),
-            this.store.snapshot(),
-          ]);
+          const view = await this.store.readBoardView({ sinceId, limit });
           return formatToolResult({
-            messages,
-            tasks: snapshot.tasks,
+            messages: view.messages,
+            tasks: view.tasks,
           });
         }
 

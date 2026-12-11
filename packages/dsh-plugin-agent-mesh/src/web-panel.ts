@@ -2,11 +2,13 @@ import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AcpPromptContent } from '@agent-mesh/acp-core';
 import type { CordisLikeContext } from './dsh-bridge.js';
+import type { SessionBindingRecord } from './config-store.js';
 import {
   listProjectFiles,
   normalizePromptContent,
   type AgentMeshPluginConfig,
   type AgentMeshService,
+  type MeshSessionView,
   type PermissionResolution,
 } from './service.js';
 import type { SwarmService } from './swarm-service.js';
@@ -108,14 +110,51 @@ function readPromptText(body: Record<string, unknown>, content: AcpPromptContent
   return prompt;
 }
 
-function buildStateSnapshot(service: AgentMeshService) {
+/** Drops `recentEvents`; everything else on the session stays exactly as it is. */
+function liteSessionView(view: MeshSessionView): Record<string, unknown> {
+  const { recentEvents, ...session } = view.session;
+  return { ...view, session };
+}
+
+function liteBindings(
+  bindings: Record<string, SessionBindingRecord>,
+): Record<string, Record<string, unknown>> {
+  return Object.fromEntries(
+    Object.entries(bindings).map(([id, record]) => {
+      const { messages, ...rest } = record;
+      return [id, rest];
+    }),
+  );
+}
+
+function buildStateSnapshot(service: AgentMeshService, options: { lite?: boolean } = {}) {
+  const sessions = service.listSessions();
+  const bindings = service.listBindings();
   return {
     adapters: service.listAdapterDetails(),
     settings: service.getSettings(),
-    sessions: service.listSessions(),
+    sessions: options.lite ? sessions.map(liteSessionView) : sessions,
     pendingApprovals: service.listPendingApprovals(),
-    bindings: service.listBindings(),
+    bindings: options.lite ? liteBindings(bindings) : bindings,
   };
+}
+
+/**
+ * Appends the session view to session lifecycle events, so a client can merge them instead of
+ * refetching `/api/state`. Only additive: every existing field is kept.
+ */
+function withSessionView(service: AgentMeshService, event: unknown): unknown {
+  const type = (event as { type?: unknown }).type;
+  if (type !== 'session_spawned' && type !== 'session_status' && type !== 'session_closed') {
+    return event;
+  }
+  const sessionId =
+    type === 'session_spawned'
+      ? (event as { session?: { id?: string } }).session?.id
+      : (event as { sessionId?: string }).sessionId;
+  if (!sessionId) return event;
+  const view = service.getSession(sessionId);
+  return view ? { ...(event as object), view: liteSessionView(view) } : event;
 }
 
 function stringList(value: unknown): string[] | undefined {
@@ -172,7 +211,9 @@ export function registerDshWebPanel(
       const method = (req.method ?? 'GET').toUpperCase();
 
       if (pathname === '/agent-mesh/api/state' && method === 'GET') {
-        sendJson(res, 200, buildStateSnapshot(service));
+        const liteParam = url.searchParams.get('lite');
+        const lite = liteParam === '1' || liteParam === 'true';
+        sendJson(res, 200, buildStateSnapshot(service, { lite }));
         return;
       }
 
@@ -291,7 +332,7 @@ export function registerDshWebPanel(
           }
         };
 
-        const unsub = service.subscribe((event) => write(event));
+        const unsub = service.subscribe((event) => write(withSessionView(service, event)));
         const unsubSwarm = swarmService?.subscribe((event) => write(event));
 
         const heartbeat = setInterval(() => {
@@ -526,7 +567,8 @@ export function registerDshWebPanel(
       if (pathname === '/agent-mesh/api/swarms') {
         if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
         if (method === 'GET') {
-          sendJson(res, 200, { swarms: swarmService.list() });
+          // Detail is inlined so a client renders every swarm with one request instead of N+1.
+          sendJson(res, 200, { swarms: swarmService.listDetails() });
           return;
         }
         if (method === 'POST') {

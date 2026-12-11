@@ -113,3 +113,18 @@ flowchart TB
   - [x] 真实三方协同验收（Antigravity 统筹 / Qoder M4 / DSH，见 [docs/ADAPTER_MATRIX.md](docs/ADAPTER_MATRIX.md)）
 - **明确不搬（参考实现的坏模式）**：宿主代工写与执行、砍原生工具、双轨 grant/lease/unknown 围栏、每回合重启 provider 进程、超长 prompt 规训、12 工具 / 18 RPC / 10 表的表面积。
 - **后续可选**：证据查证、Staging 合流流水线、0-Token 看门狗、`unknown` 围栏、原生入口（DSH agent preset）。
+
+### Phase 6：效率改造与界面统一（2026-12-11）
+
+- **口径**：分三层验收——非推理开销（进程启动 / 磁盘 IO / 编排 / 前端刷新）、端到端墙钟（含模型推理）、人工操作步数。**「100 倍」只在前两层之外的非推理开销上成立**，端到端墙钟受推理时间限制。
+- **进程预热池**（`acp-core/src/pool.ts`）：实测冷启动 DSH 2475ms / Qoder 2623ms / Antigravity 4152ms，而同一进程内第 2、3 个 `session/new` 只要 25–129ms。swarm 启动时为每个 allowedAdapter 预建 worktree 并并行预热进程，成员创建时领用；用**槽位令牌**保证预热与领用的 `mcpServers` 签名一致，领用时 `bindSessionToken` 重绑定成员身份。
+- **发现缓存**：`listAdapterDetails()` 从 53ms / 3198 次 `statSync` 降到 0.02ms / 0 次。
+- **存储**：留言板改 append-only JSONL + 归档，persist 串行化，intents 只存 hash + seq；200 条后单次写入 4.2ms → 0.17ms，读取 1.16ms → 0.02ms。`collab-mcp` 读路径改无锁快照 + mtime 缓存，`board_read` 1.69ms → 0.02ms。
+- **消除协调者重开**：`session/load` 在热进程上仍要 0.9–2.2s、DSH 不支持，所以「杀掉协调者进程再重开」被删除，没有 swarm 端点的会话在 `start()` 直接报错。
+- **并行化**：成员创建、探针、关闭全部改并行；`idle()` 从 20ms × 400 轮轮询改事件驱动，超时抛错而不是静默放弃。
+- **接口瘦身**：`/api/state?lite=1`（默认形状不变）、`/api/swarms` 内联 detail 消除 N+1、SSE 事件带增量 `view` / `members` / `boardHeadSeq`，前端不再每个事件全量拉取。
+- **界面统一**：Swarm 视图从旧浏览器面板迁进 `ui/client.js`（此前 client.js 里 `swarm` 出现 0 次）；裸 `fetch` 24 → 1、静默 catch 22 → 0、`alert()` 6 → 0、状态徽标 3 套 → 1 套、Diff/Merge/Close 3–4 份 → 1 份（并补回丢失的 `strategy` / `commitMessage`）；`ui/app.js` 从 1196 行降级为 164 行只读诊断页。
+- **红线守卫上提**：拒绝 `--tools ""` / `--strict-mcp-config` / `--include-default-customizations=false` 的检查从池路径提到唯一 spawn 入口 `spawnAcpProcess`，任何路径都绕不过。
+- **本机实机实测（真实推理，`bench/b7-real-swarm.mjs`）**：Antigravity 统筹 + Qoder / DSH 两个 worker，各自在独立 worktree 用原生工具提交；端到端 80.6s，**池命中 2 次、miss 0 次**，成员从 spawn 到开工 3ms、两个成员创建间隔 9ms，预算 4/36，零警告。
+- **未做**：swarm 崩溃恢复路径（插件侧从不 `SwarmStore.open()`，今天没有落点）；collab 写路径提速（保留锁语义）；`client.js` 与 `app.js` 物理共享模块（运行时不同）；协调者自身适配器的预热槽位多数情况下用不上。
+- **待用户目视确认**：协同 tab 的拓扑 SVG、留言板帖头与 urgent 样式、成员行省略、诊断页可读性（改造过程无法起 DSH 客户端）。

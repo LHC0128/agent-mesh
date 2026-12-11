@@ -1,7 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
+import * as fsSync from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import {
+  SWARM_BOARD_ARCHIVE_CHUNK,
+  SWARM_BOARD_LOG_VERSION,
+  SWARM_BOARD_MAX_LIVE_MESSAGES,
   SWARM_BUDGET_REFILL_DEFAULT,
   SWARM_COORDINATOR_NAME,
   SWARM_DEFAULT_MAX_ACTIVE_WORKERS,
@@ -9,6 +13,7 @@ import {
   SWARM_DELTA_MAX_CHARS,
   SWARM_DELTA_MAX_POSTS,
   SWARM_MAX_MENTIONS,
+  SWARM_STATE_FILE_VERSION,
   SwarmError,
   assertMemberName,
   assertPostBody,
@@ -16,16 +21,20 @@ import {
   permissionRank,
   type SwarmBoardMessage,
   type SwarmBoardQuery,
+  type SwarmBoardStats,
   type SwarmBreaker,
+  type SwarmBudget,
   type SwarmCreateInput,
   type SwarmLoopEdge,
   type SwarmMemberRecord,
   type SwarmMemberState,
+  type SwarmMemberStatus,
   type SwarmPermission,
   type SwarmPlannedWake,
   type SwarmPostInput,
   type SwarmPostResult,
   type SwarmRecord,
+  type SwarmRosterEntry,
   type SwarmSkippedWake,
   type SwarmSnapshot,
   type SwarmSpawnInput,
@@ -37,23 +46,53 @@ import {
 } from './contracts.js';
 import { routePost, type SwarmRouteResult } from './router.js';
 
-interface SwarmIntent {
+/**
+ * Idempotency record. It never stores a body: the message is re-read from the board by `seq`
+ * and only the body-free routing digest is kept so a replay returns the original result.
+ */
+interface SwarmIntentRecord {
+  key: string;
   requestHash: string;
-  result: unknown;
+  kind: 'post' | 'spawn';
+  seq: number;
+  breakerSeqs: number[];
+  plannedWakes: SwarmPlannedWake[];
+  skipped: SwarmSkippedWake[];
+  breakers: SwarmBreaker[];
+  warnings: string[];
+  member?: SwarmMemberRecord;
 }
 
-interface SwarmFile {
+interface SwarmBoardLogEntry {
+  message: SwarmBoardMessage;
+  intent?: SwarmIntentRecord;
+}
+
+/** Legacy single-file format. Read by `open()` and migrated to version 2 on the spot. */
+interface SwarmStateFileV1 {
   version: 1;
   swarm: SwarmRecord;
   members: SwarmMemberRecord[];
   board: SwarmBoardMessage[];
   edges: SwarmLoopEdge[];
-  intents: Record<string, SwarmIntent>;
+  intents: Record<string, { requestHash: string; result: unknown }>;
+}
+
+interface SwarmStateFileV2 {
+  version: 2;
+  swarm: SwarmRecord;
+  members: SwarmMemberRecord[];
+  edges: SwarmLoopEdge[];
+  archivedThroughSeq: number;
 }
 
 export interface SwarmStoreOptions {
   filePath: string;
   now?: () => Date;
+  /** Overrides `SWARM_BOARD_MAX_LIVE_MESSAGES` (used by tests to exercise archiving). */
+  maxLiveBoardMessages?: number;
+  /** Overrides `SWARM_BOARD_ARCHIVE_CHUNK`. */
+  boardArchiveChunk?: number;
 }
 
 const TRANSIENT_FS_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
@@ -67,19 +106,126 @@ function hashRequest(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
-function clone<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
+function cloneMessage(message: SwarmBoardMessage): SwarmBoardMessage {
+  return { ...message, mentions: message.mentions.slice() };
+}
+
+function cloneMember(member: SwarmMemberRecord): SwarmMemberRecord {
+  return { ...member, recentWakeAt: member.recentWakeAt.slice() };
+}
+
+function cloneSwarm(swarm: SwarmRecord): SwarmRecord {
+  return { ...swarm, allowedAdapters: swarm.allowedAdapters.slice() };
+}
+
+function cloneEdge(edge: SwarmLoopEdge): SwarmLoopEdge {
+  return { ...edge };
+}
+
+function cloneWake(wake: SwarmPlannedWake): SwarmPlannedWake {
+  return { ...wake };
+}
+
+function cloneSkipped(skipped: SwarmSkippedWake): SwarmSkippedWake {
+  return { ...skipped };
+}
+
+function cloneBreaker(breaker: SwarmBreaker): SwarmBreaker {
+  return { ...breaker };
+}
+
+function serializeEntry(entry: SwarmBoardLogEntry): string {
+  return `${JSON.stringify({
+    v: SWARM_BOARD_LOG_VERSION,
+    message: entry.message,
+    ...(entry.intent ? { intent: entry.intent } : {}),
+  })}\n`;
+}
+
+function isBoardLogEntry(value: unknown): value is { v: number; message: SwarmBoardMessage; intent?: SwarmIntentRecord } {
+  if (typeof value !== 'object' || value === null) return false;
+  const record = value as { v?: unknown; message?: unknown };
+  if (record.v !== SWARM_BOARD_LOG_VERSION) return false;
+  if (typeof record.message !== 'object' || record.message === null) return false;
+  const message = record.message as { seq?: unknown };
+  return typeof message.seq === 'number' && Number.isFinite(message.seq);
+}
+
+function parseBoardLog(raw: string, filePath: string): { entries: SwarmBoardLogEntry[]; warnings: string[] } {
+  const lines = raw.split('\n');
+  const entries: SwarmBoardLogEntry[] = [];
+  const warnings: string[] = [];
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index].trim();
+    if (!line) continue;
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      const hasLaterContent = lines.slice(index + 1).some((rest) => rest.trim().length > 0);
+      if (hasLaterContent) {
+        throw new SwarmError(
+          'INVALID_REQUEST',
+          `Corrupt board log ${filePath} at line ${index + 1}: not valid JSON.`,
+        );
+      }
+      warnings.push(
+        `Dropped an incomplete trailing record at line ${index + 1} of ${filePath} (interrupted append).`,
+      );
+      break;
+    }
+
+    if (!isBoardLogEntry(parsed)) {
+      throw new SwarmError(
+        'INVALID_REQUEST',
+        `Corrupt board log ${filePath} at line ${index + 1}: unsupported record shape.`,
+      );
+    }
+
+    entries.push({ message: parsed.message, ...(parsed.intent ? { intent: parsed.intent } : {}) });
+  }
+
+  return { entries, warnings };
 }
 
 export class SwarmStore {
   private readonly filePath: string;
+  private readonly boardLogPath: string;
+  private readonly archivePath: string;
   private readonly now: () => Date;
-  private state: SwarmFile;
+  private readonly maxLiveBoardMessages: number;
+  private readonly boardArchiveChunk: number;
 
-  private constructor(filePath: string, now: () => Date, state: SwarmFile) {
+  private swarm!: SwarmRecord;
+  private members: SwarmMemberRecord[] = [];
+  private edges: SwarmLoopEdge[] = [];
+  private board: SwarmBoardMessage[] = [];
+  private readonly intents = new Map<string, SwarmIntentRecord>();
+  private archivedThroughSeq = 0;
+  private openWarnings: string[] = [];
+
+  /** Board records that are in memory but not yet durable in the board log. */
+  private readonly pendingEntries: SwarmBoardLogEntry[] = [];
+  private stateDirty = false;
+  private dirEnsured = false;
+  private writeQueue: Promise<unknown> = Promise.resolve();
+  private archiveCache: { key: string; entries: SwarmBoardLogEntry[] } | null = null;
+
+  private constructor(filePath: string, now: () => Date, options: SwarmStoreOptions) {
     this.filePath = filePath;
+    this.boardLogPath = `${filePath}.board.jsonl`;
+    this.archivePath = `${filePath}.board.archive.jsonl`;
     this.now = now;
-    this.state = state;
+    this.maxLiveBoardMessages = Math.max(
+      1,
+      Math.floor(options.maxLiveBoardMessages ?? SWARM_BOARD_MAX_LIVE_MESSAGES),
+    );
+    this.boardArchiveChunk = Math.max(
+      1,
+      Math.floor(options.boardArchiveChunk ?? SWARM_BOARD_ARCHIVE_CHUNK),
+    );
   }
 
   static async create(options: SwarmStoreOptions, input: SwarmCreateInput): Promise<SwarmStore> {
@@ -133,43 +279,174 @@ export class SwarmStore {
       updatedAt: iso,
     };
 
-    const store = new SwarmStore(options.filePath, now, {
-      version: 1,
-      swarm,
-      members: [coordinator],
-      board: [],
-      edges: [],
-      intents: {},
-    });
+    const store = new SwarmStore(options.filePath, now, options);
+    store.swarm = swarm;
+    store.members = [coordinator];
+    store.edges = [];
+    store.board = [];
+    store.archivedThroughSeq = 0;
+    store.stateDirty = true;
+    await store.ensureDir();
+    await fs.appendFile(store.boardLogPath, '', 'utf8');
     await store.persist();
     return store;
   }
 
   static async open(options: SwarmStoreOptions): Promise<SwarmStore> {
     const raw = await fs.readFile(options.filePath, 'utf8');
-    const state = JSON.parse(raw) as SwarmFile;
-    if (state.version !== 1) {
-      throw new SwarmError('INVALID_REQUEST', `Unsupported swarm file version: ${state.version}`);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new SwarmError('INVALID_REQUEST', `Swarm state file is not valid JSON: ${options.filePath}`);
     }
-    return new SwarmStore(options.filePath, options.now ?? (() => new Date()), state);
+    const version = (parsed as { version?: unknown }).version;
+    if (version === 1) {
+      return SwarmStore.migrateFromV1(options, parsed as SwarmStateFileV1);
+    }
+    if (version !== SWARM_STATE_FILE_VERSION) {
+      throw new SwarmError('INVALID_REQUEST', `Unsupported swarm file version: ${String(version)}`);
+    }
+
+    const state = parsed as SwarmStateFileV2;
+    const store = new SwarmStore(options.filePath, options.now ?? (() => new Date()), options);
+    store.swarm = state.swarm;
+    store.members = state.members ?? [];
+    store.edges = state.edges ?? [];
+    store.archivedThroughSeq = Number.isFinite(state.archivedThroughSeq)
+      ? Math.max(0, Math.floor(state.archivedThroughSeq))
+      : 0;
+    await store.loadBoardLog();
+    store.reconcileWithBoardLog();
+    return store;
+  }
+
+  private static async migrateFromV1(
+    options: SwarmStoreOptions,
+    legacy: SwarmStateFileV1,
+  ): Promise<SwarmStore> {
+    const store = new SwarmStore(options.filePath, options.now ?? (() => new Date()), options);
+    store.swarm = legacy.swarm;
+    store.members = legacy.members ?? [];
+    store.edges = legacy.edges ?? [];
+    store.board = (legacy.board ?? []).slice().sort((a, b) => a.seq - b.seq);
+    store.archivedThroughSeq = 0;
+
+    const intentsBySeq = new Map<number, SwarmIntentRecord>();
+    for (const [key, legacyIntent] of Object.entries(legacy.intents ?? {})) {
+      const record = migrateIntent(key, legacyIntent);
+      if (record) {
+        intentsBySeq.set(record.seq, record);
+        store.intents.set(key, record);
+      } else {
+        store.openWarnings.push(
+          `Dropped idempotency key "${key}": the legacy record has no recoverable board sequence.`,
+        );
+      }
+    }
+
+    const entries: SwarmBoardLogEntry[] = store.board.map((message) => {
+      const intent = intentsBySeq.get(message.seq);
+      return intent ? { message, intent } : { message };
+    });
+
+    await store.ensureDir();
+    await store.writeBoardLogAtomically(entries);
+    store.stateDirty = true;
+    await store.persist();
+    return store;
   }
 
   snapshot(): SwarmSnapshot {
-    const { swarm, members, edges } = this.state;
     return {
-      swarm: clone(swarm),
-      members: clone(members),
-      edges: clone(edges),
-      budget: {
-        used: swarm.epochWakeCount,
-        limit: swarm.epochWakeLimit,
-        remaining: Math.max(0, swarm.epochWakeLimit - swarm.epochWakeCount),
-      },
+      swarm: cloneSwarm(this.swarm),
+      members: this.members.map(cloneMember),
+      edges: this.edges.map(cloneEdge),
+      budget: this.readBudget(),
     };
   }
 
+  /** Narrow read: budget only, no member or board copy. */
+  readBudget(): SwarmBudget {
+    const { epochWakeCount, epochWakeLimit } = this.swarm;
+    return {
+      used: epochWakeCount,
+      limit: epochWakeLimit,
+      remaining: Math.max(0, epochWakeLimit - epochWakeCount),
+    };
+  }
+
+  /** Narrow read: swarm record only. */
+  readSwarmRecord(): SwarmRecord {
+    return cloneSwarm(this.swarm);
+  }
+
+  /** Narrow read: roster projection, cheaper than `snapshot().members`. */
+  readRoster(): SwarmRosterEntry[] {
+    return this.members.map((member) => ({
+      name: member.name,
+      memberId: member.memberId,
+      role: member.role,
+      depth: member.depth,
+      spawnedBy: member.spawnedBy,
+      adapterId: member.adapterId,
+      model: member.model,
+      reasoningEffort: member.reasoningEffort,
+      permission: member.permission,
+      workspaceMode: member.workspaceMode,
+      sessionId: member.sessionId,
+      worktreePath: member.worktreePath,
+      branch: member.branch,
+      state: member.state,
+      deliveredSeq: member.deliveredSeq,
+      ackedSeq: member.ackedSeq,
+      pendingWakeSeq: member.pendingWakeSeq,
+      lastError: member.lastError,
+      updatedAt: member.updatedAt,
+    }));
+  }
+
+  /** Narrow read: one member, cloned. */
+  readMember(name: string): SwarmMemberRecord {
+    return cloneMember(this.getMember(name));
+  }
+
+  /** Narrow read: turn-relevant fields of one member. */
+  readMemberState(name: string): SwarmMemberStatus {
+    const member = this.getMember(name);
+    return {
+      name: member.name,
+      state: member.state,
+      deliveredSeq: member.deliveredSeq,
+      ackedSeq: member.ackedSeq,
+      pendingWakeSeq: member.pendingWakeSeq,
+      lastError: member.lastError,
+      updatedAt: member.updatedAt,
+    };
+  }
+
+  /** Narrow read: board counters, including how much has been archived. */
+  readBoardStats(): SwarmBoardStats {
+    return {
+      headSeq: this.swarm.boardHeadSeq,
+      liveCount: this.board.length,
+      archivedThroughSeq: this.archivedThroughSeq,
+    };
+  }
+
+  /** Narrow read: a single board message by sequence, or null when it never existed. */
+  readMessage(seq: number): SwarmBoardMessage | null {
+    const found = this.collectRange(seq, seq)[0];
+    return found ? cloneMessage(found) : null;
+  }
+
+  /** Non-fatal problems found while loading the board log (e.g. a dropped torn tail record). */
+  readOpenWarnings(): string[] {
+    return this.openWarnings.slice();
+  }
+
   getMember(name: string): SwarmMemberRecord {
-    const member = this.state.members.find((m) => m.name === name);
+    const member = this.members.find((m) => m.name === name);
     if (!member) {
       throw new SwarmError('NOT_FOUND', `Unknown member "${name}".`);
     }
@@ -177,22 +454,29 @@ export class SwarmStore {
   }
 
   listMembers(): SwarmMemberRecord[] {
-    return clone(this.state.members);
+    return this.members.map(cloneMember);
   }
 
   readBoard(query: SwarmBoardQuery = {}): SwarmBoardMessage[] {
     const limit = Math.min(200, Math.max(1, query.limit ?? 50));
     const fromSeq = query.fromSeq ?? 1;
-    const toSeq = query.toSeq ?? this.state.swarm.boardHeadSeq;
-    return clone(
-      this.state.board
-        .filter((m) => m.seq >= fromSeq && m.seq <= toSeq)
-        .filter((m) => (query.sender ? m.sender === query.sender : true))
-        .filter((m) =>
-          query.mentionsMe ? m.mentions.includes(query.mentionsMe) || m.mentions.includes('all') : true,
-        )
-        .slice(0, limit),
-    );
+    const toSeq = query.toSeq ?? this.swarm.boardHeadSeq;
+    const matches: SwarmBoardMessage[] = [];
+
+    for (const message of this.collectRange(fromSeq, toSeq)) {
+      if (query.sender && message.sender !== query.sender) continue;
+      if (
+        query.mentionsMe &&
+        !message.mentions.includes(query.mentionsMe) &&
+        !message.mentions.includes('all')
+      ) {
+        continue;
+      }
+      matches.push(message);
+      if (matches.length >= limit) break;
+    }
+
+    return matches.map(cloneMessage);
   }
 
   async post(input: SwarmPostInput): Promise<SwarmPostResult> {
@@ -222,7 +506,7 @@ export class SwarmStore {
       replyToSeq: input.replyToSeq ?? null,
     });
     if (intentKey) {
-      const existing = this.state.intents[intentKey];
+      const existing = this.intents.get(intentKey);
       if (existing) {
         if (existing.requestHash !== requestHash) {
           throw new SwarmError(
@@ -230,11 +514,13 @@ export class SwarmStore {
             `Idempotency key "${input.idempotencyKey}" was already used with a different payload.`,
           );
         }
-        return existing.result as SwarmPostResult;
+        const replayed = this.replayPost(existing);
+        await this.persist();
+        return replayed;
       }
     }
 
-    const message = this.appendMessage({
+    const entry = this.appendMessage({
       sender: caller,
       senderDepth: senderMember?.depth ?? null,
       kind: input.kind,
@@ -243,23 +529,25 @@ export class SwarmStore {
       replyToSeq: input.replyToSeq ?? null,
       body,
     });
+    const message = entry.message;
 
     const routed = this.route(message, caller === null);
     const result: SwarmPostResult = {
-      message,
-      plannedWakes: routed.planned,
-      skipped: routed.skipped,
-      breakers: routed.breakers,
-      warnings: routed.warnings,
+      message: cloneMessage(message),
+      plannedWakes: routed.planned.map(cloneWake),
+      skipped: routed.skipped.map(cloneSkipped),
+      breakers: routed.breakers.map(cloneBreaker),
+      warnings: routed.warnings.slice(),
       breakerMessages: [],
     };
 
     const systemMessages: Array<{ body: string }> = [];
     if (routed.budgetExhausted) {
-      this.state.swarm.status = 'needs_attention';
-      this.state.swarm.attentionReason = 'EPOCH_WAKE_BUDGET_EXHAUSTED';
+      this.swarm.status = 'needs_attention';
+      this.swarm.attentionReason = 'EPOCH_WAKE_BUDGET_EXHAUSTED';
+      this.stateDirty = true;
       systemMessages.push({
-        body: `Epoch wake budget exhausted (${this.state.swarm.epochWakeCount}/${this.state.swarm.epochWakeLimit}). Further autonomous wakes are paused until the budget is refilled.`,
+        body: `Epoch wake budget exhausted (${this.swarm.epochWakeCount}/${this.swarm.epochWakeLimit}). Further autonomous wakes are paused until the budget is refilled.`,
       });
     }
     for (const breaker of routed.breakers) {
@@ -267,8 +555,9 @@ export class SwarmStore {
         body: `Circuit breaker on pair ${breaker.pairKey}: ${breaker.reason}. The edge is paused; summarize and decide the next step.`,
       });
     }
+    const breakerSeqs: number[] = [];
     for (const sys of systemMessages) {
-      const sysMessage = this.appendMessage({
+      const sysEntry = this.appendMessage({
         sender: null,
         senderDepth: null,
         kind: 'blocker',
@@ -277,17 +566,31 @@ export class SwarmStore {
         replyToSeq: message.seq,
         body: sys.body,
       });
-      const sysRouted = this.route(sysMessage, true);
-      result.breakerMessages.push(sysMessage);
+      const sysRouted = this.route(sysEntry.message, true);
+      result.breakerMessages.push(cloneMessage(sysEntry.message));
+      breakerSeqs.push(sysEntry.message.seq);
       result.plannedWakes.push(
         ...sysRouted.planned.map((w) => ({ ...w, reason: 'breaker' as const, delayMs: 0 })),
       );
-      result.skipped.push(...sysRouted.skipped);
+      result.skipped.push(...sysRouted.skipped.map(cloneSkipped));
     }
 
     if (intentKey) {
-      this.state.intents[intentKey] = { requestHash, result: clone(result) };
+      const record: SwarmIntentRecord = {
+        key: intentKey,
+        requestHash,
+        kind: 'post',
+        seq: message.seq,
+        breakerSeqs,
+        plannedWakes: result.plannedWakes.map(cloneWake),
+        skipped: result.skipped.map(cloneSkipped),
+        breakers: result.breakers.map(cloneBreaker),
+        warnings: result.warnings.slice(),
+      };
+      entry.intent = record;
+      this.intents.set(intentKey, record);
     }
+
     await this.persist();
     return result;
   }
@@ -302,18 +605,18 @@ export class SwarmStore {
       throw new SwarmError('DEPTH_LIMIT', 'Members at depth 2 cannot spawn further members.');
     }
     assertMemberName(input.name);
-    if (this.state.members.some((m) => m.name === input.name)) {
+    if (this.members.some((m) => m.name === input.name)) {
       throw new SwarmError('CONFLICT', `Member "${input.name}" already exists.`);
     }
-    if (!this.state.swarm.allowedAdapters.includes(input.adapterId)) {
+    if (!this.swarm.allowedAdapters.includes(input.adapterId)) {
       throw new SwarmError(
         'SCOPE_DENIED',
-        `Adapter "${input.adapterId}" is not in this swarm's allowed adapters: ${this.state.swarm.allowedAdapters.join(', ')}.`,
+        `Adapter "${input.adapterId}" is not in this swarm's allowed adapters: ${this.swarm.allowedAdapters.join(', ')}.`,
       );
     }
     if (
       permissionRank(input.permission) > permissionRank(parent.permission) ||
-      permissionRank(input.permission) > permissionRank(this.state.swarm.permissionCeiling)
+      permissionRank(input.permission) > permissionRank(this.swarm.permissionCeiling)
     ) {
       throw new SwarmError(
         'SCOPE_DENIED',
@@ -338,7 +641,7 @@ export class SwarmStore {
       workspaceMode,
     });
     if (intentKey) {
-      const existing = this.state.intents[intentKey];
+      const existing = this.intents.get(intentKey);
       if (existing) {
         if (existing.requestHash !== requestHash) {
           throw new SwarmError(
@@ -346,12 +649,14 @@ export class SwarmStore {
             `Idempotency key "${input.idempotencyKey}" was already used with a different payload.`,
           );
         }
-        return existing.result as SwarmSpawnResult;
+        const replayed = this.replaySpawn(existing);
+        await this.persist();
+        return replayed;
       }
     }
 
     const iso = this.now().toISOString();
-    const headSeq = this.state.swarm.boardHeadSeq;
+    const headSeq = this.swarm.boardHeadSeq;
     const member: SwarmMemberRecord = {
       name: input.name,
       memberId: `sm_${randomUUID().replace(/-/g, '').slice(0, 16)}`,
@@ -377,9 +682,10 @@ export class SwarmStore {
       createdAt: iso,
       updatedAt: iso,
     };
-    this.state.members.push(member);
+    this.members.push(member);
+    this.stateDirty = true;
 
-    const briefMessage = this.appendMessage({
+    const briefEntry = this.appendMessage({
       sender: parent.name,
       senderDepth: parent.depth,
       kind: 'brief',
@@ -388,25 +694,41 @@ export class SwarmStore {
       replyToSeq: null,
       body,
     });
-    const routed = this.route(briefMessage, false);
+    const routed = this.route(briefEntry.message, false);
 
-    const activeWorkers = this.state.members.filter(
+    const activeWorkers = this.members.filter(
       (m) => m.role === 'worker' && m.state !== 'killed',
     ).length;
-    this.state.swarm.epochWakeLimit = Math.max(
-      this.state.swarm.epochWakeLimit,
+    this.swarm.epochWakeLimit = Math.max(
+      this.swarm.epochWakeLimit,
       computeEpochWakeLimit(activeWorkers),
     );
+    this.stateDirty = true;
 
     const result: SwarmSpawnResult = {
-      member: clone(member),
-      briefMessage,
-      plannedWakes: routed.planned,
-      skipped: routed.skipped,
+      member: cloneMember(member),
+      briefMessage: cloneMessage(briefEntry.message),
+      plannedWakes: routed.planned.map(cloneWake),
+      skipped: routed.skipped.map(cloneSkipped),
     };
+
     if (intentKey) {
-      this.state.intents[intentKey] = { requestHash, result: clone(result) };
+      const record: SwarmIntentRecord = {
+        key: intentKey,
+        requestHash,
+        kind: 'spawn',
+        seq: briefEntry.message.seq,
+        breakerSeqs: [],
+        plannedWakes: result.plannedWakes.map(cloneWake),
+        skipped: result.skipped.map(cloneSkipped),
+        breakers: [],
+        warnings: [],
+        member: cloneMember(member),
+      };
+      briefEntry.intent = record;
+      this.intents.set(intentKey, record);
     }
+
     await this.persist();
     return result;
   }
@@ -425,20 +747,21 @@ export class SwarmStore {
     }
 
     const fromSeq = member.deliveredSeq;
-    const toSeq = this.state.swarm.boardHeadSeq;
-    const unread = this.state.board.filter((m) => m.seq > fromSeq && m.seq <= toSeq);
+    const toSeq = this.swarm.boardHeadSeq;
+    const unread = this.collectRange(fromSeq + 1, toSeq);
     const { kept, folded } = foldDelta(unread, member.name);
 
     member.state = 'working';
     member.deliveredSeq = toSeq;
     member.updatedAt = this.now().toISOString();
+    this.stateDirty = true;
     await this.persist();
 
     return {
       memberName: name,
       fromSeq,
       toSeq,
-      messages: clone(kept),
+      messages: kept.map(cloneMessage),
       foldedCount: folded.length,
       foldedSeqRange: folded.length > 0 ? [folded[0].seq, folded[folded.length - 1].seq] : null,
     };
@@ -462,9 +785,10 @@ export class SwarmStore {
       member.state = member.pendingWakeSeq > member.deliveredSeq ? 'queued' : 'waiting';
     }
     member.updatedAt = this.now().toISOString();
+    this.stateDirty = true;
     await this.persist();
 
-    return { member: clone(member), requeue: member.state === 'queued' };
+    return { member: cloneMember(member), requeue: member.state === 'queued' };
   }
 
   async setMemberSession(
@@ -476,8 +800,9 @@ export class SwarmStore {
     if (session.worktreePath !== undefined) member.worktreePath = session.worktreePath;
     if (session.branch !== undefined) member.branch = session.branch;
     member.updatedAt = this.now().toISOString();
+    this.stateDirty = true;
     await this.persist();
-    return clone(member);
+    return cloneMember(member);
   }
 
   async setMemberState(
@@ -489,8 +814,9 @@ export class SwarmStore {
     member.state = state;
     if (error !== undefined) member.lastError = error;
     member.updatedAt = this.now().toISOString();
+    this.stateDirty = true;
     await this.persist();
-    return clone(member);
+    return cloneMember(member);
   }
 
   async killMember(name: string): Promise<{ member: SwarmMemberRecord; killed: SwarmMemberRecord[] }> {
@@ -503,36 +829,39 @@ export class SwarmStore {
       if (current.state === 'killed') continue;
       current.state = 'killed';
       current.updatedAt = iso;
-      killed.push(clone(current));
-      for (const child of this.state.members) {
+      killed.push(cloneMember(current));
+      for (const child of this.members) {
         if (child.spawnedBy === current.name) queue.push(child);
       }
     }
+    this.stateDirty = true;
     await this.persist();
-    return { member: clone(member), killed };
+    return { member: cloneMember(member), killed };
   }
 
   async refillBudget(extra: number = SWARM_BUDGET_REFILL_DEFAULT): Promise<SwarmSnapshot> {
     if (!Number.isFinite(extra) || extra <= 0) {
       throw new SwarmError('INVALID_REQUEST', 'Budget refill must be a positive number.');
     }
-    this.state.swarm.epochWakeLimit += Math.floor(extra);
+    this.swarm.epochWakeLimit += Math.floor(extra);
     if (
-      this.state.swarm.status === 'needs_attention' &&
-      this.state.swarm.attentionReason === 'EPOCH_WAKE_BUDGET_EXHAUSTED'
+      this.swarm.status === 'needs_attention' &&
+      this.swarm.attentionReason === 'EPOCH_WAKE_BUDGET_EXHAUSTED'
     ) {
-      this.state.swarm.status = 'active';
-      this.state.swarm.attentionReason = null;
+      this.swarm.status = 'active';
+      this.swarm.attentionReason = null;
     }
-    this.state.swarm.updatedAt = this.now().toISOString();
+    this.swarm.updatedAt = this.now().toISOString();
+    this.stateDirty = true;
     await this.persist();
     return this.snapshot();
   }
 
   async setStatus(status: SwarmStatus, attentionReason: string | null = null): Promise<SwarmSnapshot> {
-    this.state.swarm.status = status;
-    this.state.swarm.attentionReason = attentionReason;
-    this.state.swarm.updatedAt = this.now().toISOString();
+    this.swarm.status = status;
+    this.swarm.attentionReason = attentionReason;
+    this.swarm.updatedAt = this.now().toISOString();
+    this.stateDirty = true;
     await this.persist();
     return this.snapshot();
   }
@@ -542,7 +871,7 @@ export class SwarmStore {
   }
 
   private requireActive(): void {
-    const { status, attentionReason } = this.state.swarm;
+    const { status, attentionReason } = this.swarm;
     if (status !== 'active') {
       throw new SwarmError(
         'STATE_CONFLICT',
@@ -559,13 +888,12 @@ export class SwarmStore {
     mentions: string[];
     replyToSeq: number | null;
     body: string;
-  }): SwarmBoardMessage {
-    const { swarm } = this.state;
-    const seq = swarm.boardHeadSeq + 1;
+  }): SwarmBoardLogEntry {
+    const seq = this.swarm.boardHeadSeq + 1;
     const message: SwarmBoardMessage = {
       seq,
       id: `msg_${randomUUID().replace(/-/g, '').slice(0, 16)}`,
-      epoch: swarm.epoch,
+      epoch: this.swarm.epoch,
       sender: input.sender,
       senderDepth: input.senderDepth,
       kind: input.kind,
@@ -575,43 +903,283 @@ export class SwarmStore {
       body: input.body,
       createdAt: this.now().toISOString(),
     };
-    this.state.board.push(message);
-    swarm.boardHeadSeq = seq;
-    swarm.updatedAt = message.createdAt;
-    return message;
+    const entry: SwarmBoardLogEntry = { message };
+    this.board.push(message);
+    this.pendingEntries.push(entry);
+    // boardHeadSeq and updatedAt are re-derived from the board log on open, so a pure board
+    // append does not force a state file rewrite.
+    this.swarm.boardHeadSeq = seq;
+    this.swarm.updatedAt = message.createdAt;
+    return entry;
   }
 
   private route(message: SwarmBoardMessage, userOrigin: boolean): SwarmRouteResult {
-    return routePost({
-      swarm: this.state.swarm,
-      members: this.state.members,
-      edges: this.state.edges,
+    const routed = routePost({
+      swarm: this.swarm,
+      members: this.members,
+      edges: this.edges,
       message,
       now: this.now().getTime(),
       userOrigin,
     });
+    if (routed.mutated) this.stateDirty = true;
+    return routed;
   }
 
-  private async persist(): Promise<void> {
-    const dir = path.dirname(this.filePath);
-    await fs.mkdir(dir, { recursive: true });
-    const payload = JSON.stringify(this.state, null, 2);
+  private replayPost(record: SwarmIntentRecord): SwarmPostResult {
+    const message = this.requireLiveMessage(record.seq, record.key);
+    const breakerMessages = record.breakerSeqs.map((seq) =>
+      cloneMessage(this.requireLiveMessage(seq, record.key)),
+    );
+    return {
+      message: cloneMessage(message),
+      plannedWakes: record.plannedWakes.map(cloneWake),
+      skipped: record.skipped.map(cloneSkipped),
+      breakers: record.breakers.map(cloneBreaker),
+      warnings: record.warnings.slice(),
+      breakerMessages,
+    };
+  }
+
+  private replaySpawn(record: SwarmIntentRecord): SwarmSpawnResult {
+    if (!record.member) {
+      throw new SwarmError(
+        'CONFLICT',
+        `Idempotency key "${record.key}" cannot be replayed: the spawn record is incomplete.`,
+      );
+    }
+    return {
+      member: cloneMember(record.member),
+      briefMessage: cloneMessage(this.requireLiveMessage(record.seq, record.key)),
+      plannedWakes: record.plannedWakes.map(cloneWake),
+      skipped: record.skipped.map(cloneSkipped),
+    };
+  }
+
+  private requireLiveMessage(seq: number, intentKey: string): SwarmBoardMessage {
+    const message = this.board.find((m) => m.seq === seq);
+    if (!message) {
+      throw new SwarmError(
+        'NOT_FOUND',
+        `Idempotency key "${intentKey}" points at board message #${seq}, which is no longer live.`,
+      );
+    }
+    return message;
+  }
+
+  private collectRange(fromSeq: number, toSeq: number): SwarmBoardMessage[] {
+    if (toSeq < fromSeq) return [];
+    const collected: SwarmBoardMessage[] = [];
+    let lastSeq = 0;
+
+    if (fromSeq <= this.archivedThroughSeq) {
+      for (const entry of this.loadArchiveEntries()) {
+        const { seq } = entry.message;
+        if (seq < fromSeq || seq > toSeq || seq <= lastSeq) continue;
+        collected.push(entry.message);
+        lastSeq = seq;
+      }
+    }
+
+    for (const message of this.board) {
+      if (message.seq <= this.archivedThroughSeq || message.seq < fromSeq) continue;
+      if (message.seq > toSeq) break;
+      if (message.seq <= lastSeq) continue;
+      collected.push(message);
+      lastSeq = message.seq;
+    }
+
+    return collected;
+  }
+
+  private loadArchiveEntries(): SwarmBoardLogEntry[] {
+    let stat: fsSync.Stats;
+    try {
+      stat = fsSync.statSync(this.archivePath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
+    }
+
+    const key = `${stat.mtimeMs}:${stat.size}:${stat.ctimeMs}`;
+    if (this.archiveCache && this.archiveCache.key === key) {
+      return this.archiveCache.entries;
+    }
+
+    const raw = fsSync.readFileSync(this.archivePath, 'utf8');
+    const { entries } = parseBoardLog(raw, this.archivePath);
+    this.archiveCache = { key, entries };
+    return entries;
+  }
+
+  private async loadBoardLog(): Promise<void> {
+    let raw: string;
+    try {
+      raw = await fs.readFile(this.boardLogPath, 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
+    }
+
+    const { entries, warnings } = parseBoardLog(raw, this.boardLogPath);
+    this.openWarnings.push(...warnings);
+
+    const seen = new Set<number>();
+    const live: SwarmBoardMessage[] = [];
+    for (const entry of entries) {
+      const { seq } = entry.message;
+      if (seq <= this.archivedThroughSeq || seen.has(seq)) continue;
+      seen.add(seq);
+      live.push(entry.message);
+      if (entry.intent) this.intents.set(entry.intent.key, entry.intent);
+    }
+    live.sort((a, b) => a.seq - b.seq);
+    this.board = live;
+  }
+
+  /** The board log is the source of truth for the head sequence when the state file lags behind. */
+  private reconcileWithBoardLog(): void {
+    const last = this.board[this.board.length - 1];
+    if (!last) return;
+    if (last.seq > this.swarm.boardHeadSeq) this.swarm.boardHeadSeq = last.seq;
+    if (last.createdAt > this.swarm.updatedAt) this.swarm.updatedAt = last.createdAt;
+  }
+
+  private enqueueWrite<T>(op: () => Promise<T>): Promise<T> {
+    const result = this.writeQueue.then(op, op);
+    this.writeQueue = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
+  /**
+   * Single write queue: every disk mutation is serialized in memory-mutation order, so a rename
+   * can never land before an earlier change.
+   */
+  private persist(): Promise<void> {
+    return this.enqueueWrite(async () => {
+      await this.flushBoardEntries();
+      await this.archiveOverflow();
+      if (this.stateDirty) await this.writeState();
+    });
+  }
+
+  private async flushBoardEntries(): Promise<void> {
+    const count = this.pendingEntries.length;
+    if (count === 0) return;
+    const entries = this.pendingEntries.slice(0, count);
+    await fs.appendFile(this.boardLogPath, entries.map(serializeEntry).join(''), 'utf8');
+    this.pendingEntries.splice(0, count);
+  }
+
+  private async archiveOverflow(): Promise<void> {
+    const chunk = this.boardArchiveChunk;
+    while (this.board.length - this.maxLiveBoardMessages >= chunk) {
+      const evicted = this.board.slice(0, chunk);
+      const payload = evicted.map((message) => serializeEntry({ message })).join('');
+      await fs.appendFile(this.archivePath, payload, 'utf8');
+
+      this.board.splice(0, chunk);
+      this.archivedThroughSeq = evicted[evicted.length - 1].seq;
+      for (const [key, record] of this.intents) {
+        if (record.seq <= this.archivedThroughSeq) this.intents.delete(key);
+      }
+      this.stateDirty = true;
+      await this.writeState();
+
+      const tail = this.board.slice();
+      const tailMaxSeq = tail.length > 0 ? tail[tail.length - 1].seq : this.archivedThroughSeq;
+      this.removePendingUpTo(tailMaxSeq);
+      await this.writeBoardLogAtomically(tail.map((message) => ({ message })));
+    }
+  }
+
+  private removePendingUpTo(seq: number): void {
+    let index = 0;
+    while (index < this.pendingEntries.length && this.pendingEntries[index].message.seq <= seq) {
+      index += 1;
+    }
+    if (index > 0) this.pendingEntries.splice(0, index);
+  }
+
+  private async ensureDir(): Promise<void> {
+    if (this.dirEnsured) return;
+    await fs.mkdir(path.dirname(this.filePath), { recursive: true });
+    this.dirEnsured = true;
+  }
+
+  private async writeBoardLogAtomically(entries: SwarmBoardLogEntry[]): Promise<void> {
+    await this.ensureDir();
+    const payload = entries.map(serializeEntry).join('');
+    const tmp = `${this.boardLogPath}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`;
+    await fs.writeFile(tmp, payload, 'utf8');
+    await this.renameWithRetry(tmp, this.boardLogPath);
+  }
+
+  private async writeState(): Promise<void> {
+    await this.ensureDir();
+    const state: SwarmStateFileV2 = {
+      version: SWARM_STATE_FILE_VERSION,
+      swarm: this.swarm,
+      members: this.members,
+      edges: this.edges,
+      archivedThroughSeq: this.archivedThroughSeq,
+    };
+    const payload = JSON.stringify(state, null, 2);
     const tmp = `${this.filePath}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`;
     await fs.writeFile(tmp, payload, 'utf8');
+    await this.renameWithRetry(tmp, this.filePath);
+    this.stateDirty = false;
+  }
+
+  private async renameWithRetry(from: string, to: string): Promise<void> {
     for (let attempt = 1; attempt <= RENAME_MAX_ATTEMPTS; attempt += 1) {
       try {
-        await fs.rename(tmp, this.filePath);
+        await fs.rename(from, to);
         return;
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
         if (!code || !TRANSIENT_FS_CODES.has(code) || attempt === RENAME_MAX_ATTEMPTS) {
-          await fs.rm(tmp, { force: true }).catch(() => {});
+          await fs.rm(from, { force: true }).catch(() => {});
           throw error;
         }
         await sleep(25 * attempt);
       }
     }
   }
+}
+
+function migrateIntent(
+  key: string,
+  legacy: { requestHash: string; result: unknown },
+): SwarmIntentRecord | null {
+  const result = legacy.result as
+    | (Partial<SwarmPostResult> & Partial<SwarmSpawnResult>)
+    | undefined
+    | null;
+  if (!result || typeof result !== 'object') return null;
+
+  const postSeq = result.message?.seq;
+  const spawnSeq = result.briefMessage?.seq;
+  const isSpawn = typeof spawnSeq === 'number';
+
+  const seq = isSpawn ? spawnSeq : postSeq;
+  if (typeof seq !== 'number') return null;
+
+  return {
+    key,
+    requestHash: legacy.requestHash,
+    kind: isSpawn ? 'spawn' : 'post',
+    seq,
+    breakerSeqs: (result.breakerMessages ?? []).map((m) => m.seq),
+    plannedWakes: (result.plannedWakes ?? []).map(cloneWake),
+    skipped: (result.skipped ?? []).map(cloneSkipped),
+    breakers: (result.breakers ?? []).map(cloneBreaker),
+    warnings: (result.warnings ?? []).slice(),
+    ...(isSpawn && result.member ? { member: cloneMember(result.member) } : {}),
+  };
 }
 
 function foldDelta(

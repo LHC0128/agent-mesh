@@ -8,6 +8,9 @@ import readline from 'node:readline';
 const logDir = process.env.FAKE_SWARM_LOG_DIR;
 const logFile = logDir ? path.join(logDir, `agent-${process.pid}.jsonl`) : null;
 const disableLoadSession = process.env.FAKE_SWARM_DISABLE_LOAD_SESSION === '1';
+// Opt-in delays so tests can prove that N sessions are created / closed in parallel.
+const sessionNewDelayMs = Number(process.env.FAKE_SWARM_SESSION_NEW_DELAY_MS ?? 0);
+const sessionCloseDelayMs = Number(process.env.FAKE_SWARM_SESSION_CLOSE_DELAY_MS ?? 0);
 
 const sessions = new Map();
 const pendingRequests = new Map();
@@ -260,6 +263,9 @@ async function handleRequest(id, method, params) {
       cwd: params.cwd,
       mcpServers: state.mcpServers,
     });
+    if (sessionNewDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, sessionNewDelayMs));
+    }
     sendResult(id, { sessionId, ...sessionView(state), _meta: { cwd: params.cwd } });
     return;
   }
@@ -290,6 +296,9 @@ async function handleRequest(id, method, params) {
   if (method === 'session/close') {
     await log({ type: 'session_close', sessionId: params?.sessionId });
     sessions.delete(params?.sessionId);
+    if (sessionCloseDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, sessionCloseDelayMs));
+    }
     sendResult(id, {});
     return;
   }

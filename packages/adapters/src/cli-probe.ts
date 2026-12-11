@@ -72,25 +72,24 @@ async function main() {
     return;
   }
 
-  const reports: AcpProbeReport[] = [];
-  for (const adapter of selected) {
-    if (!adapter.found || !adapter.spec) {
-      reports.push({
-        id: adapter.id,
-        title: adapter.title,
-        tier: adapter.tier,
-        command: adapter.searchedPaths[0] ?? adapter.id,
-        args: [],
-        cwd: '',
-        ok: false,
-        durationMs: 0,
-        error: { code: 'NOT_FOUND', message: `Executable not found in: ${adapter.searchedPaths.join(', ')}` },
-      });
-      continue;
-    }
-    const report = await probeAcpAgent(adapter.spec, { commandWaitMs: 800, timeoutMs: 25_000 });
-    reports.push(report);
-  }
+  const reports: AcpProbeReport[] = await Promise.all(
+    selected.map(async (adapter): Promise<AcpProbeReport> => {
+      if (!adapter.found || !adapter.spec) {
+        return {
+          id: adapter.id,
+          title: adapter.title,
+          tier: adapter.tier,
+          command: adapter.searchedPaths[0] ?? adapter.id,
+          args: [],
+          cwd: '',
+          ok: false,
+          durationMs: 0,
+          error: { code: 'NOT_FOUND', message: `Executable not found in: ${adapter.searchedPaths.join(', ')}` },
+        };
+      }
+      return probeAcpAgent(adapter.spec, { commandWaitMs: 800, timeoutMs: 25_000 });
+    }),
+  );
 
   if (jsonOutput) {
     console.log(JSON.stringify(reports, null, 2));

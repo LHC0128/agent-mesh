@@ -183,6 +183,7 @@ test('AcpConnection promptTurn collects thoughts, text, toolCalls, and permissio
     await conn.initialize();
     const session = await conn.newSession(here, []);
     const result = await conn.promptTurn(session.sessionId, 'NEED_PERMISSION_WRITE', {
+      collectEvents: true,
       onEvent: (event) => observed.push(event),
     });
 

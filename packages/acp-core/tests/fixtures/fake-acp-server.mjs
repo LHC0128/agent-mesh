@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+import * as fs from 'node:fs';
 import { Readable, Writable } from 'node:stream';
 import { AgentSideConnection, PROTOCOL_VERSION, ndJsonStream } from '@agentclientprotocol/sdk';
 
@@ -7,6 +9,31 @@ const stream = ndJsonStream(
 );
 
 const disableLoadSession = process.env.FAKE_ACP_DISABLE_LOAD_SESSION === '1';
+const failInitialize = process.env.FAKE_ACP_FAIL_INITIALIZE === '1';
+const hangInitialize = process.env.FAKE_ACP_HANG_INITIALIZE === '1';
+const methodLog = process.env.FAKE_ACP_METHOD_LOG;
+const childPidFile = process.env.FAKE_ACP_CHILD_PID_FILE;
+const pidFile = process.env.FAKE_ACP_PID_FILE;
+
+function logMethod(name) {
+  if (!methodLog) return;
+  try {
+    fs.appendFileSync(methodLog, `${name}\n`);
+  } catch {
+    // Logging must never break the fake agent.
+  }
+}
+
+if (pidFile) {
+  fs.writeFileSync(pidFile, String(process.pid), 'utf8');
+}
+
+if (childPidFile) {
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    stdio: 'ignore',
+  });
+  fs.writeFileSync(childPidFile, String(child.pid), 'utf8');
+}
 
 let sessionCounter = 0;
 const sessions = new Map();
@@ -49,6 +76,13 @@ function createDefaultSessionState(cwd) {
 new AgentSideConnection(
   (conn) => ({
     async initialize() {
+      logMethod('initialize');
+      if (failInitialize) {
+        throw new Error('fake initialize failure');
+      }
+      if (hangInitialize) {
+        await new Promise(() => {});
+      }
       return {
         protocolVersion: PROTOCOL_VERSION,
         agentInfo: { name: 'fake-acp-agent', title: 'Fake ACP Agent', version: '0.1.0' },
@@ -60,6 +94,7 @@ new AgentSideConnection(
       };
     },
     async newSession(params) {
+      logMethod('session/new');
       const sessionId = `fake-sess-${++sessionCounter}`;
       const state = createDefaultSessionState(params.cwd);
       sessions.set(sessionId, state);
@@ -86,6 +121,7 @@ new AgentSideConnection(
       };
     },
     async loadSession(params) {
+      logMethod('session/load');
       let state = sessions.get(params.sessionId);
       if (!state) {
         state = createDefaultSessionState(params.cwd);
@@ -106,6 +142,7 @@ new AgentSideConnection(
       };
     },
     async setSessionMode(params) {
+      logMethod('session/set_mode');
       const state = sessions.get(params.sessionId);
       if (state) {
         state.modes.currentModeId = params.modeId;
@@ -120,6 +157,7 @@ new AgentSideConnection(
       return {};
     },
     async setSessionConfigOption(params) {
+      logMethod('session/set_config_option');
       const state = sessions.get(params.sessionId) ?? createDefaultSessionState(process.cwd());
       sessions.set(params.sessionId, state);
       state.configOptions = state.configOptions.map((opt) =>
@@ -130,6 +168,7 @@ new AgentSideConnection(
       };
     },
     async extMethod(method, params) {
+      logMethod(method);
       if (method === 'session/set_model') {
         const state = sessions.get(params?.sessionId);
         if (state && typeof params?.modelId === 'string') {
@@ -143,6 +182,7 @@ new AgentSideConnection(
       return {};
     },
     async prompt(params) {
+      logMethod('session/prompt');
       const textBlock = params.prompt.find((b) => b.type === 'text');
       const promptText = textBlock && 'text' in textBlock ? textBlock.text : '';
       const state = sessions.get(params.sessionId);
@@ -274,12 +314,14 @@ new AgentSideConnection(
       return { stopReason: 'end_turn' };
     },
     async cancel(params) {
+      logMethod('session/cancel');
       const pending = pendingTurns.get(params.sessionId);
       if (pending) {
         pending.cancel();
       }
     },
     async closeSession(params) {
+      logMethod('session/close');
       const pending = pendingTurns.get(params.sessionId);
       if (pending) {
         pending.cancel();

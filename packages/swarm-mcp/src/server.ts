@@ -144,12 +144,26 @@ const SPAWN_TOOL: SwarmMcpToolDefinition = {
   },
 };
 
-export const SWARM_MCP_TOOLS: readonly SwarmMcpToolDefinition[] = [
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const key of Object.keys(value as Record<string, unknown>)) {
+      deepFreeze((value as Record<string, unknown>)[key]);
+    }
+  }
+  return value;
+}
+
+/**
+ * The tool list is a frozen constant: it never grows with the board or the roster, so an agent
+ * that cached `tools/list` at connect time keeps a complete view of the swarm tools.
+ */
+export const SWARM_MCP_TOOLS: readonly SwarmMcpToolDefinition[] = deepFreeze([
   STATUS_TOOL,
   POST_TOOL,
   READ_BOARD_TOOL,
   SPAWN_TOOL,
-];
+]);
 
 export function toolsForMember(ctx: SwarmMcpMemberContext): SwarmMcpToolDefinition[] {
   return SWARM_MCP_TOOLS.filter((tool) => (tool.name === 'swarm_spawn' ? ctx.depth < 2 : true));

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { SwarmMcpHttpServer } from '../dist/index.js';
+import { SWARM_MCP_TOOLS, SwarmMcpHttpServer } from '../dist/index.js';
 
 const members = new Map([
   ['tok-coord', { swarmId: 's1', memberName: 'coordinator', role: 'coordinator', depth: 0 }],
@@ -130,6 +130,24 @@ describe('swarm mcp tool exposure', () => {
   it('refuses unknown tool names', async () => {
     const res = await callTool('tok-coord', 'swarm_kill', {});
     assert.equal(res.body.result.isError, true);
+  });
+
+  it('keeps the tool list constant while the board grows', async () => {
+    const before = await rpc('tok-coord', { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+
+    for (let index = 0; index < 40; index += 1) {
+      await callTool('tok-coord', 'swarm_post', {
+        idempotency_key: `grow-${index}`,
+        kind: 'status_update',
+        body: `post ${index}`,
+      });
+    }
+
+    const after = await rpc('tok-coord', { jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    assert.equal(after.body.result.tools.length, 4);
+    assert.deepEqual(after.body.result.tools, before.body.result.tools);
+    assert.ok(Object.isFrozen(SWARM_MCP_TOOLS), 'the tool list is a frozen constant');
+    assert.ok(Object.isFrozen(SWARM_MCP_TOOLS[0].inputSchema));
   });
 });
 

@@ -33,6 +33,8 @@ export interface SwarmRouteResult {
   breakers: SwarmBreaker[];
   warnings: string[];
   budgetExhausted: boolean;
+  /** True when routing changed a member, an edge or the swarm record (callers use it to skip state writes). */
+  mutated: boolean;
 }
 
 function findMember(members: SwarmMemberRecord[], name: string): SwarmMemberRecord | undefined {
@@ -43,7 +45,7 @@ function getOrCreateEdge(
   edges: SwarmLoopEdge[],
   pairKey: string,
   nowIso: string,
-): SwarmLoopEdge {
+): { edge: SwarmLoopEdge; created: boolean } {
   let edge = edges.find((e) => e.pairKey === pairKey);
   if (!edge) {
     edge = {
@@ -55,14 +57,19 @@ function getOrCreateEdge(
       updatedAt: nowIso,
     };
     edges.push(edge);
+    return { edge, created: true };
   }
-  return edge;
+  return { edge, created: false };
 }
 
-function isRateLimited(member: SwarmMemberRecord, now: number): boolean {
+function isRateLimited(
+  member: SwarmMemberRecord,
+  now: number,
+): { limited: boolean; mutated: boolean } {
   const recent = member.recentWakeAt.filter((t) => now - t < SWARM_RATE_LIMIT_WINDOW_MS);
-  member.recentWakeAt = recent;
-  return recent.length >= SWARM_RATE_LIMIT_MAX_WAKES;
+  const mutated = recent.length !== member.recentWakeAt.length;
+  if (mutated) member.recentWakeAt = recent;
+  return { limited: recent.length >= SWARM_RATE_LIMIT_MAX_WAKES, mutated };
 }
 
 function resolveTargets(
@@ -110,6 +117,7 @@ export function routePost(input: SwarmRouteInput): SwarmRouteResult {
   const breakers: SwarmBreaker[] = [];
   const warnings: string[] = [];
   let budgetExhausted = false;
+  let mutated = false;
 
   const { targets, skipped } = resolveTargets(input);
   const nowIso = new Date(now).toISOString();
@@ -129,13 +137,16 @@ export function routePost(input: SwarmRouteInput): SwarmRouteResult {
 
     if (peerAuto) {
       const pairKey = canonicalPairKey(message.sender as string, target.name);
-      const edge = getOrCreateEdge(edges, pairKey, nowIso);
+      const { edge, created } = getOrCreateEdge(edges, pairKey, nowIso);
+      if (created) mutated = true;
 
       if (edge.paused) {
         skipped.push({ memberName: target.name, reason: 'edge_paused' });
         continue;
       }
-      if (isRateLimited(target, now)) {
+      const rateLimit = isRateLimited(target, now);
+      if (rateLimit.mutated) mutated = true;
+      if (rateLimit.limited) {
         skipped.push({ memberName: target.name, reason: 'rate_limited' });
         continue;
       }
@@ -148,6 +159,7 @@ export function routePost(input: SwarmRouteInput): SwarmRouteResult {
       edge.totalHops += 1;
       edge.textOnlyStreak = sender?.lastTurnHadExternalEvidence === false ? edge.textOnlyStreak + 1 : 0;
       edge.updatedAt = nowIso;
+      mutated = true;
 
       if (edge.totalHops > SWARM_DEFAULT_PAIR_HARD_CAP) {
         edge.paused = true;
@@ -183,6 +195,7 @@ export function routePost(input: SwarmRouteInput): SwarmRouteResult {
     }
     target.recentWakeAt.push(now);
     target.updatedAt = nowIso;
+    mutated = true;
 
     const reason: SwarmPlannedWake['reason'] =
       message.kind === 'brief'
@@ -205,5 +218,5 @@ export function routePost(input: SwarmRouteInput): SwarmRouteResult {
     });
   }
 
-  return { planned, skipped, breakers, warnings, budgetExhausted };
+  return { planned, skipped, breakers, warnings, budgetExhausted, mutated };
 }

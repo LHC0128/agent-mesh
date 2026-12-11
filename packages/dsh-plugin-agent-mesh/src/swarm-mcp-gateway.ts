@@ -1,6 +1,18 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { SWARM_MCP_TOOLS } from '@agent-mesh/swarm-mcp';
+import {
+  SWARM_MCP_TOOLS,
+  toolsForMember,
+  type SwarmMcpBackend,
+  type SwarmMcpMemberContext,
+} from '@agent-mesh/swarm-mcp';
+
+export interface SwarmMcpJsonRpcMessage {
+  jsonrpc?: string;
+  id?: string | number | null;
+  method?: string;
+  params?: Record<string, unknown>;
+}
 
 /**
  * How the gateway should serve one bearer token.
@@ -8,12 +20,16 @@ import { SWARM_MCP_TOOLS } from '@agent-mesh/swarm-mcp';
  * - `unauthorized`: the token was never issued by this plugin.
  * - `idle`: the token is known but no swarm is bound to it. The tool list stays visible
  *   because agents cache it at connect time; calls answer with an explicit error.
- * - `bound`: forward to the swarm MCP server that owns the member.
+ * - `bound`: dispatch in-process for the member the token belongs to.
  */
 export type SwarmMcpGatewayRoute =
   | { kind: 'unauthorized' }
   | { kind: 'idle' }
-  | { kind: 'bound'; baseUrl: string; memberName: string };
+  | {
+      kind: 'bound';
+      memberName: string;
+      dispatch: (message: SwarmMcpJsonRpcMessage) => Promise<Record<string, unknown>>;
+    };
 
 export interface SwarmMcpGatewayLogEntry {
   httpMethod: string;
@@ -21,21 +37,18 @@ export interface SwarmMcpGatewayLogEntry {
   member: string | null;
   rpcMethods: string[];
   status: number;
-  forwarded: boolean;
 }
 
-interface JsonRpcMessage {
-  jsonrpc?: string;
-  id?: string | number | null;
-  method?: string;
-  params?: Record<string, unknown>;
-}
+export type SwarmMcpDispatcher = (
+  ctx: SwarmMcpMemberContext,
+  message: SwarmMcpJsonRpcMessage,
+) => Promise<Record<string, unknown>>;
 
 const IDLE_TOOL_CALL_TEXT =
   'No Agent Mesh swarm is active for this session. Start a swarm from the Agent Mesh panel to get the swarm_* tools.';
 
 const EMPTY_TOOL_LIST_TEXT =
-  'The swarm tool list is empty, which would make the swarm tools invisible to an agent that cached its tool list at connect time. Always serve the full swarm tool list.';
+  'The swarm tool list is empty, which would make the swarm tools invisible to an agent that cached its tool list at connect time. Every member must be served at least swarm_status, swarm_post and swarm_read_board.';
 
 function readBody(req: http.IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -61,7 +74,31 @@ function toolResult(value: unknown, isError = false): Record<string, unknown> {
   };
 }
 
-function dispatchIdle(message: JsonRpcMessage): Record<string, unknown> {
+function requireString(args: Record<string, unknown>, key: string): string {
+  const value = args[key];
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error(`"${key}" must be a non-empty string.`);
+  }
+  return value;
+}
+
+function optionalString(args: Record<string, unknown>, key: string): string | undefined {
+  const value = args[key];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'string') throw new Error(`"${key}" must be a string.`);
+  return value;
+}
+
+function optionalNumber(args: Record<string, unknown>, key: string): number | undefined {
+  const value = args[key];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(`"${key}" must be a number.`);
+  }
+  return value;
+}
+
+function dispatchIdle(message: SwarmMcpJsonRpcMessage): Record<string, unknown> {
   const id = message.id as string | number;
   const params = (message.params ?? {}) as Record<string, unknown>;
   switch (message.method) {
@@ -92,6 +129,118 @@ function dispatchIdle(message: JsonRpcMessage): Record<string, unknown> {
         error: { code: -32601, message: `Method not found: ${message.method ?? '(none)'}` },
       };
   }
+}
+
+async function callTool(
+  backend: SwarmMcpBackend,
+  ctx: SwarmMcpMemberContext,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<unknown> {
+  switch (name) {
+    case 'swarm_status':
+      return backend.status(ctx);
+    case 'swarm_post': {
+      const mentions = args.mentions;
+      if (mentions !== undefined && !Array.isArray(mentions)) {
+        throw new Error('"mentions" must be an array of member names.');
+      }
+      return backend.post(ctx, {
+        idempotency_key: requireString(args, 'idempotency_key'),
+        kind: requireString(args, 'kind'),
+        body: requireString(args, 'body'),
+        mentions: (mentions ?? []).map((m) => {
+          if (typeof m !== 'string') throw new Error('"mentions" must contain only strings.');
+          return m;
+        }),
+        priority: optionalString(args, 'priority'),
+        reply_to_seq: optionalNumber(args, 'reply_to_seq'),
+      });
+    }
+    case 'swarm_read_board':
+      return backend.readBoard(ctx, {
+        from_seq: optionalNumber(args, 'from_seq'),
+        to_seq: optionalNumber(args, 'to_seq'),
+        limit: optionalNumber(args, 'limit'),
+        sender: optionalString(args, 'sender'),
+        mentions_me: typeof args.mentions_me === 'boolean' ? args.mentions_me : undefined,
+      });
+    case 'swarm_spawn':
+      return backend.spawn(ctx, {
+        idempotency_key: requireString(args, 'idempotency_key'),
+        name: requireString(args, 'name'),
+        brief: requireString(args, 'brief'),
+        adapter_id: requireString(args, 'adapter_id'),
+        permission: requireString(args, 'permission'),
+        workspace_mode: optionalString(args, 'workspace_mode'),
+        model: optionalString(args, 'model'),
+        reasoning_effort: optionalString(args, 'reasoning_effort'),
+      });
+    default:
+      throw new Error(`Unhandled tool "${name}".`);
+  }
+}
+
+/**
+ * In-process JSON-RPC dispatch for a bound member. It mirrors `SwarmMcpHttpServer`, so the
+ * gateway can answer member tool calls without a second HTTP hop.
+ */
+export function createSwarmMcpDispatcher(backend: SwarmMcpBackend): SwarmMcpDispatcher {
+  return async (ctx, message) => {
+    const id = message.id as string | number;
+    const params = (message.params ?? {}) as Record<string, unknown>;
+
+    switch (message.method) {
+      case 'initialize':
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            protocolVersion:
+              typeof params.protocolVersion === 'string' ? params.protocolVersion : '2025-06-18',
+            capabilities: { tools: { listChanged: false } },
+            serverInfo: { name: 'agent-mesh-swarm', version: '0.1.0' },
+          },
+        };
+      case 'ping':
+        return { jsonrpc: '2.0', id, result: {} };
+      case 'tools/list': {
+        const tools = toolsForMember(ctx);
+        if (tools.length === 0) {
+          return { jsonrpc: '2.0', id, error: { code: -32603, message: EMPTY_TOOL_LIST_TEXT } };
+        }
+        return { jsonrpc: '2.0', id, result: { tools } };
+      }
+      case 'tools/call': {
+        const name = typeof params.name === 'string' ? params.name : '';
+        const args = (params.arguments ?? {}) as Record<string, unknown>;
+        const allowed = toolsForMember(ctx).some((tool) => tool.name === name);
+        if (!allowed) {
+          return {
+            jsonrpc: '2.0',
+            id,
+            result: toolResult(`Tool "${name}" is not available to member "${ctx.memberName}".`, true),
+          };
+        }
+        try {
+          return {
+            jsonrpc: '2.0',
+            id,
+            result: toolResult(await callTool(backend, ctx, name, args)),
+          };
+        } catch (error) {
+          const text = error instanceof Error ? error.message : String(error);
+          return { jsonrpc: '2.0', id, result: toolResult(text, true) };
+        }
+      }
+      default:
+        return {
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32601, message: `Method not found: ${message.method ?? '(none)'}` },
+        };
+    }
+  };
 }
 
 export class SwarmMcpGateway {
@@ -151,7 +300,7 @@ export class SwarmMcpGateway {
     const path = req.url ?? '/';
 
     if (route.kind === 'unauthorized') {
-      this.log(req.method ?? 'UNKNOWN', path, null, rpcMethods, 401, false);
+      this.log(req.method ?? 'UNKNOWN', path, null, rpcMethods, 401);
       res.writeHead(401, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ error: 'unauthorized' }));
       return;
@@ -165,63 +314,47 @@ export class SwarmMcpGateway {
       });
       this.openStreams.add(res);
       req.on('close', () => this.openStreams.delete(res));
-      this.log('GET', path, member, rpcMethods, 200, false);
+      this.log('GET', path, member, rpcMethods, 200);
       return;
     }
 
     if (req.method === 'DELETE') {
-      this.log('DELETE', path, member, rpcMethods, 200, false);
+      this.log('DELETE', path, member, rpcMethods, 200);
       res.writeHead(200).end();
       return;
     }
 
     if (req.method !== 'POST') {
-      this.log(req.method ?? 'UNKNOWN', path, member, rpcMethods, 405, false);
+      this.log(req.method ?? 'UNKNOWN', path, member, rpcMethods, 405);
       res.writeHead(405).end();
       return;
     }
 
     const raw = await readBody(req);
-
-    if (route.kind === 'bound') {
-      const upstream = await fetch(`${route.baseUrl}/mcp`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/json, text/event-stream',
-          authorization: req.headers.authorization ?? '',
-        },
-        body: raw,
-      });
-      const text = await upstream.text();
-      this.collectMethods(raw, rpcMethods);
-      this.log('POST', path, member, rpcMethods, upstream.status, true);
-      res.writeHead(upstream.status, {
-        'content-type': upstream.headers.get('content-type') ?? 'application/json',
-      });
-      res.end(text);
-      return;
-    }
-
-    let parsed: JsonRpcMessage | JsonRpcMessage[];
+    let parsed: SwarmMcpJsonRpcMessage | SwarmMcpJsonRpcMessage[];
     try {
-      parsed = JSON.parse(raw) as JsonRpcMessage | JsonRpcMessage[];
+      parsed = JSON.parse(raw) as SwarmMcpJsonRpcMessage | SwarmMcpJsonRpcMessage[];
     } catch {
-      this.log('POST', path, member, rpcMethods, 400, false);
+      this.log('POST', path, member, rpcMethods, 400);
       res.writeHead(400, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ error: 'invalid json' }));
       return;
     }
 
     const messages = Array.isArray(parsed) ? parsed : [parsed];
-    const responses: unknown[] = [];
     for (const message of messages) {
       if (typeof message.method === 'string') rpcMethods.push(message.method);
-      if (message.id === undefined || message.id === null) continue;
-      responses.push(dispatchIdle(message));
     }
 
-    this.log('POST', path, member, rpcMethods, responses.length > 0 ? 200 : 202, false);
+    const responses: unknown[] = [];
+    for (const message of messages) {
+      if (message.id === undefined || message.id === null) continue;
+      responses.push(
+        route.kind === 'bound' ? await route.dispatch(message) : dispatchIdle(message),
+      );
+    }
+
+    this.log('POST', path, member, rpcMethods, responses.length > 0 ? 200 : 202);
     if (responses.length === 0) {
       res.writeHead(202).end();
       return;
@@ -230,26 +363,14 @@ export class SwarmMcpGateway {
     res.end(JSON.stringify(Array.isArray(parsed) ? responses : responses[0]));
   }
 
-  private collectMethods(raw: string, into: string[]): void {
-    try {
-      const parsed = JSON.parse(raw) as JsonRpcMessage | JsonRpcMessage[];
-      for (const message of Array.isArray(parsed) ? parsed : [parsed]) {
-        if (typeof message.method === 'string') into.push(message.method);
-      }
-    } catch {
-      // The upstream server reports malformed payloads; logging is best effort.
-    }
-  }
-
   private log(
     httpMethod: string,
     path: string,
     member: string | null,
     rpcMethods: string[],
     status: number,
-    forwarded: boolean,
   ): void {
-    this.onLog?.({ httpMethod, path, member, rpcMethods, status, forwarded });
+    this.onLog?.({ httpMethod, path, member, rpcMethods, status });
   }
 }
 

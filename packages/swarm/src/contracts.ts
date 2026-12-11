@@ -33,6 +33,14 @@ export const SWARM_RATE_LIMIT_MAX_WAKES = 12;
 export const SWARM_EPOCH_WAKE_LIMIT_MIN = 30;
 export const SWARM_EPOCH_WAKE_LIMIT_MAX = 100;
 export const SWARM_BUDGET_REFILL_DEFAULT = 20;
+/** On-disk state file format written by `SwarmStore` (board messages live in a separate JSONL log). */
+export const SWARM_STATE_FILE_VERSION = 2;
+/** Record version of a single line in the append-only board log. */
+export const SWARM_BOARD_LOG_VERSION = 2;
+/** Upper bound of board messages kept in memory and in the live board log. */
+export const SWARM_BOARD_MAX_LIVE_MESSAGES = 1000;
+/** Oldest messages moved to the archive file in one pass once the live board is over the cap. */
+export const SWARM_BOARD_ARCHIVE_CHUNK = 256;
 
 export const SWARM_POST_KINDS = [
   'brief',
@@ -136,11 +144,57 @@ export interface SwarmRecord {
   updatedAt: string;
 }
 
+export interface SwarmBudget {
+  used: number;
+  limit: number;
+  remaining: number;
+}
+
 export interface SwarmSnapshot {
   swarm: SwarmRecord;
   members: SwarmMemberRecord[];
   edges: SwarmLoopEdge[];
-  budget: { used: number; limit: number; remaining: number };
+  budget: SwarmBudget;
+}
+
+/** Roster projection returned by `SwarmStore.readRoster()`; no deep copy of the board involved. */
+export interface SwarmRosterEntry {
+  name: string;
+  memberId: string;
+  role: SwarmRole;
+  depth: SwarmDepth;
+  spawnedBy: string | null;
+  adapterId: string;
+  model: string | null;
+  reasoningEffort: string | null;
+  permission: SwarmPermission;
+  workspaceMode: SwarmWorkspaceMode;
+  sessionId: string | null;
+  worktreePath: string | null;
+  branch: string | null;
+  state: SwarmMemberState;
+  deliveredSeq: number;
+  ackedSeq: number;
+  pendingWakeSeq: number;
+  lastError: string | null;
+  updatedAt: string;
+}
+
+/** Turn-relevant projection of a single member returned by `SwarmStore.readMemberState()`. */
+export interface SwarmMemberStatus {
+  name: string;
+  state: SwarmMemberState;
+  deliveredSeq: number;
+  ackedSeq: number;
+  pendingWakeSeq: number;
+  lastError: string | null;
+  updatedAt: string;
+}
+
+export interface SwarmBoardStats {
+  headSeq: number;
+  liveCount: number;
+  archivedThroughSeq: number;
 }
 
 export interface SwarmCreateInput {

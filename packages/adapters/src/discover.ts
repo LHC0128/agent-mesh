@@ -241,7 +241,7 @@ export function discoverOptionalAdapter(
   };
 }
 
-export function discoverAllAdapters(): DiscoveredAcpAdapter[] {
+function scanAllAdapters(): DiscoveredAcpAdapter[] {
   return [
     discoverDshAdapter(),
     discoverQoderAdapter(),
@@ -261,6 +261,94 @@ export function discoverAllAdapters(): DiscoveredAcpAdapter[] {
   ];
 }
 
+export interface DiscoverCacheStats {
+  ttlMs: number;
+  cached: boolean;
+  ageMs: number | null;
+  hits: number;
+  misses: number;
+  invalidations: number;
+}
+
+const DEFAULT_DISCOVER_TTL_MS = 60_000;
+
+interface DiscoverSnapshot {
+  entries: DiscoveredAcpAdapter[];
+  storedAt: number;
+}
+
+let snapshot: DiscoverSnapshot | undefined;
+let ttlMs = DEFAULT_DISCOVER_TTL_MS;
+let hits = 0;
+let misses = 0;
+let invalidations = 0;
+
+/**
+ * A cached entry is shared by every caller, so it is frozen: mutating it would
+ * silently corrupt later reads.
+ */
+function freezeAdapter(entry: DiscoveredAcpAdapter): DiscoveredAcpAdapter {
+  if (entry.spec) {
+    Object.freeze(entry.spec.args);
+    if (entry.spec.env) {
+      Object.freeze(entry.spec.env);
+    }
+    Object.freeze(entry.spec);
+  }
+  Object.freeze(entry.searchedPaths);
+  return Object.freeze(entry);
+}
+
+function currentSnapshot(): DiscoveredAcpAdapter[] {
+  const now = Date.now();
+  if (snapshot && now - snapshot.storedAt < ttlMs) {
+    hits += 1;
+    return snapshot.entries;
+  }
+  misses += 1;
+  const entries = scanAllAdapters().map(freezeAdapter);
+  snapshot = { entries, storedAt: now };
+  return entries;
+}
+
+/**
+ * Process-level memoized discovery. The scan costs thousands of `statSync` calls, so
+ * it is cached for `ttlMs` (default 60s) and shared with `findAdapter`.
+ */
+export function discoverAllAdapters(): DiscoveredAcpAdapter[] {
+  return currentSnapshot().slice();
+}
+
+/** Reads from the same cached scan as `discoverAllAdapters`; never triggers a second scan. */
 export function findAdapter(id: string): DiscoveredAcpAdapter | undefined {
-  return discoverAllAdapters().find((entry) => entry.id === id);
+  return currentSnapshot().find((entry) => entry.id === id);
+}
+
+/** Drops the cached scan so the next call re-scans the machine. */
+export function invalidateAdapterCache(): void {
+  if (snapshot) {
+    invalidations += 1;
+  }
+  snapshot = undefined;
+}
+
+export function configureDiscoverCache(options: { ttlMs?: number }): void {
+  if (options.ttlMs === undefined) return;
+  if (!Number.isFinite(options.ttlMs) || options.ttlMs < 0) {
+    throw new RangeError(
+      `discover cache ttlMs must be a non-negative finite number, got ${options.ttlMs}`,
+    );
+  }
+  ttlMs = options.ttlMs;
+}
+
+export function getDiscoverCacheStats(): DiscoverCacheStats {
+  return {
+    ttlMs,
+    cached: snapshot !== undefined,
+    ageMs: snapshot ? Date.now() - snapshot.storedAt : null,
+    hits,
+    misses,
+    invalidations,
+  };
 }

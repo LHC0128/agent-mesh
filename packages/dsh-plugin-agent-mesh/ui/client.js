@@ -18,6 +18,206 @@ window.__ModuleLoader__.load({
       newSession: 'New Session',
     };
 
+    /** The single request path: JSON in, JSON out, failures thrown. */
+    async function apiJson(url, options = {}) {
+      const res = await fetch(url, {
+        ...options,
+        headers: {
+          'content-type': 'application/json',
+          ...(options.headers || {}),
+        },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      return data;
+    }
+
+    const SERVER_ERROR_HINTS = [
+      [/failed to fetch|networkerror|load failed/i, '连不上本地服务'],
+      [/missing required/i, '请求缺少必填内容'],
+      [/not found/i, '目标不存在或已关闭'],
+      [/unknown agent mesh endpoint/i, '接口不存在'],
+      [/request body must be/i, '请求格式不正确'],
+      [/too large/i, '内容超过大小上限'],
+      [/untrusted host/i, '来源不被信任'],
+    ];
+
+    /** Server messages name protocol fields, so the UI only ever shows plain language. */
+    function describeError(error, fallback) {
+      const raw = error instanceof Error ? error.message : String(error ?? '');
+      const http = /^HTTP (\d+)$/.exec(raw);
+      if (http) return `${fallback}（HTTP ${http[1]}）`;
+      for (const [pattern, text] of SERVER_ERROR_HINTS) {
+        if (pattern.test(raw)) return `${fallback}：${text}`;
+      }
+      console.warn('[agent-mesh] request failed:', raw);
+      return fallback;
+    }
+
+    const STATUS_TONES = {
+      idle: 'ok',
+      running: 'warn',
+      error: 'err',
+      closed: 'muted',
+      active: 'ok',
+      needs_attention: 'warn',
+      stopped: 'muted',
+      ready: 'ok',
+      disabled: 'warn',
+      missing: 'warn',
+      paused: 'warn',
+      spawning: 'warn',
+      queued: 'warn',
+      working: 'warn',
+      waiting: 'muted',
+      failed: 'err',
+      killed: 'muted',
+    };
+    const STATUS_LABELS = {
+      idle: '空闲',
+      running: '运行中',
+      error: '出错',
+      closed: '已关闭',
+      active: '进行中',
+      needs_attention: '需要关注',
+      stopped: '已停止',
+      ready: '本机就绪',
+      disabled: '已停用',
+      missing: '未检测到 CLI',
+      paused: '已暂停',
+      spawning: '启动中',
+      queued: '排队中',
+      working: '工作中',
+      waiting: '待命',
+      failed: '失败',
+      killed: '已终止',
+    };
+
+    /** The only status badge in the client: one tone map, one label map. */
+    function StatusPill(props) {
+      const tone = props.tone || STATUS_TONES[props.status] || 'muted';
+      const label = props.label || STATUS_LABELS[props.status] || String(props.status || '');
+      return h(
+        'span',
+        { className: `am-pill ${tone}`, title: props.title || label },
+        h('span', { className: `am-dot ${tone}` }),
+        props.dotOnly ? null : label,
+      );
+    }
+
+    const SSE_DOWN_TEXT = '实时连接已断开，正在自动重连…';
+
+    /** The one place a failed request becomes visible. */
+    function ErrorRow() {
+      const s = useMeshStore();
+      if (!s.lastError) return null;
+      return h(
+        'div',
+        { className: 'am-error-inline', role: 'alert' },
+        s.lastError,
+        h(
+          'button',
+          { type: 'button', className: 'am-chip-x', title: '关闭', onClick: () => s.setError('') },
+          '×',
+        ),
+      );
+    }
+
+    const sessionUrl = (sessionId, suffix) =>
+      `/agent-mesh/api/sessions/${encodeURIComponent(sessionId)}${suffix}`;
+
+    async function loadSessionDiff(sessionId) {
+      const data = await apiJson(sessionUrl(sessionId, '/diff'));
+      return `branch: ${data.branch || '(detached)'}\n${data.diffText || '(暂无代码变更)'}`;
+    }
+
+    async function mergeSession(sessionId, options = {}) {
+      const { dryRun = false, strategy = 'merge', commitMessage } = options;
+      return apiJson(sessionUrl(sessionId, '/merge'), {
+        method: 'POST',
+        body: JSON.stringify({
+          strategy,
+          dryRun,
+          ...(commitMessage ? { commitMessage } : {}),
+        }),
+      });
+    }
+
+    async function closeAcpSession(sessionId, options = {}) {
+      const removeWorktree = Boolean(options.worktree);
+      return apiJson(sessionUrl(sessionId, '/close'), {
+        method: 'POST',
+        body: JSON.stringify({ removeWorktree, deleteBranch: removeWorktree, force: true }),
+      });
+    }
+
+    function describeMerge(result, dryRun) {
+      if (result?.ok) {
+        return dryRun ? '预检通过：可以合并' : `已合并到 ${result.targetBranch || '目标分支'}`;
+      }
+      const conflicts = (result?.conflictedFiles || []).length;
+      return `${dryRun ? '预检未通过' : '合并失败'}${
+        conflicts ? `：${conflicts} 个文件冲突` : ''
+      }${result?.message ? `（${result.message}）` : ''}`;
+    }
+
+    async function cancelSession(sessionId) {
+      return apiJson(sessionUrl(sessionId, '/cancel'), {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+    }
+
+    async function setSessionModel(sessionId, modelId) {
+      return apiJson(sessionUrl(sessionId, '/model'), {
+        method: 'POST',
+        body: JSON.stringify({ modelId }),
+      });
+    }
+
+    async function setSessionMode(sessionId, modeId) {
+      return apiJson(sessionUrl(sessionId, '/mode'), {
+        method: 'POST',
+        body: JSON.stringify({ modeId }),
+      });
+    }
+
+    async function setSessionConfigOption(sessionId, configId, value) {
+      return apiJson(sessionUrl(sessionId, '/config-option'), {
+        method: 'POST',
+        body: JSON.stringify({ configId, value }),
+      });
+    }
+
+    async function decideApproval(approvalId, payload) {
+      return apiJson(`/agent-mesh/api/approvals/${encodeURIComponent(approvalId)}`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    }
+
+    async function saveSettings(settings) {
+      return apiJson('/agent-mesh/api/config', {
+        method: 'POST',
+        body: JSON.stringify(settings),
+      });
+    }
+
+    async function runSkillSync(options) {
+      return apiJson('/agent-mesh/api/skills/sync', {
+        method: 'POST',
+        body: JSON.stringify(options),
+      });
+    }
+
+    async function deleteBinding(dshSessionId) {
+      return apiJson(`/agent-mesh/api/bindings/${encodeURIComponent(dshSessionId)}`, {
+        method: 'DELETE',
+      });
+    }
+
     // Official provider marks on a 24 grid (same artwork as CrossNode's ui-provider-mark).
     const DEEPSEEK_MARK =
       'M23.748 4.482c-.254-.124-.364.113-.512.234-.051.039-.094.09-.137.136-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.156-.708-.311-.955-.65-.172-.241-.219-.51-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.093.172.187.129.323-.082.28-.18.552-.266.833-.055.179-.137.217-.329.14a5.526 5.526 0 01-1.736-1.18c-.857-.828-1.631-1.742-2.597-2.458a11.365 11.365 0 00-.689-.471c-.985-.957.13-1.743.388-1.836.27-.098.093-.432-.779-.428-.872.004-1.67.295-2.687.684a3.055 3.055 0 01-.465.137 9.597 9.597 0 00-2.883-.102c-1.885.21-3.39 1.102-4.497 2.623C.082 8.606-.231 10.684.152 12.85c.403 2.284 1.569 4.175 3.36 5.653 1.858 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.133-.284 4.994-1.86.47.234.962.327 1.78.397.63.059 1.236-.03 1.705-.128.735-.156.684-.837.419-.961-2.155-1.004-1.682-.595-2.113-.926 1.096-1.296 2.746-2.642 3.392-7.003.05-.347.007-.565 0-.845-.004-.17.035-.237.23-.256a4.173 4.173 0 001.545-.475c1.396-.763 1.96-2.015 2.093-3.517.02-.23-.004-.467-.247-.588zM11.581 18c-2.089-1.642-3.102-2.183-3.52-2.16-.392.024-.321.471-.235.763.09.288.207.486.371.739.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.167-1.361-.802-2.5-1.86-3.301-3.307-.774-1.393-1.224-2.887-1.298-4.482-.02-.386.093-.522.477-.592a4.696 4.696 0 011.529-.039c2.132.312 3.946 1.265 5.468 2.774.868.86 1.525 1.887 2.202 2.891.72 1.066 1.494 2.082 2.48 2.914.348.292.625.514.891.677-.802.09-2.14.11-3.054-.614zm1-6.44a.306.306 0 01.415-.287.302.302 0 01.2.288.306.306 0 01-.31.307.303.303 0 01-.304-.308zm3.11 1.596c-.2.081-.399.151-.59.16a1.245 1.245 0 01-.798-.254c-.274-.23-.47-.358-.552-.758a1.73 1.73 0 01.016-.588c.07-.327-.008-.537-.239-.727-.187-.156-.426-.199-.688-.199a.559.559 0 01-.254-.078c-.11-.054-.2-.19-.114-.358.028-.054.16-.186.192-.21.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.391.451.462.576.685.914.176.265.336.537.445.848.067.195-.019.354-.25.452z';
@@ -107,174 +307,203 @@ window.__ModuleLoader__.load({
     };
 
     const CSS = `
-.am-root{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--dsw-alias-label-primary,#111827)}
+.am-root{--am-radius-xs:6px;--am-radius-sm:8px;--am-radius-md:12px;--am-radius-lg:16px;--am-radius-pill:999px;--am-text-xs:11px;--am-text-sm:12px;--am-text-md:13px;--am-text-lg:14px;--am-text-xl:16px;--am-space-1:4px;--am-space-2:6px;--am-space-3:8px;--am-space-4:10px;--am-space-5:12px;--am-space-6:16px;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--dsw-alias-label-primary,#111827)}
 .am-root button,.am-root select,.am-root textarea,.am-root input{font-family:inherit}
 .am-logo{display:block;flex:none}
-.am-logo-fallback{display:inline-flex;align-items:center;justify-content:center;border-radius:999px;background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.16));color:var(--dsw-alias-label-secondary,#4b5563);font-weight:600;flex:none}
+.am-logo-fallback{display:inline-flex;align-items:center;justify-content:center;border-radius:var(--am-radius-pill);background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.16));color:var(--dsw-alias-label-secondary,#4b5563);font-weight:600;flex:none}
 
 /* takeover: one transcript + one composer, replacing the resident composer */
-.am-mesh{display:flex;flex-direction:column;gap:10px;width:min(calc(var(--dsh-chat-content-width,720px) + 32px),100%);margin:0 auto;height:calc(var(--dsh-conversation-viewport-height,70vh) - 20px);min-height:320px}
+.am-mesh{display:flex;flex-direction:column;gap:var(--am-space-4);width:min(calc(var(--dsh-chat-content-width,720px) + 32px),100%);margin:0 auto;height:calc(var(--dsh-conversation-viewport-height,70vh) - 20px);min-height:320px}
 [data-conversation-content]:has(.am-mesh) [data-slot="conversation.session"]{display:none}
-.am-mesh-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 4px;min-height:26px}
-.am-mesh-id{display:inline-flex;align-items:center;gap:7px;min-width:0;font-size:12.5px;font-weight:600;color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-mesh-head{display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-4);padding:0 var(--am-space-1);min-height:26px}
+.am-mesh-id{display:inline-flex;align-items:center;gap:7px;min-width:0;font-size:var(--am-text-sm);font-weight:600;color:var(--dsw-alias-label-secondary,#4b5563)}
 .am-mesh-id .am-dim{font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-mesh-body{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:2px 4px 6px}
-.am-empty{margin:auto;font-size:12.5px;color:var(--dsw-alias-label-tertiary,#6b7280);text-align:center}
+.am-mesh-body{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:var(--am-space-4);padding:2px 4px 6px}
+.am-empty{margin:auto;font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);text-align:center}
 
-.am-msg{font-size:13.5px;line-height:1.6;word-break:break-word}
-.am-msg.user{align-self:flex-end;max-width:82%;padding:8px 13px;border-radius:16px;background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.12));color:var(--dsw-alias-label-primary,#111827);white-space:pre-wrap}
-.am-msg.assistant{max-width:100%;color:var(--dsw-alias-label-primary,#111827)}
-.am-msg.error{font-size:12px;color:#dc2626;padding:2px 4px}
+.am-msg{font-size:var(--am-text-md);line-height:1.6;word-break:break-word}
+.am-msg.user{align-self:flex-end;max-width:82%;padding:8px 13px;border-radius:var(--am-radius-lg);background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.12));color:var(--dsw-alias-label-primary,#111827);white-space:pre-wrap}
+.am-msg.assistant{max-width:100%;color:var(--dsw-alias-label-primary,#111827);display:flex;gap:var(--am-space-3);align-items:flex-start}
+.am-msg.error{font-size:var(--am-text-sm);color:#dc2626;padding:2px 4px}
 .am-md p{margin:0 0 8px}
 .am-md p:last-child{margin-bottom:0}
-.am-md code{padding:1px 5px;border-radius:5px;background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.14));font:12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace}
-.am-md pre{margin:0 0 8px;padding:10px 12px;border-radius:10px;background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.1));overflow:auto}
-.am-md pre code{padding:0;background:transparent;font-size:12px;line-height:1.5}
+.am-md code{padding:1px 5px;border-radius:var(--am-radius-xs);background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.14));font:12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace}
+.am-md pre{margin:0 0 8px;padding:var(--am-space-4) var(--am-space-5);border-radius:var(--am-radius-md);background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.1));overflow:auto}
+.am-md pre code{padding:0;background:transparent;font-size:var(--am-text-sm);line-height:1.5}
 .am-md a{color:inherit;text-decoration:underline}
-.am-think{font-size:12px;color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-think-toggle{border:0;background:transparent;padding:0;color:inherit;font-weight:500;font-size:11.5px;cursor:pointer;display:inline-flex;align-items:center;gap:4px}
-.am-think-body{margin-top:4px;padding:6px 10px;border-left:1.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));white-space:pre-wrap;font-size:11.5px}
-.am-tool{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--dsw-alias-label-tertiary,#6b7280);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;padding:1px 2px}
+.am-think{font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-think-toggle{border:0;background:transparent;padding:0;color:inherit;font-weight:500;font-size:var(--am-text-sm);cursor:pointer;display:inline-flex;align-items:center;gap:var(--am-space-1)}
+.am-think-body{margin-top:4px;padding:var(--am-space-2) var(--am-space-4);border-left:1.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));white-space:pre-wrap;font-size:var(--am-text-sm)}
+.am-tool{display:flex;align-items:center;flex-wrap:wrap;gap:var(--am-space-2);font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;padding:1px 2px}
 .am-tool[data-status="failed"],.am-tool[data-status="error"]{color:#dc2626}
 
 .am-composer,.am-composer *,.am-status-row{box-sizing:border-box}
-.am-composer{border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));border-radius:28px;background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.04));padding:8px 0 0;display:flex;flex-direction:column;gap:12px;box-shadow:0 2px 12px rgba(0,0,0,.04)}
-.am-textarea{width:100%;border:0;background:transparent;color:var(--dsw-alias-label-primary,#111827);font-size:14px;line-height:24px;resize:none;outline:none;min-height:36px;max-height:var(--dsh-composer-text-max-height,336px);padding:4px 14px 0;overflow-y:auto}
-.am-bar{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;padding:0 12px 8px;min-height:42px}
+.am-composer{position:relative;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));border-radius:28px;background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.04));padding:8px 0 0;display:flex;flex-direction:column;gap:12px;box-shadow:0 2px 12px rgba(0,0,0,.04)}
+.am-textarea{width:100%;border:0;background:transparent;color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-lg);line-height:24px;resize:none;outline:none;min-height:36px;max-height:var(--dsh-composer-text-max-height,336px);padding:4px 14px 0;overflow-y:auto}
+.am-bar{display:flex;align-items:center;gap:var(--am-space-3);flex-wrap:nowrap;padding:0 var(--am-space-5) var(--am-space-3);min-height:42px}
 .am-bar > .am-ctrl-group{flex-wrap:nowrap;min-width:0;flex:1 1 auto}
 .am-bar > .am-ctrl-group:last-child{flex:none;margin-left:auto}
-.am-status-row{display:flex;align-items:center;justify-content:center;gap:12px;min-height:24px;padding:0 16px 4px;margin-top:-4px}
-.am-ctrl-group{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
-.am-ghost-select{height:26px;max-width:150px;min-width:56px;flex:0 1 auto;padding:0 6px;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-weight:500;font-size:11.5px;cursor:pointer;outline:none}
+.am-status-row{display:flex;align-items:center;justify-content:center;gap:var(--am-space-5);min-height:24px;padding:0 var(--am-space-6) var(--am-space-1);margin-top:-4px}
+.am-ctrl-group{display:flex;align-items:center;flex-wrap:wrap;gap:var(--am-space-1)}
+.am-ghost-select{height:26px;max-width:150px;min-width:56px;flex:0 1 auto;padding:0 var(--am-space-2);border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-weight:500;font-size:var(--am-text-sm);cursor:pointer;outline:none}
 .am-ghost-select:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08));color:var(--dsw-alias-label-primary,#111827)}
-.am-send-circle{width:30px;height:30px;border-radius:999px;border:0;background:var(--dsw-alias-label-primary,#111827);color:var(--dsw-alias-bg-base,#fff);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none;font-size:14px}
-.am-bar > .am-ctrl-group:last-child{margin-left:auto}
+.am-ghost-input{height:26px;width:150px;flex:0 1 auto;padding:0 var(--am-space-2);border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-sm);outline:none}
+.am-ghost-input::placeholder{color:var(--dsw-alias-label-tertiary,#9ca3af)}
+.am-send-circle{width:30px;height:30px;border-radius:var(--am-radius-pill);border:0;background:var(--dsw-alias-label-primary,#111827);color:var(--dsw-alias-bg-base,#fff);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none;font-size:var(--am-text-lg)}
 .am-send-circle:disabled{opacity:.3;cursor:not-allowed}
 
-.am-btn{height:28px;padding:0 11px;border-radius:8px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:transparent;color:var(--dsw-alias-label-primary,#111827);font-weight:500;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
+.am-btn{height:28px;padding:0 11px;border-radius:var(--am-radius-sm);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:transparent;color:var(--dsw-alias-label-primary,#111827);font-weight:500;font-size:var(--am-text-sm);cursor:pointer;display:inline-flex;align-items:center;gap:5px}
 .am-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08))}
 .am-btn:disabled{opacity:.45;cursor:not-allowed}
 .am-btn.primary{background:var(--dsw-alias-label-primary,#111827);border-color:transparent;color:var(--dsw-alias-bg-base,#ffffff)}
 .am-btn.primary:hover:not(:disabled){opacity:.88;background:var(--dsw-alias-label-primary,#111827)}
-.am-btn.tiny{height:24px;padding:0 8px;font-size:11.5px;border-radius:6px}
+.am-btn.tiny{height:24px;padding:0 var(--am-space-3);font-size:var(--am-text-sm);border-radius:var(--am-radius-xs)}
 .am-btn.danger{color:#dc2626;border-color:rgba(220,38,38,.35)}
-.am-dot{width:7px;height:7px;border-radius:999px;display:inline-block;flex:none;background:var(--dsw-alias-label-tertiary,#9ca3af)}
+.am-dot{width:7px;height:7px;border-radius:var(--am-radius-pill);display:inline-block;flex:none;background:var(--dsw-alias-label-tertiary,#9ca3af)}
 .am-dot.ok{background:#22c55e}
 .am-dot.warn{background:#f59e0b}
-.am-notice{font-size:11.5px;color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px;color:var(--dsw-alias-label-tertiary,#6b7280);word-break:break-all}
+.am-dot.err{background:#dc2626}
+.am-notice{font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);word-break:break-all}
 
 /* single agent switcher (composer tool row) */
 .am-switch-wrap{position:relative;display:inline-flex}
-.am-switch{height:26px;padding:0 8px;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-weight:500;font-size:11.5px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.am-switch{height:26px;padding:0 var(--am-space-3);border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-weight:500;font-size:var(--am-text-sm);cursor:pointer;display:inline-flex;align-items:center;gap:var(--am-space-2)}
 .am-switch:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08));color:var(--dsw-alias-label-primary,#111827)}
-.am-switch-caret{font-size:9px;opacity:.6}
-.am-menu{position:absolute;left:0;bottom:calc(100% + 6px);z-index:40;min-width:230px;padding:6px;border-radius:12px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,#fff);box-shadow:0 12px 32px rgba(0,0,0,.16);display:flex;flex-direction:column;gap:2px}
+.am-switch-caret{font-size:var(--am-text-xs);opacity:.6}
+.am-menu{position:absolute;left:0;bottom:calc(100% + 6px);z-index:40;min-width:230px;padding:var(--am-space-2);border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,#fff);box-shadow:0 12px 32px rgba(0,0,0,.16);display:flex;flex-direction:column;gap:2px}
 .am-menu[data-open="down"]{bottom:auto;top:calc(100% + 6px)}
-.am-menu-item{display:flex;align-items:center;gap:8px;width:100%;padding:7px 8px;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary,#111827);font-weight:500;font-size:12.5px;cursor:pointer;text-align:left}
+.am-menu-item{display:flex;align-items:center;gap:var(--am-space-3);width:100%;padding:7px 8px;border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-primary,#111827);font-weight:500;font-size:var(--am-text-sm);cursor:pointer;text-align:left}
 .am-menu-item:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08))}
 .am-menu-item[data-active="true"]{background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.12))}
 .am-menu-danger{color:#dc2626}
-.am-menu-item .am-menu-hint{margin-left:auto;font-size:11px;font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-menu-item .am-menu-hint,.am-pop-item .am-menu-hint{margin-left:auto;font-size:var(--am-text-xs);font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280)}
 .am-menu-sep{height:0.5px;margin:4px 2px;background:var(--dsw-alias-border-l1,rgba(128,128,128,.18))}
-.am-menu-check{display:flex;align-items:center;gap:6px;padding:5px 8px;font-size:12px;color:var(--dsw-alias-label-secondary,#4b5563);cursor:pointer;user-select:none}
+.am-check{display:flex;align-items:center;gap:var(--am-space-2);padding:5px 8px;font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563);cursor:pointer;user-select:none}
 
-.am-approval-row{border:0.5px solid rgba(245,158,11,.55);border-radius:10px;padding:8px 10px;background:rgba(245,158,11,.06);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12px}
-.am-diff-box{margin:0;padding:10px 12px;border-radius:10px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.04));font:11.5px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;max-height:220px;overflow:auto;white-space:pre-wrap}
+.am-approval-row{border:0.5px solid rgba(245,158,11,.55);border-radius:var(--am-radius-md);padding:var(--am-space-3) var(--am-space-4);background:rgba(245,158,11,.06);display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-4);flex-wrap:wrap;font-size:var(--am-text-sm)}
+.am-diff-box{margin:0;padding:var(--am-space-4) var(--am-space-5);border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.04));font:11.5px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;max-height:220px;overflow:auto;white-space:pre-wrap}
 
 /* board / settings */
 .am-page{max-width:780px;padding:8px 0 36px;display:flex;flex-direction:column;gap:18px;color:var(--dsw-alias-label-primary,#111827)}
 .am-board{max-width:1080px;margin:0 auto;padding:24px 28px 48px;display:flex;flex-direction:column;gap:18px;color:var(--dsw-alias-label-primary,#111827)}
-.am-head-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
-.am-h1{margin:0;font-size:18px;font-weight:600;line-height:26px}
-.am-sub{margin:4px 0 0;font-size:13px;color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-head-row{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--am-space-5)}
+.am-h1{margin:0;font-size:var(--am-text-xl);font-weight:600;line-height:26px}
+.am-sub{margin:4px 0 0;font-size:var(--am-text-md);color:var(--dsw-alias-label-tertiary,#6b7280)}
 .am-tabs{display:flex;gap:22px;border-bottom:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));margin-top:2px}
-.am-tab{position:relative;border:0;background:transparent;padding:7px 1px 9px;font-weight:500;font-size:13px;line-height:20px;color:var(--dsw-alias-label-tertiary,#6b7280);cursor:pointer}
+.am-tab{position:relative;border:0;background:transparent;padding:7px 1px 9px;font-weight:500;font-size:var(--am-text-md);line-height:20px;color:var(--dsw-alias-label-tertiary,#6b7280);cursor:pointer}
 .am-tab:hover{color:var(--dsw-alias-label-primary,#111827)}
 .am-tab[data-active=true]{color:var(--dsw-alias-label-primary,#111827);font-weight:600}
-.am-tab[data-active=true]::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;border-radius:2px 2px 0 0;background:var(--dsw-alias-label-primary,#111827)}
-.am-group-title{margin:0 0 8px;font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary,#4b5563)}
-.am-list{border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));border-radius:12px;overflow:hidden;background:var(--dsw-alias-bg-layer-1,transparent)}
-.am-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border-top:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
+.am-tab[data-active=true]::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;border-radius:var(--am-radius-xs) var(--am-radius-xs) 0 0;background:var(--dsw-alias-label-primary,#111827)}
+.am-group-title{margin:0 0 8px;font-size:var(--am-text-sm);font-weight:600;color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-list{border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));border-radius:var(--am-radius-md);overflow:hidden;background:var(--dsw-alias-bg-layer-1,transparent)}
+.am-row{display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-5);padding:12px 14px;border-top:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
 .am-row:first-child{border-top:0}
-.am-row-main{display:flex;align-items:center;gap:10px;min-width:0;flex:1}
+.am-row-main{display:flex;align-items:center;gap:var(--am-space-4);min-width:0;flex:1}
 .am-row-text{min-width:0;flex:1}
-.am-row-title{display:flex;align-items:center;gap:6px;font-size:13.5px;font-weight:500;color:var(--dsw-alias-label-primary,#111827)}
-.am-row-hint{font-size:12px;color:var(--dsw-alias-label-tertiary,#6b7280);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-row-actions{display:flex;align-items:center;gap:8px;flex:none}
-.am-switch-toggle{position:relative;width:32px;height:18px;border-radius:999px;border:0;background:var(--dsw-alias-border-l2,rgba(128,128,128,.35));cursor:pointer;padding:2px;transition:background .15s}
+.am-row-title{display:flex;align-items:center;gap:var(--am-space-2);font-size:var(--am-text-md);font-weight:500;color:var(--dsw-alias-label-primary,#111827)}
+.am-row-hint{font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-row-actions{display:flex;align-items:center;gap:var(--am-space-3);flex:none}
+.am-switch-toggle{position:relative;width:32px;height:18px;border-radius:var(--am-radius-pill);border:0;background:var(--dsw-alias-border-l2,rgba(128,128,128,.35));cursor:pointer;padding:2px;transition:background .15s}
 .am-switch-toggle[data-on=true]{background:var(--dsw-alias-label-primary,#111827)}
-.am-switch-knob{display:block;width:14px;height:14px;border-radius:999px;background:var(--dsw-alias-bg-base,#fff);transition:transform .15s}
+.am-switch-knob{display:block;width:14px;height:14px;border-radius:var(--am-radius-pill);background:var(--dsw-alias-bg-base,#fff);transition:transform .15s}
 .am-switch-toggle[data-on=true] .am-switch-knob{transform:translateX(14px)}
-.am-footer-bar{display:flex;align-items:center;justify-content:flex-end;gap:10px}
+.am-footer-bar{display:flex;align-items:center;justify-content:flex-end;gap:var(--am-space-4)}
 
 /* member profile */
-.am-roster{display:grid;grid-template-columns:240px minmax(0,1fr);gap:16px;align-items:start}
+.am-roster{display:grid;grid-template-columns:240px minmax(0,1fr);gap:var(--am-space-6);align-items:start}
 @media (max-width:860px){.am-roster{grid-template-columns:1fr}}
-.am-roster-list{display:flex;flex-direction:column;gap:6px}
-.am-roster-item{display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;border-radius:12px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));background:transparent;color:inherit;cursor:pointer;text-align:left}
+.am-roster-list{display:flex;flex-direction:column;gap:var(--am-space-2)}
+.am-roster-item{display:flex;align-items:center;gap:var(--am-space-4);width:100%;padding:var(--am-space-4) var(--am-space-5);border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));background:transparent;color:inherit;cursor:pointer;text-align:left}
 .am-roster-item:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.06))}
 .am-roster-item[data-selected=true]{border-color:var(--dsw-alias-label-primary,#111827);background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.06))}
-.am-profile{border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:14px;background:var(--dsw-alias-bg-layer-1,transparent)}
-.am-profile-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.am-profile-id{display:flex;align-items:center;gap:12px;min-width:0}
-.am-profile-name{margin:0;font-size:16px;font-weight:600}
-.am-profile-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:3px;font-size:12px;color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:500;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-profile{border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));border-radius:var(--am-radius-lg);padding:var(--am-space-6);display:flex;flex-direction:column;gap:14px;background:var(--dsw-alias-bg-layer-1,transparent)}
+.am-profile-head{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--am-space-5);flex-wrap:wrap}
+.am-profile-id{display:flex;align-items:center;gap:var(--am-space-5);min-width:0}
+.am-profile-name{margin:0;font-size:var(--am-text-xl);font-weight:600}
+.am-profile-meta{display:flex;align-items:center;gap:var(--am-space-3);flex-wrap:wrap;margin-top:3px;font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-pill{display:inline-flex;align-items:center;gap:var(--am-space-1);padding:2px 8px;border-radius:var(--am-radius-pill);font-size:var(--am-text-xs);font-weight:500;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));color:var(--dsw-alias-label-tertiary,#6b7280)}
 .am-pill.ok{color:#15803d;border-color:rgba(21,128,61,.35)}
 .am-pill.warn{color:#b45309;border-color:rgba(180,83,9,.35)}
-.am-defaults{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
-.am-field{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-input,.am-select{height:30px;padding:0 9px;border-radius:8px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,transparent);color:var(--dsw-alias-label-primary,#111827);font-size:12.5px;outline:none}
+.am-pill.err{color:#b91c1c;border-color:rgba(185,28,28,.35)}
+.am-defaults{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:var(--am-space-4)}
+.am-field{display:flex;flex-direction:column;gap:var(--am-space-1);font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-input,.am-select{height:30px;padding:0 9px;border-radius:var(--am-radius-sm);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,transparent);color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-sm);outline:none}
 .am-input:focus,.am-select:focus{border-color:var(--dsw-alias-label-primary,#111827)}
-.am-kv{display:grid;grid-template-columns:110px minmax(0,1fr);gap:6px 12px;font-size:12px}
+.am-kv{display:grid;grid-template-columns:110px minmax(0,1fr);gap:var(--am-space-2) var(--am-space-5);font-size:var(--am-text-sm)}
 .am-kv dt{color:var(--dsw-alias-label-tertiary,#6b7280)}
 .am-kv dd{margin:0;color:var(--dsw-alias-label-secondary,#4b5563);word-break:break-all}
 .am-row-logo{display:inline-flex;align-items:center;justify-content:center;margin-right:5px;flex:none;vertical-align:middle}
 
 /* pixel mascot: which agent is answering */
 .am-mascot{display:inline-block;flex:none;background-repeat:no-repeat;background-size:100% 100%;image-rendering:pixelated}
-.am-composer{position:relative}
-.am-composer-top{position:absolute;left:12px;top:-12px;display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px 0 3px;border-radius:999px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,#fff);font-size:11px;font-weight:500;color:var(--dsw-alias-label-secondary,#4b5563);max-width:72%}
+.am-composer-top{position:absolute;left:12px;top:-12px;display:inline-flex;align-items:center;gap:var(--am-space-2);height:24px;padding:0 9px 0 3px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,#fff);font-size:var(--am-text-xs);font-weight:500;color:var(--dsw-alias-label-secondary,#4b5563);max-width:72%}
 .am-composer-top .am-dim{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400}
-.am-msg.assistant{display:flex;gap:8px;align-items:flex-start}
 .am-msg.assistant .am-msg-body{flex:1;min-width:0}
 .am-msg.user .am-attach-row{justify-content:flex-end;margin-top:6px}
 
 /* attachments, mention/command menus, queue */
-.am-attach-row{display:flex;flex-wrap:wrap;gap:6px}
-.am-chip{display:inline-flex;align-items:center;gap:6px;max-width:230px;height:24px;padding:0 5px 0 8px;border-radius:999px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));font-size:11.5px;color:var(--dsw-alias-label-secondary,#4b5563)}
-.am-chip img{width:16px;height:16px;border-radius:3px;object-fit:cover;flex:none}
+.am-attach-row{display:flex;flex-wrap:wrap;gap:var(--am-space-2)}
+.am-chip{display:inline-flex;align-items:center;gap:var(--am-space-2);max-width:230px;height:24px;padding:0 5px 0 8px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-chip img{width:16px;height:16px;border-radius:var(--am-radius-xs);object-fit:cover;flex:none}
 .am-chip-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-chip-x{border:0;background:transparent;color:inherit;cursor:pointer;font-size:12px;line-height:1;padding:0 2px}
+.am-chip-x{border:0;background:transparent;color:inherit;cursor:pointer;font-size:var(--am-text-sm);line-height:1;padding:0 2px}
 .am-drop{outline:1.5px dashed var(--dsw-alias-label-tertiary,#9ca3af);outline-offset:3px}
-.am-pop{position:absolute;left:8px;right:8px;bottom:calc(100% + 6px);z-index:40;max-height:230px;overflow-y:auto;padding:5px;border-radius:12px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,#fff);box-shadow:0 12px 32px rgba(0,0,0,.16);display:flex;flex-direction:column;gap:1px}
-.am-pop-item{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary,#111827);font-weight:500;font-size:12px;cursor:pointer;text-align:left}
+.am-pop{position:absolute;left:8px;right:8px;bottom:calc(100% + 6px);z-index:40;max-height:230px;overflow-y:auto;padding:5px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,#fff);box-shadow:0 12px 32px rgba(0,0,0,.16);display:flex;flex-direction:column;gap:1px}
+.am-pop-item{display:flex;align-items:center;gap:var(--am-space-3);width:100%;padding:var(--am-space-2) var(--am-space-3);border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-primary,#111827);font-weight:500;font-size:var(--am-text-sm);cursor:pointer;text-align:left}
 .am-pop-item[data-active="true"]{background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.12))}
-.am-pop-item .am-menu-hint{margin-left:auto;font-size:11px;font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-pop-empty{padding:6px 8px;font-size:11.5px;color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-queue{display:flex;flex-direction:column;gap:4px}
-.am-queue-row{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:10px;border:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.32));font-size:12px;color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-pop-empty{padding:var(--am-space-2) var(--am-space-3);font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-queue{display:flex;flex-direction:column;gap:var(--am-space-1)}
+.am-queue-row{display:flex;align-items:center;gap:var(--am-space-3);padding:5px 8px;border-radius:var(--am-radius-md);border:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.32));font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563)}
 .am-queue-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* plan, notices, tool details, usage meter */
-.am-plan{border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));border-radius:12px;padding:8px 10px;font-size:12px;display:flex;flex-direction:column;gap:5px}
-.am-plan-head{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;border:0;background:transparent;padding:0;font-weight:600;font-size:12px;color:var(--dsw-alias-label-secondary,#4b5563);cursor:pointer;text-align:left}
-.am-plan-item{display:flex;align-items:flex-start;gap:6px;color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-plan{border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));border-radius:var(--am-radius-md);padding:var(--am-space-3) var(--am-space-4);font-size:var(--am-text-sm);display:flex;flex-direction:column;gap:5px}
+.am-plan-head{display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-3);width:100%;border:0;background:transparent;padding:0;font-weight:600;font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563);cursor:pointer;text-align:left}
+.am-plan-item{display:flex;align-items:flex-start;gap:var(--am-space-2);color:var(--dsw-alias-label-secondary,#4b5563)}
 .am-plan-item[data-status="completed"]{color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-notice-row{display:flex;align-items:flex-start;gap:8px;padding:6px 9px;border-radius:10px;font-size:12px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-notice-row{display:flex;align-items:flex-start;gap:var(--am-space-3);padding:6px 9px;border-radius:var(--am-radius-md);font-size:var(--am-text-sm);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));color:var(--dsw-alias-label-secondary,#4b5563)}
 .am-notice-row[data-severity="error"]{border-color:rgba(220,38,38,.45);color:#b91c1c}
 .am-notice-row[data-severity="warning"]{border-color:rgba(245,158,11,.5);color:#b45309}
 .am-notice-body{flex:1;min-width:0}
-.am-tool{flex-wrap:wrap}
-.am-tool-main{display:flex;align-items:center;gap:6px;min-width:0}
+.am-tool-main{display:flex;align-items:center;gap:var(--am-space-2);min-width:0}
 .am-tool-toggle{border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;padding:0 2px;text-decoration:underline}
-.am-tool-detail{width:100%;margin:2px 0 0 14px;padding:6px 8px;border-radius:8px;background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.1));font-size:11px;white-space:pre-wrap;max-height:190px;overflow:auto}
-.am-meter{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-meter-bar{width:54px;height:4px;border-radius:2px;background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.22));overflow:hidden;flex:none}
+.am-tool-detail{width:100%;margin:2px 0 0 14px;padding:var(--am-space-2) var(--am-space-3);border-radius:var(--am-radius-sm);background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.1));font-size:var(--am-text-xs);white-space:pre-wrap;max-height:190px;overflow:auto}
+.am-meter{display:inline-flex;align-items:center;gap:var(--am-space-2);font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-meter-bar{width:54px;height:4px;border-radius:var(--am-radius-xs);background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.22));overflow:hidden;flex:none}
 .am-meter-fill{height:100%;background:var(--dsw-alias-label-secondary,#4b5563)}
 .am-mesh-pane{height:100%;min-height:0;width:100%}
-.am-error-inline{font-size:11.5px;color:#b91c1c}
+.am-error-inline{font-size:var(--am-text-sm);color:#b91c1c}
+.am-dim{font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280)}
+
+/* swarm */
+.am-swarm{display:flex;flex-direction:column;gap:16px}
+.am-swarm-start{display:flex;flex-direction:column;gap:12px;padding:14px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));border-radius:var(--am-radius-lg);background:var(--dsw-alias-bg-layer-1,transparent)}
+.am-swarm-goal{height:auto;min-height:60px;padding:8px 9px;line-height:1.5;resize:vertical}
+.am-chip-toggle{height:26px;padding:0 10px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:transparent;color:var(--dsw-alias-label-tertiary,#6b7280);font-size:var(--am-text-sm);font-weight:500;cursor:pointer}
+.am-chip-toggle[data-on=true]{background:var(--dsw-alias-label-primary,#111827);border-color:transparent;color:var(--dsw-alias-bg-base,#ffffff)}
+.am-swarm-card{display:flex;flex-direction:column;gap:12px;padding:14px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));border-radius:var(--am-radius-lg);background:var(--dsw-alias-bg-layer-1,transparent)}
+.am-swarm-head{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--am-space-5);flex-wrap:wrap}
+.am-swarm-members{display:flex;flex-direction:column;gap:8px}
+.am-member{padding:8px 10px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
+.am-member-head{display:flex;align-items:flex-start;gap:var(--am-space-4)}
+.am-line{font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-line[data-kind=blocked]{color:#b45309}
+.am-line[data-kind=waiting]{color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-topo{width:100%;max-height:220px;color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-topo-node rect{fill:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.12));stroke:var(--dsw-alias-border-l2,rgba(128,128,128,.3))}
+.am-topo-node[data-role=coordinator] rect{stroke:var(--dsw-alias-label-primary,#111827)}
+.am-topo-node text{fill:var(--dsw-alias-label-primary,#111827);font-size:12px}
+.am-topo-edge{stroke:currentColor;stroke-width:1.2}
+.am-topo-edge.paused{stroke:#dc2626;stroke-dasharray:4 3}
+.am-swarm-board{display:flex;flex-direction:column;gap:6px}
+.am-post{padding:6px 9px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16));font-size:var(--am-text-sm)}
+.am-post[data-urgent=true]{border-color:rgba(220,38,38,.5);background:rgba(220,38,38,.05)}
+.am-post-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:var(--dsw-alias-label-tertiary,#6b7280);font-size:var(--am-text-xs)}
+.am-post-from,.am-post-to{color:var(--dsw-alias-label-secondary,#4b5563);font-weight:500}
+.am-arrow{opacity:.7}
+.am-post-body{margin-top:3px;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-primary,#111827)}
+.am-restores{padding:8px 10px;border-radius:var(--am-radius-md);border:0.5px solid rgba(245,158,11,.5);background:rgba(245,158,11,.06);font-size:var(--am-text-sm);color:#b45309;display:flex;flex-direction:column;gap:2px}
 `;
 
     const RIGHT_TAB_ID = 'agent-mesh-chat';
@@ -669,16 +898,111 @@ window.__ModuleLoader__.load({
       queueByPair: new Map(),
       statsByPair: new Map(),
       splitSessionId: null,
+      swarms: [],
+      swarmWarnings: new Map(),
+      activityBySession: new Map(),
       listeners: new Set(),
       refCount: 0,
       es: null,
+      lastError: '',
+      sseState: 'connecting',
+      notifyTimer: null,
 
       notify() {
         for (const fn of this.listeners) {
           try {
             fn();
-          } catch {}
+          } catch (error) {
+            // Set without notifying: the broken subscriber would fail again on the next render.
+            this.lastError = describeError(error, '界面更新失败');
+            console.error('[agent-mesh] store listener failed:', error);
+          }
         }
+      },
+
+      /** Coalesces the burst of SSE-driven updates into one render per 100 ms. */
+      scheduleNotify() {
+        if (this.notifyTimer) return;
+        this.notifyTimer = setTimeout(() => {
+          this.notifyTimer = null;
+          this.notify();
+        }, 100);
+      },
+
+      setError(text) {
+        if (this.lastError === text) return;
+        this.lastError = text;
+        this.notify();
+      },
+
+      reportError(error, fallback) {
+        this.setError(describeError(error, fallback));
+      },
+
+      /** Patches one session in place; false when the session is not in the current snapshot. */
+      patchSession(sessionId, patch) {
+        let hit = false;
+        this.sessions = this.sessions.map((view) => {
+          if (view.session?.id !== sessionId) return view;
+          hit = true;
+          return { ...view, session: { ...view.session, ...patch } };
+        });
+        return hit;
+      },
+
+      /** Replaces (or appends) one session view; the lifecycle events already carry it. */
+      mergeSessionView(view) {
+        if (!view?.session?.id) return false;
+        const index = this.sessions.findIndex((item) => item.session?.id === view.session.id);
+        if (index < 0) {
+          this.sessions = [...this.sessions, view];
+          return true;
+        }
+        const next = this.sessions.slice();
+        next[index] = view;
+        this.sessions = next;
+        return true;
+      },
+
+      /** The mesh session bound to a DSH session, preferring the adapter it currently targets. */
+      coordinatorDefault(dshSessionId) {
+        if (!dshSessionId) return '';
+        const target = this.targetBySession.get(dshSessionId);
+        if (target) {
+          const bound = this.boundSessionByPair.get(`${dshSessionId}:${target}`);
+          if (bound) return bound;
+        }
+        for (const [pair, sessionId] of this.boundSessionByPair.entries()) {
+          if (pair.startsWith(`${dshSessionId}:`)) return sessionId;
+        }
+        return '';
+      },
+
+      /** The newest prompt the user sent through Agent Mesh in this DSH session. */
+      lastUserPrompt(dshSessionId) {
+        if (!dshSessionId) return '';
+        const target = this.targetBySession.get(dshSessionId);
+        const pairs = [...this.messagesByPair.keys()].filter((pair) =>
+          pair.startsWith(`${dshSessionId}:`),
+        );
+        const preferred = target ? `${dshSessionId}:${target}` : '';
+        if (preferred && pairs.includes(preferred)) {
+          pairs.splice(pairs.indexOf(preferred), 1);
+          pairs.unshift(preferred);
+        }
+        for (const pair of pairs) {
+          const hit = (this.messagesByPair.get(pair) || [])
+            .filter((message) => message.role === 'user' && message.text)
+            .pop();
+          if (hit) return hit.text;
+        }
+        return '';
+      },
+
+      /** Swarm start failures are written for the user; the sanitised hint would hide the reason. */
+      reportServerError(error, fallback) {
+        const raw = error instanceof Error ? error.message : String(error ?? '');
+        this.setError(raw ? `${fallback}：${raw}` : fallback);
       },
 
       subscribe(fn) {
@@ -703,6 +1027,10 @@ window.__ModuleLoader__.load({
         if (this.refCount === 0 && this.es) {
           this.es.close();
           this.es = null;
+        }
+        if (this.refCount === 0 && this.notifyTimer) {
+          clearTimeout(this.notifyTimer);
+          this.notifyTimer = null;
         }
       },
 
@@ -789,21 +1117,130 @@ window.__ModuleLoader__.load({
 
       async refreshState() {
         try {
-          const res = await fetch('/agent-mesh/api/state');
-          if (!res.ok) return;
-          this.applySnapshot(await res.json());
-        } catch {}
+          this.applySnapshot(await apiJson('/agent-mesh/api/state?lite=1'));
+        } catch (error) {
+          this.reportError(error, '读取状态失败');
+        }
+      },
+
+      /** One request for every swarm; the detail is inlined, so there is no per-swarm follow-up. */
+      async refreshSwarms() {
+        try {
+          const data = await apiJson('/agent-mesh/api/swarms');
+          this.swarms = data.swarms || [];
+          this.notify();
+        } catch (error) {
+          this.reportError(error, '读取协同失败');
+        }
+      },
+
+      async startSwarm(input) {
+        const detail = await apiJson('/agent-mesh/api/swarms', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        });
+        this.upsertSwarm(detail);
+        this.notify();
+        return detail;
+      },
+
+      async swarmAction(swarmId, suffix, payload) {
+        return apiJson(`/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}${suffix}`, {
+          method: 'POST',
+          body: JSON.stringify(payload ?? {}),
+        });
+      },
+
+      upsertSwarm(detail) {
+        if (!detail?.swarm?.id) return;
+        const index = this.swarms.findIndex((entry) => entry.swarm.id === detail.swarm.id);
+        if (index < 0) {
+          this.swarms = [...this.swarms, detail];
+          return;
+        }
+        const next = this.swarms.slice();
+        next[index] = detail;
+        this.swarms = next;
+      },
+
+      patchSwarm(swarmId, patch) {
+        const index = this.swarms.findIndex((entry) => entry.swarm.id === swarmId);
+        if (index < 0) return false;
+        const next = this.swarms.slice();
+        next[index] = { ...next[index], ...patch };
+        this.swarms = next;
+        return true;
+      },
+
+      patchSwarmMember(swarmId, member) {
+        const entry = this.swarms.find((item) => item.swarm.id === swarmId);
+        if (!entry || !member?.name) return false;
+        const index = entry.members.findIndex((item) => item.name === member.name);
+        const members =
+          index < 0
+            ? [...entry.members, member]
+            : entry.members.map((item, position) => (position === index ? member : item));
+        return this.patchSwarm(swarmId, { members });
+      },
+
+      /** Merges a swarm event into the snapshot; false when the swarm is unknown. */
+      applySwarmEvent(ev) {
+        const swarmId = ev.swarmId;
+        const entry = this.swarms.find((item) => item.swarm.id === swarmId);
+        if (ev.type === 'swarm_started') {
+          this.upsertSwarm({
+            swarm: ev.swarm,
+            members: ev.members || [],
+            budget: ev.budget,
+            edges: entry?.edges || [],
+            board: entry?.board || [],
+            pendingRestores: entry?.pendingRestores || [],
+            coordinatorSessionId: ev.coordinatorSessionId,
+            filePath: entry?.filePath || '',
+          });
+          this.scheduleNotify();
+          return true;
+        }
+        if (!entry) return false;
+
+        if (ev.type === 'swarm_member_state') {
+          if (!this.patchSwarmMember(swarmId, ev.member)) return false;
+        } else if (ev.type === 'swarm_board_posted') {
+          const seen = new Set(entry.board.map((post) => post.seq));
+          const added = [ev.message, ...(ev.breakerMessages || [])].filter(
+            (post) => post && !seen.has(post.seq),
+          );
+          this.patchSwarm(swarmId, {
+            board: [...entry.board, ...added],
+            swarm: { ...entry.swarm, boardHeadSeq: ev.boardHeadSeq ?? entry.swarm.boardHeadSeq },
+          });
+        } else if (ev.type === 'swarm_budget') {
+          this.patchSwarm(swarmId, {
+            budget: ev.budget,
+            swarm: { ...entry.swarm, status: ev.status, attentionReason: ev.attentionReason },
+          });
+        } else if (ev.type === 'swarm_restores') {
+          this.patchSwarm(swarmId, { pendingRestores: ev.pendingRestores || [] });
+        } else if (ev.type === 'swarm_warning') {
+          const list = this.swarmWarnings.get(swarmId) || [];
+          this.swarmWarnings.set(swarmId, [...list, ev.message].slice(-3));
+        } else if (ev.type === 'swarm_shutdown') {
+          this.swarms = this.swarms.filter((item) => item.swarm.id !== swarmId);
+          this.swarmWarnings.delete(swarmId);
+        }
+        this.scheduleNotify();
+        return true;
       },
 
       async refreshSkills(scope = 'global', projectDir = '') {
         try {
           const params = new URLSearchParams({ scope });
           if (projectDir) params.set('projectDir', projectDir);
-          const res = await fetch(`/agent-mesh/api/skills/status?${params.toString()}`);
-          if (!res.ok) return;
-          this.skillsReport = await res.json();
+          this.skillsReport = await apiJson(`/agent-mesh/api/skills/status?${params.toString()}`);
           this.notify();
-        } catch {}
+        } catch (error) {
+          this.reportError(error, '读取 Skill 状态失败');
+        }
       },
 
       async probeAdapter(adapterId, cwd = '') {
@@ -811,14 +1248,18 @@ window.__ModuleLoader__.load({
         this.probingIds.add(adapterId);
         this.notify();
         try {
-          const res = await fetch(`/agent-mesh/api/adapters/${encodeURIComponent(adapterId)}/probe`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(cwd ? { cwd } : {}),
-          });
-          const report = await res.json().catch(() => null);
+          const report = await apiJson(
+            `/agent-mesh/api/adapters/${encodeURIComponent(adapterId)}/probe`,
+            {
+              method: 'POST',
+              body: JSON.stringify(cwd ? { cwd } : {}),
+            },
+          );
           await this.refreshState();
           return report;
+        } catch (error) {
+          this.reportError(error, '探测失败');
+          return null;
         } finally {
           this.probingIds.delete(adapterId);
           this.notify();
@@ -838,11 +1279,28 @@ window.__ModuleLoader__.load({
         if (typeof EventSource === 'undefined' || this.es) return;
         const es = new EventSource('/agent-mesh/api/events');
         this.es = es;
+        this.sseState = 'connecting';
+        es.onopen = () => {
+          this.sseState = 'open';
+          if (this.lastError === SSE_DOWN_TEXT) this.setError('');
+          this.scheduleNotify();
+        };
+        es.onerror = () => {
+          this.sseState = 'error';
+          this.setError(SSE_DOWN_TEXT);
+        };
         es.onmessage = (msg) => {
+          let ev;
           try {
-            const ev = JSON.parse(msg.data);
+            ev = JSON.parse(msg.data);
+          } catch (error) {
+            this.reportError(error, '收到无法解析的实时事件');
+            return;
+          }
+          try {
             if (ev.type === 'snapshot') {
               this.applySnapshot(ev);
+              void this.refreshSwarms();
               return;
             }
             if (ev.type === 'bindings_updated') {
@@ -852,7 +1310,7 @@ window.__ModuleLoader__.load({
             if (ev.type === 'approval_requested') {
               if (!this.pendingApprovals.some((a) => a.id === ev.approval.id)) {
                 this.pendingApprovals = [...this.pendingApprovals, ev.approval];
-                this.notify();
+                this.scheduleNotify();
               }
               return;
             }
@@ -860,23 +1318,43 @@ window.__ModuleLoader__.load({
               this.pendingApprovals = this.pendingApprovals.filter(
                 (a) => a.id !== ev.approvalId,
               );
-              this.notify();
+              this.scheduleNotify();
               return;
             }
             if (ev.type === 'turn_event') {
               this.appendTurnEvent(ev.sessionId, ev.event);
               return;
             }
+            if (typeof ev.type === 'string' && ev.type.startsWith('swarm_')) {
+              if (!this.applySwarmEvent(ev)) void this.refreshSwarms();
+              return;
+            }
             if (
-              ev.type === 'session_spawned' ||
               ev.type === 'session_status' ||
               ev.type === 'session_closed' ||
-              ev.type === 'session_merged' ||
-              ev.type === 'config_updated'
+              ev.type === 'session_spawned'
             ) {
+              if (ev.view && this.mergeSessionView(ev.view)) {
+                if (ev.type === 'session_closed') this.activityBySession.delete(ev.view.session.id);
+                this.syncSessionDerived();
+                this.scheduleNotify();
+                return;
+              }
+              if (ev.type === 'session_spawned') {
+                void this.refreshState();
+                return;
+              }
+              const status = ev.type === 'session_closed' ? 'closed' : ev.status;
+              if (this.patchSession(ev.sessionId, { status })) this.scheduleNotify();
+              else void this.refreshState();
+              return;
+            }
+            if (ev.type === 'session_merged' || ev.type === 'config_updated') {
               void this.refreshState();
             }
-          } catch {}
+          } catch (error) {
+            this.reportError(error, '处理实时事件失败');
+          }
         };
       },
 
@@ -906,10 +1384,35 @@ window.__ModuleLoader__.load({
           if (next.length > 150) next.splice(0, next.length - 150);
           this.messagesByPair.set(pair, next);
         }
-        this.notify();
+        this.scheduleNotify();
+      },
+
+      /** Latest tool call and plan per session, including sessions no DSH conversation is bound to. */
+      trackActivity(sessionId, te) {
+        if (!sessionId || !te) return;
+        const prev = this.activityBySession.get(sessionId) || {};
+        let next = null;
+        if (te.type === 'tool_call' || te.type === 'tool_update') {
+          next = {
+            ...prev,
+            lastTool: {
+              id: te.toolCallId,
+              title: te.title || prev.lastTool?.title || '',
+              status: te.status || prev.lastTool?.status || '',
+            },
+          };
+        } else if (te.type === 'plan') {
+          next = { ...prev, plan: te.entries || [] };
+        } else if (te.type === 'plan_cleared') {
+          next = { ...prev, plan: null };
+        }
+        if (!next) return;
+        this.activityBySession.set(sessionId, next);
+        this.scheduleNotify();
       },
 
       appendTurnEvent(acpSessionId, te) {
+        this.trackActivity(acpSessionId, te);
         const pair = this.findPairByBoundSession(acpSessionId);
         if (!pair || !te) return;
         if (te.type === 'thought_delta') {
@@ -937,13 +1440,13 @@ window.__ModuleLoader__.load({
               ...(te.content ? { content: te.content } : {}),
             };
             this.messagesByPair.set(pair, next);
-            this.notify();
+            this.scheduleNotify();
           }
         } else if (te.type === 'permission_requested') {
           this.appendMessage(pair, { role: 'tool', text: `等待授权：${te.title}`, status: 'pending' });
         } else if (te.type === 'commands_update') {
           this.commandsByPair.set(pair, te.commands || []);
-          this.notify();
+          this.scheduleNotify();
         } else if (te.type === 'usage') {
           this.usageByPair.set(pair, {
             used: te.used,
@@ -951,13 +1454,13 @@ window.__ModuleLoader__.load({
             cost: te.cost ?? null,
             updatedAt: new Date().toISOString(),
           });
-          this.notify();
+          this.scheduleNotify();
         } else if (te.type === 'plan') {
           this.planByPair.set(pair, te.entries || []);
-          this.notify();
+          this.scheduleNotify();
         } else if (te.type === 'plan_cleared') {
           this.planByPair.delete(pair);
-          this.notify();
+          this.scheduleNotify();
         } else if (te.type === 'notice') {
           const list = this.noticesByPair.get(pair) || [];
           this.noticesByPair.set(pair, [
@@ -969,7 +1472,7 @@ window.__ModuleLoader__.load({
               description: te.description,
             },
           ]);
-          this.notify();
+          this.scheduleNotify();
         } else if (te.type === 'config_update') {
           void this.refreshState();
         }
@@ -1020,10 +1523,10 @@ window.__ModuleLoader__.load({
           syncTakeover();
           this.notify();
           try {
-            await fetch(`/agent-mesh/api/bindings/${encodeURIComponent(sessionId)}`, {
-              method: 'DELETE',
-            });
-          } catch {}
+            await deleteBinding(sessionId);
+          } catch (error) {
+            this.reportError(error, '解除绑定失败');
+          }
           await this.refreshState();
           return;
         }
@@ -1068,7 +1571,9 @@ window.__ModuleLoader__.load({
         if (Array.isArray(wsSnap?.items) && wsSnap.items[0]?.path) {
           return wsSnap.items[0].path;
         }
-      } catch {}
+      } catch (error) {
+        console.warn('[agent-mesh] could not resolve session cwd:', error);
+      }
       return store.settings?.defaultCwd || '';
     }
 
@@ -1087,16 +1592,11 @@ window.__ModuleLoader__.load({
         store.targetBySession.delete(id);
         const binding = store.bindings[id];
         if (binding?.acpSessionId) {
-          const isolated = binding.workspaceMode === 'worktree';
-          fetch(`/agent-mesh/api/sessions/${encodeURIComponent(binding.acpSessionId)}/close`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ removeWorktree: isolated, deleteBranch: isolated, force: true }),
-          }).catch(() => {});
+          void closeAcpSession(binding.acpSessionId, {
+            worktree: binding.workspaceMode === 'worktree',
+          }).catch((error) => store.reportError(error, '清理已删除会话失败'));
         }
-        fetch(`/agent-mesh/api/bindings/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(
-          () => {},
-        );
+        void deleteBinding(id).catch((error) => store.reportError(error, '解除绑定失败'));
       }
     }
 
@@ -1193,16 +1693,17 @@ window.__ModuleLoader__.load({
         text: m.text,
       }));
       try {
-        await fetch(`/agent-mesh/api/bindings/${encodeURIComponent(dshSessionId)}`, {
+        await apiJson(`/agent-mesh/api/bindings/${encodeURIComponent(dshSessionId)}`, {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             adapterId,
             messages: msgs,
             ...extra,
           }),
         });
-      } catch {}
+      } catch (error) {
+        store.reportError(error, '保存会话绑定失败');
+      }
     }
 
     async function startConversation(options) {
@@ -1263,9 +1764,8 @@ window.__ModuleLoader__.load({
       let replyChars = 0;
 
       try {
-        const res = await fetch('/agent-mesh/api/ask', {
+        const data = await apiJson('/agent-mesh/api/ask', {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             adapterId,
             prompt,
@@ -1278,8 +1778,6 @@ window.__ModuleLoader__.load({
             modeId: modeId || undefined,
           }),
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 
         if (data.sessionId) {
           store.boundSessionByPair.set(pair, data.sessionId);
@@ -1317,7 +1815,7 @@ window.__ModuleLoader__.load({
       } catch (err) {
         store.appendMessage(pair, {
           role: 'error',
-          text: err instanceof Error ? err.message : String(err),
+          text: describeError(err, '发送失败'),
         });
       } finally {
         store.busyPairs.delete(pair);
@@ -1365,11 +1863,11 @@ window.__ModuleLoader__.load({
 
       const boundSessionId = store.boundSessionByPair.get(pair);
       if (boundSessionId) {
-        await fetch(`/agent-mesh/api/sessions/${encodeURIComponent(boundSessionId)}/cancel`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({}),
-        }).catch(() => {});
+        try {
+          await cancelSession(boundSessionId);
+        } catch (error) {
+          store.reportError(error, '中断当前回合失败');
+        }
       }
       for (let attempt = 0; attempt < 40 && store.busyPairs.has(pair); attempt += 1) {
         await new Promise((resolve) => setTimeout(resolve, 150));
@@ -1515,7 +2013,8 @@ window.__ModuleLoader__.load({
       try {
         const path = globalThis.__DSH_HOST_PATHS__?.pathFor?.(file);
         return typeof path === 'string' && path ? path : '';
-      } catch {
+      } catch (error) {
+        console.warn('[agent-mesh] host path lookup failed:', error);
         return '';
       }
     }
@@ -1543,11 +2042,10 @@ window.__ModuleLoader__.load({
       if (!cwd) return [];
       try {
         const params = new URLSearchParams({ cwd, q: query || '', limit: '20' });
-        const res = await fetch(`/agent-mesh/api/files?${params.toString()}`);
-        if (!res.ok) return [];
-        const data = await res.json().catch(() => ({}));
+        const data = await apiJson(`/agent-mesh/api/files?${params.toString()}`);
         return Array.isArray(data.files) ? data.files : [];
-      } catch {
+      } catch (error) {
+        store.reportError(error, '搜索项目文件失败');
         return [];
       }
     }
@@ -1804,11 +2302,11 @@ window.__ModuleLoader__.load({
       const approvals = props.approvals || [];
       if (approvals.length === 0) return null;
       const decide = async (approvalId, payload) => {
-        await fetch(`/agent-mesh/api/approvals/${encodeURIComponent(approvalId)}`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(payload),
-        }).catch(() => {});
+        try {
+          await decideApproval(approvalId, payload);
+        } catch (error) {
+          store.reportError(error, '提交审批失败');
+        }
         await store.refreshState();
       };
 
@@ -1855,6 +2353,22 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /** The one worktree switch: a toolbar button, never duplicated inside a menu. */
+    function WorktreeToggle(props) {
+      const on = props.mode === 'worktree';
+      return h(
+        'button',
+        {
+          type: 'button',
+          className: 'am-btn tiny',
+          'data-on': String(on),
+          title: on ? '新会话使用独立 Git 工作树' : '新会话直接使用当前目录',
+          onClick: () => props.onChange(on ? 'inherit' : 'worktree'),
+        },
+        on ? '独立工作树' : '当前目录',
+      );
+    }
+
     /** The one agent switcher: same control in the native composer and in the takeover composer. */
     function AgentSwitch(props) {
       const s = useMeshStore();
@@ -1862,7 +2376,6 @@ window.__ModuleLoader__.load({
       const wrapRef = React.useRef(null);
       const external = s.adapters.filter((a) => a.found && a.enabled && a.id !== 'dsh');
       const current = props.current || 'dsh';
-      const worktree = props.worktree === true;
 
       React.useEffect(() => {
         if (!open) return undefined;
@@ -1924,17 +2437,6 @@ window.__ModuleLoader__.load({
                   h('span', null, opt.title),
                   h('span', { className: 'am-menu-hint' }, opt.hint),
                 ),
-              ),
-              h('div', { className: 'am-menu-sep' }),
-              h(
-                'label',
-                { className: 'am-menu-check' },
-                h('input', {
-                  type: 'checkbox',
-                  checked: worktree,
-                  onChange: (event) => props.onWorktreeChange?.(event.target.checked),
-                }),
-                '新会话使用独立工作树',
               ),
               props.onEnd
                 ? h(
@@ -2347,8 +2849,122 @@ window.__ModuleLoader__.load({
           ),
         ),
         ),
-        props.meter ? h('div', { className: 'am-status-row' }, props.meter) : null,
+        h('div', { className: 'am-status-row' }, props.meter || null, h(ErrorRow)),
       );
+    }
+
+    const MERGE_STRATEGIES = [
+      { id: 'merge', label: 'merge' },
+      { id: 'ff-only', label: 'ff-only' },
+      { id: 'squash', label: 'squash' },
+    ];
+
+    /** The single Diff / Merge / Close control set, shared by the takeover header and the board. */
+    function WorktreeActions(props) {
+      const [strategy, setStrategy] = React.useState('merge');
+      const [commitMessage, setCommitMessage] = React.useState('');
+      const [pending, setPending] = React.useState('');
+
+      const run = async (label, action) => {
+        if (pending) return;
+        setPending(label);
+        try {
+          await action();
+        } catch (error) {
+          store.reportError(error, `${label}失败`);
+        } finally {
+          setPending('');
+        }
+      };
+
+      const actions = [];
+      if (props.worktree) {
+        actions.push(
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'am-btn tiny',
+              disabled: Boolean(pending),
+              onClick: () =>
+                void run('读取 Diff', async () => props.onDiff(await loadSessionDiff(props.sessionId))),
+            },
+            'Diff',
+          ),
+          h(
+            'select',
+            {
+              className: 'am-ghost-select',
+              value: strategy,
+              title: '合并策略',
+              onChange: (event) => setStrategy(event.target.value),
+            },
+            ...MERGE_STRATEGIES.map((item) =>
+              h('option', { key: item.id, value: item.id }, item.label),
+            ),
+          ),
+          h('input', {
+            className: 'am-ghost-input',
+            value: commitMessage,
+            placeholder: '提交信息（可选）',
+            title: '合并提交信息',
+            onChange: (event) => setCommitMessage(event.target.value),
+          }),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'am-btn tiny',
+              disabled: Boolean(pending),
+              onClick: () =>
+                void run('合并预检', () =>
+                  mergeSession(props.sessionId, {
+                    dryRun: true,
+                    strategy,
+                    commitMessage: commitMessage.trim() || undefined,
+                  }).then((result) => props.onMerge?.(result, true)),
+                ),
+            },
+            '预检',
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'am-btn tiny primary',
+              disabled: Boolean(pending),
+              onClick: () =>
+                void run('合并', () =>
+                  mergeSession(props.sessionId, {
+                    dryRun: false,
+                    strategy,
+                    commitMessage: commitMessage.trim() || undefined,
+                  }).then((result) => props.onMerge?.(result, false)),
+                ),
+            },
+            '合并',
+          ),
+        );
+      }
+      if (props.onClosed) {
+        actions.push(
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'am-btn tiny danger',
+              disabled: Boolean(pending),
+              onClick: () =>
+                void run('关闭会话', async () => {
+                  await closeAcpSession(props.sessionId, { worktree: props.worktree });
+                  props.onClosed();
+                }),
+            },
+            '关闭',
+          ),
+        );
+      }
+      return h('div', { className: 'am-ctrl-group' }, ...actions);
     }
 
     function MeshConversation(props) {
@@ -2393,100 +3009,55 @@ window.__ModuleLoader__.load({
       const handleModelChange = async (nextModel) => {
         s.selectedModelByPair.set(pair, nextModel);
         s.notify();
-        if (boundSessionId) {
-          await fetch(`/agent-mesh/api/sessions/${encodeURIComponent(boundSessionId)}/model`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ modelId: nextModel }),
-          }).catch(() => {});
-          await s.refreshState();
+        if (!boundSessionId) return;
+        try {
+          await setSessionModel(boundSessionId, nextModel);
+        } catch (error) {
+          s.reportError(error, '切换模型失败');
         }
+        await s.refreshState();
       };
 
       const handleEffortChange = async (nextEffort) => {
         s.selectedEffortByPair.set(pair, nextEffort);
         s.notify();
-        if (boundSessionId && caps.efforts?.configId) {
-          await fetch(
-            `/agent-mesh/api/sessions/${encodeURIComponent(boundSessionId)}/config-option`,
-            {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ configId: caps.efforts.configId, value: nextEffort }),
-            },
-          ).catch(() => {});
-          await s.refreshState();
+        if (!boundSessionId || !caps.efforts?.configId) return;
+        try {
+          await setSessionConfigOption(boundSessionId, caps.efforts.configId, nextEffort);
+        } catch (error) {
+          s.reportError(error, '切换思考强度失败');
         }
+        await s.refreshState();
       };
 
       const handleModeChange = async (nextMode) => {
         s.selectedModeByPair.set(pair, nextMode);
         s.notify();
-        if (boundSessionId) {
-          await fetch(`/agent-mesh/api/sessions/${encodeURIComponent(boundSessionId)}/mode`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ modeId: nextMode }),
-          }).catch(() => {});
-          await s.refreshState();
+        if (!boundSessionId) return;
+        try {
+          await setSessionMode(boundSessionId, nextMode);
+        } catch (error) {
+          s.reportError(error, '切换运行模式失败');
         }
+        await s.refreshState();
       };
 
       const cancelTurn = async () => {
         if (!boundSessionId) return;
-        await fetch(`/agent-mesh/api/sessions/${encodeURIComponent(boundSessionId)}/cancel`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({}),
-        }).catch(() => {});
-      };
-
-      const loadDiff = async () => {
-        if (!boundSessionId) return;
-        const res = await fetch(
-          `/agent-mesh/api/sessions/${encodeURIComponent(boundSessionId)}/diff`,
-        );
-        const data = await res.json().catch(() => ({}));
-        s.diffByPair.set(
-          pair,
-          res.ok
-            ? `branch: ${data.branch || '(detached)'}\n${data.diffText || '(暂无代码变更)'}`
-            : `Diff 失败: ${data.error || res.status}`,
-        );
-        setDiffOpen(true);
-        s.notify();
-      };
-
-      const mergeWorktree = async (dryRun) => {
-        if (!boundSessionId) return;
-        const res = await fetch(
-          `/agent-mesh/api/sessions/${encodeURIComponent(boundSessionId)}/merge`,
-          {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ dryRun }),
-          },
-        );
-        const data = await res.json().catch(() => ({}));
-        s.appendMessage(pair, {
-          role: 'tool',
-          text: res.ok
-            ? `${dryRun ? 'Dry-Run 预检' : '已合并'}: ${data.merged ? '成功' : data.message || JSON.stringify(data)}`
-            : `合并失败: ${data.error || res.status}`,
-        });
+        try {
+          await cancelSession(boundSessionId);
+        } catch (error) {
+          s.reportError(error, '中断失败');
+        }
       };
 
       const closeConversation = async () => {
         if (boundSessionId) {
-          await fetch(`/agent-mesh/api/sessions/${encodeURIComponent(boundSessionId)}/close`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({
-              removeWorktree: Boolean(liveView?.worktree),
-              deleteBranch: Boolean(liveView?.worktree),
-              force: true,
-            }),
-          }).catch(() => {});
+          try {
+            await closeAcpSession(boundSessionId, { worktree: Boolean(liveView?.worktree) });
+          } catch (error) {
+            s.reportError(error, '关闭会话失败');
+          }
         }
         await s.setTarget(sessionId, 'dsh');
       };
@@ -2520,11 +3091,9 @@ window.__ModuleLoader__.load({
             setSplitError('');
             return;
           }
-          setSplitError('当前界面没有可用的右侧面板（sidebarRight 服务不可用）。');
+          setSplitError('当前界面没有可用的右侧面板。');
         } catch (error) {
-          setSplitError(
-            `打开右侧面板失败：${error instanceof Error ? error.message : String(error)}`,
-          );
+          setSplitError(describeError(error, '打开右侧面板失败'));
         }
       };
 
@@ -2533,9 +3102,6 @@ window.__ModuleLoader__.load({
         null,
         h(AgentSwitch, {
           current: active,
-          worktree: wsMode === 'worktree',
-          onWorktreeChange: (checked) =>
-            s.setWorkspaceMode(sessionId, checked ? 'worktree' : 'inherit'),
           onPick: pickAgent,
           onEnd: () => void closeConversation(),
         }),
@@ -2590,16 +3156,10 @@ window.__ModuleLoader__.load({
             )
           : null,
         !boundSessionId
-          ? h(
-              'button',
-              {
-                type: 'button',
-                className: 'am-btn tiny',
-                onClick: () =>
-                  s.setWorkspaceMode(sessionId, wsMode === 'worktree' ? 'inherit' : 'worktree'),
-              },
-              wsMode === 'worktree' ? '独立工作树' : '当前目录',
-            )
+          ? h(WorktreeToggle, {
+              mode: wsMode,
+              onChange: (mode) => s.setWorkspaceMode(sessionId, mode),
+            })
           : null,
       );
 
@@ -2627,26 +3187,21 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { className: 'am-ctrl-group' },
-            liveView?.worktree
-              ? h(
-                  'button',
-                  { type: 'button', className: 'am-btn tiny', onClick: () => void loadDiff() },
-                  diffOpen ? '刷新 Diff' : 'Diff',
-                )
-              : null,
-            liveView?.worktree
-              ? h(
-                  'button',
-                  { type: 'button', className: 'am-btn tiny', onClick: () => void mergeWorktree(true) },
-                  '预检',
-                )
-              : null,
-            liveView?.worktree
-              ? h(
-                  'button',
-                  { type: 'button', className: 'am-btn tiny primary', onClick: () => void mergeWorktree(false) },
-                  '合并',
-                )
+            liveView?.worktree && boundSessionId
+              ? h(WorktreeActions, {
+                  sessionId: boundSessionId,
+                  worktree: true,
+                  onDiff: (text) => {
+                    s.diffByPair.set(pair, text);
+                    setDiffOpen(true);
+                    s.notify();
+                  },
+                  onMerge: (result, dryRun) =>
+                    s.appendMessage(pair, {
+                      role: 'tool',
+                      text: describeMerge(result, dryRun),
+                    }),
+                })
               : null,
             props.inPane
               ? null
@@ -2759,13 +3314,19 @@ window.__ModuleLoader__.load({
         });
       };
 
-      return h(AgentSwitch, {
-        current: s.targetFor(sessionId),
-        worktree: s.getWorkspaceMode(sessionId) === 'worktree',
-        onWorktreeChange: (checked) => s.setWorkspaceMode(sessionId, checked ? 'worktree' : 'inherit'),
-        onPick: pickAgent,
-        openDirection: 'up',
-      });
+      return h(
+        React.Fragment,
+        null,
+        h(AgentSwitch, {
+          current: s.targetFor(sessionId),
+          onPick: pickAgent,
+          openDirection: 'up',
+        }),
+        h(WorktreeToggle, {
+          mode: s.getWorkspaceMode(sessionId),
+          onChange: (mode) => s.setWorkspaceMode(sessionId, mode),
+        }),
+      );
     }
 
     function WorkspaceRowLeading(props) {
@@ -2793,34 +3354,29 @@ window.__ModuleLoader__.load({
       const save = async () => {
         setSaveMsg('保存中…');
         try {
-          const res = await fetch('/agent-mesh/api/config', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({
-              adapters: {
-                ...(s.settings?.adapters || {}),
-                [adapter.id]: {
-                  ...(s.settings?.adapters?.[adapter.id] || {}),
-                  ...draft,
-                },
+          await saveSettings({
+            adapters: {
+              ...(s.settings?.adapters || {}),
+              [adapter.id]: {
+                ...(s.settings?.adapters?.[adapter.id] || {}),
+                ...draft,
               },
-            }),
+            },
           });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
           setDraft({});
           setSaveMsg('已保存');
           await s.refreshState();
           setTimeout(() => setSaveMsg(''), 2000);
         } catch (error) {
-          setSaveMsg(`失败: ${error instanceof Error ? error.message : String(error)}`);
+          setSaveMsg(describeError(error, '保存失败'));
         }
       };
 
-      const statusPill = !adapter.found
-        ? { tone: 'warn', text: '未检测到 CLI' }
+      const status = !adapter.found
+        ? 'missing'
         : adapter.enabled === false
-          ? { tone: 'warn', text: '已停用' }
-          : { tone: 'ok', text: '本机就绪' };
+          ? 'disabled'
+          : 'ready';
 
       const parts = ['ACP v1'];
       if (caps.models) parts.push(`${caps.models.options.length} 模型`);
@@ -2844,7 +3400,7 @@ window.__ModuleLoader__.load({
               h(
                 'div',
                 { className: 'am-profile-meta' },
-                h('span', { className: `am-pill ${statusPill.tone}` }, statusPill.text),
+                h(StatusPill, { status }),
                 h('span', null, parts.join(' · ')),
               ),
             ),
@@ -3108,7 +3664,10 @@ window.__ModuleLoader__.load({
                   a.found ? (a.enabled === false ? '已停用' : a.command) : '未检测到',
                 ),
               ),
-              h('span', { className: `am-dot ${a.found && a.enabled !== false ? 'ok' : ''}` }),
+              h(StatusPill, {
+                status: !a.found ? 'missing' : a.enabled === false ? 'disabled' : 'ready',
+                dotOnly: true,
+              }),
             ),
           ),
         ),
@@ -3126,40 +3685,6 @@ window.__ModuleLoader__.load({
       const s = useMeshStore();
       const [diffText, setDiffText] = React.useState('');
       const activeSessions = s.sessions.filter((v) => v.session?.status !== 'closed');
-
-      const closeSession = async (view) => {
-        await fetch(`/agent-mesh/api/sessions/${encodeURIComponent(view.session.id)}/close`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            removeWorktree: Boolean(view.worktree),
-            deleteBranch: Boolean(view.worktree),
-            force: true,
-          }),
-        }).catch(() => {});
-        await s.refreshState();
-      };
-
-      const loadDiff = async (sid) => {
-        const res = await fetch(`/agent-mesh/api/sessions/${encodeURIComponent(sid)}/diff`);
-        const data = await res.json().catch(() => ({}));
-        setDiffText(
-          res.ok
-            ? `branch: ${data.branch || '(detached)'}\n${data.diffText || '(暂无差异)'}`
-            : `加载失败: ${data.error || res.status}`,
-        );
-      };
-
-      const mergeSession = async (sid, dryRun) => {
-        const res = await fetch(`/agent-mesh/api/sessions/${encodeURIComponent(sid)}/merge`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ dryRun }),
-        });
-        const data = await res.json().catch(() => ({}));
-        setDiffText(JSON.stringify(data, null, 2));
-        await s.refreshState();
-      };
 
       if (activeSessions.length === 0) {
         return h('div', { className: 'am-notice' }, '当前没有运行中的外部 Agent 会话。');
@@ -3185,7 +3710,8 @@ window.__ModuleLoader__.load({
                   h(
                     'div',
                     { className: 'am-row-title' },
-                    `${displayAdapterName(v.session.adapterId)} · ${v.session.status}`,
+                    displayAdapterName(v.session.adapterId),
+                    h(StatusPill, { status: v.session.status }),
                   ),
                   h(
                     'div',
@@ -3197,32 +3723,16 @@ window.__ModuleLoader__.load({
               h(
                 'div',
                 { className: 'am-row-actions' },
-                v.worktree
-                  ? h(
-                      'button',
-                      { type: 'button', className: 'am-btn tiny', onClick: () => void loadDiff(v.session.id) },
-                      'Diff',
-                    )
-                  : null,
-                v.worktree
-                  ? h(
-                      'button',
-                      { type: 'button', className: 'am-btn tiny', onClick: () => void mergeSession(v.session.id, true) },
-                      '预检',
-                    )
-                  : null,
-                v.worktree
-                  ? h(
-                      'button',
-                      { type: 'button', className: 'am-btn tiny primary', onClick: () => void mergeSession(v.session.id, false) },
-                      '合并',
-                    )
-                  : null,
-                h(
-                  'button',
-                  { type: 'button', className: 'am-btn tiny danger', onClick: () => void closeSession(v) },
-                  '关闭',
-                ),
+                h(WorktreeActions, {
+                  sessionId: v.session.id,
+                  worktree: Boolean(v.worktree),
+                  onDiff: setDiffText,
+                  onMerge: (result, dryRun) => {
+                    setDiffText(describeMerge(result, dryRun));
+                    void s.refreshState();
+                  },
+                  onClosed: () => void s.refreshState(),
+                }),
               ),
             ),
           ),
@@ -3233,7 +3743,12 @@ window.__ModuleLoader__.load({
 
     function SkillSyncSection() {
       const s = useMeshStore();
+      const [scope, setScope] = React.useState('global');
+      const [projectDir, setProjectDir] = React.useState('');
+      const [prune, setPrune] = React.useState(false);
       const [statusMsg, setStatusMsg] = React.useState('');
+
+      const scan = () => void s.refreshSkills(scope, projectDir.trim());
 
       React.useEffect(() => {
         if (!s.skillsReport) void s.refreshSkills('global');
@@ -3242,21 +3757,20 @@ window.__ModuleLoader__.load({
       const runSync = async (dryRun) => {
         setStatusMsg(dryRun ? '预演中…' : '同步中…');
         try {
-          const res = await fetch('/agent-mesh/api/skills/sync', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ scope: 'global', dryRun }),
+          const data = await runSkillSync({
+            scope,
+            projectDir: projectDir.trim() || undefined,
+            dryRun,
+            prune,
           });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
           s.skillsReport = data.inspectionAfter;
           const count = (data.actions || []).filter(
             (a) => a.action === 'linked' || a.action === 'would_link',
           ).length;
           setStatusMsg(dryRun ? `预演完成：待同步 ${count} 项` : `同步完成：新建 ${count} 项链接`);
           s.notify();
-        } catch (err) {
-          setStatusMsg(`失败: ${err instanceof Error ? err.message : String(err)}`);
+        } catch (error) {
+          setStatusMsg(describeError(error, '同步失败'));
         }
       };
 
@@ -3282,6 +3796,37 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { className: 'am-row-actions' },
+            h(
+              'select',
+              {
+                className: 'am-select',
+                value: scope,
+                title: '同步范围',
+                onChange: (event) => setScope(event.target.value),
+              },
+              h('option', { value: 'global' }, 'global'),
+              h('option', { value: 'project' }, 'project'),
+            ),
+            scope === 'project'
+              ? h('input', {
+                  className: 'am-input',
+                  style: { width: '180px' },
+                  value: projectDir,
+                  placeholder: '项目目录',
+                  onChange: (event) => setProjectDir(event.target.value),
+                })
+              : null,
+            h(
+              'label',
+              { className: 'am-check' },
+              h('input', {
+                type: 'checkbox',
+                checked: prune,
+                onChange: (event) => setPrune(event.target.checked),
+              }),
+              '清理悬空链接',
+            ),
+            h('button', { type: 'button', className: 'am-btn', onClick: scan }, '扫描'),
             h('button', { type: 'button', className: 'am-btn', onClick: () => void runSync(true) }, '预演'),
             h(
               'button',
@@ -3332,19 +3877,13 @@ window.__ModuleLoader__.load({
       const save = async () => {
         setSaveMsg('保存中…');
         try {
-          const res = await fetch('/agent-mesh/api/config', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(settings),
-          });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const data = await res.json();
+          const data = await saveSettings(settings);
           setDraft(structuredClone(data.settings));
           setSaveMsg('已保存');
           await s.refreshState();
           setTimeout(() => setSaveMsg(''), 2000);
         } catch (error) {
-          setSaveMsg(`失败: ${error instanceof Error ? err.message : String(error)}`);
+          setSaveMsg(describeError(error, '保存失败'));
         }
       };
 
@@ -3361,8 +3900,11 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'am-row-text' },
-              h('div', { className: 'am-row-title' }, '工具执行审批策略'),
-              h('div', { className: 'am-row-hint' }, '外部 Agent 请求改文件或执行命令时的处理方式'),
+              h(
+                'div',
+                { className: 'am-row-title', title: '外部 Agent 请求改文件或执行命令时的处理方式' },
+                '工具执行审批策略',
+              ),
             ),
             h(
               'select',
@@ -3383,8 +3925,11 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'am-row-text' },
-              h('div', { className: 'am-row-title' }, '默认工作区模式'),
-              h('div', { className: 'am-row-hint' }, '并行任务推荐独立 Git Worktree'),
+              h(
+                'div',
+                { className: 'am-row-title', title: '并行任务推荐独立 Git Worktree' },
+                '默认工作区模式',
+              ),
             ),
             h(
               'select',
@@ -3403,8 +3948,11 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'am-row-text' },
-              h('div', { className: 'am-row-title' }, '默认工作目录'),
-              h('div', { className: 'am-row-hint' }, '留空则跟随当前会话所在项目'),
+              h(
+                'div',
+                { className: 'am-row-title', title: '留空则跟随当前会话所在项目' },
+                '默认工作目录',
+              ),
             ),
             h('input', {
               className: 'am-input',
@@ -3420,8 +3968,11 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'am-row-text' },
-              h('div', { className: 'am-row-title' }, '默认挂载协作看板'),
-              h('div', { className: 'am-row-hint' }, '多 Agent 并行时共享状态与接口契约'),
+              h(
+                'div',
+                { className: 'am-row-title', title: '多 Agent 并行时共享状态与接口契约' },
+                '默认挂载协作看板',
+              ),
             ),
             h(
               'button',
@@ -3448,6 +3999,643 @@ window.__ModuleLoader__.load({
       );
     }
 
+    const SWARM_COORDINATOR = 'coordinator';
+    const BOARD_PREVIEW = 5;
+    const POST_KIND_LABELS = {
+      brief: '任务书',
+      directive: '指令',
+      handoff: '交接',
+      question: '提问',
+      blocker: '阻塞',
+      review_request: '请求评审',
+      result: '结果',
+      ack: '确认',
+      status_update: '进展',
+    };
+
+    /**
+     * What a member is doing, what blocks it and who it waits for. Everything is derived from the
+     * snapshot, so a stale row can never claim something the backend has not reported.
+     */
+    function memberSignals(member, detail, s) {
+      const activity = (member.sessionId && s.activityBySession.get(member.sessionId)) || null;
+      const planEntry = (activity?.plan || []).find((entry) => entry.status === 'in_progress');
+      const approval =
+        s.pendingApprovals.find((item) => item.sessionId === member.sessionId) || null;
+      const board = detail.board || [];
+      const undelivered = board.filter(
+        (post) =>
+          post.seq > member.deliveredSeq &&
+          post.seq <= member.pendingWakeSeq &&
+          post.sender !== member.name,
+      );
+      const lastUndelivered = undelivered[undelivered.length - 1] || null;
+      const ownLast = [...board].reverse().find((post) => post.sender === member.name) || null;
+      const asksCoordinator =
+        member.state === 'waiting' &&
+        ownLast &&
+        (ownLast.kind === 'question' || ownLast.kind === 'blocker') &&
+        (ownLast.mentions || []).includes(SWARM_COORDINATOR);
+      return {
+        doing: activity?.lastTool?.title || '',
+        plan: planEntry?.content || '',
+        blocked: approval ? `等待审批：${approval.title}` : asksCoordinator ? '等协调者回复' : '',
+        waitingFor: lastUndelivered ? lastUndelivered.sender || '你' : '',
+      };
+    }
+
+    /** `edges[]` are undirected pairs; the newest board post between a pair gives the direction. */
+    function directedEdges(detail) {
+      const board = detail.board || [];
+      const members = new Map((detail.members || []).map((member) => [member.name, member]));
+      return (detail.edges || [])
+        .map((edge) => {
+          const [a, b] = String(edge.pairKey || '').split('|');
+          if (!a || !b) return null;
+          let from = '';
+          for (let index = board.length - 1; index >= 0; index -= 1) {
+            const post = board[index];
+            if (post.sender === a && (post.mentions || []).includes(b)) {
+              from = a;
+              break;
+            }
+            if (post.sender === b && (post.mentions || []).includes(a)) {
+              from = b;
+              break;
+            }
+          }
+          if (!from) {
+            if (members.get(b)?.spawnedBy === a) from = a;
+            else if (members.get(a)?.spawnedBy === b) from = b;
+          }
+          return {
+            pairKey: edge.pairKey,
+            from: from || a,
+            to: from === a ? b : from === b ? a : b,
+            directed: Boolean(from),
+            hops: edge.totalHops || 0,
+            paused: Boolean(edge.paused),
+            pauseReason: edge.pauseReason || '',
+          };
+        })
+        .filter(Boolean);
+    }
+
+    const TOPO_NODE_W = 108;
+    const TOPO_NODE_H = 26;
+    const TOPO_GAP_X = 18;
+    const TOPO_GAP_Y = 46;
+    const shorten = (value, max) => {
+      const text = String(value ?? '');
+      return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+    };
+
+    /** Layered by depth, arrows pointing the way the last message between a pair travelled. */
+    function SwarmTopology(props) {
+      const members = props.members || [];
+      const edges = props.edges || [];
+      if (members.length === 0) return null;
+
+      const rows = [];
+      for (const member of members) {
+        const depth = Number(member.depth) || 0;
+        if (!rows[depth]) rows[depth] = [];
+        rows[depth].push(member);
+      }
+      const levels = rows
+        .filter(Boolean)
+        .map((row) => row.slice().sort((a, b) => a.name.localeCompare(b.name)));
+      const width = Math.max(
+        TOPO_NODE_W,
+        ...levels.map((row) => row.length * TOPO_NODE_W + (row.length - 1) * TOPO_GAP_X),
+      );
+      const height = levels.length * TOPO_NODE_H + (levels.length - 1) * TOPO_GAP_Y;
+      const boxes = new Map();
+      levels.forEach((row, rowIndex) => {
+        const rowWidth = row.length * TOPO_NODE_W + (row.length - 1) * TOPO_GAP_X;
+        const left = (width - rowWidth) / 2;
+        row.forEach((member, index) => {
+          boxes.set(member.name, {
+            x: left + index * (TOPO_NODE_W + TOPO_GAP_X),
+            y: rowIndex * (TOPO_NODE_H + TOPO_GAP_Y),
+            member,
+          });
+        });
+      });
+
+      const markerId = `am-arrow-${props.id || 'swarm'}`;
+      const lines = edges.filter((edge) => boxes.has(edge.from) && boxes.has(edge.to));
+
+      return h(
+        'svg',
+        {
+          className: 'am-topo',
+          viewBox: `0 0 ${width} ${height}`,
+          role: 'img',
+          'aria-label': '成员信号流拓扑',
+        },
+        h(
+          'defs',
+          null,
+          h(
+            'marker',
+            {
+              id: markerId,
+              viewBox: '0 0 10 10',
+              refX: 9,
+              refY: 5,
+              markerWidth: 6,
+              markerHeight: 6,
+              orient: 'auto-start-reverse',
+            },
+            h('path', { d: 'M0 0L10 5L0 10z', fill: 'currentColor' }),
+          ),
+        ),
+        ...lines.map((edge) => {
+          const from = boxes.get(edge.from);
+          const to = boxes.get(edge.to);
+          const sameRow = from.y === to.y;
+          const down = to.y >= from.y;
+          const x1 = sameRow
+            ? from.x < to.x
+              ? from.x + TOPO_NODE_W
+              : from.x
+            : from.x + TOPO_NODE_W / 2;
+          const y1 = sameRow ? from.y + TOPO_NODE_H / 2 : down ? from.y + TOPO_NODE_H : from.y;
+          const x2 = sameRow
+            ? from.x < to.x
+              ? to.x
+              : to.x + TOPO_NODE_W
+            : to.x + TOPO_NODE_W / 2;
+          const y2 = sameRow ? to.y + TOPO_NODE_H / 2 : down ? to.y : to.y + TOPO_NODE_H;
+          return h(
+            'line',
+            {
+              key: edge.pairKey,
+              className: `am-topo-edge${edge.paused ? ' paused' : ''}`,
+              x1,
+              y1,
+              x2,
+              y2,
+              'data-pair': edge.pairKey,
+              'marker-end': edge.directed ? `url(#${markerId})` : undefined,
+            },
+            h(
+              'title',
+              null,
+              `${edge.from} ${edge.directed ? '→' : '↔'} ${edge.to} · ${edge.hops} 次往返${
+                edge.paused ? ` · 已暂停：${edge.pauseReason || '未知原因'}` : ''
+              }`,
+            ),
+          );
+        }),
+        ...[...boxes.values()].map((box) =>
+          h(
+            'g',
+            {
+              key: box.member.name,
+              className: 'am-topo-node',
+              'data-role': box.member.role,
+              'data-state': box.member.state,
+            },
+            h(
+              'title',
+              null,
+              `${box.member.name} · ${displayAdapterName(box.member.adapterId)} · ${
+                STATUS_LABELS[box.member.state] || box.member.state
+              }`,
+            ),
+            h('rect', {
+              x: box.x,
+              y: box.y,
+              width: TOPO_NODE_W,
+              height: TOPO_NODE_H,
+              rx: 8,
+            }),
+            h(
+              'text',
+              {
+                x: box.x + TOPO_NODE_W / 2,
+                y: box.y + TOPO_NODE_H / 2 + 4,
+                textAnchor: 'middle',
+              },
+              shorten(box.member.name, 14),
+            ),
+          ),
+        ),
+      );
+    }
+
+    function SwarmBoard(props) {
+      const posts = props.posts || [];
+      const [expanded, setExpanded] = React.useState(false);
+      if (posts.length === 0) return h('div', { className: 'am-notice' }, '留言板暂无内容。');
+      const visible = expanded ? posts : posts.slice(-BOARD_PREVIEW);
+      return h(
+        'div',
+        { className: 'am-swarm-board' },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'am-plan-head',
+            onClick: () => setExpanded((value) => !value),
+          },
+          h('span', null, `留言板 ${posts.length} 条 · 最新 #${posts[posts.length - 1].seq}`),
+          h('span', null, expanded ? '▾' : '▸'),
+        ),
+        ...visible.map((post) =>
+          h(
+            'div',
+            {
+              key: post.seq,
+              className: 'am-post',
+              'data-urgent': String(post.priority === 'urgent'),
+            },
+            h(
+              'div',
+              { className: 'am-post-head' },
+              h('span', null, `#${post.seq}`),
+              h('span', { className: 'am-post-from' }, post.sender || '你'),
+              h('span', { className: 'am-arrow' }, '→'),
+              h(
+                'span',
+                { className: 'am-post-to' },
+                (post.mentions || []).length > 0 ? post.mentions.join('、') : '无',
+              ),
+              h('span', null, POST_KIND_LABELS[post.kind] || post.kind),
+              post.priority === 'urgent'
+                ? h(StatusPill, { tone: 'err', label: '紧急' })
+                : null,
+            ),
+            h('div', { className: 'am-post-body' }, post.body),
+          ),
+        ),
+      );
+    }
+
+    function SwarmMemberRow(props) {
+      const member = props.member;
+      const signals = props.signals;
+      const lines = [];
+      if (signals.doing) lines.push(['doing', `在做：${signals.doing}`]);
+      if (signals.plan) lines.push(['plan', `计划：${signals.plan}`]);
+      if (signals.blocked) lines.push(['blocked', signals.blocked]);
+      if (signals.waitingFor) lines.push(['waiting', `等 ${signals.waitingFor}`]);
+      if (member.lastError) lines.push(['blocked', `错误：${member.lastError}`]);
+
+      return h(
+        'div',
+        { className: 'am-member' },
+        h(
+          'div',
+          { className: 'am-member-head' },
+          h(AgentFace, { adapterId: member.adapterId, size: 18 }),
+          h(
+            'div',
+            { className: 'am-row-text' },
+            h(
+              'div',
+              { className: 'am-row-title' },
+              member.name,
+              h(
+                'span',
+                { className: 'am-dim' },
+                `d${member.depth} · ${displayAdapterName(member.adapterId)}${
+                  member.model ? ` · ${member.model}` : ''
+                }`,
+              ),
+              h(StatusPill, { status: member.state }),
+            ),
+            ...lines.map(([kind, text], index) =>
+              h(
+                'div',
+                { key: index, className: 'am-line', 'data-kind': kind, title: text },
+                text,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    function SwarmCard(props) {
+      const s = useMeshStore();
+      const detail = props.detail;
+      const swarm = detail.swarm;
+      const [post, setPost] = React.useState('');
+      const [pending, setPending] = React.useState('');
+      const budget = detail.budget || { used: 0, limit: 0, remaining: 0 };
+      const percent =
+        budget.limit > 0 ? Math.min(100, Math.round((budget.used / budget.limit) * 100)) : 0;
+      const warnings = s.swarmWarnings.get(swarm.id) || [];
+      const restores = detail.pendingRestores || [];
+
+      const run = async (label, action) => {
+        if (pending) return;
+        setPending(label);
+        try {
+          await action();
+        } catch (error) {
+          s.reportError(error, `${label}失败`);
+        } finally {
+          setPending('');
+        }
+      };
+
+      const send = () =>
+        run('发送', async () => {
+          const body = post.trim();
+          if (!body) return;
+          await s.swarmAction(swarm.id, '/send', { body, mentions: [SWARM_COORDINATOR] });
+          setPost('');
+        });
+      const refill = () =>
+        run('补充预算', async () => {
+          const result = await s.swarmAction(swarm.id, '/refill', {});
+          s.patchSwarm(swarm.id, { budget: result.budget, swarm: result.swarm || swarm });
+          s.notify();
+        });
+      const shutdown = () =>
+        run('关闭协同', async () => {
+          await s.swarmAction(swarm.id, '/shutdown', {});
+          s.swarms = s.swarms.filter((entry) => entry.swarm.id !== swarm.id);
+          s.notify();
+        });
+
+      return h(
+        'div',
+        { className: 'am-swarm-card' },
+        h(
+          'div',
+          { className: 'am-swarm-head' },
+          h(
+            'div',
+            { className: 'am-row-text' },
+            h(
+              'div',
+              { className: 'am-row-title' },
+              shorten(swarm.title || swarm.goal || swarm.id, 40),
+              h(StatusPill, {
+                status: swarm.status,
+                title: swarm.attentionReason || STATUS_LABELS[swarm.status] || swarm.status,
+              }),
+            ),
+            h('div', { className: 'am-row-hint', title: swarm.goal || '' }, swarm.goal || ''),
+          ),
+          h(
+            'div',
+            { className: 'am-row-actions' },
+            h(
+              'span',
+              {
+                className: 'am-meter',
+                title: `唤醒预算 已用 ${budget.used} / 上限 ${budget.limit}，剩余 ${budget.remaining}`,
+              },
+              h(
+                'span',
+                { className: 'am-meter-bar' },
+                h('span', { className: 'am-meter-fill', style: { width: `${percent}%` } }),
+              ),
+              h('span', null, `${budget.used}/${budget.limit}`),
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'am-btn tiny',
+                disabled: Boolean(pending),
+                onClick: () => void refill(),
+              },
+              '补充预算',
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'am-btn tiny danger',
+                disabled: Boolean(pending),
+                onClick: () => void shutdown(),
+              },
+              '关闭',
+            ),
+          ),
+        ),
+        ...warnings.map((message, index) =>
+          h('div', { key: index, className: 'am-notice-row', 'data-severity': 'warning' }, message),
+        ),
+        h(
+          'div',
+          { className: 'am-swarm-members' },
+          ...(detail.members || []).map((member) =>
+            h(SwarmMemberRow, {
+              key: member.name,
+              member,
+              signals: memberSignals(member, detail, s),
+            }),
+          ),
+        ),
+        h(SwarmTopology, {
+          id: swarm.id,
+          members: detail.members || [],
+          edges: directedEdges(detail),
+        }),
+        h(SwarmBoard, { posts: detail.board || [] }),
+        restores.length > 0
+          ? h(
+              'div',
+              { className: 'am-restores', title: '协同结束时把这些适配器默认值改回原值' },
+              ...restores.map((item) =>
+                h(
+                  'div',
+                  { key: `${item.memberName}-${item.kind}` },
+                  `${item.memberName} · ${item.adapterId} ${item.kind}：${
+                    item.previousValue ?? '?'
+                  } ← ${item.appliedValue}`,
+                ),
+              ),
+            )
+          : null,
+        h(
+          'div',
+          { className: 'am-ctrl-group' },
+          h('input', {
+            className: 'am-input',
+            style: { flex: '1', minWidth: '160px' },
+            value: post,
+            placeholder: '向协调者追加一条留言…',
+            onChange: (event) => setPost(event.target.value),
+          }),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'am-btn tiny primary',
+              disabled: Boolean(pending) || !post.trim(),
+              onClick: () => void send(),
+            },
+            '发送',
+          ),
+        ),
+      );
+    }
+
+    function SwarmStartForm() {
+      const s = useMeshStore();
+      const sessions = s.sessions.filter((view) => view.session?.status !== 'closed');
+      const current = appCtx?.get?.('sessions')?.list?.getSnapshot?.()?.current;
+      const preferred = s.coordinatorDefault(current);
+      const [picked, setPicked] = React.useState('');
+      const [excluded, setExcluded] = React.useState([]);
+      const [draftGoal, setDraftGoal] = React.useState(null);
+      const [pending, setPending] = React.useState(false);
+      const coordinatorId = picked || preferred || sessions[0]?.session?.id || '';
+      const adapters = s.adapters.filter((adapter) => adapter.found && adapter.enabled);
+      const allowed = adapters
+        .map((adapter) => adapter.id)
+        .filter((id) => !excluded.includes(id));
+      const goal = draftGoal ?? s.lastUserPrompt(current);
+
+      const submit = async () => {
+        if (!coordinatorId || !goal.trim() || allowed.length === 0 || pending) return;
+        setPending(true);
+        try {
+          await s.startSwarm({
+            coordinatorSessionId: coordinatorId,
+            goal: goal.trim(),
+            allowedAdapters: allowed,
+          });
+          setDraftGoal('');
+        } catch (error) {
+          s.reportServerError(error, '发起协同失败');
+        } finally {
+          setPending(false);
+        }
+      };
+
+      if (sessions.length === 0) {
+        return h(
+          'div',
+          { className: 'am-notice' },
+          '还没有可用的 Agent Mesh 会话；先在「成员档案」里启动一个，再回来发起协同。',
+        );
+      }
+
+      return h(
+        'div',
+        { className: 'am-swarm-start' },
+        h(
+          'label',
+          { className: 'am-field' },
+          '协调者',
+          h(
+            'select',
+            {
+              className: 'am-select',
+              value: coordinatorId,
+              title: '统筹这次协同的会话',
+              onChange: (event) => setPicked(event.target.value),
+            },
+            ...sessions.map((view) =>
+              h(
+                'option',
+                { key: view.session.id, value: view.session.id },
+                `${displayAdapterName(view.session.adapterId)} · ${view.session.id.slice(0, 8)}${
+                  view.session.id === preferred ? ' · 当前会话' : ''
+                }`,
+              ),
+            ),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'am-field' },
+          '允许参与',
+          h(
+            'div',
+            { className: 'am-ctrl-group' },
+            ...adapters.map((adapter) =>
+              h(
+                'button',
+                {
+                  key: adapter.id,
+                  type: 'button',
+                  className: 'am-chip-toggle',
+                  'data-on': String(!excluded.includes(adapter.id)),
+                  title: `${displayAdapterName(adapter.id)} · ${adapter.command || ''}`,
+                  onClick: () =>
+                    setExcluded((prev) =>
+                      prev.includes(adapter.id)
+                        ? prev.filter((id) => id !== adapter.id)
+                        : [...prev, adapter.id],
+                    ),
+                },
+                displayAdapterName(adapter.id),
+              ),
+            ),
+          ),
+        ),
+        h(
+          'label',
+          { className: 'am-field' },
+          '目标',
+          h('textarea', {
+            className: 'am-input am-swarm-goal',
+            rows: 3,
+            value: goal,
+            placeholder: '这次协同要完成什么',
+            onChange: (event) => setDraftGoal(event.target.value),
+          }),
+        ),
+        h(
+          'div',
+          { className: 'am-footer-bar' },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'am-btn primary',
+              disabled: !coordinatorId || !goal.trim() || allowed.length === 0 || Boolean(pending),
+              title: '权限上限沿用默认值 workspace_full',
+              onClick: () => void submit(),
+            },
+            pending ? '发起中…' : '发起协同',
+          ),
+        ),
+      );
+    }
+
+    function SwarmSection() {
+      const s = useMeshStore();
+      const [forceOpen, setForceOpen] = React.useState(false);
+      React.useEffect(() => {
+        void s.refreshSwarms();
+      }, []);
+      const formOpen = forceOpen || s.swarms.length === 0;
+
+      return h(
+        'div',
+        { className: 'am-swarm' },
+        s.swarms.length > 0
+          ? h(
+              'div',
+              { className: 'am-footer-bar' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'am-btn',
+                  onClick: () => setForceOpen((value) => !value),
+                },
+                formOpen ? '收起发起表单' : '发起协同',
+              ),
+            )
+          : null,
+        formOpen ? h(SwarmStartForm) : null,
+        ...s.swarms.map((detail) => h(SwarmCard, { key: detail.swarm.id, detail })),
+      );
+    }
+
     function AgentMeshSettingsPage() {
       useMeshStore();
       const [tab, setTab] = React.useState('config');
@@ -3461,6 +4649,7 @@ window.__ModuleLoader__.load({
           h('h2', { className: 'am-h1' }, 'Agent Mesh'),
           h('p', { className: 'am-sub' }, '通过标准 ACP v1 连接本机官方 CLI。'),
         ),
+        h(ErrorRow),
         h(
           'div',
           { className: 'am-tabs' },
@@ -3511,9 +4700,10 @@ window.__ModuleLoader__.load({
             'div',
             null,
             h('h2', { className: 'am-h1' }, 'Agent 协同'),
-            h('p', { className: 'am-sub' }, '每家 Agent 的连接档案、默认模型与运行中的会话。'),
+            h('p', { className: 'am-sub' }, '连接档案、默认模型与运行中的会话。'),
           ),
         ),
+        h(ErrorRow),
         s.pendingApprovals.length > 0 ? h(ApprovalQueueRows, { approvals: s.pendingApprovals }) : null,
         h(
           'div',
@@ -3530,6 +4720,11 @@ window.__ModuleLoader__.load({
           ),
           h(
             'button',
+            { type: 'button', className: 'am-tab', 'data-active': String(tab === 'swarm'), onClick: () => setTab('swarm') },
+            `协同${s.swarms.length > 0 ? ` (${s.swarms.length})` : ''}`,
+          ),
+          h(
+            'button',
             { type: 'button', className: 'am-tab', 'data-active': String(tab === 'defaults'), onClick: () => setTab('defaults') },
             '全局默认',
           ),
@@ -3541,6 +4736,7 @@ window.__ModuleLoader__.load({
         ),
         tab === 'agents' ? h(AgentRoster, { onStart: startFromBoard }) : null,
         tab === 'sessions' ? h(ActiveSessionsSection) : null,
+        tab === 'swarm' ? h(SwarmSection) : null,
         tab === 'defaults' ? h(GlobalDefaultsSection) : null,
         tab === 'skills' ? h(SkillSyncSection) : null,
       );
@@ -3597,7 +4793,9 @@ window.__ModuleLoader__.load({
             AgentMeshBoardPage,
           ),
         );
-      } catch {}
+      } catch (error) {
+        console.warn('[agent-mesh] slot registration failed:', error);
+      }
 
       // 2. Settings section
       try {
@@ -3613,7 +4811,9 @@ window.__ModuleLoader__.load({
             AgentMeshSettingsPage,
           ),
         );
-      } catch {}
+      } catch (error) {
+        console.warn('[agent-mesh] slot registration failed:', error);
+      }
 
       // 3. Workspace session row leading logo
       try {
@@ -3628,7 +4828,9 @@ window.__ModuleLoader__.load({
             WorkspaceRowLeading,
           ),
         );
-      } catch {}
+      } catch (error) {
+        console.warn('[agent-mesh] slot registration failed:', error);
+      }
 
       // 4. The single agent switcher inside the resident composer tool row
       try {
@@ -3643,7 +4845,9 @@ window.__ModuleLoader__.load({
             ComposerAgentSwitch,
           ),
         );
-      } catch {}
+      } catch (error) {
+        console.warn('[agent-mesh] slot registration failed:', error);
+      }
 
       // 5. Right sidebar tab: side-by-side conversation, opened only from the takeover header
       try {
@@ -3685,7 +4889,9 @@ window.__ModuleLoader__.load({
             RightPaneConversation,
           ),
         );
-      } catch {}
+      } catch (error) {
+        console.warn('[agent-mesh] slot registration failed:', error);
+      }
 
       // 6. Optional Better Sidebar tab
       try {
@@ -3704,7 +4910,35 @@ window.__ModuleLoader__.load({
             'agent-mesh: betterSidebar tab',
           );
         });
-      } catch {}
+      } catch (error) {
+        console.warn('[agent-mesh] slot registration failed:', error);
+      }
+    };
+
+    // Test surface: the invariant suite drives the real store, request wrapper and badge.
+    module.exports.__testables = {
+      store,
+      apiJson,
+      describeError,
+      StatusPill,
+      WorktreeActions,
+      loadSessionDiff,
+      mergeSession,
+      closeAcpSession,
+      describeMerge,
+      decideApproval,
+      runSkillSync,
+      saveSettings,
+      STATUS_TONES,
+      STATUS_LABELS,
+      SwarmSection,
+      SwarmStartForm,
+      SwarmCard,
+      SwarmBoard,
+      SwarmTopology,
+      SwarmMemberRow,
+      memberSignals,
+      directedEdges,
     };
 
     return module.exports;

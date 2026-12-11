@@ -106,6 +106,12 @@ export interface AcpPromptTurnOptions {
   signal?: AbortSignal;
   onEvent?: AcpTurnEventListener;
   content?: AcpPromptContent[];
+  /**
+   * Opt in to collecting every turn event into `result.events`. Off by default:
+   * a long turn accumulates events without bound and most callers only need
+   * `text` / `thoughts` / `toolCalls` or the `onEvent` stream.
+   */
+  collectEvents?: boolean;
 }
 
 export interface AcpPromptTurnResult {
@@ -113,7 +119,8 @@ export interface AcpPromptTurnResult {
   text: string;
   thoughts: string;
   toolCalls: AcpTurnToolCall[];
-  events: AcpTurnEvent[];
+  /** Present only when the turn was started with `collectEvents: true`. */
+  events?: AcpTurnEvent[];
   usage?: Usage | null;
   _meta?: Record<string, unknown> | null;
 }

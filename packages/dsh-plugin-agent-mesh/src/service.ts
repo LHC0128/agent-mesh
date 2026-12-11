@@ -4,11 +4,14 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   AcpSessionManager,
+  AcpWarmPool,
+  mcpServersSignature,
   probeAcpAgent,
   type AcpLaunchSpec,
   type AcpModelState,
   type AcpPermissionDecisionHandler,
   type AcpPermissionPolicy,
+  type AcpPrewarmedSession,
   type AcpProbeReport,
   type AcpPromptContent,
   type AcpPromptTurnOptions,
@@ -16,6 +19,7 @@ import {
   type AcpSetConfigOptionResult,
   type AcpSetModeResult,
   type AcpSetModelOptions,
+  type AcpWarmPoolStats,
   type ManagedAcpSession,
   type ManagedSessionEvent,
   type McpServer,
@@ -28,6 +32,7 @@ import {
 import {
   discoverAllAdapters,
   findAdapter,
+  invalidateAdapterCache,
   type DiscoveredAcpAdapter,
 } from '@agent-mesh/adapters';
 import {
@@ -162,6 +167,21 @@ export interface MeshSpawnOptions {
    * Pass false when the caller applies and records those changes itself.
    */
   applySessionPreferences?: boolean;
+  /**
+   * A warm pool entry taken from `acquireWarmSession`. The session adopts its process and
+   * first ACP session instead of cold-starting; `mcpServers` must be the exact list the
+   * entry was warmed with.
+   */
+  prewarmed?: AcpPrewarmedSession;
+  /** An already-created worktree to adopt. Only valid together with `prewarmed` and `workspaceMode: 'worktree'`. */
+  worktree?: ManagedWorktree;
+}
+
+export interface MeshWarmRequest {
+  adapterId: string;
+  /** Real project or worktree root the warm process must run in. */
+  cwd: string;
+  mcpServers?: McpServer[];
 }
 
 export interface MeshSessionView {
@@ -408,6 +428,7 @@ export function normalizePromptContent(raw: unknown): AcpPromptContent[] {
 
 export class AgentMeshService {
   private readonly sessionManager = new AcpSessionManager();
+  private readonly warmPool = new AcpWarmPool();
   private readonly customSpecs = new Map<string, AcpLaunchSpec>();
   private readonly sessionMcpProviders = new Set<SessionMcpProvider>();
   private readonly meshMeta = new Map<
@@ -513,6 +534,10 @@ export class AgentMeshService {
     );
     await saveSettings(this.config.configFile, merged);
     this.settings = merged;
+    if (patch.adapters !== undefined) {
+      // Enabling, disabling or re-pointing an adapter changes what discovery must find.
+      invalidateAdapterCache();
+    }
     this.emitEvent({
       type: 'config_updated',
       settings: structuredClone(merged),
@@ -581,6 +606,49 @@ export class AgentMeshService {
   registerCustomAdapter(spec: AcpLaunchSpec): void {
     this.assertNotDisposed();
     this.customSpecs.set(spec.id, spec);
+    invalidateAdapterCache();
+  }
+
+  /**
+   * Warms one agent process (`spawn` → `initialize` → `session/new`) so a later session can
+   * adopt it. Never sends a prompt and never touches model / config options.
+   */
+  async prewarmSession(request: MeshWarmRequest): Promise<AcpPrewarmedSession> {
+    this.assertNotDisposed();
+    const spec = this.resolveLaunchSpec(request.adapterId);
+    if (!spec) {
+      throw new Error(`Adapter '${request.adapterId}' is not available on this machine.`);
+    }
+    return this.warmPool.warm({
+      spec,
+      cwd: request.cwd,
+      mcpServers: request.mcpServers ?? [],
+    });
+  }
+
+  /**
+   * Takes a warm entry that matches adapter, cwd and MCP servers. `undefined` means a miss,
+   * and the caller must cold-start explicitly.
+   */
+  acquireWarmSession(request: MeshWarmRequest): AcpPrewarmedSession | undefined {
+    this.assertNotDisposed();
+    const spec = this.resolveLaunchSpec(request.adapterId);
+    if (!spec) return undefined;
+    return this.warmPool.acquire({
+      spec,
+      cwd: request.cwd,
+      mcpServers: request.mcpServers ?? [],
+    });
+  }
+
+  /** Destroys a warm entry this service still owns (never one already handed to a session). */
+  async destroyWarmSession(entry: AcpPrewarmedSession): Promise<void> {
+    if (entry.state === 'handed_off') return;
+    await this.warmPool.destroy(entry, 'manual').catch(() => {});
+  }
+
+  warmPoolStats(): AcpWarmPoolStats {
+    return this.warmPool.stats();
   }
 
   /**
@@ -755,8 +823,18 @@ export class AgentMeshService {
     const workspaceMode = options.workspaceMode ?? override?.workspaceMode ?? 'inherit';
     let worktree: ManagedWorktree | undefined;
     let effectiveCwd = options.cwd;
+    let adoptedWorktree = false;
 
-    if (workspaceMode === 'worktree') {
+    if (options.worktree) {
+      if (workspaceMode !== 'worktree') {
+        throw new Error(
+          "A prebuilt worktree can only be adopted together with workspaceMode 'worktree'.",
+        );
+      }
+      worktree = options.worktree;
+      adoptedWorktree = true;
+      effectiveCwd = worktree.worktreePath;
+    } else if (workspaceMode === 'worktree') {
       worktree = await createWorktree(options.cwd, {
         label: options.label ?? options.adapterId,
         baseRef: options.baseRef,
@@ -803,7 +881,7 @@ export class AgentMeshService {
         mcpServers.push(...attachment.entries);
       }
     } catch (error) {
-      if (worktree) {
+      if (worktree && !adoptedWorktree) {
         await removeWorktree(worktree, { deleteBranch: true, force: true }).catch(() => {});
       }
       throw error;
@@ -844,6 +922,17 @@ export class AgentMeshService {
           }
         : undefined);
 
+    if (
+      options.prewarmed &&
+      mcpServersSignature(options.prewarmed.mcpServers) !== mcpServersSignature(mcpServers)
+    ) {
+      await this.discardWarmEntry(options.prewarmed);
+      throw new Error(
+        `Prewarmed entry for '${options.adapterId}' was warmed with a different MCP server list; ` +
+          'pass the exact list the entry was warmed with or cold-start without it.',
+      );
+    }
+
     try {
       const session = await this.sessionManager.spawn(spec, {
         cwd: effectiveCwd,
@@ -858,6 +947,7 @@ export class AgentMeshService {
           ...(worktree ? { worktreePath: worktree.worktreePath, branch: worktree.branch } : {}),
           ...(boardFile ? { boardFile } : {}),
         },
+        ...(options.prewarmed ? { prewarmed: options.prewarmed } : {}),
       });
       sessionBox.sessionId = session.id;
       for (const attachment of attachments) {
@@ -886,6 +976,9 @@ export class AgentMeshService {
       const updatedSession = this.sessionManager.get(session.id) ?? session;
       return { session: updatedSession, workspaceMode, worktree, boardFile };
     } catch (error) {
+      if (options.prewarmed) {
+        await this.discardWarmEntry(options.prewarmed);
+      }
       for (const attachment of attachments) {
         try {
           attachment.discard();
@@ -896,10 +989,27 @@ export class AgentMeshService {
       for (const view of earlyApprovals) {
         this.resolveApproval(view.id, { outcome: 'cancelled' });
       }
-      if (worktree) {
+      if (worktree && !adoptedWorktree) {
         await removeWorktree(worktree, { deleteBranch: true, force: true }).catch(() => {});
       }
       throw error;
+    }
+  }
+
+  /**
+   * Hands a warm entry back after a failed spawn. An entry the session manager already took
+   * over owns its own process, so the pool must not touch it.
+   */
+  private async discardWarmEntry(entry: AcpPrewarmedSession): Promise<void> {
+    try {
+      if (entry.state === 'acquired') {
+        this.warmPool.release(entry);
+        return;
+      }
+      if (entry.state === 'handed_off' || entry.state === 'destroyed') return;
+      await this.warmPool.destroy(entry, 'manual');
+    } catch {
+      // The pool already reclaimed it (process exit, idle timeout or drain).
     }
   }
 
@@ -1154,6 +1264,7 @@ export class AgentMeshService {
     this.unsubManager();
     this.meshListeners.clear();
     this.sessionMcpProviders.clear();
+    await this.warmPool.drain();
     await this.sessionManager.closeAll();
     this.meshMeta.clear();
   }

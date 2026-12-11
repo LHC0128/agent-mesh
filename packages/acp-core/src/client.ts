@@ -19,6 +19,7 @@ import type {
   AcpLoadSessionResult,
   AcpModelState,
   AcpNewSessionResult,
+  AcpPermissionDecisionHandler,
   AcpPermissionPolicy,
   AcpPromptResult,
   AcpPromptTurnOptions,
@@ -90,7 +91,9 @@ export class AcpConnection {
   readonly cwd: string;
   private readonly proc: AcpChildProcess;
   private readonly conn: ClientSideConnection;
-  private readonly requestTimeoutMs: number;
+  private requestTimeoutMs: number;
+  private policy: AcpPermissionPolicy;
+  private permissionHandler: AcpPermissionDecisionHandler | undefined;
   private readonly listeners = new Set<(notification: SessionNotification) => void>();
   private readonly turnEventListeners = new Set<AcpTurnEventListener>();
   private closing = false;
@@ -102,12 +105,16 @@ export class AcpConnection {
     proc: AcpChildProcess,
     conn: ClientSideConnection,
     requestTimeoutMs: number,
+    policy: AcpPermissionPolicy,
+    permissionHandler: AcpPermissionDecisionHandler | undefined,
   ) {
     this.spec = spec;
     this.cwd = cwd;
     this.proc = proc;
     this.conn = conn;
     this.requestTimeoutMs = requestTimeoutMs;
+    this.policy = policy;
+    this.permissionHandler = permissionHandler;
   }
 
   static connect(spec: AcpLaunchSpec, options: AcpConnectionOptions): AcpConnection {
@@ -139,9 +146,11 @@ export class AcpConnection {
 
         let response: RequestPermissionResponse;
         try {
-          response = options.onPermissionRequest
-            ? await options.onPermissionRequest(params)
-            : decidePermissionByPolicy(policy, params);
+          const handler = instance?.permissionHandler;
+          const activePolicy = instance?.policy ?? policy;
+          response = handler
+            ? await handler(params)
+            : decidePermissionByPolicy(activePolicy, params);
         } catch (error) {
           instance?.emitTurnEvent({
             type: 'permission_decided',
@@ -181,7 +190,15 @@ export class AcpConnection {
     });
 
     const conn = new ClientSideConnection(clientHandler, stream);
-    instance = new AcpConnection(spec, options.cwd, proc, conn, timeoutMs);
+    instance = new AcpConnection(
+      spec,
+      options.cwd,
+      proc,
+      conn,
+      timeoutMs,
+      policy,
+      options.onPermissionRequest,
+    );
     return instance;
   }
 
@@ -213,12 +230,37 @@ export class AcpConnection {
     return this.proc.stderrTail();
   }
 
+  get pid(): number | undefined {
+    return this.proc.pid;
+  }
+
   get exited(): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
     return this.proc.exited;
   }
 
   get initialized(): InitializeResponse | undefined {
     return this.initInfo;
+  }
+
+  getPermissionPolicy(): AcpPermissionPolicy {
+    return this.policy;
+  }
+
+  /**
+   * Replaces the permission decision path on an existing connection. A pre-warmed
+   * process can therefore be handed out under a different policy without being
+   * respawned or re-initialized.
+   */
+  setPermissionPolicy(
+    policy: AcpPermissionPolicy,
+    handler?: AcpPermissionDecisionHandler,
+  ): void {
+    this.policy = policy;
+    this.permissionHandler = handler;
+  }
+
+  setRequestTimeoutMs(ms: number): void {
+    this.requestTimeoutMs = ms;
   }
 
   async initialize(clientInfo = { name: 'agent-mesh', version: '0.1.0' }): Promise<InitializeResponse> {
@@ -340,12 +382,12 @@ export class AcpConnection {
   ): Promise<AcpPromptTurnResult> {
     const textChunks: string[] = [];
     const thoughtChunks: string[] = [];
-    const events: AcpTurnEvent[] = [];
+    const events: AcpTurnEvent[] | undefined = options?.collectEvents ? [] : undefined;
     const toolCallMap = new Map<string, AcpTurnToolCall>();
 
     const unsubscribe = this.onTurnEvent((event) => {
       if (event.sessionId !== sessionId) return;
-      events.push(event);
+      events?.push(event);
       switch (event.type) {
         case 'text_delta':
           textChunks.push(event.text);
@@ -421,7 +463,7 @@ export class AcpConnection {
         text: textChunks.join(''),
         thoughts: thoughtChunks.join(''),
         toolCalls: Array.from(toolCallMap.values()),
-        events,
+        ...(events ? { events } : {}),
         usage: res.usage ?? null,
         _meta: res._meta ?? null,
       };

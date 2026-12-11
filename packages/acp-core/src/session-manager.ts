@@ -3,6 +3,7 @@ import type {
   AgentCapabilities,
   AvailableCommand,
   Implementation,
+  InitializeResponse,
   McpServer,
   PlanEntry,
   SessionConfigOption,
@@ -11,10 +12,13 @@ import type {
 } from '@agentclientprotocol/sdk';
 import { AcpConnection } from './client.js';
 import type { AcpTurnEvent } from './events.js';
+import { mcpServersSignature, sameAcpCwd, type AcpPrewarmedSession } from './pool.js';
+import { RingBuffer } from './ring-buffer.js';
 import type {
   AcpAgentId,
   AcpLaunchSpec,
   AcpModelState,
+  AcpNewSessionResult,
   AcpPermissionDecisionHandler,
   AcpPermissionPolicy,
   AcpPromptTurnOptions,
@@ -25,6 +29,7 @@ import type {
 } from './types.js';
 
 const DEFAULT_MAX_RECENT_EVENTS = 200;
+const DEFAULT_MAX_ARCHIVED_SESSIONS = 50;
 
 export type ManagedAcpSessionStatus = 'idle' | 'running' | 'closed' | 'error';
 
@@ -68,10 +73,19 @@ export interface AcpSessionSpawnOptions {
   resumeSessionId?: string;
   metadata?: Record<string, unknown>;
   requestTimeoutMs?: number;
+  /**
+   * A warm entry taken from `AcpWarmPool.acquire()`. The manager adopts its
+   * connection and first session instead of spawning a process, and replaces the
+   * permission decision path with this call's `permissionPolicy` /
+   * `onPermissionRequest`. `resumeSessionId` must not be combined with it.
+   */
+  prewarmed?: AcpPrewarmedSession;
 }
 
 export interface AcpSessionManagerOptions {
   maxRecentEvents?: number;
+  /** How many closed sessions stay queryable through `get()` / `list({ includeClosed: true })`. Default 50. */
+  maxArchivedSessions?: number;
 }
 
 export interface AcpSetModelOptions {
@@ -87,10 +101,10 @@ export interface AcpSetModelOptions {
 
 interface SessionEntry {
   conn: AcpConnection;
-  info: ManagedAcpSession;
+  info: Omit<ManagedAcpSession, 'recentEvents'>;
+  events: RingBuffer<AcpTurnEvent>;
   unsubTurn: () => void;
   unsubUpdate: () => void;
-  closePromise?: Promise<void>;
 }
 
 /**
@@ -98,12 +112,21 @@ interface SessionEntry {
  */
 export class AcpSessionManager {
   private readonly sessions = new Map<string, SessionEntry>();
+  private readonly closed = new Map<string, SessionEntry>();
+  private readonly closing = new Map<string, Promise<void>>();
   private readonly eventListeners = new Set<(event: ManagedSessionEvent) => void>();
   private readonly maxRecentEvents: number;
+  private readonly maxArchivedSessions: number;
 
   constructor(options: AcpSessionManagerOptions = {}) {
     const limit = options.maxRecentEvents ?? DEFAULT_MAX_RECENT_EVENTS;
-    this.maxRecentEvents = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : DEFAULT_MAX_RECENT_EVENTS;
+    this.maxRecentEvents =
+      Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : DEFAULT_MAX_RECENT_EVENTS;
+    const archived = options.maxArchivedSessions ?? DEFAULT_MAX_ARCHIVED_SESSIONS;
+    this.maxArchivedSessions =
+      Number.isFinite(archived) && archived > 0
+        ? Math.floor(archived)
+        : DEFAULT_MAX_ARCHIVED_SESSIONS;
   }
 
   onEvent(listener: (event: ManagedSessionEvent) => void): () => void {
@@ -126,28 +149,26 @@ export class AcpSessionManager {
   private snapshot(entry: SessionEntry): ManagedAcpSession {
     return {
       ...entry.info,
-      recentEvents: [...entry.info.recentEvents],
+      recentEvents: entry.events.toArray(),
       ...(entry.info.metadata ? { metadata: { ...entry.info.metadata } } : {}),
     };
   }
 
-  private pushEvent(info: ManagedAcpSession, event: AcpTurnEvent, live = true): void {
-    info.recentEvents.push(event);
-    if (info.recentEvents.length > this.maxRecentEvents) {
-      info.recentEvents.splice(0, info.recentEvents.length - this.maxRecentEvents);
-    }
-    info.updatedAt = new Date().toISOString();
+  private pushEvent(entry: SessionEntry, event: AcpTurnEvent, live = true): void {
+    entry.events.push(event);
+    const timestamp = new Date().toISOString();
+    entry.info.updatedAt = timestamp;
     if (live) {
       this.emit({
         type: 'turn_event',
-        sessionId: info.id,
+        sessionId: entry.info.id,
         event,
-        timestamp: info.updatedAt,
+        timestamp,
       });
     }
   }
 
-  private applySessionUpdate(info: ManagedAcpSession, notification: SessionNotification): void {
+  private applySessionUpdate(info: Omit<ManagedAcpSession, 'recentEvents'>, notification: SessionNotification): void {
     const { update } = notification;
     const now = new Date().toISOString();
     switch (update.sessionUpdate) {
@@ -193,60 +214,101 @@ export class AcpSessionManager {
     }
   }
 
-  private isClosed(entry: SessionEntry): boolean {
-    return entry.info.status === 'closed' || entry.closePromise !== undefined;
-  }
-
   private requireOpenEntry(id: string): SessionEntry {
     const entry = this.sessions.get(id);
-    if (!entry) {
-      throw new Error(`Managed ACP session not found: ${id}`);
-    }
-    if (this.isClosed(entry)) {
+    if (entry) return entry;
+    if (this.closed.has(id)) {
       throw new Error(`Managed ACP session is closed: ${id}`);
     }
-    return entry;
+    throw new Error(`Managed ACP session not found: ${id}`);
+  }
+
+  private isClosed(entry: SessionEntry): boolean {
+    return entry.info.status === 'closed';
   }
 
   async spawn(spec: AcpLaunchSpec, options: AcpSessionSpawnOptions): Promise<ManagedAcpSession> {
-    const conn = AcpConnection.connect(spec, {
-      cwd: options.cwd,
-      permissionPolicy: options.permissionPolicy,
-      onPermissionRequest: options.onPermissionRequest,
-      requestTimeoutMs: options.requestTimeoutMs,
-    });
-
+    const policy = options.permissionPolicy ?? 'deny_all';
+    const mcpServers = options.mcpServers ?? [];
     const preSpawnEvents: AcpTurnEvent[] = [];
     const preSpawnUpdates: SessionNotification[] = [];
     let attachedEntry: SessionEntry | undefined;
+    let unsubTurn: () => void = () => {};
+    let unsubUpdate: () => void = () => {};
+    let conn: AcpConnection | undefined;
 
-    const unsubTurn = conn.onTurnEvent((event) => {
-      if (!attachedEntry) {
-        preSpawnEvents.push(event);
-        return;
-      }
-      if (event.sessionId !== attachedEntry.info.acpSessionId) return;
-      this.pushEvent(attachedEntry.info, event);
-    });
-
-    const unsubUpdate = conn.onSessionUpdate((notification) => {
-      if (!attachedEntry) {
-        preSpawnUpdates.push(notification);
-        return;
-      }
-      if (notification.sessionId !== attachedEntry.info.acpSessionId) return;
-      this.applySessionUpdate(attachedEntry.info, notification);
-    });
+    const attachListeners = (target: AcpConnection): void => {
+      unsubTurn = target.onTurnEvent((event) => {
+        if (!attachedEntry) {
+          preSpawnEvents.push(event);
+          return;
+        }
+        if (event.sessionId !== attachedEntry.info.acpSessionId) return;
+        this.pushEvent(attachedEntry, event);
+      });
+      unsubUpdate = target.onSessionUpdate((notification) => {
+        if (!attachedEntry) {
+          preSpawnUpdates.push(notification);
+          return;
+        }
+        if (notification.sessionId !== attachedEntry.info.acpSessionId) return;
+        this.applySessionUpdate(attachedEntry.info, notification);
+      });
+    };
 
     try {
-      const init = await conn.initialize();
-      const mcpServers = options.mcpServers ?? [];
-      const session = options.resumeSessionId
-        ? await conn.loadSession(options.resumeSessionId, options.cwd, mcpServers)
-        : await conn.newSession(options.cwd, mcpServers);
+      let init: InitializeResponse;
+      let session: AcpNewSessionResult;
+
+      const prewarmed = options.prewarmed;
+      if (prewarmed) {
+        if (prewarmed.spec.id !== spec.id) {
+          throw new Error(
+            `Prewarmed entry belongs to adapter '${prewarmed.spec.id}', not '${spec.id}'.`,
+          );
+        }
+        if (options.resumeSessionId) {
+          throw new Error(
+            'A prewarmed session cannot be resumed; spawn without prewarmed when resumeSessionId is set.',
+          );
+        }
+        if (!sameAcpCwd(prewarmed.cwd, options.cwd)) {
+          throw new Error(
+            `Prewarmed entry was warmed for '${prewarmed.cwd}', not '${options.cwd}'.`,
+          );
+        }
+        if (mcpServersSignature(prewarmed.mcpServers) !== mcpServersSignature(mcpServers)) {
+          throw new Error('Prewarmed entry was warmed with a different MCP server list.');
+        }
+        // Synchronous on purpose: no notification can slip between the pool's buffer
+        // and these listeners.
+        const handoff = prewarmed.takeOver();
+        conn = prewarmed.connection;
+        conn.setPermissionPolicy(policy, options.onPermissionRequest);
+        if (options.requestTimeoutMs !== undefined) {
+          conn.setRequestTimeoutMs(options.requestTimeoutMs);
+        }
+        preSpawnEvents.push(...handoff.events);
+        preSpawnUpdates.push(...handoff.updates);
+        attachListeners(conn);
+        init = prewarmed.initialize;
+        session = prewarmed.session;
+      } else {
+        conn = AcpConnection.connect(spec, {
+          cwd: options.cwd,
+          permissionPolicy: policy,
+          onPermissionRequest: options.onPermissionRequest,
+          requestTimeoutMs: options.requestTimeoutMs,
+        });
+        attachListeners(conn);
+        init = await conn.initialize();
+        session = options.resumeSessionId
+          ? await conn.loadSession(options.resumeSessionId, options.cwd, mcpServers)
+          : await conn.newSession(options.cwd, mcpServers);
+      }
 
       const now = new Date().toISOString();
-      const info: ManagedAcpSession = {
+      const info: Omit<ManagedAcpSession, 'recentEvents'> = {
         id: randomUUID(),
         adapterId: spec.id,
         title: spec.title,
@@ -258,10 +320,17 @@ export class AcpSessionManager {
         modes: session.modes ?? null,
         models: session.models ?? null,
         configOptions: session.configOptions ?? null,
-        recentEvents: [],
         ...(options.metadata !== undefined ? { metadata: { ...options.metadata } } : {}),
         createdAt: now,
         updatedAt: now,
+      };
+
+      const entry: SessionEntry = {
+        conn,
+        info,
+        events: new RingBuffer<AcpTurnEvent>(this.maxRecentEvents),
+        unsubTurn,
+        unsubUpdate,
       };
 
       for (const update of preSpawnUpdates) {
@@ -271,16 +340,10 @@ export class AcpSessionManager {
       }
       for (const event of preSpawnEvents) {
         if (event.sessionId === info.acpSessionId) {
-          this.pushEvent(info, event, false);
+          this.pushEvent(entry, event, false);
         }
       }
 
-      const entry: SessionEntry = {
-        conn,
-        info,
-        unsubTurn,
-        unsubUpdate,
-      };
       attachedEntry = entry;
       this.sessions.set(info.id, entry);
       const snap = this.snapshot(entry);
@@ -303,7 +366,9 @@ export class AcpSessionManager {
     } catch (error) {
       unsubTurn();
       unsubUpdate();
-      await conn.close().catch(() => {});
+      if (conn) {
+        await conn.close().catch(() => {});
+      }
       throw error;
     }
   }
@@ -419,25 +484,32 @@ export class AcpSessionManager {
   }
 
   get(id: string): ManagedAcpSession | undefined {
-    const entry = this.sessions.get(id);
+    const entry = this.sessions.get(id) ?? this.closed.get(id);
     return entry ? this.snapshot(entry) : undefined;
   }
 
+  /** Open sessions by default; closed sessions only with `includeClosed: true`. */
   list(options?: { includeClosed?: boolean }): ManagedAcpSession[] {
-    const includeClosed = options?.includeClosed ?? true;
     const out: ManagedAcpSession[] = [];
     for (const entry of this.sessions.values()) {
-      if (!includeClosed && entry.info.status === 'closed') continue;
       out.push(this.snapshot(entry));
+    }
+    if (options?.includeClosed) {
+      for (const entry of this.closed.values()) {
+        out.push(this.snapshot(entry));
+      }
     }
     return out;
   }
 
   async close(id: string): Promise<void> {
+    const inFlight = this.closing.get(id);
+    if (inFlight) return inFlight;
+
     const entry = this.sessions.get(id);
     if (!entry) return;
-    if (entry.closePromise) return entry.closePromise;
 
+    this.sessions.delete(id);
     entry.info.status = 'closed';
     entry.info.updatedAt = new Date().toISOString();
     entry.unsubTurn();
@@ -447,19 +519,35 @@ export class AcpSessionManager {
       sessionId: id,
       timestamp: entry.info.updatedAt,
     });
+    this.archive(entry);
 
-    entry.closePromise = (async () => {
+    const promise = (async () => {
       try {
         await entry.conn.closeSessionBestEffort(entry.info.acpSessionId);
       } finally {
         await entry.conn.close();
       }
     })();
-
-    return entry.closePromise;
+    this.closing.set(id, promise);
+    try {
+      await promise;
+    } finally {
+      this.closing.delete(id);
+    }
   }
 
   async closeAll(): Promise<void> {
-    await Promise.all(Array.from(this.sessions.keys(), (id) => this.close(id)));
+    const ids = [...this.sessions.keys()];
+    const inFlight = [...this.closing.values()];
+    await Promise.all([...ids.map((id) => this.close(id)), ...inFlight]);
+  }
+
+  private archive(entry: SessionEntry): void {
+    this.closed.set(entry.info.id, entry);
+    while (this.closed.size > this.maxArchivedSessions) {
+      const oldest = this.closed.keys().next();
+      if (oldest.done) break;
+      this.closed.delete(oldest.value);
+    }
   }
 }

@@ -1,9 +1,15 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { promisify } from 'node:util';
+import { findLaunchSpecViolation } from './launch-guard.js';
 import type { AcpLaunchSpec } from './types.js';
 
 const execFileAsync = promisify(execFile);
 const MAX_STDERR_BYTES = 16 * 1024;
+/**
+ * How long a process gets to exit on its own after stdin EOF before SIGTERM.
+ * Several CLIs never exit on EOF, so a long wait here is pure latency.
+ */
+const EOF_GRACE_MS = 200;
 
 export interface AcpChildProcess {
   readonly child: ChildProcessWithoutNullStreams;
@@ -23,6 +29,11 @@ function quoteCmdArg(arg: string): string {
  * inherited environment (HOME, USERPROFILE, APPDATA, LOCALAPPDATA, auth tokens, etc.).
  */
 export function spawnAcpProcess(spec: AcpLaunchSpec, options: { cwd: string }): AcpChildProcess {
+  const violation = findLaunchSpecViolation(spec);
+  if (violation) {
+    throw new Error(`Refusing to spawn '${spec.id}': ${violation}.`);
+  }
+
   const isWindowsBatch =
     process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(spec.command.trim());
 
@@ -116,16 +127,25 @@ export function spawnAcpProcess(spec: AcpLaunchSpec, options: { cwd: string }): 
         // Ignore stdin close error.
       }
 
-      const waitExit = async (ms: number) =>
-        Promise.race([
-          exited.then(() => true),
-          new Promise<boolean>((resolve) => {
-            const timer = setTimeout(() => resolve(false), ms);
-            timer.unref();
-          }),
-        ]);
+      const waitExit = (ms: number): Promise<boolean> =>
+        new Promise<boolean>((resolve) => {
+          const timer = setTimeout(() => resolve(false), ms);
+          timer.unref();
+          void exited.then(() => {
+            clearTimeout(timer);
+            resolve(true);
+          });
+        });
 
-      if (await waitExit(Math.min(graceMs, 1000))) return;
+      if (await waitExit(Math.min(graceMs, EOF_GRACE_MS))) return;
+
+      if (process.platform === 'win32') {
+        // Windows has no signal delivery: child.kill('SIGTERM') is a hard kill of the
+        // parent alone and would orphan its descendants. taskkill /T takes the tree.
+        await killTree();
+        await waitExit(2000);
+        return;
+      }
 
       if (!closed && child.pid) {
         try {
@@ -135,7 +155,7 @@ export function spawnAcpProcess(spec: AcpLaunchSpec, options: { cwd: string }): 
         }
       }
 
-      if (await waitExit(Math.max(500, graceMs - 1000))) return;
+      if (await waitExit(Math.max(500, graceMs - EOF_GRACE_MS))) return;
 
       await killTree();
       await waitExit(2000);
