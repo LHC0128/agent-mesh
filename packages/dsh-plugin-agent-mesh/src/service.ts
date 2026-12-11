@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,7 +14,11 @@ import {
   type AcpSetConfigOptionResult,
   type AcpSetModeResult,
   type ManagedAcpSession,
+  type ManagedSessionEvent,
   type McpServer,
+  type PermissionOption,
+  type RequestPermissionRequest,
+  type RequestPermissionResponse,
 } from '@agent-mesh/acp-core';
 import {
   discoverAllAdapters,
@@ -42,6 +46,7 @@ import {
 export interface AgentMeshPluginConfig {
   defaultPermissionPolicy?: AcpPermissionPolicy;
   customSpecs?: Record<string, AcpLaunchSpec>;
+  trustedHosts?: string[];
 }
 
 export interface MeshSpawnOptions {
@@ -68,6 +73,38 @@ export interface MeshSessionView {
   boardFile?: string;
 }
 
+export interface PendingPermissionView {
+  id: string;
+  sessionId: string;
+  adapterId: string;
+  title: string;
+  kind?: string;
+  toolCall: RequestPermissionRequest['toolCall'];
+  options: PermissionOption[];
+  createdAt: string;
+}
+
+export type PermissionResolution =
+  | { outcome: 'selected'; optionId: string }
+  | { outcome: 'cancelled' };
+
+export type MeshEvent =
+  | ManagedSessionEvent
+  | { type: 'approval_requested'; approval: PendingPermissionView; timestamp: string }
+  | {
+      type: 'approval_resolved';
+      approvalId: string;
+      sessionId: string;
+      resolution: PermissionResolution;
+      timestamp: string;
+    }
+  | {
+      type: 'session_merged';
+      sessionId: string;
+      result: MergeWorktreeResult;
+      timestamp: string;
+    };
+
 export interface MeshCloseOptions extends RemoveWorktreeOptions {
   removeWorktree?: boolean;
 }
@@ -79,12 +116,72 @@ export class AgentMeshService {
     string,
     { workspaceMode: 'inherit' | 'worktree'; worktree?: ManagedWorktree; boardFile?: string }
   >();
+  private readonly meshListeners = new Set<(event: MeshEvent) => void>();
+  private readonly pendingApprovals = new Map<
+    string,
+    { view: PendingPermissionView; resolve: (response: RequestPermissionResponse) => void }
+  >();
+  private readonly unsubManager: () => void;
   private disposed = false;
 
   constructor(readonly config: AgentMeshPluginConfig = {}) {
     if (config.customSpecs) {
       for (const [id, spec] of Object.entries(config.customSpecs)) {
         this.customSpecs.set(id, spec);
+      }
+    }
+    this.unsubManager = this.sessionManager.onEvent((event) => {
+      this.emitEvent(event);
+    });
+  }
+
+  private emitEvent(event: MeshEvent): void {
+    for (const listener of this.meshListeners) {
+      try {
+        listener(event);
+      } catch {
+        // Observer errors must not break mesh orchestration.
+      }
+    }
+  }
+
+  subscribe(listener: (event: MeshEvent) => void): () => void {
+    this.meshListeners.add(listener);
+    return () => {
+      this.meshListeners.delete(listener);
+    };
+  }
+
+  listPendingApprovals(): PendingPermissionView[] {
+    return Array.from(this.pendingApprovals.values(), (entry) => ({
+      ...entry.view,
+      options: [...entry.view.options],
+    }));
+  }
+
+  resolveApproval(approvalId: string, resolution: PermissionResolution): boolean {
+    const pending = this.pendingApprovals.get(approvalId);
+    if (!pending) return false;
+    this.pendingApprovals.delete(approvalId);
+    const response: RequestPermissionResponse =
+      resolution.outcome === 'selected'
+        ? { outcome: { outcome: 'selected', optionId: resolution.optionId } }
+        : { outcome: { outcome: 'cancelled' } };
+    pending.resolve(response);
+    this.emitEvent({
+      type: 'approval_resolved',
+      approvalId,
+      sessionId: pending.view.sessionId,
+      resolution,
+      timestamp: new Date().toISOString(),
+    });
+    return true;
+  }
+
+  private cancelApprovalsForSession(sessionId: string): void {
+    for (const [approvalId, pending] of this.pendingApprovals.entries()) {
+      if (pending.view.sessionId === sessionId) {
+        this.resolveApproval(approvalId, { outcome: 'cancelled' });
       }
     }
   }
@@ -188,12 +285,48 @@ export class AgentMeshService {
       );
     }
 
+    const effectivePolicy =
+      options.permissionPolicy ?? this.config.defaultPermissionPolicy ?? 'auto_allow';
+    const sessionBox: { sessionId?: string } = {};
+    const earlyApprovals: PendingPermissionView[] = [];
+    const permissionHandler: AcpPermissionDecisionHandler | undefined =
+      options.onPermissionRequest ??
+      (effectivePolicy === 'ask_user'
+        ? (request) => {
+            if (this.disposed) {
+              return Promise.resolve({ outcome: { outcome: 'cancelled' } });
+            }
+            const approvalId = randomUUID();
+            const now = new Date().toISOString();
+            const view: PendingPermissionView = {
+              id: approvalId,
+              sessionId: sessionBox.sessionId ?? 'pending',
+              adapterId: options.adapterId,
+              title: request.toolCall?.title ?? 'Permission Request',
+              ...(request.toolCall?.kind ? { kind: request.toolCall.kind } : {}),
+              toolCall: request.toolCall,
+              options: [...(request.options ?? [])],
+              createdAt: now,
+            };
+            if (!sessionBox.sessionId) {
+              earlyApprovals.push(view);
+            }
+            return new Promise<RequestPermissionResponse>((resolve) => {
+              this.pendingApprovals.set(approvalId, { view, resolve });
+              this.emitEvent({
+                type: 'approval_requested',
+                approval: { ...view, options: [...view.options] },
+                timestamp: now,
+              });
+            });
+          }
+        : undefined);
+
     try {
       const session = await this.sessionManager.spawn(spec, {
         cwd: effectiveCwd,
-        permissionPolicy:
-          options.permissionPolicy ?? this.config.defaultPermissionPolicy ?? 'auto_allow',
-        onPermissionRequest: options.onPermissionRequest,
+        permissionPolicy: effectivePolicy,
+        onPermissionRequest: permissionHandler,
         mcpServers,
         resumeSessionId: options.resumeSessionId,
         metadata: {
@@ -203,9 +336,16 @@ export class AgentMeshService {
           ...(boardFile ? { boardFile } : {}),
         },
       });
+      sessionBox.sessionId = session.id;
+      for (const view of earlyApprovals) {
+        view.sessionId = session.id;
+      }
       this.meshMeta.set(session.id, { workspaceMode, worktree, boardFile });
       return { session, workspaceMode, worktree, boardFile };
     } catch (error) {
+      for (const view of earlyApprovals) {
+        this.resolveApproval(view.id, { outcome: 'cancelled' });
+      }
       if (worktree) {
         await removeWorktree(worktree, { deleteBranch: true, force: true }).catch(() => {});
       }
@@ -290,7 +430,16 @@ export class AgentMeshService {
     if (!view.worktree) {
       throw new Error(`Session '${sessionId}' is not running inside an isolated worktree.`);
     }
-    return mergeWorktree(view.worktree, options);
+    const result = await mergeWorktree(view.worktree, options);
+    if (!options?.dryRun && result.merged) {
+      this.emitEvent({
+        type: 'session_merged',
+        sessionId,
+        result,
+        timestamp: new Date().toISOString(),
+      });
+    }
+    return result;
   }
 
   async readCollabBoard(boardFile: string): Promise<CollabBoardData> {
@@ -300,6 +449,7 @@ export class AgentMeshService {
   }
 
   async closeSession(sessionId: string, options: MeshCloseOptions = {}): Promise<void> {
+    this.cancelApprovalsForSession(sessionId);
     const meta = this.meshMeta.get(sessionId);
     await this.sessionManager.close(sessionId);
     this.meshMeta.delete(sessionId);
@@ -314,6 +464,11 @@ export class AgentMeshService {
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
+    for (const approvalId of Array.from(this.pendingApprovals.keys())) {
+      this.resolveApproval(approvalId, { outcome: 'cancelled' });
+    }
+    this.unsubManager();
+    this.meshListeners.clear();
     await this.sessionManager.closeAll();
     this.meshMeta.clear();
   }

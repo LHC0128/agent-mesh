@@ -10,10 +10,14 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    }
+    },
+    "./client": "./ui/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
+    "ui",
     "cordis.patch.yml",
     "README.md"
   ],
@@ -26,11 +30,19 @@
     "@agent-mesh/acp-core": "workspace:*",
     "@agent-mesh/adapters": "workspace:*",
     "@agent-mesh/collab-mcp": "workspace:*",
+    "@agent-mesh/skill-sync": "workspace:*",
     "@agent-mesh/worktree-manager": "workspace:*"
   },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-runtime"
+      ],
+      "immediately": false
     }
   }
 }

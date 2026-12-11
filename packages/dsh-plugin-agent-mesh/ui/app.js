@@ -1,0 +1,581 @@
+const state = {
+  adapters: [],
+  sessions: [],
+  pendingApprovals: [],
+  selectedSessionId: null,
+  eventsBySession: new Map(),
+};
+
+const els = {
+  sseStatus: document.getElementById('sse-status'),
+  refreshBtn: document.getElementById('refresh-btn'),
+  closeOverlayBtn: document.getElementById('close-overlay-btn'),
+  adaptersGrid: document.getElementById('adapters-grid'),
+  probeOutput: document.getElementById('probe-output'),
+  approvalsSection: document.getElementById('approvals-section'),
+  approvalsList: document.getElementById('approvals-list'),
+  spawnForm: document.getElementById('spawn-form'),
+  spawnAdapter: document.getElementById('spawn-adapter'),
+  spawnCwd: document.getElementById('spawn-cwd'),
+  spawnWorkspace: document.getElementById('spawn-workspace'),
+  spawnPolicy: document.getElementById('spawn-policy'),
+  spawnLabel: document.getElementById('spawn-label'),
+  spawnBoard: document.getElementById('spawn-board'),
+  spawnCollab: document.getElementById('spawn-collab'),
+  sessionsList: document.getElementById('sessions-list'),
+  selectedSessionBadge: document.getElementById('selected-session-badge'),
+  streamLog: document.getElementById('stream-log'),
+  sendForm: document.getElementById('send-form'),
+  sendPrompt: document.getElementById('send-prompt'),
+  sendBtn: document.getElementById('send-btn'),
+  cancelBtn: document.getElementById('cancel-btn'),
+  boardPanel: document.getElementById('board-panel'),
+  refreshBoardBtn: document.getElementById('refresh-board-btn'),
+  boardOutput: document.getElementById('board-output'),
+  loadDiffBtn: document.getElementById('load-diff-btn'),
+  mergeStrategy: document.getElementById('merge-strategy'),
+  mergeMessage: document.getElementById('merge-message'),
+  dryMergeBtn: document.getElementById('dry-merge-btn'),
+  realMergeBtn: document.getElementById('real-merge-btn'),
+  mergeStatus: document.getElementById('merge-status'),
+  diffOutput: document.getElementById('diff-output'),
+  skillsScope: document.getElementById('skills-scope'),
+  skillsProjectDir: document.getElementById('skills-project-dir'),
+  skillsPrune: document.getElementById('skills-prune'),
+  skillsRefreshBtn: document.getElementById('skills-refresh-btn'),
+  skillsDryBtn: document.getElementById('skills-dry-btn'),
+  skillsSyncBtn: document.getElementById('skills-sync-btn'),
+  skillsSummary: document.getElementById('skills-summary'),
+};
+
+if (window.parent !== window) {
+  els.closeOverlayBtn.hidden = false;
+  els.closeOverlayBtn.addEventListener('click', () => {
+    window.parent.postMessage({ source: 'dsh-agent-mesh', type: 'close' }, location.origin);
+  });
+}
+
+window.addEventListener('message', (event) => {
+  if (event.origin !== location.origin || event.data?.source !== 'dsh-agent-mesh') return;
+  if (event.data.type === 'theme') {
+    document.body.classList.toggle('dark', Boolean(event.data.dark));
+  }
+});
+
+async function apiJson(url, options = {}) {
+  const res = await fetch(url, {
+    ...options,
+    headers: {
+      'content-type': 'application/json',
+      ...(options.headers || {}),
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  return data;
+}
+
+function appendSessionLog(sessionId, kind, text) {
+  const list = state.eventsBySession.get(sessionId) || [];
+  list.push({ kind, text, at: new Date().toLocaleTimeString() });
+  if (list.length > 300) list.splice(0, list.length - 300);
+  state.eventsBySession.set(sessionId, list);
+  if (state.selectedSessionId === sessionId) {
+    renderStreamLog();
+  }
+}
+
+function notifyParentCounts() {
+  if (window.parent === window) return;
+  const active = state.sessions.filter((s) => s.session?.status !== 'closed').length;
+  window.parent.postMessage(
+    {
+      source: 'dsh-agent-mesh',
+      type: 'counts',
+      sessions: active,
+      approvals: state.pendingApprovals.length,
+    },
+    location.origin,
+  );
+}
+
+function renderAdapters() {
+  els.adaptersGrid.innerHTML = '';
+  const prevChoice = els.spawnAdapter.value;
+  els.spawnAdapter.innerHTML = '';
+
+  for (const adapter of state.adapters) {
+    const card = document.createElement('div');
+    card.className = 'adapter-card';
+
+    const top = document.createElement('div');
+    top.className = 'row-between';
+    const title = document.createElement('strong');
+    title.textContent = adapter.title;
+    const pill = document.createElement('span');
+    pill.className = `pill ${adapter.found ? 'ok' : 'muted'}`;
+    pill.textContent = adapter.found ? '已就绪' : '未发现';
+    top.append(title, pill);
+
+    const meta = document.createElement('div');
+    meta.className = 'meta-text';
+    meta.textContent = `${adapter.id} · ${adapter.tier}${adapter.notes ? ` · ${adapter.notes}` : ''}`;
+
+    const actions = document.createElement('div');
+    actions.className = 'toolbar';
+    const probeBtn = document.createElement('button');
+    probeBtn.type = 'button';
+    probeBtn.className = 'btn tiny secondary';
+    probeBtn.textContent = '只读 Probe';
+    probeBtn.disabled = !adapter.found;
+    probeBtn.addEventListener('click', () => runProbe(adapter.id));
+    actions.append(probeBtn);
+
+    card.append(top, meta, actions);
+    els.adaptersGrid.append(card);
+
+    if (adapter.found) {
+      const opt = document.createElement('option');
+      opt.value = adapter.id;
+      opt.textContent = `${adapter.id} (${adapter.title})`;
+      els.spawnAdapter.append(opt);
+    }
+  }
+
+  if (prevChoice && Array.from(els.spawnAdapter.options).some((o) => o.value === prevChoice)) {
+    els.spawnAdapter.value = prevChoice;
+  }
+}
+
+function renderApprovals() {
+  els.approvalsList.innerHTML = '';
+  els.approvalsSection.hidden = state.pendingApprovals.length === 0;
+  for (const ap of state.pendingApprovals) {
+    const item = document.createElement('div');
+    item.className = 'approval-item';
+
+    const header = document.createElement('div');
+    header.className = 'row-between';
+    const title = document.createElement('strong');
+    title.textContent = `${ap.adapterId}: ${ap.title}`;
+    const tag = document.createElement('span');
+    tag.className = 'pill warn';
+    tag.textContent = ap.kind || 'permission';
+    header.append(title, tag);
+
+    const meta = document.createElement('div');
+    meta.className = 'meta-text';
+    meta.textContent = `session=${ap.sessionId} · approval=${ap.id}`;
+
+    const btns = document.createElement('div');
+    btns.className = 'toolbar';
+    for (const opt of ap.options || []) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `btn tiny ${String(opt.kind).startsWith('allow') ? 'primary' : 'secondary'}`;
+      btn.textContent = opt.name || opt.optionId;
+      btn.addEventListener('click', () =>
+        decideApproval(ap.id, { outcome: 'selected', optionId: opt.optionId }),
+      );
+      btns.append(btn);
+    }
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn tiny danger';
+    cancelBtn.textContent = '取消';
+    cancelBtn.addEventListener('click', () => decideApproval(ap.id, { outcome: 'cancelled' }));
+    btns.append(cancelBtn);
+
+    item.append(header, meta, btns);
+    els.approvalsList.append(item);
+  }
+  notifyParentCounts();
+}
+
+function renderSessions() {
+  els.sessionsList.innerHTML = '';
+  if (state.sessions.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'meta-text';
+    empty.textContent = '暂无活跃 ACP 会话。';
+    els.sessionsList.append(empty);
+  }
+
+  for (const view of state.sessions) {
+    const s = view.session;
+    const item = document.createElement('div');
+    item.className = `session-item ${state.selectedSessionId === s.id ? 'selected' : ''}`;
+    item.addEventListener('click', () => selectSession(s.id));
+
+    const top = document.createElement('div');
+    top.className = 'row-between';
+    const name = document.createElement('strong');
+    name.textContent = `${s.adapterId} · ${s.id.slice(0, 8)}`;
+    const statusPill = document.createElement('span');
+    statusPill.className = `pill ${
+      s.status === 'running' ? 'warn' : s.status === 'error' ? 'err' : s.status === 'closed' ? 'muted' : 'ok'
+    }`;
+    statusPill.textContent = s.status;
+    top.append(name, statusPill);
+
+    const meta = document.createElement('div');
+    meta.className = 'meta-text';
+    meta.textContent = view.worktree
+      ? `branch: ${view.worktree.branch} | cwd: ${s.cwd}`
+      : `inherit | cwd: ${s.cwd}`;
+
+    const actions = document.createElement('div');
+    actions.className = 'toolbar';
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'btn tiny secondary';
+    closeBtn.textContent = view.worktree ? '关闭并清理 Worktree' : '关闭会话';
+    closeBtn.disabled = s.status === 'closed';
+    closeBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      await closeSession(s.id, Boolean(view.worktree));
+    });
+    actions.append(closeBtn);
+
+    item.append(top, meta, actions);
+    els.sessionsList.append(item);
+  }
+
+  updateSelectedControls();
+  notifyParentCounts();
+}
+
+function getSelectedView() {
+  return state.sessions.find((item) => item.session?.id === state.selectedSessionId) || null;
+}
+
+function updateSelectedControls() {
+  const view = getSelectedView();
+  const open = Boolean(view && view.session.status !== 'closed');
+  const running = Boolean(view && view.session.status === 'running');
+  const hasWorktree = Boolean(view && view.worktree);
+
+  els.selectedSessionBadge.textContent = view
+    ? `${view.session.adapterId} (${view.session.id.slice(0, 8)})`
+    : '未选择会话';
+  els.sendBtn.disabled = !open || running;
+  els.cancelBtn.disabled = !running;
+  els.loadDiffBtn.disabled = !view;
+  els.dryMergeBtn.disabled = !hasWorktree;
+  els.realMergeBtn.disabled = !hasWorktree;
+  els.boardPanel.hidden = !view?.boardFile;
+}
+
+function renderStreamLog() {
+  els.streamLog.innerHTML = '';
+  if (!state.selectedSessionId) return;
+  const lines = state.eventsBySession.get(state.selectedSessionId) || [];
+  for (const entry of lines) {
+    const div = document.createElement('div');
+    div.className = `log-line ${entry.kind}`;
+    div.textContent = `[${entry.at}] ${entry.text}`;
+    els.streamLog.append(div);
+  }
+  els.streamLog.scrollTop = els.streamLog.scrollHeight;
+}
+
+function selectSession(sessionId) {
+  state.selectedSessionId = sessionId;
+  renderSessions();
+  renderStreamLog();
+  const view = getSelectedView();
+  if (view?.boardFile) void refreshBoard();
+}
+
+async function refreshState() {
+  const data = await apiJson('/agent-mesh/api/state');
+  state.adapters = data.adapters || [];
+  state.sessions = data.sessions || [];
+  state.pendingApprovals = data.pendingApprovals || [];
+  if (!state.selectedSessionId && state.sessions.length > 0) {
+    state.selectedSessionId = state.sessions[0].session.id;
+  }
+  renderAdapters();
+  renderApprovals();
+  renderSessions();
+  renderStreamLog();
+}
+
+async function runProbe(adapterId) {
+  els.probeOutput.hidden = false;
+  els.probeOutput.textContent = `正在只读握手探测 ${adapterId}...`;
+  try {
+    const report = await apiJson(`/agent-mesh/api/adapters/${encodeURIComponent(adapterId)}/probe`, {
+      method: 'POST',
+      body: JSON.stringify({ cwd: els.spawnCwd.value.trim() || undefined }),
+    });
+    els.probeOutput.textContent = JSON.stringify(report, null, 2);
+  } catch (error) {
+    els.probeOutput.textContent = `Probe 失败: ${error.message}`;
+  }
+}
+
+async function decideApproval(approvalId, payload) {
+  try {
+    await apiJson(`/agent-mesh/api/approvals/${encodeURIComponent(approvalId)}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    await refreshState();
+  } catch (error) {
+    alert(`审批提交失败: ${error.message}`);
+  }
+}
+
+async function closeSession(sessionId, removeWorktree) {
+  try {
+    await apiJson(`/agent-mesh/api/sessions/${encodeURIComponent(sessionId)}/close`, {
+      method: 'POST',
+      body: JSON.stringify({ removeWorktree, deleteBranch: removeWorktree, force: true }),
+    });
+    await refreshState();
+  } catch (error) {
+    alert(`关闭会话失败: ${error.message}`);
+  }
+}
+
+async function refreshBoard() {
+  const view = getSelectedView();
+  if (!view?.boardFile) return;
+  try {
+    const data = await apiJson(`/agent-mesh/api/board?file=${encodeURIComponent(view.boardFile)}`);
+    els.boardOutput.textContent = JSON.stringify(data, null, 2);
+  } catch (error) {
+    els.boardOutput.textContent = `读取看板失败: ${error.message}`;
+  }
+}
+
+async function loadDiff() {
+  const view = getSelectedView();
+  if (!view) return;
+  els.diffOutput.textContent = '加载 Git Diff 中...';
+  try {
+    const diff = await apiJson(
+      `/agent-mesh/api/sessions/${encodeURIComponent(view.session.id)}/diff`,
+    );
+    const header = [
+      `branch=${diff.branch || '(detached)'} clean=${diff.clean}`,
+      `changed=${(diff.changedFiles || []).join(', ') || '无'}`,
+      `untracked=${(diff.untrackedFiles || []).join(', ') || '无'}`,
+    ].join('\n');
+    els.diffOutput.textContent = `${header}\n\n${diff.diffText || '(无差异内容)'}`;
+  } catch (error) {
+    els.diffOutput.textContent = `Diff 加载失败: ${error.message}`;
+  }
+}
+
+async function runMerge(dryRun) {
+  const view = getSelectedView();
+  if (!view) return;
+  els.mergeStatus.hidden = false;
+  els.mergeStatus.textContent = dryRun ? '执行 Dry-Run 合并预检...' : '执行真实合并中...';
+  try {
+    const res = await apiJson(
+      `/agent-mesh/api/sessions/${encodeURIComponent(view.session.id)}/merge`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          strategy: els.mergeStrategy.value,
+          dryRun,
+          commitMessage: els.mergeMessage.value.trim() || undefined,
+        }),
+      },
+    );
+    els.mergeStatus.textContent = JSON.stringify(res);
+    await loadDiff();
+  } catch (error) {
+    els.mergeStatus.textContent = `合并失败: ${error.message}`;
+  }
+}
+
+function renderSkillsReport(report, actionResult) {
+  els.skillsSummary.innerHTML = '';
+  const head = document.createElement('div');
+  head.className = 'meta-text';
+  head.textContent = `源目录: ${report.sourceDir} (存在=${report.sourceExists}) · 发现技能: ${report.skills.map((s) => s.name).join(', ') || '无'}`;
+  els.skillsSummary.append(head);
+
+  if (actionResult) {
+    const banner = document.createElement('pre');
+    banner.className = 'code-box';
+    banner.textContent = actionResult.actions
+      .map((a) => `[${a.targetId}] ${a.skillName}: ${a.action}${a.reason ? ` (${a.reason})` : ''}`)
+      .join('\n') || '无可执行动作。';
+    els.skillsSummary.append(banner);
+  }
+
+  for (const t of report.targets || []) {
+    const box = document.createElement('div');
+    box.className = 'skill-target';
+    const top = document.createElement('div');
+    top.className = 'row-between';
+    const title = document.createElement('strong');
+    title.textContent = `${t.target.label} (${t.target.targetDir})`;
+    const counts = document.createElement('span');
+    counts.className = 'pill muted';
+    counts.textContent = `linked=${t.counts.linked} missing=${t.counts.missing} conflict=${t.counts.conflict} dangling=${t.counts.dangling}`;
+    top.append(title, counts);
+    box.append(top);
+
+    const nonLinked = (t.entries || []).filter((e) => e.state !== 'linked');
+    if (nonLinked.length > 0) {
+      const detail = document.createElement('div');
+      detail.className = 'meta-text';
+      detail.textContent = nonLinked
+        .map((e) => `${e.name}:${e.state}${e.reason ? `(${e.reason})` : ''}`)
+        .join(' | ');
+      box.append(detail);
+    }
+    els.skillsSummary.append(box);
+  }
+}
+
+async function refreshSkills() {
+  const params = new URLSearchParams({ scope: els.skillsScope.value });
+  const proj = els.skillsProjectDir.value.trim();
+  if (proj) params.set('projectDir', proj);
+  const report = await apiJson(`/agent-mesh/api/skills/status?${params.toString()}`);
+  renderSkillsReport(report);
+}
+
+async function runSkillsSync(dryRun) {
+  const res = await apiJson('/agent-mesh/api/skills/sync', {
+    method: 'POST',
+    body: JSON.stringify({
+      scope: els.skillsScope.value,
+      projectDir: els.skillsProjectDir.value.trim() || undefined,
+      dryRun,
+      prune: els.skillsPrune.checked,
+    }),
+  });
+  renderSkillsReport(res.inspectionAfter, res);
+}
+
+els.spawnForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const view = await apiJson('/agent-mesh/api/sessions', {
+      method: 'POST',
+      body: JSON.stringify({
+        adapterId: els.spawnAdapter.value,
+        cwd: els.spawnCwd.value.trim(),
+        workspaceMode: els.spawnWorkspace.value,
+        permissionPolicy: els.spawnPolicy.value,
+        label: els.spawnLabel.value.trim() || undefined,
+        boardFile: els.spawnBoard.value.trim() || undefined,
+        enableCollabBoard: els.spawnCollab.checked,
+      }),
+    });
+    state.selectedSessionId = view.session.id;
+    appendSessionLog(view.session.id, 'info', `会话已启动 (${view.workspaceMode})`);
+    await refreshState();
+  } catch (error) {
+    alert(`启动会话失败: ${error.message}`);
+  }
+});
+
+els.sendForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const view = getSelectedView();
+  const prompt = els.sendPrompt.value.trim();
+  if (!view || !prompt) return;
+  els.sendPrompt.value = '';
+  appendSessionLog(view.session.id, 'info', `> ${prompt}`);
+  try {
+    const turn = await apiJson(
+      `/agent-mesh/api/sessions/${encodeURIComponent(view.session.id)}/send`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ prompt }),
+      },
+    );
+    appendSessionLog(view.session.id, 'info', `[完成 stopReason=${turn.stopReason}]`);
+    if (view.boardFile) void refreshBoard();
+    await refreshState();
+  } catch (error) {
+    appendSessionLog(view.session.id, 'error', `发送失败: ${error.message}`);
+  }
+});
+
+els.cancelBtn.addEventListener('click', async () => {
+  const view = getSelectedView();
+  if (!view) return;
+  await apiJson(`/agent-mesh/api/sessions/${encodeURIComponent(view.session.id)}/cancel`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+});
+
+els.refreshBtn.addEventListener('click', () => {
+  void refreshState();
+  void refreshSkills();
+});
+els.refreshBoardBtn.addEventListener('click', () => void refreshBoard());
+els.loadDiffBtn.addEventListener('click', () => void loadDiff());
+els.dryMergeBtn.addEventListener('click', () => void runMerge(true));
+els.realMergeBtn.addEventListener('click', () => void runMerge(false));
+els.skillsRefreshBtn.addEventListener('click', () => void refreshSkills());
+els.skillsDryBtn.addEventListener('click', () => void runSkillsSync(true));
+els.skillsSyncBtn.addEventListener('click', () => void runSkillsSync(false));
+
+function connectSse() {
+  const es = new EventSource('/agent-mesh/api/events');
+  es.onopen = () => {
+    els.sseStatus.textContent = 'SSE 实时已连接';
+    els.sseStatus.className = 'pill ok';
+  };
+  es.onerror = () => {
+    els.sseStatus.textContent = 'SSE 重连中';
+    els.sseStatus.className = 'pill warn';
+  };
+  es.onmessage = (msg) => {
+    try {
+      const ev = JSON.parse(msg.data);
+      if (ev.type === 'snapshot') {
+        state.adapters = ev.adapters || [];
+        state.sessions = ev.sessions || [];
+        state.pendingApprovals = ev.pendingApprovals || [];
+        renderAdapters();
+        renderApprovals();
+        renderSessions();
+        return;
+      }
+      if (ev.type === 'turn_event') {
+        const te = ev.event;
+        if (te.type === 'thought_delta') appendSessionLog(ev.sessionId, 'thought', `[思考] ${te.text}`);
+        else if (te.type === 'text_delta') appendSessionLog(ev.sessionId, 'info', te.text);
+        else if (te.type === 'tool_call') appendSessionLog(ev.sessionId, 'tool', `[工具] ${te.title} (${te.status || 'pending'})`);
+        else if (te.type === 'tool_update') appendSessionLog(ev.sessionId, 'tool', `[工具更新] ${te.toolCallId} -> ${te.status || ''}`);
+        else if (te.type === 'permission_requested') appendSessionLog(ev.sessionId, 'tool', `[权限请求] ${te.title}`);
+        else if (te.type === 'permission_decided') appendSessionLog(ev.sessionId, 'tool', `[权限结果] ${te.outcome}`);
+        return;
+      }
+      if (ev.type === 'approval_requested') {
+        state.pendingApprovals.push(ev.approval);
+        renderApprovals();
+        return;
+      }
+      if (ev.type === 'approval_resolved') {
+        state.pendingApprovals = state.pendingApprovals.filter((a) => a.id !== ev.approvalId);
+        renderApprovals();
+        return;
+      }
+      if (ev.type === 'session_spawned' || ev.type === 'session_status' || ev.type === 'session_closed' || ev.type === 'session_merged') {
+        void refreshState();
+      }
+    } catch {
+      // Ignore malformed SSE payload.
+    }
+  };
+}
+
+void refreshState();
+void refreshSkills();
+connectSse();

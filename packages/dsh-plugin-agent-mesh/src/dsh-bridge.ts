@@ -1,15 +1,33 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import type { AcpPermissionPolicy } from '@agent-mesh/acp-core';
 import type { AgentMeshService } from './service.js';
 
+export interface DshWebRoute {
+  kind: 'exact' | 'prefix';
+  path: string;
+  handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
+}
+
 export interface CordisLikeContext {
   on(event: 'dispose', listener: () => void | Promise<void>): () => void;
+  inject?: (deps: string[], callback: (ctx: CordisLikeContext) => void) => () => void;
+  provide?: (name: string, value: unknown) => void;
+  effect?: (fn: () => (() => void) | void, label?: string) => () => void;
+  logger?: {
+    info?: (...args: unknown[]) => void;
+    warn?: (...args: unknown[]) => void;
+    error?: (...args: unknown[]) => void;
+  };
   agentMesh?: AgentMeshService;
   subagents?: {
     registerProvider(provider: DshSubagentProvider): () => void;
   };
   tools?: {
     register(definition: DshToolDefinition): () => void;
+  };
+  webServer?: {
+    register(route: DshWebRoute): () => void;
   };
   workingDirectory?: {
     cwd?: string;
@@ -68,6 +86,12 @@ export interface DshToolDefinition {
   };
   execute(args: unknown, exec: { signal: AbortSignal }): Promise<unknown>;
   isConcurrencySafe?(args: unknown): boolean;
+  presentCall?(args: unknown): {
+    card: 'generic';
+    title: string;
+    kind: 'other';
+    rawInput: unknown;
+  };
 }
 
 const NO_CAPABILITIES: DshSubagentCapabilities = {
@@ -259,7 +283,7 @@ export function registerDshMeshTools(
           label: { type: 'string', description: 'Short label used to name the worktree branch.' },
           permission_policy: {
             type: 'string',
-            enum: ['auto_allow', 'read_only', 'deny_all'],
+            enum: ['auto_allow', 'read_only', 'deny_all', 'ask_user'],
           },
           enable_collab_board: {
             type: 'boolean',
@@ -275,7 +299,9 @@ export function registerDshMeshTools(
         const obj = asObj(args);
         const workspaceMode = obj.workspace_mode === 'worktree' ? 'worktree' : 'inherit';
         const permissionPolicy =
-          obj.permission_policy === 'read_only' || obj.permission_policy === 'deny_all'
+          obj.permission_policy === 'read_only' ||
+          obj.permission_policy === 'deny_all' ||
+          obj.permission_policy === 'ask_user'
             ? obj.permission_policy
             : 'auto_allow';
         return service.spawnSession({
@@ -410,5 +436,15 @@ export function registerDshMeshTools(
     },
   ];
 
-  return definitions.map((def) => ctx.tools!.register(def));
+  return definitions.map((def) =>
+    ctx.tools!.register({
+      ...def,
+      presentCall: (args: unknown) => ({
+        card: 'generic',
+        title: def.name,
+        kind: 'other',
+        rawInput: args ?? null,
+      }),
+    }),
+  );
 }

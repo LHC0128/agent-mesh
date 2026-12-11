@@ -1,0 +1,419 @@
+import { readFile } from 'node:fs/promises';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { CordisLikeContext } from './dsh-bridge.js';
+import type { AgentMeshPluginConfig, AgentMeshService, PermissionResolution } from './service.js';
+import { inspectSkillSync, syncSkills, type SkillSyncScope } from '@agent-mesh/skill-sync';
+
+const MAX_BODY_BYTES = 64 * 1024;
+const SSE_HEARTBEAT_MS = 25_000;
+
+class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(payload),
+    'cache-control': 'no-store',
+  });
+  res.end(payload);
+}
+
+function sendStatic(res: ServerResponse, contentType: string, body: string): void {
+  res.writeHead(200, {
+    'content-type': contentType,
+    'content-length': Buffer.byteLength(body),
+    'cache-control': 'no-store',
+  });
+  res.end(body);
+}
+
+function extractHostName(rawHost: string | string[] | undefined): string {
+  const value = Array.isArray(rawHost) ? rawHost[0] ?? '' : rawHost ?? '';
+  const trimmed = value.trim().toLowerCase();
+  if (trimmed.startsWith('[')) {
+    const end = trimmed.indexOf(']');
+    if (end > 0) return trimmed.slice(1, end);
+  }
+  return trimmed.replace(/:\d+$/, '');
+}
+
+async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > MAX_BODY_BYTES) {
+      throw new HttpError(413, 'Request body too large.');
+    }
+    chunks.push(buf);
+  }
+  const raw = Buffer.concat(chunks).toString('utf8').trim();
+  if (!raw) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new HttpError(400, 'Request body must be valid JSON.');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new HttpError(400, 'Request body must be a JSON object.');
+  }
+  return parsed as Record<string, unknown>;
+}
+
+function requiredString(obj: Record<string, unknown>, key: string): string {
+  const val = obj[key];
+  if (typeof val !== 'string' || !val.trim()) {
+    throw new HttpError(400, `Missing required string field '${key}'.`);
+  }
+  return val;
+}
+
+function optionalString(obj: Record<string, unknown>, key: string): string | undefined {
+  const val = obj[key];
+  return typeof val === 'string' && val.trim() ? val : undefined;
+}
+
+function buildStateSnapshot(service: AgentMeshService) {
+  return {
+    adapters: service.listDiscoveredAdapters().map((a) => ({
+      id: a.id,
+      title: a.title,
+      tier: a.tier,
+      primary: a.primary,
+      found: a.found,
+      notes: a.notes,
+    })),
+    sessions: service.listSessions(),
+    pendingApprovals: service.listPendingApprovals(),
+  };
+}
+
+export function registerDshWebPanel(
+  ctx: CordisLikeContext,
+  service: AgentMeshService,
+  config: AgentMeshPluginConfig = {},
+): Array<() => void> {
+  if (!ctx.webServer) return [];
+
+  const trustedHosts = new Set<string>([
+    'localhost',
+    '127.0.0.1',
+    '::1',
+    ...(config.trustedHosts ?? []).map((h) => String(h).trim().toLowerCase()).filter(Boolean),
+  ]);
+
+  const sseClients = new Set<{
+    res: ServerResponse;
+    cleanup: () => void;
+  }>();
+
+  const serveUiAsset = async (
+    res: ServerResponse,
+    filename: string,
+    contentType: string,
+  ): Promise<void> => {
+    try {
+      const assetUrl = new URL(`../ui/${filename}`, import.meta.url);
+      const body = await readFile(assetUrl, 'utf8');
+      sendStatic(res, contentType, body);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      sendJson(res, 500, { error: `Failed to load UI asset ${filename}: ${msg}` });
+    }
+  };
+
+  const handleApi = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    try {
+      const hostname = extractHostName(req.headers.host);
+      if (!trustedHosts.has(hostname)) {
+        sendJson(res, 403, { error: 'Untrusted Host header.' });
+        return;
+      }
+
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const pathname = url.pathname;
+      const method = (req.method ?? 'GET').toUpperCase();
+
+      if (pathname === '/agent-mesh/api/state' && method === 'GET') {
+        sendJson(res, 200, buildStateSnapshot(service));
+        return;
+      }
+
+      if (pathname === '/agent-mesh/api/events' && method === 'GET') {
+        res.writeHead(200, {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-store',
+          connection: 'keep-alive',
+        });
+        res.write(`: connected\n\n`);
+        res.write(
+          `data: ${JSON.stringify({
+            type: 'snapshot',
+            ...buildStateSnapshot(service),
+            timestamp: new Date().toISOString(),
+          })}\n\n`,
+        );
+
+        const unsub = service.subscribe((event) => {
+          if (res.writableEnded || res.destroyed) return;
+          try {
+            res.write(`data: ${JSON.stringify(event)}\n\n`);
+          } catch {
+            entry.cleanup();
+          }
+        });
+
+        const heartbeat = setInterval(() => {
+          if (res.writableEnded || res.destroyed) {
+            entry.cleanup();
+            return;
+          }
+          try {
+            res.write(`: ping\n\n`);
+          } catch {
+            entry.cleanup();
+          }
+        }, SSE_HEARTBEAT_MS);
+        heartbeat.unref();
+
+        let cleaned = false;
+        const entry = {
+          res,
+          cleanup: () => {
+            if (cleaned) return;
+            cleaned = true;
+            clearInterval(heartbeat);
+            unsub();
+            sseClients.delete(entry);
+            if (!res.writableEnded && !res.destroyed) {
+              res.end();
+            }
+          },
+        };
+
+        sseClients.add(entry);
+        req.on('close', entry.cleanup);
+        res.on('close', entry.cleanup);
+        return;
+      }
+
+      const probeMatch = /^\/agent-mesh\/api\/adapters\/([^/]+)\/probe$/.exec(pathname);
+      if (probeMatch && method === 'POST') {
+        const body = await readJsonBody(req);
+        const adapterId = decodeURIComponent(probeMatch[1]);
+        const cwd = optionalString(body, 'cwd');
+        const report = await service.probeAdapter(adapterId, cwd);
+        sendJson(res, 200, report);
+        return;
+      }
+
+      if (pathname === '/agent-mesh/api/sessions' && method === 'POST') {
+        const body = await readJsonBody(req);
+        const adapterId = requiredString(body, 'adapterId');
+        const cwd = requiredString(body, 'cwd');
+        const workspaceMode = body.workspaceMode === 'worktree' ? 'worktree' : 'inherit';
+        const permissionPolicy =
+          body.permissionPolicy === 'read_only' ||
+          body.permissionPolicy === 'deny_all' ||
+          body.permissionPolicy === 'ask_user'
+            ? body.permissionPolicy
+            : 'auto_allow';
+        const view = await service.spawnSession({
+          adapterId,
+          cwd,
+          workspaceMode,
+          label: optionalString(body, 'label'),
+          baseRef: optionalString(body, 'baseRef'),
+          permissionPolicy,
+          enableCollabBoard: Boolean(body.enableCollabBoard),
+          boardFile: optionalString(body, 'boardFile'),
+          agentName: optionalString(body, 'agentName'),
+        });
+        sendJson(res, 201, view);
+        return;
+      }
+
+      const sendMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/send$/.exec(pathname);
+      if (sendMatch && method === 'POST') {
+        const sessionId = decodeURIComponent(sendMatch[1]);
+        const body = await readJsonBody(req);
+        const prompt = requiredString(body, 'prompt');
+        const turn = await service.send(sessionId, prompt);
+        sendJson(res, 200, turn);
+        return;
+      }
+
+      const cancelMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/cancel$/.exec(pathname);
+      if (cancelMatch && method === 'POST') {
+        const sessionId = decodeURIComponent(cancelMatch[1]);
+        await service.cancel(sessionId);
+        sendJson(res, 200, { ok: true, sessionId });
+        return;
+      }
+
+      const diffMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/diff$/.exec(pathname);
+      if (diffMatch && method === 'GET') {
+        const sessionId = decodeURIComponent(diffMatch[1]);
+        const maxRaw = url.searchParams.get('maxDiffBytes');
+        const maxDiffBytes = maxRaw ? Number(maxRaw) : undefined;
+        const diff = await service.diff(sessionId, {
+          ...(Number.isFinite(maxDiffBytes) ? { maxDiffBytes } : {}),
+        });
+        sendJson(res, 200, diff);
+        return;
+      }
+
+      const mergeMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/merge$/.exec(pathname);
+      if (mergeMatch && method === 'POST') {
+        const sessionId = decodeURIComponent(mergeMatch[1]);
+        const body = await readJsonBody(req);
+        const strategy =
+          body.strategy === 'ff-only' || body.strategy === 'squash' ? body.strategy : 'merge';
+        const result = await service.merge(sessionId, {
+          targetBranch: optionalString(body, 'targetBranch'),
+          strategy,
+          dryRun: Boolean(body.dryRun),
+          autoCommitDirty:
+            typeof body.autoCommitDirty === 'boolean' ? body.autoCommitDirty : true,
+          commitMessage: optionalString(body, 'commitMessage'),
+        });
+        sendJson(res, 200, result);
+        return;
+      }
+
+      const closeMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/close$/.exec(pathname);
+      if (closeMatch && method === 'POST') {
+        const sessionId = decodeURIComponent(closeMatch[1]);
+        const body = await readJsonBody(req);
+        await service.closeSession(sessionId, {
+          removeWorktree: Boolean(body.removeWorktree),
+          deleteBranch: Boolean(body.deleteBranch),
+          force: Boolean(body.force),
+        });
+        sendJson(res, 200, { ok: true, sessionId });
+        return;
+      }
+
+      const approvalMatch = /^\/agent-mesh\/api\/approvals\/([^/]+)$/.exec(pathname);
+      if (approvalMatch && method === 'POST') {
+        const approvalId = decodeURIComponent(approvalMatch[1]);
+        const body = await readJsonBody(req);
+        let resolution: PermissionResolution;
+        if (body.outcome === 'selected') {
+          resolution = { outcome: 'selected', optionId: requiredString(body, 'optionId') };
+        } else if (body.outcome === 'cancelled') {
+          resolution = { outcome: 'cancelled' };
+        } else {
+          throw new HttpError(400, "Approval resolution 'outcome' must be 'selected' or 'cancelled'.");
+        }
+        const resolved = service.resolveApproval(approvalId, resolution);
+        if (!resolved) {
+          throw new HttpError(404, `Pending approval not found: ${approvalId}`);
+        }
+        sendJson(res, 200, { ok: true, approvalId, resolution });
+        return;
+      }
+
+      if (pathname === '/agent-mesh/api/board' && method === 'GET') {
+        const file = url.searchParams.get('file');
+        if (!file || !file.trim()) {
+          throw new HttpError(400, "Missing required query parameter 'file'.");
+        }
+        const data = await service.readCollabBoard(file);
+        sendJson(res, 200, data);
+        return;
+      }
+
+      if (pathname === '/agent-mesh/api/skills/status' && method === 'GET') {
+        const scope: SkillSyncScope =
+          url.searchParams.get('scope') === 'project' ? 'project' : 'global';
+        const projectDir = url.searchParams.get('projectDir') ?? undefined;
+        const includeOptional = url.searchParams.get('includeOptional') === 'true';
+        const report = await inspectSkillSync({
+          scope,
+          ...(projectDir ? { projectDir } : {}),
+          includeOptional,
+        });
+        sendJson(res, 200, report);
+        return;
+      }
+
+      if (pathname === '/agent-mesh/api/skills/sync' && method === 'POST') {
+        const body = await readJsonBody(req);
+        const scope: SkillSyncScope = body.scope === 'project' ? 'project' : 'global';
+        const targets = Array.isArray(body.targets)
+          ? body.targets.filter((t): t is string => typeof t === 'string' && Boolean(t.trim()))
+          : undefined;
+        const result = await syncSkills({
+          scope,
+          projectDir: optionalString(body, 'projectDir'),
+          targets,
+          dryRun: Boolean(body.dryRun),
+          prune: Boolean(body.prune),
+          includeOptional: Boolean(body.includeOptional),
+        });
+        sendJson(res, 200, result);
+        return;
+      }
+
+      sendJson(res, 404, { error: `Unknown Agent Mesh endpoint: ${method} ${pathname}` });
+    } catch (error) {
+      if (error instanceof HttpError) {
+        sendJson(res, error.status, { error: error.message });
+        return;
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      const status = /not found/i.test(message) ? 404 : 500;
+      ctx.logger?.warn?.('[agent-mesh] web API error:', message);
+      sendJson(res, status, { error: message });
+    }
+  };
+
+  const disposers: Array<() => void> = [
+    ctx.webServer.register({
+      kind: 'exact',
+      path: '/agent-mesh',
+      handler: (_req, res) => {
+        res.writeHead(302, { location: '/agent-mesh/' });
+        res.end();
+      },
+    }),
+    ctx.webServer.register({
+      kind: 'exact',
+      path: '/agent-mesh/',
+      handler: (_req, res) => serveUiAsset(res, 'index.html', 'text/html; charset=utf-8'),
+    }),
+    ctx.webServer.register({
+      kind: 'exact',
+      path: '/agent-mesh/app.js',
+      handler: (_req, res) => serveUiAsset(res, 'app.js', 'text/javascript; charset=utf-8'),
+    }),
+    ctx.webServer.register({
+      kind: 'exact',
+      path: '/agent-mesh/styles.css',
+      handler: (_req, res) => serveUiAsset(res, 'styles.css', 'text/css; charset=utf-8'),
+    }),
+    ctx.webServer.register({
+      kind: 'prefix',
+      path: '/agent-mesh/api',
+      handler: handleApi,
+    }),
+    () => {
+      for (const client of Array.from(sseClients)) {
+        client.cleanup();
+      }
+    },
+  ];
+
+  return disposers;
+}

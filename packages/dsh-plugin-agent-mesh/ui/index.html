@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Agent Mesh 协同控制台</title>
+    <link rel="stylesheet" href="/agent-mesh/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <strong>Agent Mesh</strong>
+        <span class="subtitle">ACP v1 多 Agent 原生协同面板</span>
+        <span id="sse-status" class="pill muted">SSE 连接中</span>
+      </div>
+      <div class="topbar-actions">
+        <button id="refresh-btn" type="button" class="btn secondary">刷新状态</button>
+        <button id="close-overlay-btn" type="button" class="btn secondary" hidden>返回对话</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="card">
+        <div class="card-header">
+          <h2>本机 ACP 适配器 &amp; 只读探针</h2>
+        </div>
+        <div id="adapters-grid" class="adapters-grid"></div>
+        <div id="probe-output" class="code-box" hidden></div>
+      </section>
+
+      <section id="approvals-section" class="card warning-card" hidden>
+        <div class="card-header">
+          <h2>待人工审批队列（ask_user）</h2>
+        </div>
+        <div id="approvals-list" class="stack"></div>
+      </section>
+
+      <section class="grid-two">
+        <div class="card">
+          <div class="card-header">
+            <h2>启动外部 Agent 会话</h2>
+          </div>
+          <form id="spawn-form" class="form-grid">
+            <label>
+              适配器
+              <select id="spawn-adapter" required></select>
+            </label>
+            <label>
+              工作目录（真实仓库 / 项目）
+              <input id="spawn-cwd" type="text" placeholder="D:\Code\..." required />
+            </label>
+            <label>
+              隔离模式
+              <select id="spawn-workspace">
+                <option value="worktree">worktree（独立 Git 分支并行）</option>
+                <option value="inherit">inherit（直连当前目录）</option>
+              </select>
+            </label>
+            <label>
+              权限策略
+              <select id="spawn-policy">
+                <option value="ask_user">ask_user（面板人工审批）</option>
+                <option value="auto_allow">auto_allow（自动允许）</option>
+                <option value="read_only">read_only（仅允许只读）</option>
+                <option value="deny_all">deny_all（全部拒绝）</option>
+              </select>
+            </label>
+            <label>
+              分支 / 任务标签
+              <input id="spawn-label" type="text" placeholder="feat-api" />
+            </label>
+            <label>
+              协作看板文件（可选）
+              <input id="spawn-board" type="text" placeholder="留空自动生成临时看板" />
+            </label>
+            <label class="checkbox-row">
+              <input id="spawn-collab" type="checkbox" checked />
+              增量挂载 Collab MCP 协作看板
+            </label>
+            <div class="form-actions">
+              <button type="submit" class="btn primary">启动会话</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>活跃会话与 Worktree 分支</h2>
+          </div>
+          <div id="sessions-list" class="stack"></div>
+        </div>
+      </section>
+
+      <section class="grid-two">
+        <div class="card">
+          <div class="card-header">
+            <h2>实时事件流 &amp; 会话交互</h2>
+            <span id="selected-session-badge" class="pill muted">未选择会话</span>
+          </div>
+          <div id="stream-log" class="stream-log"></div>
+          <form id="send-form" class="inline-form">
+            <input id="send-prompt" type="text" placeholder="向当前选中的 Agent 发送提示词..." />
+            <button id="send-btn" type="submit" class="btn primary" disabled>发送</button>
+            <button id="cancel-btn" type="button" class="btn danger" disabled>中断</button>
+          </form>
+          <div id="board-panel" class="subpanel" hidden>
+            <div class="subpanel-header">
+              <strong>Collab MCP 协作看板</strong>
+              <button id="refresh-board-btn" type="button" class="btn tiny secondary">刷新看板</button>
+            </div>
+            <pre id="board-output" class="code-box"></pre>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Worktree Diff &amp; 一键合并</h2>
+          </div>
+          <div class="toolbar">
+            <button id="load-diff-btn" type="button" class="btn secondary" disabled>查看 Diff</button>
+            <select id="merge-strategy">
+              <option value="merge">merge</option>
+              <option value="ff-only">ff-only</option>
+              <option value="squash">squash</option>
+            </select>
+            <input id="merge-message" type="text" placeholder="Merge commit message (可选)" />
+            <button id="dry-merge-btn" type="button" class="btn secondary" disabled>Dry-Run 预检</button>
+            <button id="real-merge-btn" type="button" class="btn primary" disabled>一键 Merge</button>
+          </div>
+          <div id="merge-status" class="status-banner" hidden></div>
+          <pre id="diff-output" class="code-box diff-box">选择一个会话后点击“查看 Diff”。</pre>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2>Skill 原生目录软链同步（~/.agents/skills ↔ 各家原生目录）</h2>
+          <div class="toolbar">
+            <select id="skills-scope">
+              <option value="global">global (~/.agents/skills)</option>
+              <option value="project">project (.agents/skills)</option>
+            </select>
+            <input id="skills-project-dir" type="text" placeholder="project 目录（仅 project 模式）" />
+            <label class="checkbox-row compact">
+              <input id="skills-prune" type="checkbox" />
+              清理悬空链接
+            </label>
+            <button id="skills-refresh-btn" type="button" class="btn secondary">扫描状态</button>
+            <button id="skills-dry-btn" type="button" class="btn secondary">Dry-Run 预演</button>
+            <button id="skills-sync-btn" type="button" class="btn primary">执行软链同步</button>
+          </div>
+        </div>
+        <div id="skills-summary" class="stack"></div>
+      </section>
+    </main>
+
+    <script type="module" src="/agent-mesh/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,297 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import * as fs from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { apply } from '../dist/index.js';
+
+const execFileAsync = promisify(execFile);
+const here = path.dirname(fileURLToPath(import.meta.url));
+const fakeAcpServer = path.resolve(here, '..', '..', 'acp-core', 'tests', 'fixtures', 'fake-acp-server.mjs');
+const fakeCollabWorker = path.join(here, 'fixtures', 'fake-collab-worker.mjs');
+
+async function git(cwd, args) {
+  const { stdout } = await execFileAsync('git', args, {
+    cwd,
+    windowsHide: true,
+    encoding: 'utf8',
+  });
+  return stdout.trim();
+}
+
+async function createTempRepo() {
+  const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-web-repo-'));
+  await git(repo, ['init', '-b', 'main']);
+  await git(repo, ['config', 'user.name', 'Agent Mesh Web Test']);
+  await git(repo, ['config', 'user.email', 'web@agent-mesh.local']);
+  await fs.writeFile(path.join(repo, 'README.md'), '# Web Panel Test\n', 'utf8');
+  await git(repo, ['add', 'README.md']);
+  await git(repo, ['commit', '-m', 'init']);
+  return repo;
+}
+
+function createFakeWebHost() {
+  const exact = new Map();
+  const prefixes = new Map();
+  const disposers = [];
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const exactRoute = exact.get(url.pathname);
+    if (exactRoute) {
+      await exactRoute.handler(req, res);
+      return;
+    }
+    for (const [prefix, route] of prefixes) {
+      if (url.pathname.startsWith(prefix)) {
+        await route.handler(req, res);
+        return;
+      }
+    }
+    res.writeHead(404).end('not found');
+  });
+
+  const webServer = {
+    register(route) {
+      const table = route.kind === 'exact' ? exact : prefixes;
+      table.set(route.path, route);
+      return () => table.delete(route.path);
+    },
+  };
+
+  const ctx = {
+    webServer,
+    on(event, listener) {
+      if (event === 'dispose') disposers.push(listener);
+      return () => {};
+    },
+    inject(deps, cb) {
+      if (deps.includes('webServer')) {
+        cb({
+          webServer,
+          on: ctx.on,
+        });
+      }
+      return () => {};
+    },
+  };
+
+  return { server, ctx, disposers };
+}
+
+test('web-panel serves UI, rejects untrusted Host, streams SSE, resolves ask_user approvals, diffs, and merges', async () => {
+  const repo = await createTempRepo();
+  const { server, ctx, disposers } = createFakeWebHost();
+
+  const service = apply(ctx, {
+    customSpecs: {
+      'perm-worker': {
+        id: 'perm-worker',
+        title: 'Fake Perm Worker',
+        tier: 'native-acp',
+        command: process.execPath,
+        args: [fakeAcpServer],
+      },
+      'wt-worker': {
+        id: 'wt-worker',
+        title: 'Fake Worktree Worker',
+        tier: 'native-acp',
+        command: process.execPath,
+        args: [fakeCollabWorker],
+      },
+    },
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+
+  try {
+    // 1. Static UI + redirect
+    const redirRes = await fetch(`${baseUrl}/agent-mesh`, { redirect: 'manual' });
+    assert.equal(redirRes.status, 302);
+    assert.equal(redirRes.headers.get('location'), '/agent-mesh/');
+
+    const htmlRes = await fetch(`${baseUrl}/agent-mesh/`);
+    assert.equal(htmlRes.status, 200);
+    const html = await htmlRes.text();
+    assert.ok(html.includes('Agent Mesh'));
+
+    const jsRes = await fetch(`${baseUrl}/agent-mesh/app.js`);
+    assert.equal(jsRes.status, 200);
+    const cssRes = await fetch(`${baseUrl}/agent-mesh/styles.css`);
+    assert.equal(cssRes.status, 200);
+
+    // 2. Host header DNS-rebinding defense
+    const untrustedStatus = await new Promise((resolve, reject) => {
+      const req = http.request(
+        `${baseUrl}/agent-mesh/api/state`,
+        { headers: { host: 'evil.example.com' } },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode);
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(untrustedStatus, 403);
+
+    // 3. Initial state + skills status
+    const stateRes = await fetch(`${baseUrl}/agent-mesh/api/state`);
+    assert.equal(stateRes.status, 200);
+    const stateJson = await stateRes.json();
+    assert.ok(stateJson.adapters.some((a) => a.id === 'perm-worker'));
+
+    const skillsRes = await fetch(`${baseUrl}/agent-mesh/api/skills/status`);
+    assert.equal(skillsRes.status, 200);
+    const skillsJson = await skillsRes.json();
+    assert.equal(skillsJson.scope, 'global');
+
+    // 4. Open SSE stream and collect live events
+    const sseAbort = new AbortController();
+    const sseEvents = [];
+    const sseRes = await fetch(`${baseUrl}/agent-mesh/api/events`, {
+      signal: sseAbort.signal,
+    });
+    assert.equal(sseRes.status, 200);
+    const sseReader = sseRes.body.getReader();
+    const decoder = new TextDecoder();
+    let sseBuffer = '';
+
+    const sseLoop = (async () => {
+      try {
+        while (true) {
+          const { value, done } = await sseReader.read();
+          if (done) break;
+          sseBuffer += decoder.decode(value, { stream: true });
+          const frames = sseBuffer.split('\n\n');
+          sseBuffer = frames.pop() ?? '';
+          for (const frame of frames) {
+            for (const line of frame.split('\n')) {
+              if (line.startsWith('data: ')) {
+                sseEvents.push(JSON.parse(line.slice(6)));
+              }
+            }
+          }
+        }
+      } catch {
+        // Closed via sseAbort
+      }
+    })();
+
+    // 5. Spawn ask_user session and approve via HTTP API
+    const spawnPermRes = await fetch(`${baseUrl}/agent-mesh/api/sessions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        adapterId: 'perm-worker',
+        cwd: repo,
+        workspaceMode: 'inherit',
+        permissionPolicy: 'ask_user',
+      }),
+    });
+    assert.equal(spawnPermRes.status, 201);
+    const permView = await spawnPermRes.json();
+
+    const sendPromise = fetch(`${baseUrl}/agent-mesh/api/sessions/${permView.session.id}/send`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt: 'NEED_PERMISSION_WRITE' }),
+    });
+
+    // Wait for approval_requested event
+    let approvalId;
+    for (let i = 0; i < 40; i++) {
+      const reqEv = sseEvents.find((e) => e.type === 'approval_requested');
+      if (reqEv) {
+        approvalId = reqEv.approval.id;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.ok(approvalId, 'expected approval_requested over SSE');
+
+    const approveRes = await fetch(`${baseUrl}/agent-mesh/api/approvals/${approvalId}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ outcome: 'selected', optionId: 'allow_once' }),
+    });
+    assert.equal(approveRes.status, 200);
+
+    const sendDone = await sendPromise;
+    assert.equal(sendDone.status, 200);
+    const turnJson = await sendDone.json();
+    assert.equal(turnJson.text, 'permission:allow_once');
+
+    // 6. Spawn worktree worker, write file, inspect diff, dry-run & real merge, then close
+    const spawnWtRes = await fetch(`${baseUrl}/agent-mesh/api/sessions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        adapterId: 'wt-worker',
+        cwd: repo,
+        workspaceMode: 'worktree',
+        label: 'web-feat',
+      }),
+    });
+    assert.equal(spawnWtRes.status, 201);
+    const wtView = await spawnWtRes.json();
+
+    const wtSend = await fetch(`${baseUrl}/agent-mesh/api/sessions/${wtView.session.id}/send`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt: 'WRITE_FILE:panel.txt=from-web-panel' }),
+    });
+    assert.equal(wtSend.status, 200);
+
+    const diffRes = await fetch(`${baseUrl}/agent-mesh/api/sessions/${wtView.session.id}/diff`);
+    assert.equal(diffRes.status, 200);
+    const diffJson = await diffRes.json();
+    assert.ok(diffJson.untrackedFiles.includes('panel.txt'));
+
+    const dryMerge = await fetch(`${baseUrl}/agent-mesh/api/sessions/${wtView.session.id}/merge`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ dryRun: true }),
+    });
+    assert.equal(dryMerge.status, 200);
+    assert.equal((await dryMerge.json()).ok, true);
+
+    const realMerge = await fetch(`${baseUrl}/agent-mesh/api/sessions/${wtView.session.id}/merge`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ commitMessage: 'Merge from web panel' }),
+    });
+    assert.equal(realMerge.status, 200);
+    assert.equal((await realMerge.json()).merged, true);
+
+    const mergedContent = await fs.readFile(path.join(repo, 'panel.txt'), 'utf8');
+    assert.equal(mergedContent.trim(), 'from-web-panel');
+
+    await fetch(`${baseUrl}/agent-mesh/api/sessions/${wtView.session.id}/close`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ removeWorktree: true, deleteBranch: true, force: true }),
+    });
+
+    assert.ok(sseEvents.some((e) => e.type === 'session_merged'));
+    assert.ok(sseEvents.some((e) => e.type === 'session_closed'));
+
+    sseAbort.abort();
+    await sseLoop;
+  } finally {
+    for (const fn of disposers) await fn();
+    await service.dispose().catch(() => {});
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(path.join(path.dirname(repo), '.agent-mesh-worktrees'), {
+      recursive: true,
+      force: true,
+    }).catch(() => {});
+    await fs.rm(repo, { recursive: true, force: true }).catch(() => {});
+  }
+});
