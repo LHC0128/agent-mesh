@@ -85,14 +85,8 @@ function optionalString(obj: Record<string, unknown>, key: string): string | und
 
 function buildStateSnapshot(service: AgentMeshService) {
   return {
-    adapters: service.listDiscoveredAdapters().map((a) => ({
-      id: a.id,
-      title: a.title,
-      tier: a.tier,
-      primary: a.primary,
-      found: a.found,
-      notes: a.notes,
-    })),
+    adapters: service.listAdapterDetails(),
+    settings: service.getSettings(),
     sessions: service.listSessions(),
     pendingApprovals: service.listPendingApprovals(),
   };
@@ -146,6 +140,47 @@ export function registerDshWebPanel(
 
       if (pathname === '/agent-mesh/api/state' && method === 'GET') {
         sendJson(res, 200, buildStateSnapshot(service));
+        return;
+      }
+
+      if (pathname === '/agent-mesh/api/config') {
+        if (method === 'GET') {
+          sendJson(res, 200, service.getSettings());
+          return;
+        }
+        if (method === 'POST') {
+          const body = await readJsonBody(req);
+          const settings = await service.updateSettings(body);
+          sendJson(res, 200, { settings, adapters: service.listAdapterDetails() });
+          return;
+        }
+      }
+
+      if (pathname === '/agent-mesh/api/ask' && method === 'POST') {
+        const body = await readJsonBody(req);
+        const adapterId = requiredString(body, 'adapterId');
+        const prompt = requiredString(body, 'prompt');
+        const workspaceMode =
+          body.workspaceMode === 'worktree' || body.workspaceMode === 'inherit'
+            ? body.workspaceMode
+            : undefined;
+        const permissionPolicy =
+          body.permissionPolicy === 'auto_allow' ||
+          body.permissionPolicy === 'read_only' ||
+          body.permissionPolicy === 'deny_all' ||
+          body.permissionPolicy === 'ask_user'
+            ? body.permissionPolicy
+            : undefined;
+        const result = await service.quickAsk({
+          adapterId,
+          prompt,
+          cwd: optionalString(body, 'cwd'),
+          sessionId: optionalString(body, 'sessionId'),
+          workspaceMode,
+          permissionPolicy,
+          reuseSession: typeof body.reuseSession === 'boolean' ? body.reuseSession : true,
+        });
+        sendJson(res, 200, result);
         return;
       }
 

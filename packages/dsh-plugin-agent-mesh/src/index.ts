@@ -1,6 +1,7 @@
 import {
   registerDshMeshTools,
   registerDshSubagentProviders,
+  registerDshSystemPrompt,
   type CordisLikeContext,
 } from './dsh-bridge.js';
 import { AgentMeshService, type AgentMeshPluginConfig } from './service.js';
@@ -10,6 +11,7 @@ export const name = 'agent-mesh';
 export const inject: string[] = [];
 export const provide: string[] = ['agentMesh'];
 
+export * from './config-store.js';
 export * from './service.js';
 export * from './dsh-bridge.js';
 export * from './web-panel.js';
@@ -53,6 +55,9 @@ export function apply(ctx: CordisLikeContext, config: AgentMeshPluginConfig = {}
       ctx.inject(['tools'], (toolCtx) => {
         attachDisposers(toolCtx, registerDshMeshTools(toolCtx, service));
       }),
+      ctx.inject(['systemPrompt'], (spCtx) => {
+        attachDisposers(spCtx, registerDshSystemPrompt(spCtx, service));
+      }),
       ctx.inject(['webServer'], (webCtx) => {
         attachDisposers(webCtx, registerDshWebPanel(webCtx, service, config));
       }),
@@ -63,6 +68,7 @@ export function apply(ctx: CordisLikeContext, config: AgentMeshPluginConfig = {}
         permissionPolicy: config.defaultPermissionPolicy,
       }),
       ...registerDshMeshTools(ctx, service),
+      ...registerDshSystemPrompt(ctx, service),
       ...registerDshWebPanel(ctx, service, config),
     );
   }

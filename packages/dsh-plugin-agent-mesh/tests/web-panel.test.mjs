@@ -87,7 +87,11 @@ test('web-panel serves UI, rejects untrusted Host, streams SSE, resolves ask_use
   const repo = await createTempRepo();
   const { server, ctx, disposers } = createFakeWebHost();
 
+  const cfgDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-web-cfg-'));
+  const configFile = path.join(cfgDir, 'config.json');
+
   const service = apply(ctx, {
+    configFile,
     customSpecs: {
       'perm-worker': {
         id: 'perm-worker',
@@ -141,11 +145,32 @@ test('web-panel serves UI, rejects untrusted Host, streams SSE, resolves ask_use
     });
     assert.equal(untrustedStatus, 403);
 
-    // 3. Initial state + skills status
+    // 3. Initial state + config + quickAsk + skills status
     const stateRes = await fetch(`${baseUrl}/agent-mesh/api/state`);
     assert.equal(stateRes.status, 200);
     const stateJson = await stateRes.json();
-    assert.ok(stateJson.adapters.some((a) => a.id === 'perm-worker'));
+    const permAdapter = stateJson.adapters.find((a) => a.id === 'perm-worker');
+    assert.ok(permAdapter);
+    assert.equal(permAdapter.protocol, 'ACP v1 (JSON-RPC over stdio)');
+
+    const cfgPost = await fetch(`${baseUrl}/agent-mesh/api/config`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ defaultCwd: repo, defaultPermissionPolicy: 'auto_allow' }),
+    });
+    assert.equal(cfgPost.status, 200);
+    const cfgGet = await (await fetch(`${baseUrl}/agent-mesh/api/config`)).json();
+    assert.equal(cfgGet.defaultCwd, repo);
+    assert.equal(cfgGet.defaultPermissionPolicy, 'auto_allow');
+
+    const askRes = await fetch(`${baseUrl}/agent-mesh/api/ask`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ adapterId: 'perm-worker', prompt: 'hello-via-http-ask' }),
+    });
+    assert.equal(askRes.status, 200);
+    const askJson = await askRes.json();
+    assert.equal(askJson.turn.text, 'echo:hello-via-http-ask');
 
     const skillsRes = await fetch(`${baseUrl}/agent-mesh/api/skills/status`);
     assert.equal(skillsRes.status, 200);
@@ -293,5 +318,6 @@ test('web-panel serves UI, rejects untrusted Host, streams SSE, resolves ask_use
       force: true,
     }).catch(() => {});
     await fs.rm(repo, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(cfgDir, { recursive: true, force: true }).catch(() => {});
   }
 });

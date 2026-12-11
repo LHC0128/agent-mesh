@@ -43,10 +43,53 @@ import {
   type WorktreeDiff,
 } from '@agent-mesh/worktree-manager';
 
+import {
+  loadSettingsSync,
+  normalizeSettings,
+  saveSettings,
+  type AgentMeshSettings,
+} from './config-store.js';
+
 export interface AgentMeshPluginConfig {
   defaultPermissionPolicy?: AcpPermissionPolicy;
   customSpecs?: Record<string, AcpLaunchSpec>;
   trustedHosts?: string[];
+  /** Override config file path (pass null to keep settings in-memory only). */
+  configFile?: string | null;
+}
+
+export interface AdapterDetailView {
+  id: string;
+  title: string;
+  tier: DiscoveredAcpAdapter['tier'];
+  protocol: string;
+  primary: boolean;
+  found: boolean;
+  enabled: boolean;
+  command: string;
+  args: string[];
+  overriddenCommand?: string;
+  notes?: string;
+}
+
+export interface QuickAskOptions {
+  adapterId: string;
+  prompt: string;
+  cwd?: string;
+  sessionId?: string;
+  workspaceMode?: 'inherit' | 'worktree';
+  permissionPolicy?: AcpPermissionPolicy;
+  reuseSession?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface QuickAskResult {
+  sessionId: string;
+  adapterId: string;
+  reused: boolean;
+  cwd: string;
+  workspaceMode: 'inherit' | 'worktree';
+  turn: AcpPromptTurnResult;
 }
 
 export interface MeshSpawnOptions {
@@ -103,6 +146,11 @@ export type MeshEvent =
       sessionId: string;
       result: MergeWorktreeResult;
       timestamp: string;
+    }
+  | {
+      type: 'config_updated';
+      settings: AgentMeshSettings;
+      timestamp: string;
     };
 
 export interface MeshCloseOptions extends RemoveWorktreeOptions {
@@ -122,9 +170,17 @@ export class AgentMeshService {
     { view: PendingPermissionView; resolve: (response: RequestPermissionResponse) => void }
   >();
   private readonly unsubManager: () => void;
+  private settings: AgentMeshSettings;
   private disposed = false;
 
   constructor(readonly config: AgentMeshPluginConfig = {}) {
+    this.settings = loadSettingsSync(config.configFile);
+    if (config.defaultPermissionPolicy) {
+      this.settings = {
+        ...this.settings,
+        defaultPermissionPolicy: config.defaultPermissionPolicy,
+      };
+    }
     if (config.customSpecs) {
       for (const [id, spec] of Object.entries(config.customSpecs)) {
         this.customSpecs.set(id, spec);
@@ -133,6 +189,30 @@ export class AgentMeshService {
     this.unsubManager = this.sessionManager.onEvent((event) => {
       this.emitEvent(event);
     });
+  }
+
+  getSettings(): AgentMeshSettings {
+    return structuredClone(this.settings);
+  }
+
+  async updateSettings(patch: Partial<AgentMeshSettings>): Promise<AgentMeshSettings> {
+    this.assertNotDisposed();
+    const merged: AgentMeshSettings = normalizeSettings(
+      {
+        ...this.settings,
+        ...patch,
+        adapters: patch.adapters !== undefined ? patch.adapters : this.settings.adapters,
+      },
+      this.settings,
+    );
+    await saveSettings(this.config.configFile, merged);
+    this.settings = merged;
+    this.emitEvent({
+      type: 'config_updated',
+      settings: structuredClone(merged),
+      timestamp: new Date().toISOString(),
+    });
+    return this.getSettings();
   }
 
   private emitEvent(event: MeshEvent): void {
@@ -198,10 +278,37 @@ export class AgentMeshService {
   }
 
   resolveLaunchSpec(id: string): AcpLaunchSpec | undefined {
+    const override = this.settings.adapters[id];
+    if (override?.enabled === false) {
+      return undefined;
+    }
     const custom = this.customSpecs.get(id);
-    if (custom) return custom;
+    if (custom) {
+      return override?.command ? { ...custom, command: override.command } : custom;
+    }
     const found = findAdapter(id);
-    return found?.found ? found.spec : undefined;
+    if (found?.found && found.spec) {
+      return override?.command ? { ...found.spec, command: override.command } : found.spec;
+    }
+    if (override?.command && found) {
+      const defaultArgs =
+        id === 'qoder'
+          ? ['--acp']
+          : id === 'antigravity'
+            ? ['acp', '--stdio']
+            : id === 'dsh'
+              ? ['--profile', 'acp']
+              : [];
+      return {
+        id,
+        title: found.title,
+        tier: found.tier,
+        command: override.command,
+        args: defaultArgs,
+        ...(id === 'antigravity' ? { env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } } : {}),
+      };
+    }
+    return undefined;
   }
 
   listDiscoveredAdapters(): DiscoveredAcpAdapter[] {
@@ -223,14 +330,46 @@ export class AgentMeshService {
     return [...builtIn, ...extras];
   }
 
+  listAdapterDetails(): AdapterDetailView[] {
+    return this.listDiscoveredAdapters().map((entry) => {
+      const override = this.settings.adapters[entry.id];
+      const enabled = override?.enabled !== false;
+      const effectiveSpec = this.resolveLaunchSpec(entry.id);
+      const found = entry.found || Boolean(override?.command);
+      return {
+        id: entry.id,
+        title: entry.title,
+        tier: entry.tier,
+        protocol: 'ACP v1 (JSON-RPC over stdio)',
+        primary: entry.primary,
+        found,
+        enabled,
+        command: effectiveSpec?.command ?? entry.spec?.command ?? entry.searchedPaths[0] ?? entry.id,
+        args: effectiveSpec?.args ?? entry.spec?.args ?? [],
+        ...(override?.command ? { overriddenCommand: override.command } : {}),
+        notes: entry.notes,
+      };
+    });
+  }
+
   async probeAdapter(id: string, cwd?: string): Promise<AcpProbeReport> {
     this.assertNotDisposed();
-    const custom = this.customSpecs.get(id);
-    if (custom) {
-      return probeAcpAgent(custom, cwd ? { cwd } : {});
+    if (this.settings.adapters[id]?.enabled === false) {
+      return {
+        id,
+        title: id,
+        tier: 'native-acp',
+        command: id,
+        args: [],
+        cwd: cwd ?? '',
+        ok: false,
+        durationMs: 0,
+        error: { code: 'DISABLED', message: `Adapter '${id}' is disabled in Agent Mesh settings.` },
+      };
     }
-    const adapter = findAdapter(id);
-    if (!adapter || !adapter.found || !adapter.spec) {
+    const spec = this.resolveLaunchSpec(id);
+    if (!spec) {
+      const adapter = findAdapter(id);
       return {
         id,
         title: adapter?.title ?? id,
@@ -243,11 +382,14 @@ export class AgentMeshService {
         error: { code: 'NOT_FOUND', message: `Adapter '${id}' was not found on this machine.` },
       };
     }
-    return probeAcpAgent(adapter.spec, cwd ? { cwd } : {});
+    return probeAcpAgent(spec, cwd ? { cwd } : {});
   }
 
   async spawnSession(options: MeshSpawnOptions): Promise<MeshSessionView> {
     this.assertNotDisposed();
+    if (this.settings.adapters[options.adapterId]?.enabled === false) {
+      throw new Error(`Adapter '${options.adapterId}' is disabled in Agent Mesh settings.`);
+    }
     const spec = this.resolveLaunchSpec(options.adapterId);
     if (!spec) {
       throw new Error(`Adapter '${options.adapterId}' is not available on this machine.`);
@@ -286,7 +428,7 @@ export class AgentMeshService {
     }
 
     const effectivePolicy =
-      options.permissionPolicy ?? this.config.defaultPermissionPolicy ?? 'auto_allow';
+      options.permissionPolicy ?? this.settings.defaultPermissionPolicy ?? 'auto_allow';
     const sessionBox: { sessionId?: string } = {};
     const earlyApprovals: PendingPermissionView[] = [];
     const permissionHandler: AcpPermissionDecisionHandler | undefined =
@@ -360,6 +502,74 @@ export class AgentMeshService {
   ): Promise<AcpPromptTurnResult> {
     this.assertNotDisposed();
     return this.sessionManager.send(sessionId, prompt, options);
+  }
+
+  async quickAsk(options: QuickAskOptions): Promise<QuickAskResult> {
+    this.assertNotDisposed();
+    const effectiveCwd =
+      options.cwd?.trim() || this.settings.defaultCwd.trim() || process.cwd();
+
+    if (options.sessionId) {
+      const existing = this.getSession(options.sessionId);
+      if (!existing) {
+        throw new Error(`Managed session not found: ${options.sessionId}`);
+      }
+      const turn = await this.send(existing.session.id, options.prompt, {
+        signal: options.signal,
+      });
+      return {
+        sessionId: existing.session.id,
+        adapterId: existing.session.adapterId,
+        reused: true,
+        cwd: existing.session.cwd,
+        workspaceMode: existing.workspaceMode,
+        turn,
+      };
+    }
+
+    const norm = (p: string) =>
+      process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p);
+
+    if (options.reuseSession !== false) {
+      const idleMatch = this.listSessions().find(
+        (view) =>
+          view.session.adapterId === options.adapterId &&
+          view.session.status === 'idle' &&
+          norm(view.session.cwd) === norm(effectiveCwd),
+      );
+      if (idleMatch) {
+        const turn = await this.send(idleMatch.session.id, options.prompt, {
+          signal: options.signal,
+        });
+        return {
+          sessionId: idleMatch.session.id,
+          adapterId: idleMatch.session.adapterId,
+          reused: true,
+          cwd: idleMatch.session.cwd,
+          workspaceMode: idleMatch.workspaceMode,
+          turn,
+        };
+      }
+    }
+
+    const workspaceMode = options.workspaceMode ?? 'inherit';
+    const spawned = await this.spawnSession({
+      adapterId: options.adapterId,
+      cwd: effectiveCwd,
+      workspaceMode,
+      permissionPolicy: options.permissionPolicy ?? this.settings.defaultPermissionPolicy,
+    });
+    const turn = await this.send(spawned.session.id, options.prompt, {
+      signal: options.signal,
+    });
+    return {
+      sessionId: spawned.session.id,
+      adapterId: spawned.session.adapterId,
+      reused: false,
+      cwd: spawned.session.cwd,
+      workspaceMode: spawned.workspaceMode,
+      turn,
+    };
   }
 
   async cancel(sessionId: string): Promise<void> {

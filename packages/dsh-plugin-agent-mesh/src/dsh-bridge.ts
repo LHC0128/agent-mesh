@@ -29,6 +29,13 @@ export interface CordisLikeContext {
   webServer?: {
     register(route: DshWebRoute): () => void;
   };
+  systemPrompt?: {
+    section(definition: {
+      name: string;
+      order: number;
+      text: string | (() => string);
+    }): () => void;
+  };
   workingDirectory?: {
     cwd?: string;
   };
@@ -255,14 +262,78 @@ export function registerDshMeshTools(
       isConcurrencySafe: () => true,
       async execute() {
         return {
-          adapters: service.listDiscoveredAdapters().map((a) => ({
-            id: a.id,
-            title: a.title,
-            tier: a.tier,
-            found: a.found,
-          })),
+          adapters: service.listAdapterDetails(),
+          settings: service.getSettings(),
           sessions: service.listSessions(),
         };
+      },
+    },
+    {
+      name: 'agent_ask',
+      description:
+        'Send a prompt directly to a native ACP external agent (e.g. qoder, antigravity, dsh). Reuses an idle session for the same adapter and cwd, or automatically spawns a new ACP session.',
+      parameters: {
+        type: 'object',
+        required: ['adapter_id', 'prompt'],
+        properties: {
+          adapter_id: {
+            type: 'string',
+            description: 'Target ACP adapter ID (e.g. qoder, antigravity, dsh).',
+          },
+          prompt: {
+            type: 'string',
+            description: 'Message or task instruction to send to the target agent.',
+          },
+          cwd: {
+            type: 'string',
+            description: 'Optional working directory (defaults to configured defaultCwd or current workspace).',
+          },
+          session_id: {
+            type: 'string',
+            description: 'Optional existing Agent Mesh session ID to continue.',
+          },
+          workspace_mode: {
+            type: 'string',
+            enum: ['inherit', 'worktree'],
+            description: 'inherit (default for quick ask) or worktree (isolated Git branch).',
+          },
+          permission_policy: {
+            type: 'string',
+            enum: ['auto_allow', 'read_only', 'deny_all', 'ask_user'],
+          },
+          reuse_session: {
+            type: 'boolean',
+            description: 'Reuse an existing idle session for the same adapter and cwd (default true).',
+          },
+        },
+        additionalProperties: false,
+      },
+      output: genericOutput,
+      async execute(args, exec) {
+        const obj = asObj(args);
+        const fallbackCwd =
+          service.getSettings().defaultCwd.trim() || ctx.workingDirectory?.cwd || process.cwd();
+        const workspaceMode =
+          obj.workspace_mode === 'worktree' || obj.workspace_mode === 'inherit'
+            ? obj.workspace_mode
+            : undefined;
+        const permissionPolicy =
+          obj.permission_policy === 'auto_allow' ||
+          obj.permission_policy === 'read_only' ||
+          obj.permission_policy === 'deny_all' ||
+          obj.permission_policy === 'ask_user'
+            ? obj.permission_policy
+            : undefined;
+        return service.quickAsk({
+          adapterId: asStr(obj, 'adapter_id'),
+          prompt: asStr(obj, 'prompt'),
+          cwd: optStr(obj, 'cwd') ?? fallbackCwd,
+          sessionId: optStr(obj, 'session_id'),
+          workspaceMode,
+          permissionPolicy,
+          reuseSession: typeof obj.reuse_session === 'boolean' ? obj.reuse_session : true,
+          signal: exec.signal,
+        });
       },
     },
     {
@@ -447,4 +518,35 @@ export function registerDshMeshTools(
       }),
     }),
   );
+}
+
+export function registerDshSystemPrompt(
+  ctx: CordisLikeContext,
+  service: AgentMeshService,
+): Array<() => void> {
+  if (!ctx.systemPrompt) return [];
+
+  const buildText = () => {
+    const ready = service
+      .listAdapterDetails()
+      .filter((a) => a.found && a.enabled)
+      .map((a) => `${a.id} (${a.command} ${a.args.join(' ')})`.trim());
+
+    return [
+      '## Agent Mesh (Native ACP v1 Multi-Agent Orchestration)',
+      `Available native ACP v1 agents: ${ready.length > 0 ? ready.join(', ') : 'none currently discovered'}.`,
+      '- When the user asks to message, ask, or collaborate with Qoder, Antigravity, or another DSH instance:',
+      '  1. Use `agent_ask` for a quick direct message or single-agent turn (automatically reuses an idle ACP session or spawns one).',
+      '  2. Use `agent_spawn` (with `workspace_mode: "worktree"` and `enable_collab_board: true`) + `agent_send` + `agent_diff` + `agent_merge` + `agent_close` for parallel multi-agent coding.',
+      '  3. One-shot delegation is also available via subagent providers `acp:qoder`, `acp:antigravity`, and `acp:dsh`.',
+    ].join('\n');
+  };
+
+  return [
+    ctx.systemPrompt.section({
+      name: 'agent-mesh:acp-orchestration',
+      order: 2850,
+      text: buildText,
+    }),
+  ];
 }

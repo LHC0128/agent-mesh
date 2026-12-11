@@ -1,5 +1,6 @@
 const state = {
   adapters: [],
+  settings: null,
   sessions: [],
   pendingApprovals: [],
   selectedSessionId: null,
@@ -9,11 +10,28 @@ const state = {
 const els = {
   sseStatus: document.getElementById('sse-status'),
   refreshBtn: document.getElementById('refresh-btn'),
-  closeOverlayBtn: document.getElementById('close-overlay-btn'),
+  tabs: Array.from(document.querySelectorAll('.tab')),
+  tabPanels: {
+    config: document.getElementById('tab-config'),
+    console: document.getElementById('tab-console'),
+    skills: document.getElementById('tab-skills'),
+  },
   adaptersGrid: document.getElementById('adapters-grid'),
   probeOutput: document.getElementById('probe-output'),
   approvalsSection: document.getElementById('approvals-section'),
   approvalsList: document.getElementById('approvals-list'),
+  configForm: document.getElementById('config-form'),
+  cfgPolicy: document.getElementById('cfg-policy'),
+  cfgWorkspace: document.getElementById('cfg-workspace'),
+  cfgCwd: document.getElementById('cfg-cwd'),
+  cfgCollab: document.getElementById('cfg-collab'),
+  configSaveStatus: document.getElementById('config-save-status'),
+  quickAskForm: document.getElementById('quick-ask-form'),
+  askAdapter: document.getElementById('ask-adapter'),
+  askCwd: document.getElementById('ask-cwd'),
+  askPrompt: document.getElementById('ask-prompt'),
+  askSubmitBtn: document.getElementById('ask-submit-btn'),
+  askStatus: document.getElementById('ask-status'),
   spawnForm: document.getElementById('spawn-form'),
   spawnAdapter: document.getElementById('spawn-adapter'),
   spawnCwd: document.getElementById('spawn-cwd'),
@@ -48,11 +66,19 @@ const els = {
   skillsSummary: document.getElementById('skills-summary'),
 };
 
-if (window.parent !== window) {
-  els.closeOverlayBtn.hidden = false;
-  els.closeOverlayBtn.addEventListener('click', () => {
-    window.parent.postMessage({ source: 'dsh-agent-mesh', type: 'close' }, location.origin);
-  });
+function switchTab(tabName) {
+  for (const btn of els.tabs) {
+    const active = btn.dataset.tab === tabName;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', String(active));
+  }
+  for (const [name, panel] of Object.entries(els.tabPanels)) {
+    panel.hidden = name !== tabName;
+  }
+}
+
+for (const btn of els.tabs) {
+  btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 }
 
 window.addEventListener('message', (event) => {
@@ -87,24 +113,41 @@ function appendSessionLog(sessionId, kind, text) {
   }
 }
 
-function notifyParentCounts() {
-  if (window.parent === window) return;
-  const active = state.sessions.filter((s) => s.session?.status !== 'closed').length;
-  window.parent.postMessage(
-    {
-      source: 'dsh-agent-mesh',
-      type: 'counts',
-      sessions: active,
-      approvals: state.pendingApprovals.length,
-    },
-    location.origin,
-  );
+function renderSettings() {
+  const s = state.settings;
+  if (!s) return;
+  els.cfgPolicy.value = s.defaultPermissionPolicy || 'ask_user';
+  els.cfgWorkspace.value = s.defaultWorkspaceMode || 'worktree';
+  els.cfgCwd.value = s.defaultCwd || '';
+  els.cfgCollab.checked = Boolean(s.defaultEnableCollabBoard);
+
+  if (!els.askCwd.value && s.defaultCwd) els.askCwd.value = s.defaultCwd;
+  if (!els.spawnCwd.value && s.defaultCwd) els.spawnCwd.value = s.defaultCwd;
+  els.spawnPolicy.value = s.defaultPermissionPolicy || 'ask_user';
+  els.spawnWorkspace.value = s.defaultWorkspaceMode || 'worktree';
+}
+
+function populateAdapterSelect(selectEl) {
+  const prevChoice = selectEl.value;
+  selectEl.innerHTML = '';
+  for (const adapter of state.adapters) {
+    if (!adapter.found || !adapter.enabled) continue;
+    const opt = document.createElement('option');
+    opt.value = adapter.id;
+    opt.textContent = `${adapter.id} (${adapter.title})`;
+    selectEl.append(opt);
+  }
+  if (prevChoice && Array.from(selectEl.options).some((o) => o.value === prevChoice)) {
+    selectEl.value = prevChoice;
+  } else if (Array.from(selectEl.options).some((o) => o.value === 'qoder')) {
+    selectEl.value = 'qoder';
+  }
 }
 
 function renderAdapters() {
   els.adaptersGrid.innerHTML = '';
-  const prevChoice = els.spawnAdapter.value;
-  els.spawnAdapter.innerHTML = '';
+  populateAdapterSelect(els.spawnAdapter);
+  populateAdapterSelect(els.askAdapter);
 
   for (const adapter of state.adapters) {
     const card = document.createElement('div');
@@ -115,37 +158,72 @@ function renderAdapters() {
     const title = document.createElement('strong');
     title.textContent = adapter.title;
     const pill = document.createElement('span');
-    pill.className = `pill ${adapter.found ? 'ok' : 'muted'}`;
-    pill.textContent = adapter.found ? '已就绪' : '未发现';
+    pill.className = `pill ${!adapter.enabled ? 'warn' : adapter.found ? 'ok' : 'muted'}`;
+    pill.textContent = !adapter.enabled ? '已禁用' : adapter.found ? 'ACP v1 就绪' : '未发现';
     top.append(title, pill);
 
-    const meta = document.createElement('div');
-    meta.className = 'meta-text';
-    meta.textContent = `${adapter.id} · ${adapter.tier}${adapter.notes ? ` · ${adapter.notes}` : ''}`;
+    const proto = document.createElement('div');
+    proto.className = 'meta-text';
+    proto.textContent = `协议: ${adapter.protocol || 'ACP v1 (JSON-RPC over stdio)'} · ID: ${adapter.id}`;
 
-    const actions = document.createElement('div');
-    actions.className = 'toolbar';
+    const cmd = document.createElement('div');
+    cmd.className = 'meta-text';
+    cmd.textContent = `命令: ${adapter.command} ${(adapter.args || []).join(' ')}`.trim();
+
+    const overrideRow = document.createElement('div');
+    overrideRow.className = 'inline-form';
+    const enableLabel = document.createElement('label');
+    enableLabel.className = 'checkbox-row';
+    const enableBox = document.createElement('input');
+    enableBox.type = 'checkbox';
+    enableBox.checked = adapter.enabled !== false;
+    enableLabel.append(enableBox, document.createTextNode('启用'));
+
+    const cmdInput = document.createElement('input');
+    cmdInput.type = 'text';
+    cmdInput.placeholder = '可选：覆盖可执行文件路径';
+    cmdInput.value = adapter.overriddenCommand || '';
+
+    const saveAdapterBtn = document.createElement('button');
+    saveAdapterBtn.type = 'button';
+    saveAdapterBtn.className = 'btn tiny secondary';
+    saveAdapterBtn.textContent = '应用';
+    saveAdapterBtn.addEventListener('click', () =>
+      saveAdapterConfig(adapter.id, enableBox.checked, cmdInput.value.trim()),
+    );
+
     const probeBtn = document.createElement('button');
     probeBtn.type = 'button';
-    probeBtn.className = 'btn tiny secondary';
+    probeBtn.className = 'btn tiny primary';
     probeBtn.textContent = '只读 Probe';
-    probeBtn.disabled = !adapter.found;
+    probeBtn.disabled = !adapter.found || !adapter.enabled;
     probeBtn.addEventListener('click', () => runProbe(adapter.id));
-    actions.append(probeBtn);
 
-    card.append(top, meta, actions);
+    overrideRow.append(enableLabel, saveAdapterBtn, probeBtn);
+    card.append(top, proto, cmd, cmdInput, overrideRow);
     els.adaptersGrid.append(card);
-
-    if (adapter.found) {
-      const opt = document.createElement('option');
-      opt.value = adapter.id;
-      opt.textContent = `${adapter.id} (${adapter.title})`;
-      els.spawnAdapter.append(opt);
-    }
   }
+}
 
-  if (prevChoice && Array.from(els.spawnAdapter.options).some((o) => o.value === prevChoice)) {
-    els.spawnAdapter.value = prevChoice;
+async function saveAdapterConfig(adapterId, enabled, command) {
+  const current = state.settings || {};
+  const nextAdapters = { ...(current.adapters || {}) };
+  nextAdapters[adapterId] = {
+    enabled,
+    ...(command ? { command } : {}),
+  };
+  try {
+    const res = await apiJson('/agent-mesh/api/config', {
+      method: 'POST',
+      body: JSON.stringify({ adapters: nextAdapters }),
+    });
+    state.settings = res.settings;
+    state.adapters = res.adapters;
+    els.configSaveStatus.textContent = `已保存 ${adapterId} 配置`;
+    renderAdapters();
+    renderSettings();
+  } catch (error) {
+    els.configSaveStatus.textContent = `保存失败: ${error.message}`;
   }
 }
 
@@ -191,7 +269,6 @@ function renderApprovals() {
     item.append(header, meta, btns);
     els.approvalsList.append(item);
   }
-  notifyParentCounts();
 }
 
 function renderSessions() {
@@ -244,7 +321,6 @@ function renderSessions() {
   }
 
   updateSelectedControls();
-  notifyParentCounts();
 }
 
 function getSelectedView() {
@@ -292,11 +368,13 @@ function selectSession(sessionId) {
 async function refreshState() {
   const data = await apiJson('/agent-mesh/api/state');
   state.adapters = data.adapters || [];
+  state.settings = data.settings || state.settings;
   state.sessions = data.sessions || [];
   state.pendingApprovals = data.pendingApprovals || [];
   if (!state.selectedSessionId && state.sessions.length > 0) {
     state.selectedSessionId = state.sessions[0].session.id;
   }
+  renderSettings();
   renderAdapters();
   renderApprovals();
   renderSessions();
@@ -305,11 +383,11 @@ async function refreshState() {
 
 async function runProbe(adapterId) {
   els.probeOutput.hidden = false;
-  els.probeOutput.textContent = `正在只读握手探测 ${adapterId}...`;
+  els.probeOutput.textContent = `正在通过 ACP v1 只读握手探测 ${adapterId}...`;
   try {
     const report = await apiJson(`/agent-mesh/api/adapters/${encodeURIComponent(adapterId)}/probe`, {
       method: 'POST',
-      body: JSON.stringify({ cwd: els.spawnCwd.value.trim() || undefined }),
+      body: JSON.stringify({ cwd: els.cfgCwd.value.trim() || undefined }),
     });
     els.probeOutput.textContent = JSON.stringify(report, null, 2);
   } catch (error) {
@@ -458,6 +536,59 @@ async function runSkillsSync(dryRun) {
   renderSkillsReport(res.inspectionAfter, res);
 }
 
+els.configForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  els.configSaveStatus.textContent = '保存中...';
+  try {
+    const res = await apiJson('/agent-mesh/api/config', {
+      method: 'POST',
+      body: JSON.stringify({
+        defaultPermissionPolicy: els.cfgPolicy.value,
+        defaultWorkspaceMode: els.cfgWorkspace.value,
+        defaultCwd: els.cfgCwd.value.trim(),
+        defaultEnableCollabBoard: els.cfgCollab.checked,
+      }),
+    });
+    state.settings = res.settings;
+    state.adapters = res.adapters;
+    els.configSaveStatus.textContent = '配置已保存并即时生效';
+    renderSettings();
+    renderAdapters();
+  } catch (error) {
+    els.configSaveStatus.textContent = `保存失败: ${error.message}`;
+  }
+});
+
+els.quickAskForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const adapterId = els.askAdapter.value;
+  const prompt = els.askPrompt.value.trim();
+  if (!adapterId || !prompt) return;
+
+  els.askSubmitBtn.disabled = true;
+  els.askStatus.textContent = `正在通过 ACP 发送消息给 ${adapterId}...`;
+  try {
+    const res = await apiJson('/agent-mesh/api/ask', {
+      method: 'POST',
+      body: JSON.stringify({
+        adapterId,
+        prompt,
+        cwd: els.askCwd.value.trim() || undefined,
+      }),
+    });
+    state.selectedSessionId = res.sessionId;
+    appendSessionLog(res.sessionId, 'info', `> ${prompt}`);
+    appendSessionLog(res.sessionId, 'info', res.turn?.text || `[完成 stopReason=${res.turn?.stopReason}]`);
+    els.askStatus.textContent = `已完成（session=${res.sessionId.slice(0, 8)}, reused=${res.reused}）`;
+    els.askPrompt.value = '';
+    await refreshState();
+  } catch (error) {
+    els.askStatus.textContent = `发送失败: ${error.message}`;
+  } finally {
+    els.askSubmitBtn.disabled = false;
+  }
+});
+
 els.spawnForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   try {
@@ -540,8 +671,10 @@ function connectSse() {
       const ev = JSON.parse(msg.data);
       if (ev.type === 'snapshot') {
         state.adapters = ev.adapters || [];
+        state.settings = ev.settings || state.settings;
         state.sessions = ev.sessions || [];
         state.pendingApprovals = ev.pendingApprovals || [];
+        renderSettings();
         renderAdapters();
         renderApprovals();
         renderSessions();
@@ -565,6 +698,11 @@ function connectSse() {
       if (ev.type === 'approval_resolved') {
         state.pendingApprovals = state.pendingApprovals.filter((a) => a.id !== ev.approvalId);
         renderApprovals();
+        return;
+      }
+      if (ev.type === 'config_updated') {
+        state.settings = ev.settings;
+        void refreshState();
         return;
       }
       if (ev.type === 'session_spawned' || ev.type === 'session_status' || ev.type === 'session_closed' || ev.type === 'session_merged') {

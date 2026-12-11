@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { apply, name } from '../dist/index.js';
+import { AgentMeshService, apply, name } from '../dist/index.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fakeAcpServer = path.resolve(here, '..', '..', 'acp-core', 'tests', 'fixtures', 'fake-acp-server.mjs');
@@ -117,5 +119,107 @@ test('AgentMeshService ask_user queues approval, resolves via resolveApproval, a
   } finally {
     unsub();
     for (const fn of disposers) await fn();
+  }
+});
+
+test('AgentMesh configFile persistence, adapter disable/override, agent_ask reuse, and systemPrompt section', async () => {
+  const cfgDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-cfg-'));
+  const configFile = path.join(cfgDir, 'config.json');
+  const disposers = [];
+  const registeredTools = new Map();
+  const registeredSections = [];
+
+  const fakeCtx = {
+    workingDirectory: { cwd: here },
+    on(event, listener) {
+      if (event === 'dispose') disposers.push(listener);
+      return () => {};
+    },
+    tools: {
+      register(def) {
+        registeredTools.set(def.name, def);
+        return () => registeredTools.delete(def.name);
+      },
+    },
+    systemPrompt: {
+      section(def) {
+        registeredSections.push(def);
+        return () => {};
+      },
+    },
+  };
+
+  const service = apply(fakeCtx, {
+    configFile,
+    customSpecs: {
+      'quick-worker': {
+        id: 'quick-worker',
+        title: 'Quick ACP Worker',
+        tier: 'native-acp',
+        command: process.execPath,
+        args: [fakeAcpServer],
+      },
+    },
+  });
+
+  try {
+    // 1. Verify systemPrompt section registered with agent_ask instructions
+    assert.equal(registeredSections.length, 1);
+    const promptText =
+      typeof registeredSections[0].text === 'function'
+        ? registeredSections[0].text()
+        : registeredSections[0].text;
+    assert.ok(promptText.includes('agent_ask'));
+    assert.ok(promptText.includes('quick-worker'));
+
+    // 2. Verify agent_ask spawns on first call and reuses idle session on second call
+    const askTool = registeredTools.get('agent_ask');
+    assert.ok(askTool, 'agent_ask tool should be registered');
+    const execCtx = { signal: new AbortController().signal };
+
+    const first = await askTool.execute(
+      { adapter_id: 'quick-worker', prompt: 'hello-1', permission_policy: 'auto_allow' },
+      execCtx,
+    );
+    assert.equal(first.reused, false);
+    assert.equal(first.turn.text, 'echo:hello-1');
+
+    const second = await askTool.execute(
+      { adapter_id: 'quick-worker', prompt: 'hello-2' },
+      execCtx,
+    );
+    assert.equal(second.reused, true);
+    assert.equal(second.sessionId, first.sessionId);
+    assert.equal(second.turn.text, 'echo:hello-2');
+
+    // 3. Persist settings & adapter override, then reload in a fresh service instance
+    await service.updateSettings({
+      defaultPermissionPolicy: 'read_only',
+      defaultWorkspaceMode: 'inherit',
+      defaultCwd: cfgDir,
+      adapters: {
+        'quick-worker': { enabled: false, command: 'C:\\custom\\worker.exe' },
+      },
+    });
+
+    await assert.rejects(
+      () => service.quickAsk({ adapterId: 'quick-worker', prompt: 'blocked' }),
+      /disabled/i,
+    );
+
+    const reloaded = new AgentMeshService({ configFile });
+    try {
+      const s = reloaded.getSettings();
+      assert.equal(s.defaultPermissionPolicy, 'read_only');
+      assert.equal(s.defaultWorkspaceMode, 'inherit');
+      assert.equal(s.defaultCwd, cfgDir);
+      assert.equal(s.adapters['quick-worker']?.enabled, false);
+      assert.equal(s.adapters['quick-worker']?.command, 'C:\\custom\\worker.exe');
+    } finally {
+      await reloaded.dispose();
+    }
+  } finally {
+    for (const fn of disposers) await fn();
+    await fs.rm(cfgDir, { recursive: true, force: true }).catch(() => {});
   }
 });
