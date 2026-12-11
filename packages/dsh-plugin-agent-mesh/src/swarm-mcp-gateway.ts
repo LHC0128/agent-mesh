@@ -7,8 +7,7 @@ import { SWARM_MCP_TOOLS } from '@agent-mesh/swarm-mcp';
  *
  * - `unauthorized`: the token was never issued by this plugin.
  * - `idle`: the token is known but no swarm is bound to it. The tool list stays visible
- *   so an agent that caches its tool list at connect time still sees the swarm tools
- *   after a swarm is bound; every call answers with an explicit error.
+ *   because agents cache it at connect time; calls answer with an explicit error.
  * - `bound`: forward to the swarm MCP server that owns the member.
  */
 export type SwarmMcpGatewayRoute =
@@ -34,6 +33,9 @@ interface JsonRpcMessage {
 
 const IDLE_TOOL_CALL_TEXT =
   'No Agent Mesh swarm is active for this session. Start a swarm from the Agent Mesh panel to get the swarm_* tools.';
+
+const EMPTY_TOOL_LIST_TEXT =
+  'The swarm tool list is empty, which would make the swarm tools invisible to an agent that cached its tool list at connect time. Always serve the full swarm tool list.';
 
 function readBody(req: http.IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -70,13 +72,16 @@ function dispatchIdle(message: JsonRpcMessage): Record<string, unknown> {
         result: {
           protocolVersion:
             typeof params.protocolVersion === 'string' ? params.protocolVersion : '2025-06-18',
-          capabilities: { tools: { listChanged: true } },
+          capabilities: { tools: { listChanged: false } },
           serverInfo: { name: 'agent-mesh-swarm', version: '0.1.0' },
         },
       };
     case 'ping':
       return { jsonrpc: '2.0', id, result: {} };
     case 'tools/list':
+      if (SWARM_MCP_TOOLS.length === 0) {
+        return { jsonrpc: '2.0', id, error: { code: -32603, message: EMPTY_TOOL_LIST_TEXT } };
+      }
       return { jsonrpc: '2.0', id, result: { tools: SWARM_MCP_TOOLS } };
     case 'tools/call':
       return { jsonrpc: '2.0', id, result: toolResult(IDLE_TOOL_CALL_TEXT, true) };
@@ -89,20 +94,11 @@ function dispatchIdle(message: JsonRpcMessage): Record<string, unknown> {
   }
 }
 
-/**
- * Session-scoped front door for the swarm MCP endpoint.
- *
- * Every external session created by the plugin gets one entry pointing here with its
- * own bearer token. While the session is not a swarm member the gateway keeps the tool
- * list visible (so agents that cache it at connect time are not stuck with an empty
- * list) but answers every call with an explicit error; once the session is bound to a
- * swarm member the request is forwarded to the real `SwarmMcpHttpServer`.
- */
 export class SwarmMcpGateway {
   private readonly route: (token: string) => SwarmMcpGatewayRoute;
   private readonly onLog?: (entry: SwarmMcpGatewayLogEntry) => void;
   private readonly server: http.Server;
-  private readonly openStreams = new Map<string, Set<http.ServerResponse>>();
+  private readonly openStreams = new Set<http.ServerResponse>();
   private baseUrlValue = '';
 
   constructor(options: {
@@ -140,45 +136,19 @@ export class SwarmMcpGateway {
   }
 
   async close(): Promise<void> {
-    for (const streams of this.openStreams.values()) {
-      for (const stream of streams) {
-        stream.end();
-      }
+    for (const stream of this.openStreams) {
+      stream.end();
     }
     this.openStreams.clear();
     await new Promise<void>((resolve) => this.server.close(() => resolve()));
   }
 
-  /**
-   * Best-effort `notifications/tools/list_changed` for one token, so an agent that
-   * keeps the MCP stream open re-lists after a swarm is bound or unbound.
-   */
-  notifyToolsChanged(token: string): void {
-    const streams = this.openStreams.get(token);
-    if (!streams) return;
-    const frame = `data: ${JSON.stringify({
-      jsonrpc: '2.0',
-      method: 'notifications/tools/list_changed',
-    })}\n\n`;
-    for (const stream of streams) {
-      if (stream.writableEnded || stream.destroyed) {
-        streams.delete(stream);
-        continue;
-      }
-      try {
-        stream.write(frame);
-      } catch {
-        streams.delete(stream);
-      }
-    }
-  }
-
   private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const rpcMethods: string[] = [];
-    const path = req.url ?? '/';
     const tokenValue = extractToken(req.headers.authorization);
     const route = tokenValue ? this.route(tokenValue) : { kind: 'unauthorized' as const };
     const member = route.kind === 'bound' ? route.memberName : null;
+    const path = req.url ?? '/';
 
     if (route.kind === 'unauthorized') {
       this.log(req.method ?? 'UNKNOWN', path, null, rpcMethods, 401, false);
@@ -193,14 +163,8 @@ export class SwarmMcpGateway {
         'cache-control': 'no-cache',
         connection: 'keep-alive',
       });
-      const token = tokenValue as string;
-      const streams = this.openStreams.get(token) ?? new Set<http.ServerResponse>();
-      streams.add(res);
-      this.openStreams.set(token, streams);
-      req.on('close', () => {
-        streams.delete(res);
-        if (streams.size === 0) this.openStreams.delete(token);
-      });
+      this.openStreams.add(res);
+      req.on('close', () => this.openStreams.delete(res));
       this.log('GET', path, member, rpcMethods, 200, false);
       return;
     }
@@ -289,7 +253,6 @@ export class SwarmMcpGateway {
   }
 }
 
-/** Builds the ACP `mcpServers` entry that points one session at the gateway. */
 export function createSwarmMcpServerEntry(options: {
   baseUrl: string;
   token: string;

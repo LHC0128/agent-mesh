@@ -253,6 +253,10 @@ export class SwarmMcpHttpServer {
     await new Promise<void>((resolve) => this.server.close(() => resolve()));
   }
 
+  unref(): void {
+    this.server.unref();
+  }
+
   private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const rpcMethods: string[] = [];
     const token = extractToken(req.headers.authorization);
@@ -333,14 +337,27 @@ export class SwarmMcpHttpServer {
           result: {
             protocolVersion:
               typeof params.protocolVersion === 'string' ? params.protocolVersion : '2025-06-18',
-            capabilities: { tools: { listChanged: true } },
+            capabilities: { tools: { listChanged: false } },
             serverInfo: { name: 'agent-mesh-swarm', version: '0.1.0' },
           },
         };
       case 'ping':
         return { jsonrpc: '2.0', id, result: {} };
-      case 'tools/list':
-        return { jsonrpc: '2.0', id, result: { tools: toolsForMember(ctx) } };
+      case 'tools/list': {
+        const tools = toolsForMember(ctx);
+        if (tools.length === 0) {
+          return {
+            jsonrpc: '2.0',
+            id,
+            error: {
+              code: -32603,
+              message:
+                'The swarm tool list is empty, which would make the swarm tools invisible to an agent that cached its tool list at connect time. Every member must be served at least swarm_status, swarm_post and swarm_read_board.',
+            },
+          };
+        }
+        return { jsonrpc: '2.0', id, result: { tools } };
+      }
       case 'tools/call': {
         const name = typeof params.name === 'string' ? params.name : '';
         const args = (params.arguments ?? {}) as Record<string, unknown>;

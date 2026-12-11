@@ -296,8 +296,6 @@ export class SwarmService implements SessionMcpProvider {
     this.onMcpLog = options.onMcpLog;
   }
 
-  // ---------------------------------------------------------------- events
-
   subscribe(listener: (event: SwarmEvent) => void): () => void {
     this.listeners.add(listener);
     return () => {
@@ -318,8 +316,6 @@ export class SwarmService implements SessionMcpProvider {
   private timestamp(): string {
     return this.now().toISOString();
   }
-
-  // ------------------------------------------------------- session MCP hook
 
   async createAttachment(context: {
     adapterId: string;
@@ -381,7 +377,6 @@ export class SwarmService implements SessionMcpProvider {
     record.swarmId = rt.id;
     record.memberName = memberName;
     rt.tokens.add(token);
-    this.gateway?.notifyToolsChanged(token);
   }
 
   private unbindToken(token: string): void {
@@ -391,10 +386,7 @@ export class SwarmService implements SessionMcpProvider {
     rt?.tokens.delete(token);
     record.swarmId = null;
     record.memberName = null;
-    this.gateway?.notifyToolsChanged(token);
   }
-
-  // ------------------------------------------------------------- endpoints
 
   private async ensureGateway(): Promise<string> {
     if (this.gatewayBaseUrl) return this.gatewayBaseUrl;
@@ -431,8 +423,7 @@ export class SwarmService implements SessionMcpProvider {
             : {}),
         });
         const baseUrl = await server.listen('127.0.0.1', 0);
-        // The plugin host owns the process lifetime; never let this listener keep it alive.
-        (server as unknown as { server?: { unref?: () => void } }).server?.unref?.();
+        server.unref();
         this.mcpServer = server;
         this.mcpServerBaseUrl = baseUrl;
         return baseUrl;
@@ -463,7 +454,6 @@ export class SwarmService implements SessionMcpProvider {
     return { kind: 'bound', baseUrl: this.mcpServerBaseUrl, memberName: member.name };
   }
 
-  // ---------------------------------------------------------- MCP backend
   private createBackend(): SwarmMcpBackend {    return {
       resolve: (token) => this.resolveMemberToken(token),
       status: async (ctx) => this.memberStatus(ctx),
@@ -668,8 +658,6 @@ export class SwarmService implements SessionMcpProvider {
     }
   }
 
-  // --------------------------------------------------------------- start
-
   async start(input: SwarmStartInput): Promise<SwarmDetailView> {
     if (this.disposed) throw new Error('SwarmService has been disposed.');
     const goal = (input.goal ?? '').trim();
@@ -834,8 +822,6 @@ export class SwarmService implements SessionMcpProvider {
     await rt.store.close().catch(() => {});
   }
 
-  // -------------------------------------------------------------- members
-
   private async createMemberSession(
     rt: SwarmRuntime,
     member: SwarmMemberRecord,
@@ -920,8 +906,6 @@ export class SwarmService implements SessionMcpProvider {
       timestamp: this.timestamp(),
     });
   }
-
-  // ---------------------------------------------------------------- turns
 
   private scheduleWakes(rt: SwarmRuntime, wakes: SwarmPlannedWake[]): void {
     for (const wake of wakes) {
@@ -1113,8 +1097,6 @@ export class SwarmService implements SessionMcpProvider {
     });
   }
 
-  // -------------------------------------------------------------- queries
-
   list(): Array<{ swarm: SwarmRecord; members: SwarmMemberRecord[]; budget: SwarmSnapshot['budget'] }> {
     return Array.from(this.runtimes.values(), (rt) => {
       const snapshot = rt.store.snapshot();
@@ -1150,8 +1132,6 @@ export class SwarmService implements SessionMcpProvider {
   get gatewayUrl(): string {
     return this.gatewayBaseUrl;
   }
-
-  // -------------------------------------------------------------- actions
 
   async send(swarmId: string, input: SwarmHostPostInput): Promise<SwarmPostResult> {
     const rt = this.requireRuntime(swarmId);
