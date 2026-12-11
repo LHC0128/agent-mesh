@@ -16,3 +16,13 @@
 | :--- | :--- | :--- | :--- |
 | `codex` | `@agentclientprotocol/codex-acp`（或本地 `codex-acp`） | 预留 | 官方/ACP Registry 适配器 |
 | `claude` | `@agentclientprotocol/claude-agent-acp` | 预留 | 基于官方 Claude Agent SDK |
+
+## 隔离 DSH Profile 真机挂载验证（2026-12-11，零推理）
+
+- **测试环境**：`~/.dsh/profiles/agent-mesh`（以 `dsh-base` + `dsh-web-app` + `@agent-mesh/dsh-plugin-agent-mesh` 组合启动，未修改 `~/.dsh/profiles/desktop/` 与 `~/.dsh/profiles/web/`）。
+- **启动与客户端加载**：`DeepSeek Harness.exe --expose-internals .../cli.js --profile agent-mesh --no-open --port 0`（`ELECTRON_RUN_AS_NODE=1`）零警告/零报错激活插件；认证后首页 `/` 自动注入 `@agent-mesh/dsh-plugin-agent-mesh/client.js`，`/agent-mesh/`、`/agent-mesh/app.js`、`/agent-mesh/styles.css`、`/agent-mesh/api/state`、`/agent-mesh/api/skills/status` 均返回 `200`。
+- **插件内实机只读探针（`POST /agent-mesh/api/adapters/:id/probe`）**：
+  - `dsh`：`200`，`ok=true`（`deepseek-harness-acp`，`3560ms`；修复了 Electron ASAR 环境下 `fs.statSync(app.asar).isFile()` 返回 `false` 导致的路径回退问题）。
+  - `qoder`：`200`，`ok=true`（`qoder-cli-cn`，`6724ms`）。
+  - `antigravity`：`200`，`ok=true`（`Antigravity ACP Server`，`5584ms`）。
+- **待实测项**：真实 LLM 多轮并发编码与 Worktree 合并闭环（需用户显式授权后执行真实 `session/prompt` 推理调用），以及正式挂入 `~/.dsh/profiles/desktop/`。

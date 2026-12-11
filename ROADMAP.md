@@ -78,7 +78,8 @@ flowchart TB
   - 完善 `acp-core` 流式事件归一化（思考、正文、工具调用、错误处理）与权限桥接（`auto_allow` / `read_only` / `deny_all`）。
   - 在 `dsh-plugin-agent-mesh` 中注册 `ctx.subagents` 一次性 Provider（`acp:dsh` / `acp:qoder` / `acp:antigravity`）。
 - **当前状态**：
-  - [x] 代码实现与 Fake ACP 回归测试通过（`acp-core` 9/9、`dsh-plugin-agent-mesh` 集成测试通过）
+  - [x] 代码实现与 Fake ACP 回归测试通过（`acp-core` 10/10、`dsh-plugin-agent-mesh` 集成测试通过）
+  - [x] 已在隔离测试环境 `~/.dsh/profiles/agent-mesh` 完成零推理实机挂载启动与三方只读探针联调（DSH / Qoder / Antigravity 全通）
   - [ ] 挂入真实 DSH Desktop profile 执行真实推理端到端验收（待用户显式授权后挂接测试）
 
 ### Phase 2：多轮常驻会话 + Git Worktree 并发隔离 + 跨厂商 Review
@@ -95,8 +96,8 @@ flowchart TB
 - **目标**：补齐 Agent 间横向通信与日常可视化操作体验。
 - **交付**：
   - [x] `packages/collab-mcp`（极薄协作 MCP，仅提供 `board_post` / `board_read` / `handoff_write` / `handoff_read` / `task_status_update`，通过 ACP `mcpServers` 增量挂载；双进程并发读写测试通过）
-  - [ ] DSH Web/Desktop 插件 UI 面板（活跃 Agent、Worktree 状态、实时流、审批队列、Diff 与一键 Merge）
-  - [ ] 一键 Skill 目录软链同步助手（`~/.agents/skills` ↔ 各家原生 skills 目录）
+  - [x] DSH Web/Desktop 插件 UI 面板（`ctx.webServer` `/agent-mesh/` + `dsh.client` 浮窗入口 + SSE 实时流 + `ask_user` 审批队列 + Worktree 状态/Diff/一键 Merge）
+  - [x] 一键 Skill 目录软链同步助手（`packages/skill-sync` 与 `pnpm skills:sync`，映射 `~/.agents/skills` / `.agents/skills` ↔ 各家原生 skills 目录）
   - [ ] 如有需要，补齐非原生 ACP CLI（如 MiniMax）的极薄外围 Shim
 
 ### Phase 4（可选）：无侵入式 SSH 远程互联
