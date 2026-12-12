@@ -10,6 +10,7 @@ import {
   findLaunchSpecViolation,
   mcpServersSignature,
   probeAcpAgent,
+  type AcpDiagnosticEvent,
   type AcpLaunchSpec,
   type AcpModelState,
   type AcpPermissionDecisionHandler,
@@ -573,8 +574,12 @@ function normCwdKey(cwd: string): string {
 }
 
 export class AgentMeshService {
-  private readonly sessionManager = new AcpSessionManager();
-  private readonly warmPool = new AcpWarmPool();
+  private readonly sessionManager = new AcpSessionManager({
+    onDiagnostic: (event) => this.reportAcpDiagnostic(event),
+  });
+  private readonly warmPool = new AcpWarmPool({
+    onDiagnostic: (event) => this.reportAcpDiagnostic(event),
+  });
   private readonly customSpecs = new Map<string, AcpLaunchSpec>();
   private readonly sessionMcpProviders = new Set<SessionMcpProvider>();
   private readonly interactiveWarms = new Map<string, InteractiveWarmSlot>();
@@ -713,8 +718,10 @@ export class AgentMeshService {
     for (const listener of this.meshListeners) {
       try {
         listener(event);
-      } catch {
-        // Observer errors must not break mesh orchestration.
+      } catch (error) {
+        // A throwing observer must not break orchestration, and reporting it through the same
+        // event bus would recurse into this loop; stderr is the last-resort sink.
+        console.warn('[agent-mesh] mesh event listener threw', error);
       }
     }
   }
@@ -731,6 +738,30 @@ export class AgentMeshService {
       message: error instanceof Error ? error.message : String(error),
       timestamp: new Date().toISOString(),
     });
+  }
+
+  /**
+   * Turns an ACP kernel diagnostic into a service diagnostics event. The kernel callback is the
+   * last observability boundary: it must never throw and must not report through a channel that
+   * could re-enter the same callback.
+   */
+  private reportAcpDiagnostic(event: AcpDiagnosticEvent): void {
+    try {
+      const raw = event.error;
+      const message =
+        raw instanceof Error
+          ? raw.message
+          : typeof raw === 'string'
+            ? raw
+            : raw === null || raw === undefined
+              ? ''
+              : String(raw);
+      const scope = event.scope?.trim() ? event.scope.trim() : 'acp.diagnostic';
+      this.reportCleanupFailure(scope, message.trim() ? message : 'Unknown ACP failure');
+    } catch (error) {
+      // Diagnostics are best-effort; a broken sink must stay visible without recursing.
+      console.warn('[agent-mesh] failed to report an ACP diagnostic', error);
+    }
   }
 
   subscribe(listener: (event: MeshEvent) => void): () => void {
@@ -919,7 +950,10 @@ export class AgentMeshService {
 
     slot.ready = (async (): Promise<AcpPrewarmedSession | null> => {
       try {
-        const stat = await fs.stat(resolvedCwd).catch(() => null);
+        const stat = await fs.stat(resolvedCwd).catch((error) => {
+          this.reportCleanupFailure('interactive-warm-cwd-probe', error);
+          return null;
+        });
         if (!stat?.isDirectory() || this.disposed) {
           this.discardInteractiveSlot(slot);
           return null;
@@ -1303,7 +1337,10 @@ export class AgentMeshService {
         error: { code: 'NOT_FOUND', message: `Adapter '${id}' was not found on this machine.` },
       };
     }
-    const report = await probeAcpAgent(spec, cwd ? { cwd } : {});
+    const report = await probeAcpAgent(spec, {
+      ...(cwd ? { cwd } : {}),
+      onDiagnostic: (event) => this.reportAcpDiagnostic(event),
+    });
     if (report.ok) {
       await this.recordCapabilities(id, {
         modes: report.modes ?? null,
@@ -1454,8 +1491,10 @@ export class AgentMeshService {
       for (const attachment of attachments) {
         try {
           attachment.bind(session.id);
-        } catch {
-          // A provider that fails to bind must not invalidate an otherwise usable session.
+        } catch (error) {
+          // A provider that fails to bind must not invalidate an otherwise usable session,
+          // but the lost attachment has to stay observable.
+          this.reportCleanupFailure('bind-session-mcp-attachment', error);
         }
       }
       for (const view of earlyApprovals) {
@@ -1505,8 +1544,10 @@ export class AgentMeshService {
       }
       if (entry.state === 'handed_off' || entry.state === 'destroyed') return;
       await this.warmPool.destroy(entry, 'manual');
-    } catch {
-      // The pool already reclaimed it (process exit, idle timeout or drain).
+    } catch (error) {
+      // The pool may already have reclaimed it (process exit, idle timeout or drain); the
+      // failed destroy still has to stay observable instead of vanishing.
+      this.reportCleanupFailure('discard-warm-entry', error);
     }
   }
 
@@ -1782,6 +1823,63 @@ export class AgentMeshService {
   }
 
   /**
+   * True when `target` is `root` itself or lives underneath it (case-insensitive on Windows via
+   * path.relative). Shared by the board-file and project-file allowlists so they cannot drift.
+   */
+  private isWithinRoots(target: string, roots: readonly string[]): boolean {
+    for (const root of roots) {
+      const relative = path.relative(root, target);
+      if (relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Filesystem roots the read-only project file index may touch: temp dir, the config dir, the
+   * configured default project, and the workspaces of live sessions (including worktrees).
+   */
+  private allowedProjectRoots(): string[] {
+    const roots = [path.resolve(os.tmpdir())];
+    if (this.config.configFile !== null && this.config.configFile !== undefined) {
+      roots.push(path.dirname(path.resolve(this.config.configFile)));
+    }
+    const defaultCwd = this.settings.defaultCwd.trim();
+    if (defaultCwd) roots.push(path.resolve(defaultCwd));
+    for (const view of this.listSessions({ includeEvents: false })) {
+      if (view.session.cwd.trim()) roots.push(path.resolve(view.session.cwd));
+      const worktreePath = view.worktree?.worktreePath;
+      if (worktreePath?.trim()) roots.push(path.resolve(worktreePath));
+    }
+    return roots;
+  }
+
+  /**
+   * Lists project files for `@` mentions, confined to the same roots a caller may legitimately
+   * browse. `/api/files` must use this instead of the raw scanner: a model/HTTP supplied `cwd`
+   * would otherwise let anyone enumerate the whole disk.
+   */
+  async listProjectFiles(
+    cwd: string,
+    options: { query?: string; limit?: number } = {},
+  ): Promise<{ files: ProjectFileEntry[]; truncated: boolean }> {
+    this.assertNotDisposed();
+    const requested = (cwd ?? '').trim();
+    if (!requested) {
+      throw new Error("Field 'cwd' is required to list project files.");
+    }
+    const resolved = path.resolve(requested);
+    if (!this.isWithinRoots(resolved, this.allowedProjectRoots())) {
+      throw new Error(
+        `Project file root is outside the allowed roots (temp dir, config dir, default project, live session workspaces): ${resolved}. ` +
+          'Spawn a session in that project (so its workspace becomes allowed) or pass a cwd inside an allowed root.',
+      );
+    }
+    return listProjectFiles({ cwd: resolved, ...options });
+  }
+
+  /**
    * Caller/model supplied board paths are confined to the temp dir, the configured project
    * root, the agent-mesh data dir, or the session workspace. Otherwise a tool argument could
    * overwrite any file the host process can write.
@@ -1797,12 +1895,7 @@ export class AgentMeshService {
     for (const root of extraRoots) {
       if (root && root.trim()) roots.push(path.resolve(root));
     }
-    for (const root of roots) {
-      const relative = path.relative(root, resolved);
-      if (relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))) {
-        return resolved;
-      }
-    }
+    if (this.isWithinRoots(resolved, roots)) return resolved;
     throw new Error(
       `Board file is outside the allowed roots (temp dir, project root, agent-mesh data dir): ${resolved}`,
     );
@@ -1816,8 +1909,9 @@ export class AgentMeshService {
     for (const provider of this.sessionMcpProviders) {
       try {
         provider.onSessionClosed?.(sessionId);
-      } catch {
-        // Provider bookkeeping errors must not break session teardown.
+      } catch (error) {
+        // Provider bookkeeping errors must not break session teardown, but they must be visible.
+        this.reportCleanupFailure('notify-session-closed', error);
       }
     }
     if (options.removeWorktree && meta?.worktree) {

@@ -633,7 +633,10 @@ export class SwarmStore {
     return found ? cloneMessage(found) : null;
   }
 
-  /** Non-fatal problems found while loading the board log (e.g. a dropped torn tail record). */
+  /**
+   * Non-fatal problems found while loading the board/archive logs or healing a torn tail (e.g. a
+   * dropped torn record). Archive warnings surface when that log is first read or appended to.
+   */
   readOpenWarnings(): string[] {
     return this.openWarnings.slice();
   }
@@ -1412,6 +1415,52 @@ export class SwarmStore {
     return collected;
   }
 
+  private archiveStatKey(stat: fsSync.Stats): string {
+    return `${stat.mtimeMs}:${stat.size}:${stat.ctimeMs}`;
+  }
+
+  /** Deduplicated because a torn tail can be observed by a read first and by the append heal later. */
+  private warn(message: string): void {
+    if (!this.openWarnings.includes(message)) this.openWarnings.push(message);
+  }
+
+  /**
+   * Rotation appends straight to the archive, so a tail left by an interrupted rotation must be
+   * healed first or the new chunk would be glued onto a half record. Healing never happens on the
+   * read path: a reader must not truncate an append that is still in flight.
+   */
+  private healArchiveTailBeforeAppend(): void {
+    let size: number;
+    try {
+      size = fsSync.statSync(this.archivePath).size;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
+    }
+    if (size === 0) return;
+    if (this.archiveEndsWithNewline(size)) return;
+
+    const parsed = parseBoardLog(fsSync.readFileSync(this.archivePath, 'utf8'), this.archivePath);
+    for (const warning of parsed.warnings) this.warn(warning);
+    if (parsed.truncateToBytes !== null) {
+      fsSync.truncateSync(this.archivePath, parsed.truncateToBytes);
+    } else if (parsed.missingTrailingNewline) {
+      fsSync.appendFileSync(this.archivePath, '\n', 'utf8');
+    }
+    this.archiveCache = null;
+  }
+
+  private archiveEndsWithNewline(size: number): boolean {
+    const fd = fsSync.openSync(this.archivePath, 'r');
+    try {
+      const tail = Buffer.alloc(1);
+      const read = fsSync.readSync(fd, tail, 0, 1, size - 1);
+      return read === 1 && tail[0] === 0x0a;
+    } finally {
+      fsSync.closeSync(fd);
+    }
+  }
+
   private loadArchiveEntries(): SwarmBoardLogEntry[] {
     let stat: fsSync.Stats;
     try {
@@ -1421,15 +1470,15 @@ export class SwarmStore {
       throw error;
     }
 
-    const key = `${stat.mtimeMs}:${stat.size}:${stat.ctimeMs}`;
+    const key = this.archiveStatKey(stat);
     if (this.archiveCache && this.archiveCache.key === key) {
       return this.archiveCache.entries;
     }
 
-    const raw = fsSync.readFileSync(this.archivePath, 'utf8');
-    const { entries } = parseBoardLog(raw, this.archivePath);
-    this.archiveCache = { key, entries };
-    return entries;
+    const parsed = parseBoardLog(fsSync.readFileSync(this.archivePath, 'utf8'), this.archivePath);
+    for (const warning of parsed.warnings) this.warn(warning);
+    this.archiveCache = { key, entries: parsed.entries };
+    return parsed.entries;
   }
 
   /**
@@ -1529,6 +1578,7 @@ export class SwarmStore {
     while (this.board.length - this.maxLiveBoardMessages >= chunk) {
       const evicted = this.board.slice(0, chunk);
       const payload = evicted.map((message) => serializeEntry({ message })).join('');
+      this.healArchiveTailBeforeAppend();
       await fs.appendFile(this.archivePath, payload, 'utf8');
 
       this.board.splice(0, chunk);
@@ -1593,7 +1643,14 @@ export class SwarmStore {
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
         if (!code || !TRANSIENT_FS_CODES.has(code) || attempt === RENAME_MAX_ATTEMPTS) {
-          await fs.rm(from, { force: true }).catch(() => {});
+          await fs.rm(from, { force: true }).catch((cleanupError: unknown) => {
+            // The rename error below is the actionable failure; a failed cleanup must still be visible.
+            console.warn(
+              `[agent-mesh-swarm] failed to remove temporary file ${from}: ${
+                cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
+              }`,
+            );
+          });
           throw error;
         }
         await sleep(25 * attempt);

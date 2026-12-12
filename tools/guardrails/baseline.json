@@ -32,69 +32,6 @@
     },
     {
       "rule": "hygiene/no-empty-catch",
-      "file": "packages/dsh-plugin-agent-mesh/src/service.ts",
-      "snippetHash": "1411fbc8f4e57ded",
-      "count": 1,
-      "reason": "provider 清理 / cwd 探测 / pool 回收的 best-effort 分支：失败不改变会话状态机"
-    },
-    {
-      "rule": "hygiene/no-empty-catch",
-      "file": "packages/dsh-plugin-agent-mesh/src/service.ts",
-      "snippetHash": "429aaea50b85568d",
-      "count": 1,
-      "reason": "provider 清理 / cwd 探测 / pool 回收的 best-effort 分支：失败不改变会话状态机"
-    },
-    {
-      "rule": "hygiene/no-empty-catch",
-      "file": "packages/dsh-plugin-agent-mesh/src/service.ts",
-      "snippetHash": "77edab4b7a6f3dc2",
-      "count": 1,
-      "reason": "provider 清理 / cwd 探测 / pool 回收的 best-effort 分支：失败不改变会话状态机"
-    },
-    {
-      "rule": "hygiene/no-empty-catch",
-      "file": "packages/dsh-plugin-agent-mesh/src/service.ts",
-      "snippetHash": "daeb8ec757d9d357",
-      "count": 1,
-      "reason": "provider 清理 / cwd 探测 / pool 回收的 best-effort 分支：失败不改变会话状态机"
-    },
-    {
-      "rule": "hygiene/no-empty-catch",
-      "file": "packages/dsh-plugin-agent-mesh/src/swarm-service.ts",
-      "snippetHash": "4357929207b35eaf",
-      "count": 1,
-      "reason": "成员已 kill/关闭且内核状态已落盘；teardown 循环必须继续处理剩余成员"
-    },
-    {
-      "rule": "hygiene/no-empty-catch",
-      "file": "packages/dsh-plugin-agent-mesh/src/swarm-service.ts",
-      "snippetHash": "c71ae33e8c778c50",
-      "count": 2,
-      "reason": "成员已 kill/关闭且内核状态已落盘；teardown 循环必须继续处理剩余成员"
-    },
-    {
-      "rule": "hygiene/no-empty-catch",
-      "file": "packages/dsh-plugin-agent-mesh/src/swarm-service.ts",
-      "snippetHash": "61557b1734d0cda5",
-      "count": 1,
-      "reason": "成员已 kill/关闭且内核状态已落盘；teardown 循环必须继续处理剩余成员"
-    },
-    {
-      "rule": "hygiene/no-empty-catch",
-      "file": "packages/dsh-plugin-agent-mesh/src/swarm-service.ts",
-      "snippetHash": "711d39ac3c4e5a67",
-      "count": 1,
-      "reason": "成员已 kill/关闭且内核状态已落盘；teardown 循环必须继续处理剩余成员"
-    },
-    {
-      "rule": "hygiene/no-empty-catch",
-      "file": "packages/dsh-plugin-agent-mesh/src/swarm-service.ts",
-      "snippetHash": "f5c3b5acc4018035",
-      "count": 1,
-      "reason": "成员已 kill/关闭且内核状态已落盘；teardown 循环必须继续处理剩余成员"
-    },
-    {
-      "rule": "hygiene/no-empty-catch",
       "file": "packages/skill-sync/src/sync.ts",
       "snippetHash": "caea4069167e352f",
       "count": 1,
@@ -109,35 +46,14 @@
     },
     {
       "rule": "hygiene/no-silent-rejection",
-      "file": "packages/dsh-plugin-agent-mesh/src/config-store.ts",
-      "snippetHash": "4ab43a03ecedd763",
-      "count": 1,
-      "reason": "原子写 rename 失败后的临时文件清理；原错误已抛出，清理失败不改变结果"
-    },
-    {
-      "rule": "hygiene/no-silent-rejection",
-      "file": "packages/dsh-plugin-agent-mesh/src/service.ts",
-      "snippetHash": "ab3d582cb93d4ca8",
-      "count": 1,
-      "reason": "provider 清理 / cwd 探测 / pool 回收的 best-effort 分支：失败不改变会话状态机"
-    },
-    {
-      "rule": "hygiene/no-silent-rejection",
       "file": "packages/skill-sync/src/sync.ts",
       "snippetHash": "661831d20fd31b84",
       "count": 1,
       "reason": "扫描期跳过不可读项，问题会由后续 missing/conflict 状态显式上报"
-    },
-    {
-      "rule": "hygiene/no-silent-rejection",
-      "file": "packages/swarm/src/store.ts",
-      "snippetHash": "84085aead56e476a",
-      "count": 1,
-      "reason": "归档轮转删除旧文件失败不影响活文件/内存一致性，下次轮转重试"
     }
   ],
   "budget": {
-    "entries": 19,
-    "occurrences": 20
+    "entries": 7,
+    "occurrences": 7
   }
 }

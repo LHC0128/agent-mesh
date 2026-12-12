@@ -506,3 +506,36 @@ test('web-panel forwards attachment content blocks and rejects unsupported ones'
     await fs.rm(cfgDir, { recursive: true, force: true }).catch(() => {});
   }
 });
+test('rejects shell-syntax verifyCommands at swarm start with a clear 400', async () => {
+  const { server, ctx, disposers } = createFakeWebHost();
+  const service = apply(ctx, { configFile: null });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    const post = (verifyCommands) =>
+      fetch(`${baseUrl}/agent-mesh/api/swarms`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          coordinatorSessionId: 'missing-session',
+          goal: 'gate validation',
+          verifyCommands,
+        }),
+      });
+
+    const shellSyntax = await post(['echo hi; rm -rf /']);
+    assert.equal(shellSyntax.status, 400);
+    const shellBody = await shellSyntax.json();
+    assert.match(shellBody.error, /把命令拆成 commands 数组的多条/);
+    assert.match(shellBody.error, /不要用 shell 语法/);
+
+    const empty = await post(['']);
+    assert.equal(empty.status, 400);
+    assert.match((await empty.json()).error, /空命令/);
+  } finally {
+    for (const fn of disposers) await fn();
+    await service.dispose().catch(() => {});
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

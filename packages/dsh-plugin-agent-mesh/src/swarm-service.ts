@@ -65,11 +65,11 @@ import {
 } from './swarm-mcp-gateway.js';
 import {
   DEFAULT_GATE_TIMEOUT_MS,
+  assertVerifyCommandsRunnable,
   collectWorktreeDiffSummary,
   formatGateEvidenceBlock,
   formatGateFailureBlocker,
   getWorktreeStatusFingerprint,
-  normalizeVerifyCommands,
   runWorktreeGate,
   type WorktreeGateReport,
 } from './worktree-gate.js';
@@ -265,6 +265,8 @@ export type SwarmEvent =
       passed: boolean;
       durationMs: number;
       failedCommand: string | null;
+      /** Present when the command list itself was rejected (shell syntax / empty / bad quotes). */
+      error?: string;
       timestamp: string;
     }
   | {
@@ -676,8 +678,10 @@ export class SwarmService implements SessionMcpProvider {
     for (const listener of this.listeners) {
       try {
         listener(event);
-      } catch {
-        // Observer errors must never break swarm orchestration.
+      } catch (error) {
+        // A throwing observer must not break swarm orchestration; reporting through emit would
+        // recurse into this loop, so stderr is the last-resort sink.
+        console.warn('[agent-mesh/swarm] swarm event listener threw', error);
       }
     }
     // Every swarm state change is observable as an event, so this is the one place that
@@ -956,6 +960,7 @@ export class SwarmService implements SessionMcpProvider {
           passed: gateReport.passed,
           durationMs: gateReport.durationMs,
           failedCommand: gateReport.failedCommand,
+          ...(gateReport.error ? { error: gateReport.error } : {}),
           timestamp: this.timestamp(),
         });
         if (gateReport.passed) {
@@ -1040,6 +1045,7 @@ export class SwarmService implements SessionMcpProvider {
               passed: gateReport.passed,
               durationMs: gateReport.durationMs,
               failedCommand: gateReport.failedCommand,
+              ...(gateReport.error ? { error: gateReport.error } : {}),
               ...(blockerSeq !== null ? { blockerSeq } : {}),
               ...(!gateReport.passed
                 ? {
@@ -1212,6 +1218,18 @@ export class SwarmService implements SessionMcpProvider {
     const goal = (input.goal ?? '').trim();
     if (!goal) throw new Error('A swarm needs a non-empty goal.');
 
+    // Validate the host gate commands up front: shell syntax must never reach spawn(), and a bad
+    // list must fail before a coordinator is spawned or swarm state is written.
+    let verifyCommands: string[];
+    try {
+      verifyCommands = assertVerifyCommandsRunnable(input.verifyCommands);
+    } catch (error) {
+      throw new SwarmError(
+        'INVALID_REQUEST',
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+
     let view: MeshSessionView | undefined;
     let autoSpawnedCoordinatorId: string | null = null;
 
@@ -1310,7 +1328,6 @@ export class SwarmService implements SessionMcpProvider {
       throw error;
     }
 
-    const verifyCommands = normalizeVerifyCommands(input.verifyCommands);
     const verifyTimeoutMs =
       typeof input.verifyTimeoutMs === 'number' &&
       Number.isFinite(input.verifyTimeoutMs) &&
@@ -1807,8 +1824,13 @@ export class SwarmService implements SessionMcpProvider {
             if (state.pendingWakeSeq > state.deliveredSeq) {
               this.unblockWaitingMember(rt, memberName);
             }
-          } catch {
-            // Member disappeared; ignore.
+          } catch (error) {
+            // The member may have disappeared (killed / swarm closed); the missed unblock has
+            // to stay observable instead of vanishing.
+            this.emitWarning(
+              rt.id,
+              `Could not read state for member "${memberName}" while unblocking a host wait; leaving the wake schedule to the next board event: ${errorMessage(error)}`,
+            );
           }
         }
       }
@@ -1846,8 +1868,13 @@ export class SwarmService implements SessionMcpProvider {
             if (state.pendingWakeSeq > state.deliveredSeq) {
               this.unblockWaitingMember(rt, memberName);
             }
-          } catch {
-            // Member disappeared; ignore.
+          } catch (error) {
+            // The member may have disappeared (killed / swarm closed); the missed unblock has
+            // to stay observable instead of vanishing.
+            this.emitWarning(
+              rt.id,
+              `Could not read state for member "${memberName}" while unblocking a host wait; leaving the wake schedule to the next board event: ${errorMessage(error)}`,
+            );
           }
         }
       }
@@ -1936,8 +1963,12 @@ export class SwarmService implements SessionMcpProvider {
         const result = await this.executeTurn(rt, memberName, envelope);
         requeue = result.requeue;
         releasedWakes = result.releasedWakes;
-      } catch {
-        // executeTurn already settles the kernel state; nothing may escape here.
+      } catch (error) {
+        // executeTurn already settles the kernel state; the unrecorded failure must stay visible.
+        this.emitWarning(
+          rt.id,
+          `Member "${memberName}" turn failed after the kernel settled it: ${errorMessage(error)}`,
+        );
       } finally {
         rt.inFlight.delete(memberName);
       }
@@ -2067,8 +2098,12 @@ export class SwarmService implements SessionMcpProvider {
       const settled = await rt.store.endTurn(memberName, { outcome: 'failed', error });
       releasedWakes = settled.releasedWakes;
       this.emitMember(rt, settled.member);
-    } catch {
-      // The member disappeared (killed / swarm closed); nothing left to settle.
+    } catch (error) {
+      // The member may be gone (killed / swarm closed); the missing settle must be observable.
+      this.emitWarning(
+        rt.id,
+        `Could not record the failed turn for member "${memberName}" (member already removed or swarm closing): ${errorMessage(error)}`,
+      );
     }
     this.emit({
       type: 'swarm_turn',
@@ -2755,8 +2790,9 @@ export class SwarmService implements SessionMcpProvider {
     for (const swarmId of Array.from(this.runtimes.keys())) {
       try {
         await this.shutdown(swarmId);
-      } catch {
-        // Keep tearing down the remaining swarms.
+      } catch (error) {
+        // Keep tearing down the remaining swarms; each failure stays observable.
+        this.service.reportCleanupFailure('dispose-swarm-runtime', error);
       }
     }
     const gateway = this.gateway;

@@ -4,7 +4,6 @@ import type { AcpPermissionPolicy, AcpPromptContent } from '@agent-mesh/acp-core
 import type { CordisLikeContext } from './dsh-bridge.js';
 import { isAcpPermissionPolicy } from './permissions.js';
 import {
-  listProjectFiles,
   normalizePromptContent,
   type AgentMeshPluginConfig,
   type AgentMeshService,
@@ -189,6 +188,15 @@ function stringList(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const out = value.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()));
   return out.length > 0 ? out : undefined;
+}
+
+/**
+ * verifyCommands are executed by the host gate, so empty/shell-looking entries must reach the
+ * validator instead of being silently dropped here; it fails closed with a 400.
+ */
+function verifyCommandList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.filter((item): item is string => typeof item === 'string');
 }
 
 function parseSwarmSlots(value: unknown): SwarmSlotPreference[] | undefined {
@@ -461,8 +469,7 @@ export function registerDshWebPanel(
         }
         const limitRaw = Number(url.searchParams.get('limit'));
         try {
-          const result = await listProjectFiles({
-            cwd,
+          const result = await service.listProjectFiles(cwd, {
             query: url.searchParams.get('q') ?? undefined,
             limit: Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : 50,
           });
@@ -861,7 +868,9 @@ export function registerDshWebPanel(
             ...(stringList(body.allowedAdapters) ? { allowedAdapters: stringList(body.allowedAdapters) } : {}),
             ...(slots ? { slots } : {}),
             ...(permissionCeiling ? { permissionCeiling } : {}),
-            ...(stringList(body.verifyCommands) ? { verifyCommands: stringList(body.verifyCommands) } : {}),
+            ...(verifyCommandList(body.verifyCommands)
+              ? { verifyCommands: verifyCommandList(body.verifyCommands) }
+              : {}),
             ...(verifyTimeoutMs !== undefined ? { verifyTimeoutMs } : {}),
             ...(loopPolicy && Object.keys(loopPolicy).length > 0 ? { loopPolicy } : {}),
           });

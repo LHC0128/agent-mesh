@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import {
   AgentMeshService,
   SwarmService,
+  parseVerifyCommand,
   runWorktreeGate,
 } from '../dist/index.js';
 
@@ -292,5 +293,134 @@ test('host gate short-circuits failed review_request (0 reviewer prompts) and at
     assert.equal(gateEvents[1].passed, true);
   } finally {
     await harness.dispose();
+  }
+});
+test('runWorktreeGate rejects shell syntax and empty commands without executing anything', async () => {
+  const { root, repo } = await createTempRepo();
+  try {
+    const exe = process.execPath;
+    const pwned = path.join(repo, 'PWNED.txt');
+    const injected = `"${exe}" -e "require('node:fs').writeFileSync('PWNED.txt','x')"; echo pwned`;
+    const report = await runWorktreeGate({ cwd: repo, commands: [injected] });
+    assert.equal(report.passed, false);
+    assert.equal(report.commands.length, 0, 'no command may execute when the list is rejected');
+    assert.equal(report.failedCommand, injected);
+    assert.match(report.error, /把命令拆成 commands 数组的多条/);
+    assert.match(report.error, /不要用 shell 语法/);
+    await assert.rejects(() => fs.stat(pwned), /ENOENT/, 'the injected command must not run');
+
+    const shell = await runWorktreeGate({
+      cwd: repo,
+      commands: [`"${exe}" -e "console.log('first')"`, 'echo hi; rm -rf /'],
+    });
+    assert.equal(shell.passed, false);
+    assert.equal(
+      shell.commands.length,
+      0,
+      'an invalid later command must prevent the earlier valid command from running',
+    );
+    assert.match(shell.error, /未加引号的 shell 元字符/);
+
+    for (const empty of ['', '   ']) {
+      const emptyReport = await runWorktreeGate({ cwd: repo, commands: [empty] });
+      assert.equal(emptyReport.passed, false);
+      assert.equal(emptyReport.commands.length, 0);
+      assert.match(emptyReport.error, /空命令/);
+      assert.match(emptyReport.error, /把命令拆成 commands 数组的多条/);
+    }
+
+    const unbalanced = await runWorktreeGate({
+      cwd: repo,
+      commands: ['"C:\\Program Files\\node.exe -e foo'],
+    });
+    assert.equal(unbalanced.passed, false);
+    assert.match(unbalanced.error, /引号不配对/);
+
+    const substitution = await runWorktreeGate({ cwd: repo, commands: ['echo $(whoami)'] });
+    assert.equal(substitution.passed, false);
+    assert.match(substitution.error, /未加引号的 shell 元字符/);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test('runWorktreeGate parses quotes and backslash escapes into argv without a shell', async () => {
+  const exe = process.execPath;
+  assert.deepEqual(parseVerifyCommand(`"${exe}" -e "console.log(1)"`), [
+    exe,
+    '-e',
+    'console.log(1)',
+  ]);
+  assert.deepEqual(parseVerifyCommand(`"${exe}" -e 'console.log("single")'`), [
+    exe,
+    '-e',
+    'console.log("single")',
+  ]);
+  assert.deepEqual(parseVerifyCommand('tool hello\\ world'), ['tool', 'hello world']);
+  assert.deepEqual(parseVerifyCommand('"C:\\some dir\\node.exe" --flag'), [
+    'C:\\some dir\\node.exe',
+    '--flag',
+  ]);
+  assert.deepEqual(parseVerifyCommand('"a \\"b\\" c"'), ['a "b" c']);
+
+  const { root, repo } = await createTempRepo();
+  try {
+    const spaced = await runWorktreeGate({
+      cwd: repo,
+      commands: [`"${exe}" -e "console.log(process.argv[1])" "spaced arg"`],
+    });
+    assert.equal(spaced.passed, true);
+    assert.equal(spaced.commands[0].outputTail.trim(), 'spaced arg');
+
+    const single = await runWorktreeGate({
+      cwd: repo,
+      commands: [`"${exe}" -e 'console.log(process.argv[1])' 'single quoted'`],
+    });
+    assert.equal(single.passed, true);
+    assert.equal(single.commands[0].outputTail.trim(), 'single quoted');
+
+    const escaped = await runWorktreeGate({
+      cwd: repo,
+      commands: [`"${exe}" -e "console.log(process.argv[1])" hello\\ world`],
+    });
+    assert.equal(escaped.passed, true);
+    assert.equal(escaped.commands[0].outputTail.trim(), 'hello world');
+
+    // Metacharacters inside quotes are data, not shell syntax: they must stay executable.
+    const quotedMeta = await runWorktreeGate({
+      cwd: repo,
+      commands: [`"${exe}" -e "console.log('quoted ok; not shell')"`],
+    });
+    assert.equal(quotedMeta.passed, true);
+    assert.match(quotedMeta.commands[0].outputTail, /quoted ok; not shell/);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test('SwarmService.start rejects shell-syntax or empty verifyCommands with INVALID_REQUEST', async () => {
+  const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-gate-invalid-'));
+  const service = new AgentMeshService({ configFile: null });
+  const swarm = new SwarmService(service, { swarmDir: workspace });
+  try {
+    for (const commands of [['echo hi; rm -rf /'], ['']]) {
+      await assert.rejects(
+        () =>
+          swarm.start({
+            goal: 'gate validation',
+            coordinatorSessionId: 'missing-session',
+            verifyCommands: commands,
+          }),
+        (error) => {
+          assert.equal(error.code, 'INVALID_REQUEST');
+          assert.match(error.message, /把命令拆成 commands 数组的多条/);
+          return true;
+        },
+      );
+    }
+  } finally {
+    await swarm.dispose().catch(() => {});
+    await service.dispose().catch(() => {});
+    await fs.rm(workspace, { recursive: true, force: true }).catch(() => {});
   }
 });

@@ -24,6 +24,8 @@ export interface WorktreeGateReport {
   durationMs: number;
   commands: WorktreeGateCommandResult[];
   failedCommand: string | null;
+  /** Set when the command list itself was rejected (shell syntax, empty command, bad quotes). */
+  error?: string;
   diffStat: string;
   changedFiles: string[];
 }
@@ -35,15 +37,139 @@ export interface RunWorktreeGateOptions {
   maxOutputTailBytes?: number;
 }
 
-export function normalizeVerifyCommands(commands?: readonly string[]): string[] {
-  if (!Array.isArray(commands)) return [];
-  const normalized: string[] = [];
-  for (const raw of commands) {
-    if (typeof raw !== 'string') continue;
-    const trimmed = raw.trim();
-    if (trimmed) normalized.push(trimmed);
+/** Shell metacharacters that would be interpreted if a command ever ran through a shell. */
+const SHELL_METACHARS = new Set(['|', '&', ';', '<', '>', '$', '`', '(', ')', '{', '}']);
+const SHELL_SYNTAX_HINT =
+  '把命令拆成 commands 数组的多条，不要用 shell 语法（| & ; < > $ ` ( ) { }、管道、重定向、命令替换）。';
+
+/** A verify command that cannot be executed as a plain argv array; always fail closed. */
+export class VerifyCommandError extends Error {
+  readonly command: string;
+
+  constructor(command: string, reason: string) {
+    super(reason);
+    this.name = 'VerifyCommandError';
+    this.command = command;
   }
-  return normalized;
+}
+
+function unparsableVerifyCommand(command: unknown, reason: string): VerifyCommandError {
+  return new VerifyCommandError(typeof command === 'string' ? command : String(command), reason);
+}
+
+/**
+ * Splits one verify command into argv without ever invoking a shell.
+ *
+ * Supported syntax: whitespace separation, single quotes (literal), double quotes (literal except
+ * \" and \\), and backslash escapes outside quotes. Any unquoted shell metacharacter is
+ * rejected instead of being silently passed to an executable or shell.
+ */
+export function parseVerifyCommand(command: string): string[] {
+  if (typeof command !== 'string') {
+    throw unparsableVerifyCommand(command, `verify command 必须是字符串。${SHELL_SYNTAX_HINT}`);
+  }
+  const source = command.trim();
+  if (!source) {
+    throw unparsableVerifyCommand(command, `verify command 不能是空命令。${SHELL_SYNTAX_HINT}`);
+  }
+
+  const argv: string[] = [];
+  let token = '';
+  let tokenStarted = false;
+  let quote: '"' | "'" | null = null;
+
+  for (let i = 0; i < source.length; i += 1) {
+    const char = source[i]!;
+    if (quote === "'") {
+      if (char === "'") quote = null;
+      else token += char;
+      continue;
+    }
+    if (quote === '"') {
+      if (char === '"') {
+        quote = null;
+      } else if (char === '\\' && i + 1 < source.length) {
+        const next = source[i + 1]!;
+        if (next === '"' || next === '\\') {
+          token += next;
+          i += 1;
+        } else {
+          // Windows paths use single backslashes; only quotes/backslashes are special.
+          token += char;
+        }
+      } else {
+        token += char;
+      }
+      continue;
+    }
+
+    if (char === '"' || char === "'") {
+      quote = char;
+      tokenStarted = true;
+      continue;
+    }
+    if (char === '\\') {
+      if (i + 1 < source.length) {
+        token += source[i + 1]!;
+        i += 1;
+      } else {
+        token += char;
+      }
+      tokenStarted = true;
+      continue;
+    }
+    if (/\s/.test(char)) {
+      if (tokenStarted) {
+        argv.push(token);
+        token = '';
+        tokenStarted = false;
+      }
+      continue;
+    }
+    if (SHELL_METACHARS.has(char)) {
+      throw unparsableVerifyCommand(
+        command,
+        `verify command 含未加引号的 shell 元字符 '${char}'，拒绝执行。${SHELL_SYNTAX_HINT}`,
+      );
+    }
+    token += char;
+    tokenStarted = true;
+  }
+
+  if (quote !== null) {
+    throw unparsableVerifyCommand(
+      command,
+      `verify command 的引号不配对（缺少 ${quote === '"' ? '双引号' : '单引号'}）。${SHELL_SYNTAX_HINT}`,
+    );
+  }
+  if (tokenStarted) argv.push(token);
+  if (argv.length === 0) {
+    throw unparsableVerifyCommand(command, `verify command 不能是空命令。${SHELL_SYNTAX_HINT}`);
+  }
+  if (!argv[0]!.trim()) {
+    throw unparsableVerifyCommand(
+      command,
+      `verify command 的可执行文件不能为空。${SHELL_SYNTAX_HINT}`,
+    );
+  }
+  return argv;
+}
+
+/**
+ * Validates every verify command before any of them runs, so one shell-syntax entry fails the
+ * whole gate closed instead of executing the earlier commands. Throws `VerifyCommandError`.
+ */
+export function assertVerifyCommandsRunnable(commands?: readonly string[]): string[] {
+  if (commands === undefined) return [];
+  if (!Array.isArray(commands)) {
+    throw unparsableVerifyCommand(commands, `verifyCommands 必须是字符串数组。${SHELL_SYNTAX_HINT}`);
+  }
+  const runnable: string[] = [];
+  for (const raw of commands) {
+    parseVerifyCommand(raw);
+    runnable.push(raw.trim());
+  }
+  return runnable;
 }
 
 function truncateTailUtf8(buf: Buffer, maxBytes: number): string {
@@ -74,15 +200,17 @@ async function gitOutput(cwd: string, args: string[]): Promise<string | null> {
 
 async function runGateCommand(
   command: string,
+  argv: readonly string[],
   cwd: string,
   timeoutMs: number,
   maxOutputTailBytes: number,
 ): Promise<WorktreeGateCommandResult> {
   const startedAt = Date.now();
   return new Promise<WorktreeGateCommandResult>((resolve) => {
-    const child = spawn(command, {
+    // shell:false + explicit argv: nothing in the command string can become shell syntax.
+    const child = spawn(argv[0]!, argv.slice(1), {
       cwd,
-      shell: true,
+      shell: false,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -194,15 +322,41 @@ export async function getWorktreeStatusFingerprint(cwd: string): Promise<string 
 export async function runWorktreeGate(
   options: RunWorktreeGateOptions,
 ): Promise<WorktreeGateReport> {
-  const commands = normalizeVerifyCommands(options.commands);
+  const startedAt = Date.now();
   const timeoutMs = options.timeoutMs ?? DEFAULT_GATE_TIMEOUT_MS;
   const maxOutputTailBytes = options.maxOutputTailBytes ?? DEFAULT_GATE_MAX_OUTPUT_TAIL_BYTES;
-  const startedAt = Date.now();
+  const rawCommands = Array.isArray(options.commands) ? options.commands : [];
+
+  // Fail closed before spawning anything: one shell-syntax/empty command rejects the whole list
+  // so earlier commands cannot partially run against a command list that was never executable.
+  let commands: string[];
+  try {
+    commands = assertVerifyCommandsRunnable(rawCommands);
+  } catch (error) {
+    const rejected = error instanceof VerifyCommandError ? error.command : String(rawCommands[0] ?? '');
+    return {
+      passed: false,
+      cwd: options.cwd,
+      durationMs: Math.max(0, Date.now() - startedAt),
+      commands: [],
+      failedCommand: rejected,
+      error: error instanceof Error ? error.message : String(error),
+      diffStat: '',
+      changedFiles: [],
+    };
+  }
+
   const results: WorktreeGateCommandResult[] = [];
   let failedCommand: string | null = null;
 
   for (const command of commands) {
-    const result = await runGateCommand(command, options.cwd, timeoutMs, maxOutputTailBytes);
+    const result = await runGateCommand(
+      command,
+      parseVerifyCommand(command),
+      options.cwd,
+      timeoutMs,
+      maxOutputTailBytes,
+    );
     results.push(result);
     if (result.timedOut || result.exitCode !== 0) {
       failedCommand = command;
@@ -257,6 +411,9 @@ export function formatGateFailureBlocker(
     `Host 0-token verification gate blocked ${attemptedKind} (#${originalSeq}); downstream mentions were suppressed.`,
     `Failed command: ${report.failedCommand ?? '(unknown)'} (${reason})`,
   ];
+  if (report.error) {
+    lines.push(report.error);
+  }
   if (failed?.outputTail) {
     lines.push('Output tail:');
     lines.push(failed.outputTail);

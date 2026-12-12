@@ -247,7 +247,14 @@ async function atomicWriteJson(target: string, prefix: string, payload: string):
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
         if (!code || !TRANSIENT_FS_CODES.has(code) || attempt === RENAME_MAX_ATTEMPTS) {
-          await fs.rm(tmpFile, { force: true }).catch(() => {});
+          await fs.rm(tmpFile, { force: true }).catch((cleanupError) => {
+            // The rename error below is the authoritative failure; the leaked temp file is
+            // still worth surfacing on stderr.
+            console.warn(
+              `[agent-mesh] failed to remove temp file ${tmpFile} after a failed rename`,
+              cleanupError,
+            );
+          });
           throw error;
         }
         await sleep(15 * attempt);
