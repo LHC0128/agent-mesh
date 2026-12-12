@@ -4403,8 +4403,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
         ? localizeOption(EFFORT_LABELS, globalEffortId, globalEffortOption?.label || globalEffortId)
         : '';
       const globalModelId = adapter?.defaultModelId || '';
-      const globalModelLabel =
+      const rawModelLabel =
         (caps.models?.options || []).find((m) => m.id === globalModelId)?.label || globalModelId;
+      // A grouped model config stores its selector value as JSON; never print that as a label.
+      const globalModelLabel =
+        rawModelLabel.startsWith('[') || rawModelLabel.startsWith('{') ? '' : rawModelLabel;
 
       React.useEffect(() => {
         s.ensureProbed(slot.adapterId);
