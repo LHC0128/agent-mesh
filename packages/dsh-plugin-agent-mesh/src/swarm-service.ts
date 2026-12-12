@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import type { Dirent } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -89,6 +90,13 @@ const BOARD_VIEW_LIMIT = 50;
 const WARM_WORKTREE_LABEL = 'swarm-prewarm';
 /** Safety net for `idle()`; it throws when it expires instead of silently returning. */
 const IDLE_TIMEOUT_MS = 60_000;
+/** On-disk swarm id/file shape; also the path-traversal guard for recovered-board reads. */
+const RECOVERED_SWARM_ID_RE = /^swarm_[0-9a-f]{16}$/;
+const RECOVERED_SWARM_FILE_RE = /^swarm_[0-9a-f]{16}.json$/;
+const MAX_RECOVERED_SWARM_FILES = 200;
+/** Recovered-swarm scans hit disk; cache the projection briefly so UI polling stays cheap. */
+const RECOVERED_SWARM_CACHE_TTL_MS = 5_000;
+const RECOVERED_BOARD_MAX_LIMIT = 200;
 
 export interface SwarmSlotPreference {
   adapterId: string;
@@ -207,6 +215,31 @@ export interface SwarmDetailView {
   pendingRestores: SwarmPendingRestore[];
   coordinatorSessionId: string;
   filePath: string;
+}
+
+/**
+ * Read-only projection of a swarm state file that no live runtime owns and that was never closed
+ * (a crashed/restarted host). Display-only: Agent Mesh never resumes it automatically, it only
+ * lets a human inspect what the previous process left behind.
+ */
+export interface RecoveredSwarmView {
+  swarmId: string;
+  projectId: string;
+  title: string | null;
+  goal: string | null;
+  /** On-disk status when the process stopped (active / paused / needs_attention). */
+  status: SwarmStatus;
+  displayStatus: 'interrupted';
+  boardHeadSeq: number;
+  memberCount: number;
+  createdAt: string;
+  updatedAt: string;
+  filePath: string;
+}
+
+export interface RecoveredSwarmBoardOptions {
+  fromSeq?: number;
+  limit?: number;
 }
 
 export type SwarmEvent =
@@ -657,6 +690,8 @@ export class SwarmService implements SessionMcpProvider {
   private gatewayBaseUrl = '';
   private gatewayPromise: Promise<string> | null = null;
   private disposed = false;
+  private recoveredCache: { at: number; views: RecoveredSwarmView[] } | null = null;
+  private recoveredScanPromise: Promise<RecoveredSwarmView[]> | null = null;
 
   constructor(service: AgentMeshService, options: SwarmServiceOptions = {}) {
     this.service = service;
@@ -2195,6 +2230,132 @@ export class SwarmService implements SessionMcpProvider {
   /** Full detail per swarm, so a client can list swarms without an N+1 detail round trip. */
   listDetails(): SwarmDetailView[] {
     return Array.from(this.runtimes.keys(), (swarmId) => this.detail(swarmId));
+  }
+
+  /**
+   * Read-only crash forensics: swarm state files in `swarmDir` that no live runtime owns and that
+   * were never closed. Never spawns ACP, never creates a runtime and never mutates swarm state; a
+   * state file that cannot be opened is reported as a diagnostic and skipped so one corrupt file
+   * cannot take down the panel. Result is cached briefly because this touches disk.
+   */
+  async listRecoveredSwarms(): Promise<RecoveredSwarmView[]> {
+    const cached = this.recoveredCache;
+    if (cached && Date.now() - cached.at < RECOVERED_SWARM_CACHE_TTL_MS) {
+      return this.visibleRecoveredSwarms(cached.views);
+    }
+    const inFlight = this.recoveredScanPromise;
+    if (inFlight) return this.visibleRecoveredSwarms(await inFlight);
+    const scan = this.scanRecoveredSwarms();
+    this.recoveredScanPromise = scan;
+    try {
+      const views = await scan;
+      this.recoveredCache = { at: Date.now(), views };
+      return this.visibleRecoveredSwarms(views);
+    } finally {
+      if (this.recoveredScanPromise === scan) this.recoveredScanPromise = null;
+    }
+  }
+
+  /** Copies the projection and drops swarms a live runtime took over since the scan. */
+  private visibleRecoveredSwarms(views: RecoveredSwarmView[]): RecoveredSwarmView[] {
+    return views
+      .filter((view) => !this.runtimes.has(view.swarmId))
+      .map((view) => ({ ...view }));
+  }
+
+  private async scanRecoveredSwarms(): Promise<RecoveredSwarmView[]> {
+    let entries: Dirent[];
+    try {
+      entries = await fs.readdir(this.swarmDir, { withFileTypes: true });
+    } catch (error) {
+      // A missing data dir simply means no swarm ever ran here; other read failures stay visible.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      this.service.reportCleanupFailure('recover-swarm-scan', error);
+      return [];
+    }
+    const candidates = entries
+      .filter((entry) => entry.isFile() && RECOVERED_SWARM_FILE_RE.test(entry.name))
+      .map((entry) => entry.name)
+      .sort()
+      .slice(0, MAX_RECOVERED_SWARM_FILES);
+    const views: RecoveredSwarmView[] = [];
+    for (const name of candidates) {
+      const swarmId = name.slice(0, -'.json'.length);
+      if (this.runtimes.has(swarmId)) continue;
+      const filePath = path.join(this.swarmDir, name);
+      try {
+        const snapshot = (await SwarmStore.open({ filePath })).snapshot();
+        if (snapshot.swarm.status === 'closed') continue;
+        views.push({
+          swarmId,
+          projectId: snapshot.swarm.projectId,
+          title: snapshot.swarm.title,
+          goal: snapshot.swarm.goal,
+          status: snapshot.swarm.status,
+          displayStatus: 'interrupted',
+          boardHeadSeq: snapshot.swarm.boardHeadSeq,
+          memberCount: snapshot.members.length,
+          createdAt: snapshot.swarm.createdAt,
+          updatedAt: snapshot.swarm.updatedAt,
+          filePath,
+        });
+      } catch (error) {
+        // One corrupt/unreadable state file must not hide the other recoverable swarms.
+        this.service.reportCleanupFailure('recover-swarm-scan', error);
+      }
+    }
+    views.sort(
+      (a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.swarmId.localeCompare(b.swarmId),
+    );
+    return views;
+  }
+
+  /**
+   * Read-only board projection for one recovered swarm. The id must match the `swarm_<16 hex>`
+   * file-name shape, so `../` or absolute paths can never select another file.
+   */
+  async readRecoveredBoard(
+    swarmId: string,
+    options: RecoveredSwarmBoardOptions = {},
+  ): Promise<SwarmBoardMessage[]> {
+    if (!RECOVERED_SWARM_ID_RE.test(swarmId)) {
+      throw new SwarmError(
+        'INVALID_REQUEST',
+        `Invalid swarm id "${swarmId}"; expected swarm_ followed by 16 lowercase hex characters.`,
+      );
+    }
+    const query = this.recoveredBoardQuery(options);
+    const live = this.runtimes.get(swarmId);
+    if (live) return live.store.readBoard(query);
+    let store: SwarmStore;
+    try {
+      store = await SwarmStore.open({ filePath: path.join(this.swarmDir, `${swarmId}.json`) });
+    } catch (error) {
+      // Missing/corrupt recovery data is a read-only inspection miss, not a caller error. Note:
+      // SwarmStore.close() persists status=closed, which would erase the interrupted state, so the
+      // opened store is simply dropped (it holds no OS handles).
+      this.service.reportCleanupFailure('recover-swarm-board', error);
+      return [];
+    }
+    return store.readBoard(query);
+  }
+
+  private recoveredBoardQuery(options: RecoveredSwarmBoardOptions): {
+    fromSeq?: number;
+    limit?: number;
+  } {
+    const fromSeq =
+      typeof options.fromSeq === 'number' && Number.isFinite(options.fromSeq) && options.fromSeq >= 1
+        ? Math.floor(options.fromSeq)
+        : undefined;
+    const limit =
+      typeof options.limit === 'number' && Number.isFinite(options.limit) && options.limit >= 1
+        ? Math.min(RECOVERED_BOARD_MAX_LIMIT, Math.floor(options.limit))
+        : undefined;
+    return {
+      ...(fromSeq !== undefined ? { fromSeq } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+    };
   }
 
   listPendingRestores(swarmId?: string): SwarmPendingRestore[] {

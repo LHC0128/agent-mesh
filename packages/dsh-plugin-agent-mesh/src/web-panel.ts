@@ -793,7 +793,11 @@ export function registerDshWebPanel(
         if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
         if (method === 'GET') {
           // Detail is inlined so a client renders every swarm with one request instead of N+1.
-          sendJson(res, 200, { swarms: swarmService.listDetails() });
+          // Recovered swarms are read-only crash forensics: display only, never auto-resumed.
+          sendJson(res, 200, {
+            swarms: swarmService.listDetails(),
+            recovered: await swarmService.listRecoveredSwarms(),
+          });
           return;
         }
         if (method === 'POST') {
@@ -877,6 +881,24 @@ export function registerDshWebPanel(
           sendJson(res, 201, started);
           return;
         }
+      }
+
+      const recoveredBoardMatch =
+        /^\/agent-mesh\/api\/swarms\/recovered\/([^/]+)\/board$/.exec(pathname);
+      if (recoveredBoardMatch && method === 'GET') {
+        if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
+        const swarmId = decodeURIComponent(recoveredBoardMatch[1]);
+        const fromSeqRaw = Number(url.searchParams.get('fromSeq'));
+        const limitRaw = Number(url.searchParams.get('limit'));
+        // Read-only: invalid ids throw SwarmError(INVALID_REQUEST) and map to 400 below.
+        const messages = await swarmService.readRecoveredBoard(swarmId, {
+          ...(Number.isFinite(fromSeqRaw) && fromSeqRaw >= 1
+            ? { fromSeq: Math.floor(fromSeqRaw) }
+            : {}),
+          ...(Number.isFinite(limitRaw) && limitRaw >= 1 ? { limit: Math.floor(limitRaw) } : {}),
+        });
+        sendJson(res, 200, { swarmId, messages });
+        return;
       }
 
       const swarmDetailMatch = /^\/agent-mesh\/api\/swarms\/([^/]+)$/.exec(pathname);
