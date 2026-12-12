@@ -1,9 +1,31 @@
 {
   "version": 1,
   "policy": "只允许精确的历史欠债：每条 = 规则 + 文件 + 片段指纹 + 次数 + 原因。新增违规必须改代码；债务还清后条目会变成 stale 并让检查失败，必须同步删除。",
-  "entries": [],
+  "entries": [
+    {
+      "rule": "structure/max-file-lines",
+      "file": "packages/dsh-plugin-agent-mesh/src/service.ts",
+      "snippetHash": "2c4a8d67aad1e12a",
+      "count": 1,
+      "reason": "上帝对象：会话/审批/预热/文件索引混在一起；本轮按职责拆分，拆分完成后删除本条"
+    },
+    {
+      "rule": "structure/max-file-lines",
+      "file": "packages/dsh-plugin-agent-mesh/src/swarm-service.ts",
+      "snippetHash": "5469254f741d5d27",
+      "count": 1,
+      "reason": "上帝对象：prompt/令牌/回合/成员/生命周期混在一起；本轮按职责拆分，拆分完成后删除本条"
+    },
+    {
+      "rule": "structure/max-file-lines",
+      "file": "packages/swarm/src/store.ts",
+      "snippetHash": "6e557651fe388452",
+      "count": 1,
+      "reason": "内核文件过长：状态持久化/board 日志/归档/业务写路径混在一起；排队拆分，拆分完成后删除本条"
+    }
+  ],
   "budget": {
-    "entries": 0,
-    "occurrences": 0
+    "entries": 3,
+    "occurrences": 3
   }
 }

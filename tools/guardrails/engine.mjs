@@ -21,6 +21,7 @@ import {
   SYMLINK_ALLOWLIST,
   PROCESS_EXIT_ALLOWLIST,
   AI_RULE_SURFACE,
+  MAX_SOURCE_FILE_LINES,
   ROOT_MARKDOWN_ALLOWLIST,
   UNIFIED_CHECK_COMMAND,
 } from './config.mjs';
@@ -689,6 +690,30 @@ export const RULES = [
           detail: 'root instructions must advertise the single verification entry',
           fix: 'Add the ' + UNIFIED_CHECK_COMMAND + ' command to AGENTS.md.',
         });
+      }
+      return out;
+    },
+  },
+  {
+    id: 'structure/max-file-lines',
+    title: '单文件行数上限（防止上帝文件回潮）',
+    why: '超长文件让一次改动容易误伤无关逻辑，评审只能局部理解，AI 也会照着最近的写法继续堆代码。',
+    fix: '按职责拆成多个模块：先原样搬家、保持行为不变，再逐步收敛模块接口；纯函数/纯 prompt 构造优先拆出。',
+    check(ctx) {
+      const ruleId = this.id;
+      const out = [];
+      for (const file of ctx.srcFiles) {
+        const lines = file.text.split('\n').length - (file.text.endsWith('\n') ? 1 : 0);
+        if (lines <= MAX_SOURCE_FILE_LINES) continue;
+        out.push(
+          violation(file, ruleId, null, {
+            snippet: file.rel + ' has ' + lines + ' lines (limit ' + MAX_SOURCE_FILE_LINES + ')',
+            detail: 'source file exceeds the size ceiling',
+            fix:
+              'Split by responsibility into modules under the same package (aim < 600 lines each); ' +
+              'move code verbatim first, then tighten interfaces. Do not raise the ceiling for new files.',
+          }),
+        );
       }
       return out;
     },

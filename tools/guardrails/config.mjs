@@ -67,6 +67,9 @@ export const PROCESS_EXIT_ALLOWLIST = {
   'packages/skill-sync/src/cli.ts': 'CLI argument failure exits 1 before any async work',
 };
 
+/** Source files above this line count must be split by responsibility (ratchet: lower it over time). */
+export const MAX_SOURCE_FILE_LINES = 1200;
+
 /** Root-level markdown that may exist. New root docs are rejected: instructions live in AGENTS.md. */
 export const ROOT_MARKDOWN_ALLOWLIST = ['AGENTS.md', 'CLAUDE.md', 'README.md', 'ROADMAP.md'];
 

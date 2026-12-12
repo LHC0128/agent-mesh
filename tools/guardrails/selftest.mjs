@@ -252,6 +252,19 @@ expectClean(
   ctxFor({ src: [{ rel: PACKAGE + 'exit2.ts', text: 'process.exitCode = 0;\n' }] }),
 );
 
+// 5c. structure: a file over the ceiling must be rejected, a normal file must pass
+expectViolation(
+  'structure/max-file-lines',
+  ctxFor({
+    src: [{ rel: PACKAGE + 'giant.ts', text: 'export const x = 1;\n'.repeat(1400) }],
+  }),
+  'a source file above the line ceiling must be rejected',
+);
+expectClean(
+  'structure/max-file-lines',
+  ctxFor({ src: [{ rel: PACKAGE + 'normal.ts', text: 'export const x = 1;\n'.repeat(50) }] }),
+);
+
 // 6. docs surface + byte budget
 const agentsTooBig = 'x'.repeat(9000);
 expectViolation(
