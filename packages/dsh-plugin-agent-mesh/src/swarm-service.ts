@@ -48,6 +48,7 @@ import {
 } from '@agent-mesh/worktree-manager';
 
 import { DEFAULT_CONFIG_FILE } from './config-store.js';
+import { toAcpPermission } from './permissions.js';
 import type {
   AgentMeshService,
   MeshSessionView,
@@ -1174,7 +1175,9 @@ export class SwarmService implements SessionMcpProvider {
       const sessionId = createdSessionId ?? rt.memberSessions.get(spawned.member.name);
       if (sessionId) {
         rt.memberSessions.delete(spawned.member.name);
-        await this.service.closeSession(sessionId).catch(() => {});
+        await this.service
+          .closeSession(sessionId)
+          .catch((error) => this.service.reportCleanupFailure('close-failed-spawn-session', error));
       }
       for (const token of Array.from(rt.tokens)) {
         const record = this.tokens.get(token);
@@ -1189,9 +1192,15 @@ export class SwarmService implements SessionMcpProvider {
       if (claimedPref) claimedPref.claimed = false;
       const failed = await rt.store
         .setMemberState(spawned.member.name, 'failed', message)
-        .catch(() => null);
+        .catch((error) => {
+          this.service.reportCleanupFailure('mark-member-failed', error);
+          return null;
+        });
       if (failed) this.emitMember(rt, failed);
-      const released = await rt.store.settleMemberJoinGroups(spawned.member.name).catch(() => []);
+      const released = await rt.store.settleMemberJoinGroups(spawned.member.name).catch((error) => {
+        this.service.reportCleanupFailure('release-join-groups', error);
+        return [];
+      });
       if (released.length > 0) this.scheduleWakes(rt, released);
       this.notifyIdleChanged();
       throw error;
@@ -1219,7 +1228,7 @@ export class SwarmService implements SessionMcpProvider {
         input.cwd?.trim() || this.service.getSettings().defaultCwd.trim() || process.cwd();
       const policy =
         input.coordinatorPermissionPolicy ??
-        (input.permissionCeiling === 'read_only' ? 'read_only' : 'auto_allow');
+        toAcpPermission(input.permissionCeiling ?? 'workspace_full');
       view = await this.service.spawnSession({
         adapterId: input.coordinatorAdapterId.trim(),
         cwd: effectiveCwd,
@@ -1238,7 +1247,11 @@ export class SwarmService implements SessionMcpProvider {
 
     const cleanupAutoSpawned = async (): Promise<void> => {
       if (autoSpawnedCoordinatorId) {
-        await this.service.closeSession(autoSpawnedCoordinatorId).catch(() => {});
+        await this.service
+          .closeSession(autoSpawnedCoordinatorId)
+          .catch((error) =>
+            this.service.reportCleanupFailure('close-auto-spawned-coordinator', error),
+          );
       }
     };
 
@@ -1513,7 +1526,9 @@ export class SwarmService implements SessionMcpProvider {
         if (slot.token) this.tokens.delete(slot.token);
         if (slot.entry) await this.service.destroyWarmSession(slot.entry);
         if (slot.worktree) {
-          await removeWorktree(slot.worktree, { deleteBranch: true, force: true }).catch(() => {});
+          await removeWorktree(slot.worktree, { deleteBranch: true, force: true }).catch((error) =>
+            this.service.reportCleanupFailure('remove-warm-slot-worktree', error),
+          );
         }
       }),
     );
@@ -1555,7 +1570,9 @@ export class SwarmService implements SessionMcpProvider {
     rt.tokens.clear();
     this.runtimes.delete(rt.id);
     await this.releaseWarmSlots(rt);
-    await rt.store.close().catch(() => {});
+    await rt.store
+      .close()
+      .catch((error) => this.service.reportCleanupFailure('close-swarm-store', error));
     this.notifyIdleChanged();
   }
 
@@ -1571,7 +1588,7 @@ export class SwarmService implements SessionMcpProvider {
         cwd: rt.projectRoot,
         workspaceMode: member.workspaceMode,
         label: `swarm-${member.name}`,
-        permissionPolicy: member.permission === 'read_only' ? 'read_only' : 'auto_allow',
+        permissionPolicy: toAcpPermission(member.permission),
         mcpServers: warm.mcpServers,
         metadata: { swarmId: rt.id, memberName: member.name },
         // Model / reasoning effort are applied by the swarm itself so every change is
@@ -1589,7 +1606,7 @@ export class SwarmService implements SessionMcpProvider {
       cwd: rt.projectRoot,
       workspaceMode: member.workspaceMode,
       label: `swarm-${member.name}`,
-      permissionPolicy: member.permission === 'read_only' ? 'read_only' : 'auto_allow',
+      permissionPolicy: toAcpPermission(member.permission),
       mcpServers: [createSwarmMcpServerEntry({ baseUrl, token }) as unknown as McpServer],
       metadata: { swarmId: rt.id, memberName: member.name },
       applySessionPreferences: false,
@@ -1761,7 +1778,9 @@ export class SwarmService implements SessionMcpProvider {
       rt.id,
       `Member "${memberName}" was waiting in host wait_agent while a swarm wake arrived; cancelling the idle wait to deliver the board delta immediately.`,
     );
-    void this.service.cancel(sessionId).catch(() => {});
+    void this.service
+      .cancel(sessionId)
+      .catch((error) => this.service.reportCleanupFailure('cancel-host-wait-turn', error));
   }
 
   private trackTurnEvent(rt: SwarmRuntime, memberName: string, event: AcpTurnEvent): void {
@@ -2244,7 +2263,9 @@ export class SwarmService implements SessionMcpProvider {
     if (!rt.inFlight.has(memberName)) return;
     const activeSessionId = rt.memberSessions.get(memberName);
     if (activeSessionId) {
-      await this.service.cancel(activeSessionId).catch(() => {});
+      await this.service
+        .cancel(activeSessionId)
+        .catch((error) => this.service.reportCleanupFailure('cancel-member-turn', error));
     }
     while (rt.inFlight.has(memberName)) {
       const waiter = this.createIdleWaiter(Date.now() + 15_000, 15_000);
@@ -2354,7 +2375,7 @@ export class SwarmService implements SessionMcpProvider {
         workspaceMode: member.workspaceMode,
         ...(existingWorktree ? { worktree: existingWorktree } : {}),
         label: `swarm-${member.name}`,
-        permissionPolicy: member.permission === 'read_only' ? 'read_only' : 'auto_allow',
+        permissionPolicy: toAcpPermission(member.permission),
         mcpServers: [createSwarmMcpServerEntry({ baseUrl, token: newToken }) as unknown as McpServer],
         metadata: { swarmId: rt.id, memberName: member.name, rolloverFrom: previousSessionId },
         applySessionPreferences: false,
@@ -2374,7 +2395,9 @@ export class SwarmService implements SessionMcpProvider {
     } catch (error) {
       this.unbindToken(newToken);
       this.sessionTokens.delete(newSessionId);
-      await this.service.closeSession(newSessionId).catch(() => {});
+      await this.service
+        .closeSession(newSessionId)
+        .catch((error) => this.service.reportCleanupFailure('close-rollover-session', error));
       throw error;
     }
 
@@ -2740,7 +2763,9 @@ export class SwarmService implements SessionMcpProvider {
     this.gateway = null;
     this.gatewayBaseUrl = '';
     this.gatewayPromise = null;
-    if (gateway) await gateway.close().catch(() => {});
+    if (gateway) {
+      await gateway.close().catch((error) => this.service.reportCleanupFailure('close-swarm-gateway', error));
+    }
     this.tokens.clear();
     this.sessionTokens.clear();
     this.listeners.clear();

@@ -192,7 +192,11 @@ test('full DSH plugin orchestration: subagents, parallel worktrees, collab MCP, 
     );
     assert.ok(reviewTurn.text.includes('REVIEW_APPROVED'));
 
-    // 6. Dry-run and real merge both worktrees back into main
+    // 6. Omitting dry_run is preflight-only: destructive merge must be opted into explicitly.
+    const implicitDryA = await mergeTool.execute({ session_id: viewA.session.id }, execCtx);
+    assert.equal(implicitDryA.merged, false);
+    assert.equal(implicitDryA.dryRun, true);
+
     const dryA = await mergeTool.execute(
       { session_id: viewA.session.id, dry_run: true },
       execCtx,
@@ -200,14 +204,24 @@ test('full DSH plugin orchestration: subagents, parallel worktrees, collab MCP, 
     assert.equal(dryA.ok, true);
 
     const mergeA = await mergeTool.execute(
-      { session_id: viewA.session.id, commit_message: 'Merge feat A' },
+      {
+        session_id: viewA.session.id,
+        dry_run: false,
+        auto_commit_dirty: true,
+        commit_message: 'Merge feat A',
+      },
       execCtx,
     );
     assert.equal(mergeA.ok, true);
     assert.equal(mergeA.merged, true);
 
     const mergeB = await mergeTool.execute(
-      { session_id: viewB.session.id, commit_message: 'Merge feat B' },
+      {
+        session_id: viewB.session.id,
+        dry_run: false,
+        auto_commit_dirty: true,
+        commit_message: 'Merge feat B',
+      },
       execCtx,
     );
     assert.equal(mergeB.ok, true);

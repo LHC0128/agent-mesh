@@ -244,6 +244,14 @@ export type MeshEvent =
       adapterId: string;
       capabilities: AdapterCapabilitySnapshot;
       timestamp: string;
+    }
+  | {
+      /** Non-fatal degraded failure: the operation continued, but something was lost. */
+      type: 'diagnostics';
+      level: 'warning';
+      scope: string;
+      message: string;
+      timestamp: string;
     };
 
 export interface MeshCloseOptions extends RemoveWorktreeOptions {
@@ -711,6 +719,20 @@ export class AgentMeshService {
     }
   }
 
+  /**
+   * Reports a degraded-but-survivable failure. Cleanup paths must call this instead of
+   * swallowing the error: silent loss of a worktree/branch/attachment is not observable.
+   */
+  reportCleanupFailure(scope: string, error: unknown): void {
+    this.emitEvent({
+      type: 'diagnostics',
+      level: 'warning',
+      scope,
+      message: error instanceof Error ? error.message : String(error),
+      timestamp: new Date().toISOString(),
+    });
+  }
+
   subscribe(listener: (event: MeshEvent) => void): () => void {
     this.meshListeners.add(listener);
     return () => {
@@ -835,7 +857,9 @@ export class AgentMeshService {
   /** Destroys a warm entry this service still owns (never one already handed to a session). */
   async destroyWarmSession(entry: AcpPrewarmedSession): Promise<void> {
     if (entry.state === 'handed_off') return;
-    await this.warmPool.destroy(entry, 'manual').catch(() => {});
+    await this.warmPool
+      .destroy(entry, 'manual')
+      .catch((error) => this.reportCleanupFailure('destroy-warm-session', error));
   }
 
   warmPoolStats(): AcpWarmPoolStats {
@@ -913,11 +937,7 @@ export class AgentMeshService {
           mcpServers.push(...attachment.entries);
         }
         if (this.disposed) {
-          for (const att of attachments) {
-            try {
-              att.discard();
-            } catch {}
-          }
+          this.discardAttachments(attachments);
           this.discardInteractiveSlot(slot);
           return null;
         }
@@ -951,11 +971,15 @@ export class AgentMeshService {
       this.interactiveWarms.delete(slot.key);
     }
     if (slot.claimed) return;
-    for (const att of slot.attachments.splice(0)) {
+    this.discardAttachments(slot.attachments.splice(0));
+  }
+
+  private discardAttachments(attachments: SessionMcpAttachment[]): void {
+    for (const att of attachments) {
       try {
         att.discard();
-      } catch {
-        // Ignore provider cleanup errors.
+      } catch (error) {
+        this.reportCleanupFailure('discard-mcp-attachment', error);
       }
     }
   }
@@ -976,11 +1000,7 @@ export class AgentMeshService {
 
     const warmed = await slot.ready;
     if (!warmed || warmed.dead || warmed.state !== 'idle' || this.disposed) {
-      for (const att of slot.attachments.splice(0)) {
-        try {
-          att.discard();
-        } catch {}
-      }
+      this.discardAttachments(slot.attachments.splice(0));
       return null;
     }
 
@@ -990,11 +1010,7 @@ export class AgentMeshService {
       mcpServers: slot.mcpServers,
     });
     if (!acquired) {
-      for (const att of slot.attachments.splice(0)) {
-        try {
-          att.discard();
-        } catch {}
-      }
+      this.discardAttachments(slot.attachments.splice(0));
       return null;
     }
 
@@ -1233,7 +1249,9 @@ export class AgentMeshService {
     const persisted = Object.fromEntries(
       [...this.capabilityCache].filter(([id]) => known.has(id)),
     );
-    await saveCapabilities(this.config.configFile, persisted).catch(() => {});
+    await saveCapabilities(this.config.configFile, persisted).catch((error) =>
+      this.reportCleanupFailure('persist-capabilities', error),
+    );
   }
 
   async probeAdapter(id: string, cwd?: string): Promise<AcpProbeReport> {
@@ -1353,7 +1371,9 @@ export class AgentMeshService {
     }
 
     if (options.enableCollabBoard) {
-      if (!boardFile) {
+      if (boardFile) {
+        boardFile = this.resolveBoardFile(boardFile, [options.cwd]);
+      } else {
         const dir = path.join(os.tmpdir(), 'agent-mesh-boards');
         await fs.mkdir(dir, { recursive: true });
         boardFile = path.join(dir, `board-${randomBytes(4).toString('hex')}.json`);
@@ -1371,8 +1391,7 @@ export class AgentMeshService {
     const effectivePolicy =
       options.permissionPolicy ??
       override?.permissionPolicy ??
-      this.settings.defaultPermissionPolicy ??
-      'auto_allow';
+      this.settings.defaultPermissionPolicy;
 
     if (!claimedInteractive) {
       try {
@@ -1388,7 +1407,9 @@ export class AgentMeshService {
         }
       } catch (error) {
         if (worktree && !adoptedWorktree) {
-          await removeWorktree(worktree, { deleteBranch: true, force: true }).catch(() => {});
+          await removeWorktree(worktree, { deleteBranch: true, force: true }).catch((cleanupError) =>
+            this.reportCleanupFailure('remove-worktree-after-attachment-failure', cleanupError),
+          );
         }
         throw error;
       }
@@ -1459,18 +1480,14 @@ export class AgentMeshService {
       if (prewarmed) {
         await this.discardWarmEntry(prewarmed);
       }
-      for (const attachment of attachments) {
-        try {
-          attachment.discard();
-        } catch {
-          // Ignore provider cleanup errors; the spawn failure is the important signal.
-        }
-      }
+      this.discardAttachments(attachments);
       for (const view of earlyApprovals) {
         this.resolveApproval(view.id, { outcome: 'cancelled' });
       }
       if (worktree && !adoptedWorktree) {
-        await removeWorktree(worktree, { deleteBranch: true, force: true }).catch(() => {});
+        await removeWorktree(worktree, { deleteBranch: true, force: true }).catch((cleanupError) =>
+          this.reportCleanupFailure('remove-worktree-after-spawn-failure', cleanupError),
+        );
       }
       throw error;
     }
@@ -1747,7 +1764,7 @@ export class AgentMeshService {
       throw new Error(`Session '${sessionId}' is not running inside an isolated worktree.`);
     }
     const result = await mergeWorktree(view.worktree, options);
-    if (!options?.dryRun && result.merged) {
+    if (result.merged) {
       this.emitEvent({
         type: 'session_merged',
         sessionId,
@@ -1760,8 +1777,35 @@ export class AgentMeshService {
 
   async readCollabBoard(boardFile: string): Promise<CollabBoardData> {
     this.assertNotDisposed();
-    const store = new CollabBoardStore(boardFile);
+    const store = new CollabBoardStore(this.resolveBoardFile(boardFile));
     return store.snapshot();
+  }
+
+  /**
+   * Caller/model supplied board paths are confined to the temp dir, the configured project
+   * root, the agent-mesh data dir, or the session workspace. Otherwise a tool argument could
+   * overwrite any file the host process can write.
+   */
+  private resolveBoardFile(file: string, extraRoots: string[] = []): string {
+    const resolved = path.resolve(file);
+    const roots = [path.resolve(os.tmpdir())];
+    if (this.config.configFile !== null && this.config.configFile !== undefined) {
+      roots.push(path.dirname(path.resolve(this.config.configFile)));
+    }
+    const defaultCwd = this.settings.defaultCwd.trim();
+    if (defaultCwd) roots.push(path.resolve(defaultCwd));
+    for (const root of extraRoots) {
+      if (root && root.trim()) roots.push(path.resolve(root));
+    }
+    for (const root of roots) {
+      const relative = path.relative(root, resolved);
+      if (relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))) {
+        return resolved;
+      }
+    }
+    throw new Error(
+      `Board file is outside the allowed roots (temp dir, project root, agent-mesh data dir): ${resolved}`,
+    );
   }
 
   async closeSession(sessionId: string, options: MeshCloseOptions = {}): Promise<void> {

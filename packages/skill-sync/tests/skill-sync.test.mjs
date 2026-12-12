@@ -62,11 +62,22 @@ test('skill-sync creates junctions/symlinks idempotently, respects dryRun, prote
       .catch(() => false);
     assert.equal(qoderExistsAfterDry, false);
 
-    // 2. Real sync creates links and preserves conflicts & .system
+    // 1b. Omitting dryRun is also a dry-run: writing user directories requires explicit opt-in.
+    const implicitDry = await syncSkills({ scope: 'global', homeDir, includeOptional: true });
+    assert.equal(implicitDry.dryRun, true);
+    assert.ok(implicitDry.actions.some((a) => a.targetId === 'qoder' && a.action === 'would_link'));
+    const stillMissing = await fs
+      .lstat(path.join(homeDir, '.qoder-cn', 'skills', 'alpha-skill'))
+      .then(() => true)
+      .catch(() => false);
+    assert.equal(stillMissing, false);
+
+    // 2. Real sync (explicit dryRun:false) creates links and preserves conflicts & .system
     const syncRes = await syncSkills({
       scope: 'global',
       homeDir,
       includeOptional: true,
+      dryRun: false,
     });
     assert.ok(syncRes.actions.some((a) => a.targetId === 'qoder' && a.action === 'linked'));
 
@@ -83,6 +94,7 @@ test('skill-sync creates junctions/symlinks idempotently, respects dryRun, prote
       scope: 'global',
       homeDir,
       includeOptional: true,
+      dryRun: false,
     });
     assert.ok(
       secondRes.actions.some(
@@ -105,6 +117,7 @@ test('skill-sync creates junctions/symlinks idempotently, respects dryRun, prote
       homeDir,
       includeOptional: true,
       prune: true,
+      dryRun: false,
     });
     assert.ok(
       pruned.actions.some(
@@ -120,7 +133,7 @@ test('skill-sync creates junctions/symlinks idempotently, respects dryRun, prote
     // 5. Project scope resolution
     const projectDir = path.join(root, 'repo');
     await createSkill(path.join(projectDir, '.agents', 'skills'), 'repo-skill', '# Repo\n');
-    const projRes = await syncSkills({ scope: 'project', projectDir });
+    const projRes = await syncSkills({ scope: 'project', projectDir, dryRun: false });
     assert.ok(projRes.actions.some((a) => a.targetId === 'dsh' && a.action === 'linked'));
     const projDshStat = await fs.lstat(path.join(projectDir, '.dsh', 'skills', 'repo-skill'));
     assert.equal(projDshStat.isSymbolicLink(), true);

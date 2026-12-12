@@ -1,0 +1,88 @@
+/**
+ * Guardrail configuration: every entry here is a deliberate, reviewable exception.
+ * Rules themselves live in engine.mjs; this file must stay small and boring.
+ */
+
+/** Workspace packages and the only packages they may import (besides node builtins). */
+export const PACKAGE_LAYERS = {
+  'acp-core': { internalDeps: [], role: 'protocol kernel: ACP client + process tree' },
+  adapters: { internalDeps: ['acp-core'], role: 'CLI discovery + read-only probe' },
+  'worktree-manager': { internalDeps: [], role: 'git worktree lifecycle' },
+  'collab-mcp': { internalDeps: [], role: 'stdio collaboration MCP server' },
+  swarm: { internalDeps: [], role: 'swarm state kernel + append-only board' },
+  'swarm-mcp': { internalDeps: [], role: 'member-side HTTP MCP server' },
+  'skill-sync': { internalDeps: ['adapters'], role: 'native skill directory links' },
+  'dsh-plugin-agent-mesh': {
+    internalDeps: [
+      'acp-core',
+      'adapters',
+      'collab-mcp',
+      'skill-sync',
+      'swarm',
+      'swarm-mcp',
+      'worktree-manager',
+    ],
+    role: 'DSH composition root (only package allowed to touch every layer)',
+    compositionRoot: true,
+  },
+};
+
+/**
+ * Files allowed to import 'node:child_process'. Everything else must go through these
+ * entry points; new entries require an owner-approved reason recorded here.
+ */
+export const CHILD_PROCESS_ALLOWLIST = {
+  'packages/acp-core/src/process.ts':
+    'the only place an Agent process is spawned; also owns process-tree teardown',
+  'packages/worktree-manager/src/worktree.ts': 'runs local git plumbing for worktrees',
+  'packages/adapters/src/profile-install.ts':
+    'verifies profile dependencies with pnpm/tasklist; no Agent process is spawned',
+  'packages/dsh-plugin-agent-mesh/src/worktree-gate.ts':
+    'DEBT: host-side 0-token gate commands + git probes. Kill-tree logic must reuse acp-core/process.ts',
+};
+
+/** Files allowed to pass shell:true to spawn (they run operator-supplied verification commands). */
+export const SHELL_TRUE_ALLOWLIST = {
+  'packages/dsh-plugin-agent-mesh/src/worktree-gate.ts':
+    'DEBT: verify commands are shell strings by product design; prefer argv arrays',
+};
+
+/** Files allowed to reference forbidden launch flags (the guard itself must name them). */
+export const FORBIDDEN_FLAG_LITERAL_ALLOWLIST = {
+  'packages/acp-core/src/launch-guard.ts': 'the guard that rejects these flags',
+};
+
+/** The one place allowed to map a narrow permission enum onto ACP policies. */
+export const POLICY_MAPPING_ALLOWLIST = {
+  'packages/dsh-plugin-agent-mesh/src/permissions.ts': 'single swarm->ACP permission mapping',
+};
+
+/** Files allowed to create symlinks/junctions (skill distribution is the only legit reason). */
+export const SYMLINK_ALLOWLIST = {
+  'packages/skill-sync/src/sync.ts': 'native skill directory links are this package\'s job',
+};
+
+/** Files allowed to call process.exit(); libraries must throw or return, CLIs fail explicitly. */
+export const PROCESS_EXIT_ALLOWLIST = {
+  'packages/skill-sync/src/cli.ts': 'CLI argument failure exits 1 before any async work',
+};
+
+/** Root-level markdown that may exist. New root docs are rejected: instructions live in AGENTS.md. */
+export const ROOT_MARKDOWN_ALLOWLIST = ['AGENTS.md', 'CLAUDE.md', 'README.md', 'ROADMAP.md'];
+
+/** AI-facing rule text that may exist in this repo. Anything else named like a rule file fails. */
+export const AI_RULE_SURFACE = {
+  'AGENTS.md': 2600,
+  'CLAUDE.md': 700,
+};
+
+/** Root commands docs may advertise; the only supported entry point. */
+export const UNIFIED_CHECK_COMMAND = 'pnpm check';
+
+/** Prefixes where model/HTTP-supplied filesystem paths are acceptable (checked by tests, not lint). */
+export const DOC_PATH_HINT = 'docs/';
+
+/**
+ * Rules that cannot be auto-fixed must state WHY banned + HOW to fix, in the same message.
+ * Keep prescriptions imperative: an agent must be able to fix in one pass from the error alone.
+ */

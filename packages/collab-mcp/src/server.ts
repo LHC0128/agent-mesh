@@ -40,7 +40,7 @@ const TASK_STATUS_SET = new Set<string>(COLLAB_TASK_STATUSES);
  * Strictly the 5 collaboration tools exposed by the Agent Mesh collab MCP server.
  * Never exposes file read/write or shell/command execution tools.
  */
-export const COLLAB_TOOLS: readonly McpToolDefinition[] = [
+export const COLLAB_TOOLS: readonly McpToolDefinition[] = Object.freeze([
   {
     name: 'board_post',
     description: 'Post a collaboration message to the shared agent board.',
@@ -145,7 +145,7 @@ export const COLLAB_TOOLS: readonly McpToolDefinition[] = [
       additionalProperties: false,
     },
   },
-];
+]);
 
 export const COLLAB_TOOL_NAMES = COLLAB_TOOLS.map((tool) => tool.name);
 

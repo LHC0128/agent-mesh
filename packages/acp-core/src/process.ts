@@ -19,6 +19,33 @@ export interface AcpChildProcess {
   terminate(graceMs?: number): Promise<void>;
 }
 
+/**
+ * Kills a process together with all of its descendants.
+ *
+ * On Windows a normal kill only signals the parent, so `taskkill /T` is the only
+ * reliable teardown. It costs ~380-450ms on this machine, but orphaning an agent
+ * process tree is worse than the latency.
+ */
+export async function terminateProcessTree(pid: number | undefined): Promise<void> {
+  if (!pid) return;
+  if (process.platform === 'win32') {
+    try {
+      await execFileAsync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        windowsHide: true,
+        timeout: 5000,
+      });
+      return;
+    } catch {
+      // Fallback to direct kill if taskkill fails (e.g., process already exited).
+    }
+  }
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch {
+    // Already exited.
+  }
+}
+
 function quoteCmdArg(arg: string): string {
   if (!/[\s"&|<>^()]/.test(arg)) return arg;
   return `"${arg.replace(/"/g, '\\"')}"`;
@@ -97,22 +124,7 @@ export function spawnAcpProcess(spec: AcpLaunchSpec, options: { cwd: string }): 
 
   const killTree = async () => {
     if (closed || !child.pid) return;
-    if (process.platform === 'win32') {
-      try {
-        await execFileAsync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
-          windowsHide: true,
-          timeout: 5000,
-        });
-        return;
-      } catch {
-        // Fallback to direct kill if taskkill fails (e.g., process already exited).
-      }
-    }
-    try {
-      child.kill('SIGKILL');
-    } catch {
-      // Already exited.
-    }
+    await terminateProcessTree(child.pid);
   };
 
   const terminate = (graceMs = 3000): Promise<void> => {

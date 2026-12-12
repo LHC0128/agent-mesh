@@ -286,7 +286,8 @@ export async function inspectSkillSync(
 }
 
 export async function syncSkills(options: SyncSkillsOptions = {}): Promise<SyncSkillsResult> {
-  const dryRun = options.dryRun ?? false;
+  // Safe default: only an explicit `dryRun: false` (CLI: --apply) may touch user directories.
+  const dryRun = options.dryRun !== false;
   const prune = options.prune ?? false;
   const createMissingTargetDirs = options.createMissingTargetDirs ?? true;
   const before = await inspectSkillSync(options);

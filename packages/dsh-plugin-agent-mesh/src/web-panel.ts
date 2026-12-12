@@ -1,7 +1,8 @@
 import { readFile, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { AcpPromptContent } from '@agent-mesh/acp-core';
+import type { AcpPermissionPolicy, AcpPromptContent } from '@agent-mesh/acp-core';
 import type { CordisLikeContext } from './dsh-bridge.js';
+import { isAcpPermissionPolicy } from './permissions.js';
 import {
   listProjectFiles,
   normalizePromptContent,
@@ -105,6 +106,30 @@ function requiredString(obj: Record<string, unknown>, key: string): string {
 function optionalString(obj: Record<string, unknown>, key: string): string | undefined {
   const val = obj[key];
   return typeof val === 'string' && val.trim() ? val : undefined;
+}
+
+/**
+ * Destructive flags are never coerced: Boolean("false") is true, which would turn a
+ * safety check into a real merge/force-delete. Missing values use the safe default.
+ */
+function optionalBoolean(obj: Record<string, unknown>, key: string, fallback: boolean): boolean {
+  const val = obj[key];
+  if (val === undefined) return fallback;
+  if (typeof val !== 'boolean') {
+    throw new HttpError(400, `Field '${key}' must be a boolean.`);
+  }
+  return val;
+}
+
+function permissionPolicyFrom(service: AgentMeshService, value: unknown): AcpPermissionPolicy {
+  if (value === undefined) return service.getSettings().defaultPermissionPolicy;
+  if (!isAcpPermissionPolicy(value)) {
+    throw new HttpError(
+      400,
+      "Field 'permissionPolicy' must be one of 'ask_user', 'auto_allow', 'read_only', 'deny_all'.",
+    );
+  }
+  return value;
 }
 
 function parsePromptContent(body: Record<string, unknown>): AcpPromptContent[] {
@@ -540,13 +565,15 @@ export function registerDshWebPanel(
         const body = await readJsonBody(req);
         const adapterId = requiredString(body, 'adapterId');
         const cwd = requiredString(body, 'cwd');
-        const workspaceMode = body.workspaceMode === 'worktree' ? 'worktree' : 'inherit';
-        const permissionPolicy =
-          body.permissionPolicy === 'read_only' ||
-          body.permissionPolicy === 'deny_all' ||
-          body.permissionPolicy === 'ask_user'
-            ? body.permissionPolicy
-            : 'auto_allow';
+        const workspaceMode =
+          body.workspaceMode === undefined
+            ? 'inherit'
+            : body.workspaceMode === 'worktree' || body.workspaceMode === 'inherit'
+              ? body.workspaceMode
+              : (() => {
+                  throw new HttpError(400, "Field 'workspaceMode' must be 'inherit' or 'worktree'.");
+                })();
+        const permissionPolicy = permissionPolicyFrom(service, body.permissionPolicy);
         const view = await service.spawnSession({
           adapterId,
           cwd,
@@ -554,7 +581,7 @@ export function registerDshWebPanel(
           label: optionalString(body, 'label'),
           baseRef: optionalString(body, 'baseRef'),
           permissionPolicy,
-          enableCollabBoard: Boolean(body.enableCollabBoard),
+          enableCollabBoard: optionalBoolean(body, 'enableCollabBoard', false),
           boardFile: optionalString(body, 'boardFile'),
           agentName: optionalString(body, 'agentName'),
           modeId: optionalString(body, 'modeId'),
@@ -612,18 +639,14 @@ export function registerDshWebPanel(
         const sessionId = decodeURIComponent(policyMatch[1]);
         const body = await readJsonBody(req);
         const permissionPolicy =
-          body.permissionPolicy === 'auto_allow' ||
-          body.permissionPolicy === 'read_only' ||
-          body.permissionPolicy === 'deny_all' ||
-          body.permissionPolicy === 'ask_user'
-            ? body.permissionPolicy
-            : undefined;
-        if (!permissionPolicy) {
-          throw new HttpError(
-            400,
-            "Field 'permissionPolicy' must be one of 'ask_user', 'auto_allow', 'read_only', 'deny_all'.",
-          );
-        }
+          body.permissionPolicy === undefined
+            ? (() => {
+                throw new HttpError(
+                  400,
+                  "Field 'permissionPolicy' must be one of 'ask_user', 'auto_allow', 'read_only', 'deny_all'.",
+                );
+              })()
+            : permissionPolicyFrom(service, body.permissionPolicy);
         const session = service.setPermissionPolicy(sessionId, permissionPolicy);
         sendJson(res, 200, { ok: true, session });
         return;
@@ -665,13 +688,19 @@ export function registerDshWebPanel(
         const sessionId = decodeURIComponent(mergeMatch[1]);
         const body = await readJsonBody(req);
         const strategy =
-          body.strategy === 'ff-only' || body.strategy === 'squash' ? body.strategy : 'merge';
+          body.strategy === undefined
+            ? 'merge'
+            : body.strategy === 'ff-only' || body.strategy === 'squash' || body.strategy === 'merge'
+              ? body.strategy
+              : (() => {
+                  throw new HttpError(400, "Field 'strategy' must be 'merge', 'ff-only' or 'squash'.");
+                })();
         const result = await service.merge(sessionId, {
           targetBranch: optionalString(body, 'targetBranch'),
           strategy,
-          dryRun: Boolean(body.dryRun),
-          autoCommitDirty:
-            typeof body.autoCommitDirty === 'boolean' ? body.autoCommitDirty : true,
+          // Safe default: merging is destructive, so dry-run unless the caller opted in.
+          dryRun: optionalBoolean(body, 'dryRun', true),
+          autoCommitDirty: optionalBoolean(body, 'autoCommitDirty', false),
           commitMessage: optionalString(body, 'commitMessage'),
         });
         sendJson(res, 200, result);
@@ -683,9 +712,9 @@ export function registerDshWebPanel(
         const sessionId = decodeURIComponent(closeMatch[1]);
         const body = await readJsonBody(req);
         await service.closeSession(sessionId, {
-          removeWorktree: Boolean(body.removeWorktree),
-          deleteBranch: Boolean(body.deleteBranch),
-          force: Boolean(body.force),
+          removeWorktree: optionalBoolean(body, 'removeWorktree', false),
+          deleteBranch: optionalBoolean(body, 'deleteBranch', false),
+          force: optionalBoolean(body, 'force', false),
         });
         sendJson(res, 200, { ok: true, sessionId });
         return;
@@ -745,9 +774,9 @@ export function registerDshWebPanel(
           scope,
           projectDir: optionalString(body, 'projectDir'),
           targets,
-          dryRun: Boolean(body.dryRun),
-          prune: Boolean(body.prune),
-          includeOptional: Boolean(body.includeOptional),
+          dryRun: optionalBoolean(body, 'dryRun', true),
+          prune: optionalBoolean(body, 'prune', false),
+          includeOptional: optionalBoolean(body, 'includeOptional', false),
         });
         sendJson(res, 200, result);
         return;

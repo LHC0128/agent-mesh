@@ -388,10 +388,25 @@ test('web-panel serves UI, rejects untrusted Host, streams SSE, resolves ask_use
     assert.equal(dryMerge.status, 200);
     assert.equal((await dryMerge.json()).ok, true);
 
+    // Omitting dryRun must be preflight-only (safe default), never a real merge.
+    const implicitMerge = await fetch(`${baseUrl}/agent-mesh/api/sessions/${wtView.session.id}/merge`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(implicitMerge.status, 200);
+    const implicitMergeJson = await implicitMerge.json();
+    assert.equal(implicitMergeJson.merged, false);
+    assert.equal(implicitMergeJson.dryRun, true);
+
     const realMerge = await fetch(`${baseUrl}/agent-mesh/api/sessions/${wtView.session.id}/merge`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ commitMessage: 'Merge from web panel' }),
+      body: JSON.stringify({
+        dryRun: false,
+        autoCommitDirty: true,
+        commitMessage: 'Merge from web panel',
+      }),
     });
     assert.equal(realMerge.status, 200);
     assert.equal((await realMerge.json()).merged, true);

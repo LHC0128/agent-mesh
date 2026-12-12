@@ -10,14 +10,15 @@ function parseArgs(argv: string[]) {
   let projectDir: string | undefined;
   let sourceDir: string | undefined;
   let targets: string[] | undefined;
-  let dryRun = false;
+  let dryRun = true;
   let prune = false;
   let includeOptional = false;
   let json = false;
 
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
-    if (arg === '--dry-run') dryRun = true;
+    if (arg === '--apply') dryRun = false;
+    else if (arg === '--dry-run') dryRun = true;
     else if (arg === '--prune') prune = true;
     else if (arg === '--include-optional') includeOptional = true;
     else if (arg === '--json') json = true;

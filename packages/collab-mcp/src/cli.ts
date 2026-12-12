@@ -48,7 +48,8 @@ async function main(): Promise<void> {
   });
 
   await server.run();
-  process.exit(0);
+  // Exit normally: process.exit(0) would truncate buffered stdout responses.
+  process.exitCode = 0;
 }
 
 main().catch((err) => {

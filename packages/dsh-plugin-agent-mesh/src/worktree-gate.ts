@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
+import { terminateProcessTree } from '@agent-mesh/acp-core';
 import type { SwarmPostKind } from '@agent-mesh/swarm';
 
 const execFileAsync = promisify(execFile);
@@ -55,23 +56,19 @@ function truncateTailUtf8(buf: Buffer, maxBytes: number): string {
   return buf.subarray(start).toString('utf8');
 }
 
-async function killProcessTree(pid: number | undefined, killFallback: () => void): Promise<void> {
-  if (!pid) return;
-  if (process.platform === 'win32') {
-    try {
-      await execFileAsync('taskkill', ['/PID', String(pid), '/T', '/F'], {
-        windowsHide: true,
-        timeout: 5000,
-      });
-      return;
-    } catch {
-      // Process may already have exited; fall through to direct kill.
-    }
-  }
+/** Git helper shared by the gate probes; returns null instead of throwing when git is unavailable. */
+async function gitOutput(cwd: string, args: string[]): Promise<string | null> {
   try {
-    killFallback();
+    const { stdout } = await execFileAsync('git', args, {
+      cwd,
+      windowsHide: true,
+      encoding: 'utf8',
+      maxBuffer: 2 * 1024 * 1024,
+      timeout: 15_000,
+    });
+    return stdout;
   } catch {
-    // Already exited.
+    return null;
   }
 }
 
@@ -129,7 +126,7 @@ async function runGateCommand(
 
     const timer = setTimeout(() => {
       timedOut = true;
-      void killProcessTree(child.pid, () => child.kill('SIGKILL')).finally(() => {
+      void terminateProcessTree(child.pid).finally(() => {
         // Give the close event a moment to fire naturally, otherwise settle explicitly.
         const fallback = setTimeout(() => finish(null), 1000);
         fallback.unref();
@@ -150,24 +147,9 @@ async function runGateCommand(
 export async function collectWorktreeDiffSummary(
   cwd: string,
 ): Promise<{ diffStat: string; changedFiles: string[] }> {
-  const execGit = async (args: string[]): Promise<string | null> => {
-    try {
-      const { stdout } = await execFileAsync('git', args, {
-        cwd,
-        windowsHide: true,
-        encoding: 'utf8',
-        maxBuffer: 2 * 1024 * 1024,
-        timeout: 15_000,
-      });
-      return stdout;
-    } catch {
-      return null;
-    }
-  };
-
   const [statusOut, headDiffStat] = await Promise.all([
-    execGit(['-c', 'core.quotePath=false', 'status', '--porcelain']),
-    execGit(['diff', '--stat', 'HEAD']),
+    gitOutput(cwd, ['-c', 'core.quotePath=false', 'status', '--porcelain']),
+    gitOutput(cwd, ['diff', '--stat', 'HEAD']),
   ]);
   const changedFiles: string[] = [];
   if (statusOut) {
@@ -182,7 +164,7 @@ export async function collectWorktreeDiffSummary(
 
   let diffStat = headDiffStat?.trim() ?? '';
   if (!diffStat) {
-    diffStat = (await execGit(['diff', '--stat']))?.trim() ?? '';
+    diffStat = (await gitOutput(cwd, ['diff', '--stat']))?.trim() ?? '';
   }
   if (diffStat.length > MAX_DIFF_STAT_CHARS) {
     diffStat = `${diffStat.slice(0, MAX_DIFF_STAT_CHARS)}\n...(truncated)`;
@@ -196,24 +178,10 @@ export async function collectWorktreeDiffSummary(
  * whether a worker turn actually modified repository state.
  */
 export async function getWorktreeStatusFingerprint(cwd: string): Promise<string | null> {
-  const execGit = async (args: string[]): Promise<string | null> => {
-    try {
-      const { stdout } = await execFileAsync('git', args, {
-        cwd,
-        windowsHide: true,
-        encoding: 'utf8',
-        maxBuffer: 2 * 1024 * 1024,
-        timeout: 10_000,
-      });
-      return stdout;
-    } catch {
-      return null;
-    }
-  };
   // `status --porcelain=v2 --branch` emits `# branch.oid <sha>` + tracked/untracked state in one git spawn.
   const [statusV2, diffStat] = await Promise.all([
-    execGit(['-c', 'core.quotePath=false', 'status', '--porcelain=v2', '--branch']),
-    execGit(['diff', '--numstat']),
+    gitOutput(cwd, ['-c', 'core.quotePath=false', 'status', '--porcelain=v2', '--branch']),
+    gitOutput(cwd, ['diff', '--numstat']),
   ]);
   if (statusV2 === null) return null;
   return `${statusV2}\n---\n${diffStat ?? ''}`;

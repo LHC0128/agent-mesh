@@ -5,7 +5,9 @@
   "scripts": {
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test",
+    "test": "pnpm run build && pnpm -r test",
+    "check": "node tools/check.mjs",
+    "check:rules": "node tools/guardrails/selftest.mjs && node tools/guardrails/run.mjs",
     "probe": "node packages/adapters/dist/cli-probe.js",
     "dsh:profile-install": "node packages/adapters/dist/cli-profile-install.js",
     "skills:sync": "node packages/skill-sync/dist/cli.js"

@@ -9,6 +9,7 @@ import type {
   SessionConfigOption,
   SessionModeState,
 } from '@agent-mesh/acp-core';
+import { isAcpPermissionPolicy } from './permissions.js';
 
 export interface AdapterOverrideConfig {
   enabled?: boolean;
@@ -65,12 +66,7 @@ export function createDefaultSettings(): AgentMeshSettings {
 }
 
 function isValidPolicy(value: unknown): value is AcpPermissionPolicy {
-  return (
-    value === 'auto_allow' ||
-    value === 'read_only' ||
-    value === 'deny_all' ||
-    value === 'ask_user'
-  );
+  return isAcpPermissionPolicy(value);
 }
 
 function optTrimmedString(value: unknown): string | undefined {
@@ -165,17 +161,49 @@ export function normalizeSettings(
   };
 }
 
+/**
+ * Reads a JSON data file. A corrupt file is moved aside (never silently overwritten on the
+ * next save) so the user can recover it; a missing file is simply a first run.
+ */
+function readJsonDataFileSync(target: string, label: string): unknown {
+  let text: string;
+  try {
+    text = fsSync.readFileSync(target, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    quarantineCorruptFileSync(target, label, error);
+    return undefined;
+  }
+  try {
+    return JSON.parse(text) as unknown;
+  } catch (error) {
+    quarantineCorruptFileSync(target, label, error);
+    return undefined;
+  }
+}
+
+function quarantineCorruptFileSync(target: string, label: string, error: unknown): void {
+  const message = error instanceof Error ? error.message : String(error);
+  const backup = `${target}.corrupt-${Date.now()}`;
+  try {
+    fsSync.renameSync(target, backup);
+    console.warn(
+      `[agent-mesh] ${label} at ${target} was unreadable (${message}); quarantined to ${backup} and fell back to defaults.`,
+    );
+  } catch (renameError) {
+    const renameMessage = renameError instanceof Error ? renameError.message : String(renameError);
+    console.warn(
+      `[agent-mesh] ${label} at ${target} was unreadable (${message}); quarantine failed (${renameMessage}).`,
+    );
+  }
+}
+
 export function loadSettingsSync(configFile: string | null | undefined): AgentMeshSettings {
   const target = configFile === undefined ? DEFAULT_CONFIG_FILE : configFile;
   if (!target) {
     return createDefaultSettings();
   }
-  try {
-    const text = fsSync.readFileSync(target, 'utf8');
-    return normalizeSettings(JSON.parse(text));
-  } catch {
-    return createDefaultSettings();
-  }
+  return normalizeSettings(readJsonDataFileSync(target, 'agent-mesh config'));
 }
 
 const TRANSIENT_FS_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
@@ -297,18 +325,14 @@ export function loadBindingsSync(
 ): Record<string, SessionBindingRecord> {
   const target = resolveBindingsFile(configFile);
   if (!target) return {};
-  try {
-    const raw = JSON.parse(fsSync.readFileSync(target, 'utf8')) as unknown;
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-    const out: Record<string, SessionBindingRecord> = {};
-    for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
-      const normalized = normalizeBindingRecord(id, value);
-      if (normalized) out[id] = normalized;
-    }
-    return out;
-  } catch {
-    return {};
+  const raw = readJsonDataFileSync(target, 'agent-mesh bindings');
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, SessionBindingRecord> = {};
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    const normalized = normalizeBindingRecord(id, value);
+    if (normalized) out[id] = normalized;
   }
+  return out;
 }
 
 export async function saveBindings(
@@ -366,18 +390,14 @@ export function loadCapabilitiesSync(
 ): Record<string, AdapterCapabilitySnapshot> {
   const target = resolveCapabilitiesFile(configFile);
   if (!target) return {};
-  try {
-    const raw = JSON.parse(fsSync.readFileSync(target, 'utf8')) as unknown;
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-    const out: Record<string, AdapterCapabilitySnapshot> = {};
-    for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
-      const normalized = normalizeCapabilitySnapshot(value);
-      if (normalized) out[id] = normalized;
-    }
-    return out;
-  } catch {
-    return {};
+  const raw = readJsonDataFileSync(target, 'agent-mesh capabilities');
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, AdapterCapabilitySnapshot> = {};
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    const normalized = normalizeCapabilitySnapshot(value);
+    if (normalized) out[id] = normalized;
   }
+  return out;
 }
 
 export async function saveCapabilities(

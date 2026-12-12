@@ -76,14 +76,8 @@ flowchart TB
 - **进程预热池（`AcpWarmPool`）**：利用实测特征（CLI 首次 `session/new` 需 2.5–4.2s，热进程复用仅需 25–129ms），在 Swarm 启动与交互切换时提前并行完成 `spawn → initialize → session/new`（零推理、零配置写入），并以槽位令牌保证 `mcpServers` 签名一致，领用时原地重绑定成员身份。
 - **增量传输与轻量接口**：`/agent-mesh/api/state?lite=1`、内联详情的 `/agent-mesh/api/swarms` 与携带增量 `view` / `members` / `boardHeadSeq` 的 SSE 推送，避免事件风暴引发的全量重拉。
 
-### 5. 7 条不可逾越的架构红线
-1. **绝不代理编码工具**：100% 使用各 CLI 原生工具，不实现文件/命令代工层。
-2. **绝不阉割目标 Agent 能力**：不传 `--tools ""`，不在 Worktree 写任务中禁用编辑或终端工具。
-3. **绝不伪造环境与 `cwd`**：`cwd` 必须是真实项目或 Worktree 根目录，完整继承用户真实环境变量与原生配置。
-4. **绝不强迫中心化导入 Skill / MCP**：原生发现优先，跨 CLI 共享 Skill 仅靠目录软链 / NTFS Junction。
-5. **绝不使用磁盘信箱轮询或独立 ESBuild 打包外壳**：直连 stdio JSON-RPC 管道与进程内 HTTP MCP 网关。
-6. **绝不伪造成功或静默降级**：能力缺口与启动违规在协商前明确报错，退出必清子进程树。
-7. **绝不把静态声明混同于实机验证**：严格区分文档预期、Fake ACP 单测、只读握手探针与真实推理验收。
+### 5. 工程红线与判断底线
+可机械检查的部分已落地为强制规则：跨包边界、阉割启动参数、伪造身份环境变量、子进程入口、软链接归属、破坏性操作安全默认、AI 文档预算。`pnpm check` 会拦住违规并给出修复处方；其余为人工判断底线，见 [AGENTS.md](AGENTS.md)，此处不再维护第二份副本。
 
 ---
 
@@ -118,13 +112,11 @@ flowchart TB
 
 ## 快速开始
 
-### 安装、构建与测试
+### 安装与一键校验
 
 ```powershell
 pnpm install
-pnpm build
-pnpm typecheck
-pnpm test
+pnpm check   # 构建 + 类型/死代码 + 架构红线扫描 + 全部测试
 ```
 
 ### 只读检测主力 ACP CLI（零模型推理）
@@ -137,10 +129,12 @@ pnpm probe qoder
 pnpm probe antigravity
 ```
 
-### 同步本机原生 Skill 目录
+### 同步本机原生 Skill 目录（默认只预演）
 
 ```powershell
-pnpm skills:sync
+pnpm skills:sync              # 状态检查，不写盘
+pnpm skills:sync sync         # 预演同步（dry-run）
+pnpm skills:sync sync --apply # 真正建立软链 / Junction
 ```
 
 ### 隔离 DSH Profile 挂载与性能基线
@@ -157,6 +151,7 @@ node bench/run-all.mjs
 
 ## 相关文档
 
-- [AGENTS.md](AGENTS.md) — 工程准则、架构红线、模块导航与 Windows 环境注意事项
+- [AGENTS.md](AGENTS.md) — 工程底线、本机环境事实与统一检查入口
 - [ROADMAP.md](ROADMAP.md) — 分阶段路线图与已交付里程碑（Phase 0 – Phase 6）
 - [docs/ADAPTER_MATRIX.md](docs/ADAPTER_MATRIX.md) — 本机实测能力矩阵与真机验收记录
+- [tools/guardrails/](tools/guardrails/) — 架构红线/危险默认值/AI 文档预算的机器强制实现（存量欠债见 `baseline.json`）
