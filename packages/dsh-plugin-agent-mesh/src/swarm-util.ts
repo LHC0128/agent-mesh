@@ -1,0 +1,38 @@
+import os from 'node:os';
+import path from 'node:path';
+import type { ManagedAcpSession } from '@agent-mesh/acp-core';
+
+import { DEFAULT_CONFIG_FILE } from './config-store.js';
+import type { SwarmRuntime } from './swarm-types.js';
+
+/** Resolves the directory that holds `<swarmId>.json` state files (never inside a repo). */
+export function resolveSwarmDir(
+  configFile: string | null | undefined,
+  override?: string,
+): string {
+  if (override && override.trim()) return path.resolve(override.trim());
+  if (configFile === null) return path.join(os.tmpdir(), 'agent-mesh-swarms');
+  const base = configFile === undefined ? DEFAULT_CONFIG_FILE : configFile;
+  return path.join(path.dirname(base), 'swarms');
+}
+
+export function currentModelId(session: ManagedAcpSession): string | null {
+  const option = session.configOptions?.find(
+    (opt) => opt.category === 'model' || opt.id === 'model',
+  );
+  const value = option?.currentValue ?? session.models?.currentModelId;
+  return typeof value === 'string' ? value : null;
+}
+
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export function requireRuntime(
+  runtimes: Map<string, SwarmRuntime>,
+  swarmId: string,
+): SwarmRuntime {
+  const rt = runtimes.get(swarmId);
+  if (!rt) throw new Error(`Unknown swarm: ${swarmId}`);
+  return rt;
+}

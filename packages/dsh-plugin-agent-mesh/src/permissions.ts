@@ -32,3 +32,12 @@ export function requireAcpPermissionPolicy(value: unknown): AcpPermissionPolicy 
 export function toAcpPermission(permission: SwarmPermission): AcpPermissionPolicy {
   return permission === 'read_only' ? 'read_only' : 'auto_allow';
 }
+
+/**
+ * Reverse direction: an ACP policy collapses onto the swarm's two levels. Both deny_all and
+ * read_only mean "no writes"; ask_user/auto_allow stay writable (ask_user only gates approval,
+ * it never widens access beyond workspace_full).
+ */
+export function toSwarmPermission(policy: AcpPermissionPolicy): SwarmPermission {
+  return policy === 'read_only' || policy === 'deny_all' ? 'read_only' : 'workspace_full';
+}

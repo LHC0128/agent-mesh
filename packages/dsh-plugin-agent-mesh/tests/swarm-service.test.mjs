@@ -1271,3 +1271,77 @@ test('concurrent same-adapter spawns and mid-spawn @all wakes never fail with "M
     await harness.dispose();
   }
 });
+test('a member with no explicit preference inherits the adapter/global defaults ("跟随全局")', async () => {
+  const harness = await createHarness();
+  try {
+    // Global workspace mode is 当前目录 while this adapter overrides 独立工作树 + model + effort:
+    // the adapter layer must win, and a member that was never configured must not silently keep
+    // whatever the CLI session happened to start with.
+    await harness.service.updateSettings({
+      defaultPermissionPolicy: 'auto_allow',
+      defaultWorkspaceMode: 'inherit',
+      adapters: {
+        worker: {
+          defaultModelId: 'fake-model-b',
+          defaultReasoningEffort: 'high',
+          workspaceMode: 'worktree',
+        },
+      },
+    });
+    const settings = harness.service.getSettings();
+    assert.equal(settings.adapters.worker.defaultReasoningEffort, 'high');
+
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'auto_allow',
+    });
+    const started = await harness.swarm.start({
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'inherit global defaults\nNATIVE_TOOL@coordinator',
+      allowedAdapters: ['coord', 'worker'],
+      slots: [{ adapterId: 'worker' }],
+    });
+    await harness.swarm.idle(started.swarm.id);
+
+    const producer = await harness.logs();
+    const coordinatorPrompt = producer.find(
+      (record) => record.type === 'prompt' && record.sessionId === coordinator.session.acpSessionId,
+    );
+    assert.ok(coordinatorPrompt, 'expected a coordinator prompt');
+    assert.match(
+      coordinatorPrompt.text,
+      /workspace_mode="worktree"/,
+      'the dispatch prompt must state the resolved workspace mode instead of leaving it to the coordinator',
+    );
+
+    const spawned = await harness.swarm.spawnMember(started.swarm.id, {
+      adapterId: 'worker',
+      name: 'w-inherit',
+      brief: 'work with inherited defaults',
+      permission: 'workspace_full',
+    });
+    await harness.swarm.idle(started.swarm.id);
+
+    const member = harness.swarm.detail(started.swarm.id).members.find((m) => m.name === 'w-inherit');
+    assert.ok(member && spawned, 'the inherited-default worker must be spawned');
+    assert.equal(member.model, 'fake-model-b', 'the adapter default model is applied');
+    assert.equal(member.reasoningEffort, 'high', 'the adapter default reasoning effort is applied');
+    assert.equal(member.workspaceMode, 'worktree', 'the adapter default workspace mode is applied');
+
+    const logs = await harness.logs();
+    const memberSession = logs.find(
+      (record) => record.type === 'session_new' && norm(record.cwd) === norm(member.worktreePath),
+    );
+    assert.ok(memberSession, 'expected the member worktree session');
+    assert.deepEqual(
+      logs
+        .filter((record) => record.type === 'set_config_option' && record.sessionId === memberSession.sessionId)
+        .map((record) => record.value),
+      ['high'],
+      'the inherited reasoning effort is applied through session/set_config_option',
+    );
+  } finally {
+    await harness.dispose();
+  }
+});

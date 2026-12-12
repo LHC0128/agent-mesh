@@ -4,13 +4,6 @@
   "entries": [
     {
       "rule": "structure/max-file-lines",
-      "file": "packages/dsh-plugin-agent-mesh/src/swarm-service.ts",
-      "snippetHash": "5469254f741d5d27",
-      "count": 1,
-      "reason": "上帝对象：prompt/令牌/回合/成员/生命周期混在一起；本轮按职责拆分，拆分完成后删除本条"
-    },
-    {
-      "rule": "structure/max-file-lines",
       "file": "packages/swarm/src/store.ts",
       "snippetHash": "6e557651fe388452",
       "count": 1,
@@ -18,7 +11,7 @@
     }
   ],
   "budget": {
-    "entries": 2,
-    "occurrences": 2
+    "entries": 1,
+    "occurrences": 1
   }
 }

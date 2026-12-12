@@ -1073,6 +1073,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return map[key] || map[key.toLowerCase()] || fallback || key;
     }
 
+    /** The swarm only has read_only / workspace_full: unknown ACP policies must stay read-only. */
+    function swarmPermissionFromPolicy(policy) {
+      return policy === 'read_only' || policy === 'deny_all' ? 'read_only' : 'workspace_full';
+    }
+
     /** Handles both flat ACP config options and grouped `{ group, name, options }` lists. */
     function flattenConfigOptions(rawOptions) {
       if (!Array.isArray(rawOptions)) return [];
@@ -1570,7 +1575,13 @@ button.am-board-pill:hover{filter:brightness(.96)}
             return existing;
           }
         }
-        const permission = prev.permissionCeiling || 'workspace_full';
+        // Fail-closed defaults: a member is never allowed to be more permissive than the swarm
+        // ceiling or the workspace-wide policy, and an empty model/effort/workspace means
+        // "跟随全局" (the backend resolves it to the adapter override, then the global setting).
+        const ceiling = prev.permissionCeiling || 'workspace_full';
+        const globalPermission = swarmPermissionFromPolicy(this.settings?.defaultPermissionPolicy);
+        const permission =
+          ceiling === 'read_only' || globalPermission === 'read_only' ? 'read_only' : 'workspace_full';
         const slot = {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           adapterId,
@@ -1578,7 +1589,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
           model: '',
           reasoningEffort: '',
           permission,
-          workspaceMode: permission === 'read_only' ? 'inherit' : 'worktree',
+          workspaceMode: permission === 'read_only' ? 'inherit' : '',
         };
         this.swarmDraftBySession.set(sessionId, {
           ...prev,
@@ -3495,7 +3506,9 @@ button.am-board-pill:hover{filter:brightness(.96)}
             type: 'button',
             className: 'am-tool-btn',
             'data-on': String(on),
-            title: on ? '新会话使用独立 Git 工作树' : '新会话直接使用当前目录',
+            title: on
+              ? '新会话使用独立 Git 工作树（仅作用于当前会话，不改变 Swarm 成员）'
+              : '新会话直接使用当前目录（仅作用于当前会话，不改变 Swarm 成员）',
             onClick: () => setOpen((v) => !v),
           },
           on ? h(BranchIcon, { size: 14 }) : h(FolderIcon, { size: 14 }),
@@ -3641,7 +3654,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
           {
             type: 'button',
             className: 'am-tool-btn',
-            title: '模型与推理设置',
+            title: '模型与推理设置（仅作用于当前会话，不改变 Swarm 成员）',
             onClick: toggleOpen,
           },
           h('span', null, hasModels ? shorten(modelLabel, 24) : hasModes ? modeLabel : '配置'),
@@ -3857,7 +3870,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
             type: 'button',
             className: 'am-tool-btn',
             'data-permission': current.id,
-            title: `工具执行权限：${current.label}`,
+            title: `工具执行权限：${current.label}（仅作用于当前会话，不改变 Swarm 成员）`,
             onClick: () => setOpen((v) => !v),
           },
           h(ShieldIcon, { size: 14 }),
@@ -4379,6 +4392,19 @@ button.am-board-pill:hover{filter:brightness(.96)}
       const caps = extractCaps(adapter, null);
       const isProbing = s.probingIds.has(slot.adapterId);
       const headerLabel = slotLabel || slot.name || displayAdapterName(slot.adapterId, adapter?.title);
+      // What "跟随全局" actually resolves to: the per-adapter override first, then the
+      // workspace-wide setting. Shown inline so an empty field never looks like "unknown".
+      const globalWorkspaceMode =
+        adapter?.workspaceMode || s.settings?.defaultWorkspaceMode || 'inherit';
+      const workspaceModeLabel = globalWorkspaceMode === 'worktree' ? '独立工作树' : '当前目录';
+      const globalEffortId = adapter?.defaultReasoningEffort || caps.efforts?.currentId || '';
+      const globalEffortOption = (caps.efforts?.options || []).find((o) => o.id === globalEffortId);
+      const globalEffortLabel = globalEffortId
+        ? localizeOption(EFFORT_LABELS, globalEffortId, globalEffortOption?.label || globalEffortId)
+        : '';
+      const globalModelId = adapter?.defaultModelId || '';
+      const globalModelLabel =
+        (caps.models?.options || []).find((m) => m.id === globalModelId)?.label || globalModelId;
 
       React.useEffect(() => {
         s.ensureProbed(slot.adapterId);
@@ -4418,7 +4444,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
                     value: slot.model || '',
                     onChange: (e) => onUpdate({ model: e.target.value }),
                   },
-                  h('option', { value: '' }, '跟随默认模型'),
+                  h(
+                    'option',
+                    { value: '' },
+                    globalModelLabel ? `跟随全局模型（${globalModelLabel}）` : '跟随全局模型',
+                  ),
                   ...renderSelectOptions(caps.models.options),
                 )
               : h('input', {
@@ -4456,6 +4486,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
               'select',
               {
                 className: 'am-select',
+                title: '默认继承本次协同的权限上限',
                 value: slot.permission || 'workspace_full',
                 onChange: (e) => {
                   const nextPermission = e.target.value;
@@ -4478,9 +4509,10 @@ button.am-board-pill:hover{filter:brightness(.96)}
               'select',
               {
                 className: 'am-select',
-                value: slot.workspaceMode || 'worktree',
+                value: slot.workspaceMode || '',
                 onChange: (e) => onUpdate({ workspaceMode: e.target.value }),
               },
+              h('option', { value: '' }, `跟随全局（${workspaceModeLabel}）`),
               h('option', { value: 'worktree' }, '独立工作树（推荐）'),
               h('option', { value: 'inherit' }, '共享当前目录'),
             ),
@@ -4500,9 +4532,10 @@ button.am-board-pill:hover{filter:brightness(.96)}
                     type: 'button',
                     className: 'am-chip-toggle',
                     'data-on': String(!slot.reasoningEffort),
+                    title: '跟随适配器全局默认（设置 → 该智能体 → 默认思考强度）',
                     onClick: () => onUpdate({ reasoningEffort: '' }),
                   },
-                  '默认',
+                  globalEffortLabel ? `跟随全局（${globalEffortLabel}）` : '跟随全局',
                 ),
                 ...caps.efforts.options.map((opt) =>
                   h(
@@ -4520,6 +4553,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
               ),
             )
           : null,
+        h(
+          'div',
+          { className: 'am-row-hint' },
+          '只作用于这个 Swarm 成员；当前会话自己的模型 / 权限 / 工作区由下方输入框的选择器控制，两者互不覆盖。',
+        ),
         h(
           'div',
           { className: 'am-footer-bar' },
