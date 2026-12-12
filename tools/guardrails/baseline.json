@@ -4,13 +4,6 @@
   "entries": [
     {
       "rule": "structure/max-file-lines",
-      "file": "packages/dsh-plugin-agent-mesh/src/service.ts",
-      "snippetHash": "2c4a8d67aad1e12a",
-      "count": 1,
-      "reason": "上帝对象：会话/审批/预热/文件索引混在一起；本轮按职责拆分，拆分完成后删除本条"
-    },
-    {
-      "rule": "structure/max-file-lines",
       "file": "packages/dsh-plugin-agent-mesh/src/swarm-service.ts",
       "snippetHash": "5469254f741d5d27",
       "count": 1,
@@ -25,7 +18,7 @@
     }
   ],
   "budget": {
-    "entries": 3,
-    "occurrences": 3
+    "entries": 2,
+    "occurrences": 2
   }
 }
