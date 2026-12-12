@@ -123,7 +123,7 @@ export class AcpConnection {
   }
 
   static connect(spec: AcpLaunchSpec, options: AcpConnectionOptions): AcpConnection {
-    const proc = spawnAcpProcess(spec, { cwd: options.cwd });
+    const proc = spawnAcpProcess(spec, { cwd: options.cwd, onDiagnostic: options.onDiagnostic });
     const policy = options.permissionPolicy ?? 'deny_all';
     const timeoutMs = options.requestTimeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
 

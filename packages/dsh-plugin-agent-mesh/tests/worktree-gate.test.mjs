@@ -10,6 +10,7 @@ import {
   AgentMeshService,
   SwarmService,
   parseVerifyCommand,
+  resolveVerifySpawnPlan,
   runWorktreeGate,
 } from '../dist/index.js';
 
@@ -339,6 +340,32 @@ test('runWorktreeGate rejects shell syntax and empty commands without executing 
     const substitution = await runWorktreeGate({ cwd: repo, commands: ['echo $(whoami)'] });
     assert.equal(substitution.passed, false);
     assert.match(substitution.error, /未加引号的 shell 元字符/);
+
+    // Literal quotes/percent signs would be re-parsed or expanded by cmd.exe once a batch shim
+    // is involved, so even "escaped"/quoted forms must be rejected instead of passed through.
+    const quoteBreak = await runWorktreeGate({
+      cwd: repo,
+      commands: ['tool "a\\" & calc"'],
+    });
+    assert.equal(quoteBreak.passed, false);
+    assert.equal(quoteBreak.commands.length, 0);
+    assert.match(quoteBreak.error, /字面双引号/);
+
+    const percentLiteral = await runWorktreeGate({
+      cwd: repo,
+      commands: ["tool '%PATH%'"],
+    });
+    assert.equal(percentLiteral.passed, false);
+    assert.equal(percentLiteral.commands.length, 0);
+    assert.match(percentLiteral.error, /不能包含 '%'/);
+
+    // cmd.exe would expand %VAR% and treat ^ as an escape once a .cmd shim is involved.
+    for (const cmdExpansion of ['echo %PATH%', 'echo hi ^& echo bye']) {
+      const expansion = await runWorktreeGate({ cwd: repo, commands: [cmdExpansion] });
+      assert.equal(expansion.passed, false);
+      assert.equal(expansion.commands.length, 0, 'cmd expansion syntax must not reach any process');
+      assert.match(expansion.error, /未加引号的 shell 元字符/);
+    }
   } finally {
     await fs.rm(root, { recursive: true, force: true }).catch(() => {});
   }
@@ -351,17 +378,22 @@ test('runWorktreeGate parses quotes and backslash escapes into argv without a sh
     '-e',
     'console.log(1)',
   ]);
-  assert.deepEqual(parseVerifyCommand(`"${exe}" -e 'console.log("single")'`), [
+  // Double quotes inside single quotes would be literal quotes; they are rejected because the
+  // Windows batch-shim wrapper would let cmd.exe re-parse them. Use the inverse nesting instead.
+  assert.deepEqual(parseVerifyCommand(`"${exe}" -e "console.log('single')"`), [
     exe,
     '-e',
-    'console.log("single")',
+    "console.log('single')",
   ]);
+  assert.throws(() => parseVerifyCommand(`"${exe}" -e 'console.log("single")'`), /字面双引号/);
   assert.deepEqual(parseVerifyCommand('tool hello\\ world'), ['tool', 'hello world']);
   assert.deepEqual(parseVerifyCommand('"C:\\some dir\\node.exe" --flag'), [
     'C:\\some dir\\node.exe',
     '--flag',
   ]);
-  assert.deepEqual(parseVerifyCommand('"a \\"b\\" c"'), ['a "b" c']);
+  // A literal double quote cannot be passed safely through the Windows batch-shim wrapper,
+  // so it is rejected instead of being silently mangled or re-parsed by cmd.exe.
+  assert.throws(() => parseVerifyCommand('"a \\"b\\" c"'), /字面双引号/);
 
   const { root, repo } = await createTempRepo();
   try {
@@ -393,6 +425,40 @@ test('runWorktreeGate parses quotes and backslash escapes into argv without a sh
     });
     assert.equal(quotedMeta.passed, true);
     assert.match(quotedMeta.commands[0].outputTail, /quoted ok; not shell/);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test('verify commands can run .cmd batch shims without opening a shell to arbitrary syntax', async () => {
+  if (process.platform !== 'win32') {
+    // .cmd/.bat shims only exist on Windows; the non-Windows plan is a plain argv spawn.
+    assert.deepEqual(resolveVerifySpawnPlan(['node', '--version']), {
+      command: 'node',
+      args: ['--version'],
+    });
+    return;
+  }
+
+  const { root, repo } = await createTempRepo();
+  try {
+    const shim = path.join(repo, 'verify-shim.cmd');
+    await fs.writeFile(shim, '@echo off\r\nexit /b 0\r\n', 'utf8');
+
+    const plan = resolveVerifySpawnPlan([shim]);
+    assert.equal(plan.command, process.env.ComSpec ?? 'cmd.exe', 'batch shims run through cmd.exe');
+    assert.deepEqual(plan.args.slice(0, 3), ['/d', '/s', '/c']);
+    assert.match(plan.args[3], /verify-shim\.cmd/, 'the resolved shim path is part of the command line');
+    assert.equal(plan.windowsVerbatimArguments, true, 'the command line is passed verbatim, not re-quoted');
+    assert.deepEqual(resolveVerifySpawnPlan([process.execPath, '-v']), {
+      command: process.execPath,
+      args: ['-v'],
+    });
+
+    const report = await runWorktreeGate({ cwd: repo, commands: [`"${shim}"`] });
+    assert.equal(report.passed, true, 'a real .cmd shim must execute and exit 0');
+    assert.equal(report.commands[0].exitCode, 0);
+    assert.equal(report.commands[0].timedOut, false);
   } finally {
     await fs.rm(root, { recursive: true, force: true }).catch(() => {});
   }

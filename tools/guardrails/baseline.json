@@ -1,59 +1,9 @@
 {
   "version": 1,
   "policy": "只允许精确的历史欠债：每条 = 规则 + 文件 + 片段指纹 + 次数 + 原因。新增违规必须改代码；债务还清后条目会变成 stale 并让检查失败，必须同步删除。",
-  "entries": [
-    {
-      "rule": "hygiene/no-empty-catch",
-      "file": "packages/acp-core/src/process.ts",
-      "snippetHash": "728e7449d9c7b062",
-      "count": 1,
-      "reason": "进程 teardown 已知失败态（已退出/管道已关）：terminate() 是最终权威，失败无需上报"
-    },
-    {
-      "rule": "hygiene/no-empty-catch",
-      "file": "packages/acp-core/src/process.ts",
-      "snippetHash": "ee7908659392112d",
-      "count": 1,
-      "reason": "进程 teardown 已知失败态（已退出/管道已关）：terminate() 是最终权威，失败无需上报"
-    },
-    {
-      "rule": "hygiene/no-empty-catch",
-      "file": "packages/acp-core/src/process.ts",
-      "snippetHash": "2b3dd82115fd9254",
-      "count": 1,
-      "reason": "进程 teardown 已知失败态（已退出/管道已关）：terminate() 是最终权威，失败无需上报"
-    },
-    {
-      "rule": "hygiene/no-empty-catch",
-      "file": "packages/acp-core/src/process.ts",
-      "snippetHash": "4532640561415a78",
-      "count": 1,
-      "reason": "进程 teardown 已知失败态（已退出/管道已关）：terminate() 是最终权威，失败无需上报"
-    },
-    {
-      "rule": "hygiene/no-empty-catch",
-      "file": "packages/skill-sync/src/sync.ts",
-      "snippetHash": "caea4069167e352f",
-      "count": 1,
-      "reason": "扫描期跳过不可读项，问题会由后续 missing/conflict 状态显式上报"
-    },
-    {
-      "rule": "hygiene/no-empty-catch",
-      "file": "packages/skill-sync/src/sync.ts",
-      "snippetHash": "da307b6bc2324708",
-      "count": 1,
-      "reason": "扫描期跳过不可读项，问题会由后续 missing/conflict 状态显式上报"
-    },
-    {
-      "rule": "hygiene/no-silent-rejection",
-      "file": "packages/skill-sync/src/sync.ts",
-      "snippetHash": "661831d20fd31b84",
-      "count": 1,
-      "reason": "扫描期跳过不可读项，问题会由后续 missing/conflict 状态显式上报"
-    }
-  ],
+  "entries": [],
   "budget": {
-    "entries": 7,
-    "occurrences": 7
+    "entries": 0,
+    "occurrences": 0
   }
 }

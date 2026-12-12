@@ -1,6 +1,8 @@
 import { execFile, spawn } from 'node:child_process';
+import * as fsSync from 'node:fs';
+import path from 'node:path';
 import { promisify } from 'node:util';
-import { terminateProcessTree } from '@agent-mesh/acp-core';
+import { buildWindowsBatchCommandLine, terminateProcessTree } from '@agent-mesh/acp-core';
 import type { SwarmPostKind } from '@agent-mesh/swarm';
 
 const execFileAsync = promisify(execFile);
@@ -37,10 +39,73 @@ export interface RunWorktreeGateOptions {
   maxOutputTailBytes?: number;
 }
 
-/** Shell metacharacters that would be interpreted if a command ever ran through a shell. */
-const SHELL_METACHARS = new Set(['|', '&', ';', '<', '>', '$', '`', '(', ')', '{', '}']);
+/**
+ * Shell metacharacters that would be interpreted if a command ever ran through a shell.
+ * % and ^ are included because Windows batch shims (`.cmd`/`.bat`) are ultimately executed by
+ * cmd.exe, which would expand environment variables and escape sequences in the command line.
+ */
+const SHELL_METACHARS = new Set(['|', '&', ';', '<', '>', '$', '`', '(', ')', '{', '}', '%', '^']);
 const SHELL_SYNTAX_HINT =
-  '把命令拆成 commands 数组的多条，不要用 shell 语法（| & ; < > $ ` ( ) { }、管道、重定向、命令替换）。';
+  '把命令拆成 commands 数组的多条，不要用 shell 语法（| & ; < > $ ` ( ) { } % ^、管道、重定向、命令替换）。';
+
+/** How one already-validated argv should be executed without a shell. */
+export interface VerifySpawnPlan {
+  command: string;
+  args: string[];
+  windowsVerbatimArguments?: boolean;
+}
+
+function isBatchShim(file: string): boolean {
+  return /\.(?:cmd|bat)$/i.test(file);
+}
+
+/** Resolves a bare command name against PATH/PATHEXT so batch shims can be detected up front. */
+function resolveCommandOnPath(name: string): string | null {
+  const extensions = (process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean);
+  const hasExtension = /\.[^\\/]+$/.test(name);
+  for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
+    if (!dir) continue;
+    if (hasExtension) {
+      const candidate = path.join(dir, name);
+      if (fsSync.existsSync(candidate)) return candidate;
+      continue;
+    }
+    for (const extension of extensions) {
+      const candidate = path.join(dir, name + extension.toLowerCase());
+      if (fsSync.existsSync(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
+/**
+ * Turns an argv into a spawn plan that never invokes a shell for the command itself.
+ *
+ * Windows cannot execute a `.cmd`/`.bat` shim through CreateProcess, so a batch target is run as
+ * `cmd.exe /d /s /c "<quoted command line>"`. That is safe here because parseVerifyCommand has
+ * already rejected every unquoted shell metacharacter and every argument is quoted literally.
+ * Executables (`.exe` or no extension) keep the plain shell:false path.
+ */
+export function resolveVerifySpawnPlan(argv: readonly string[]): VerifySpawnPlan {
+  const command = argv[0] ?? '';
+  const rest = [...argv.slice(1)];
+  if (process.platform !== 'win32') return { command, args: rest };
+
+  const looksLikePath = command.includes('\\') || command.includes('/');
+  const resolved = looksLikePath
+    ? fsSync.existsSync(command)
+      ? command
+      : null
+    : resolveCommandOnPath(command);
+  if (resolved && isBatchShim(resolved)) {
+    return {
+      command: process.env.ComSpec ?? 'cmd.exe',
+      args: ['/d', '/s', '/c', buildWindowsBatchCommandLine(resolved, rest)],
+      windowsVerbatimArguments: true,
+    };
+  }
+  return { command, args: rest };
+}
 
 /** A verify command that cannot be executed as a plain argv array; always fail closed. */
 export class VerifyCommandError extends Error {
@@ -143,6 +208,23 @@ export function parseVerifyCommand(command: string): string[] {
     );
   }
   if (tokenStarted) argv.push(token);
+  // A literal double quote would let cmd.exe (used only for .cmd/.bat shims) re-parse the
+  // command line and escape its quoting; % is expanded by cmd even inside quotes. Both are
+  // rejected here so the batch wrapper can never be turned back into a shell.
+  for (const value of argv) {
+    if (value.includes('"')) {
+      throw unparsableVerifyCommand(
+        command,
+        `verify command 的参数不能包含字面双引号（Windows cmd 会重新解析它，可能造成命令注入）。${SHELL_SYNTAX_HINT}`,
+      );
+    }
+    if (value.includes('%')) {
+      throw unparsableVerifyCommand(
+        command,
+        `verify command 的参数不能包含 '%'（Windows 批处理会展开环境变量）。${SHELL_SYNTAX_HINT}`,
+      );
+    }
+  }
   if (argv.length === 0) {
     throw unparsableVerifyCommand(command, `verify command 不能是空命令。${SHELL_SYNTAX_HINT}`);
   }
@@ -208,10 +290,13 @@ async function runGateCommand(
   const startedAt = Date.now();
   return new Promise<WorktreeGateCommandResult>((resolve) => {
     // shell:false + explicit argv: nothing in the command string can become shell syntax.
-    const child = spawn(argv[0]!, argv.slice(1), {
+    // Batch shims (pnpm.cmd / npm.cmd) need the cmd.exe wrapper, planned without a shell.
+    const plan = resolveVerifySpawnPlan(argv);
+    const child = spawn(plan.command, plan.args, {
       cwd,
       shell: false,
       windowsHide: true,
+      ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 

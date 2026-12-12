@@ -63,6 +63,9 @@ async function main(): Promise<void> {
     console.log(
       `[skill-sync] source=${result.sourceDir} skills=${result.skills.length} dryRun=${result.dryRun}`,
     );
+    for (const warning of result.warnings) {
+      console.warn(`[skill-sync] warning: ${warning}`);
+    }
     for (const act of result.actions) {
       const note = act.reason ? ` (${act.reason})` : '';
       console.log(`  - [${act.targetId}] ${act.skillName}: ${act.action}${note}`);
@@ -78,6 +81,9 @@ async function main(): Promise<void> {
   console.log(
     `[skill-sync] scope=${report.scope} source=${report.sourceDir} exists=${report.sourceExists} skills=${report.skills.length}`,
   );
+  for (const warning of report.warnings) {
+    console.warn(`[skill-sync] warning: ${warning}`);
+  }
   for (const t of report.targets) {
     const c = t.counts;
     console.log(

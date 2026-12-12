@@ -1,7 +1,8 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { promisify } from 'node:util';
+import { reportDiagnostic } from './diagnostics.js';
 import { findLaunchSpecViolation } from './launch-guard.js';
-import type { AcpLaunchSpec } from './types.js';
+import type { AcpDiagnosticListener, AcpLaunchSpec } from './types.js';
 
 const execFileAsync = promisify(execFile);
 const MAX_STDERR_BYTES = 16 * 1024;
@@ -10,6 +11,38 @@ const MAX_STDERR_BYTES = 16 * 1024;
  * Several CLIs never exit on EOF, so a long wait here is pure latency.
  */
 const EOF_GRACE_MS = 200;
+
+const EXPECTED_PROCESS_EXIT_CODES = new Set([
+  'ESRCH',
+  'EPERM',
+  'EPIPE',
+  'ERR_STREAM_DESTROYED',
+  'ERR_STREAM_WRITE_AFTER_END',
+]);
+
+/**
+ * True when a teardown failure only means the target process or pipe is already gone.
+ *
+ * `execFile` folds a non-zero `taskkill` exit into `error.code` as a number; taskkill exits
+ * non-zero when the process already exited or is protected, and the direct-kill fallback is
+ * the authoritative teardown for that case.
+ */
+export function isExpectedProcessExitError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = (error as { code?: unknown }).code;
+  if (typeof code === 'string') return EXPECTED_PROCESS_EXIT_CODES.has(code.toUpperCase());
+  return typeof code === 'number';
+}
+
+/** Optional diagnostic sink for process teardown paths. */
+export interface AcpProcessTeardownOptions {
+  /** Receives teardown failures that are not expected process-exit states. */
+  onDiagnostic?: AcpDiagnosticListener;
+}
+
+export interface AcpSpawnProcessOptions extends AcpProcessTeardownOptions {
+  cwd: string;
+}
 
 export interface AcpChildProcess {
   readonly child: ChildProcessWithoutNullStreams;
@@ -26,7 +59,10 @@ export interface AcpChildProcess {
  * reliable teardown. It costs ~380-450ms on this machine, but orphaning an agent
  * process tree is worse than the latency.
  */
-export async function terminateProcessTree(pid: number | undefined): Promise<void> {
+export async function terminateProcessTree(
+  pid: number | undefined,
+  options: AcpProcessTeardownOptions = {},
+): Promise<void> {
   if (!pid) return;
   if (process.platform === 'win32') {
     try {
@@ -35,27 +71,52 @@ export async function terminateProcessTree(pid: number | undefined): Promise<voi
         timeout: 5000,
       });
       return;
-    } catch {
-      // Fallback to direct kill if taskkill fails (e.g., process already exited).
+    } catch (error) {
+      if (!isExpectedProcessExitError(error)) {
+        reportDiagnostic(options.onDiagnostic, 'process.taskkill-fallback', error);
+      }
+      // Expected: taskkill could not stop it (already exited / access denied), so the direct
+      // kill below is the authoritative fallback.
     }
   }
   try {
     process.kill(pid, 'SIGKILL');
-  } catch {
-    // Already exited.
+  } catch (error) {
+    if (!isExpectedProcessExitError(error)) {
+      reportDiagnostic(options.onDiagnostic, 'process.kill-fallback', error);
+    }
+    // Expected: ESRCH/EPERM mean the target already exited or is no longer ours to kill.
   }
 }
 
-function quoteCmdArg(arg: string): string {
+/** Quotes one argv element for a `cmd.exe /d /s /c` command line. */
+export function quoteCmdArg(arg: string): string {
   if (!/[\s"&|<>^()]/.test(arg)) return arg;
   return `"${arg.replace(/"/g, '\\"')}"`;
+}
+
+/**
+ * Builds the single command-line string used with `cmd.exe /d /s /c`, which is required when
+ * the target is a Windows `.cmd`/`.bat` shim (CreateProcess cannot execute batch files directly).
+ * Every argument is quoted literally; callers must have rejected shell syntax beforehand.
+ */
+export function buildWindowsBatchCommandLine(
+  command: string,
+  args: readonly string[],
+): string {
+  // cmd.exe /s strips the first and last quote of the /c payload before parsing it. Wrapping the
+  // whole line keeps the per-argument quotes intact, otherwise a path with spaces is split.
+  return `"${[command, ...args].map(quoteCmdArg).join(' ')}"`;
 }
 
 /**
  * Spawn an ACP server process in the real workspace `cwd` with the user's real
  * inherited environment (HOME, USERPROFILE, APPDATA, LOCALAPPDATA, auth tokens, etc.).
  */
-export function spawnAcpProcess(spec: AcpLaunchSpec, options: { cwd: string }): AcpChildProcess {
+export function spawnAcpProcess(
+  spec: AcpLaunchSpec,
+  options: AcpSpawnProcessOptions,
+): AcpChildProcess {
   const violation = findLaunchSpecViolation(spec);
   if (violation) {
     throw new Error(`Refusing to spawn '${spec.id}': ${violation}.`);
@@ -72,7 +133,7 @@ export function spawnAcpProcess(spec: AcpLaunchSpec, options: { cwd: string }): 
   const child = isWindowsBatch
     ? spawn(
         process.env.ComSpec ?? 'cmd.exe',
-        ['/d', '/s', '/c', [quoteCmdArg(spec.command), ...spec.args.map(quoteCmdArg)].join(' ')],
+        ['/d', '/s', '/c', buildWindowsBatchCommandLine(spec.command, spec.args)],
         {
           cwd: options.cwd,
           env,
@@ -124,7 +185,7 @@ export function spawnAcpProcess(spec: AcpLaunchSpec, options: { cwd: string }): 
 
   const killTree = async () => {
     if (closed || !child.pid) return;
-    await terminateProcessTree(child.pid);
+    await terminateProcessTree(child.pid, { onDiagnostic: options.onDiagnostic });
   };
 
   const terminate = (graceMs = 3000): Promise<void> => {
@@ -135,8 +196,11 @@ export function spawnAcpProcess(spec: AcpLaunchSpec, options: { cwd: string }): 
         if (!child.stdin.writableEnded) {
           child.stdin.end();
         }
-      } catch {
-        // Ignore stdin close error.
+      } catch (error) {
+        if (!isExpectedProcessExitError(error)) {
+          reportDiagnostic(options.onDiagnostic, 'process.stdin-close', error);
+        }
+        // Expected: EPIPE/ERR_STREAM_DESTROYED mean the child closed its stdin while exiting.
       }
 
       const waitExit = (ms: number): Promise<boolean> =>
@@ -162,8 +226,11 @@ export function spawnAcpProcess(spec: AcpLaunchSpec, options: { cwd: string }): 
       if (!closed && child.pid) {
         try {
           child.kill('SIGTERM');
-        } catch {
-          // Ignore if already dead.
+        } catch (error) {
+          if (!isExpectedProcessExitError(error)) {
+            reportDiagnostic(options.onDiagnostic, 'process.sigterm', error);
+          }
+          // Expected: already exited or not signalable; the tree kill below is authoritative.
         }
       }
 
