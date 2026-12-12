@@ -28,7 +28,6 @@ flowchart TB
         AcpCore["@agent-mesh/acp-core<br/>ACP v1 Client · LaunchGuard · 进程树清理"]
         Adapters["@agent-mesh/adapters<br/>适配器注册表 · 发现缓存 · 只读探针"]
         SwarmCore["@agent-mesh/swarm + swarm-mcp<br/>append-only 留言板 · 防循环 · Fork-Join 屏障"]
-        Collab["@agent-mesh/collab-mcp<br/>极薄 5 工具协作看板 MCP"]
         WT["@agent-mesh/worktree-manager<br/>Git Worktree 隔离 · Diff · 冲突预检 · 合并"]
         SkillSync["@agent-mesh/skill-sync<br/>原生 Skill 目录软链 / Junction 同步"]
     end
@@ -43,7 +42,7 @@ flowchart TB
     UI <--> API
     API & Bridge --> MeshSvc & SwarmSvc
     SwarmSvc --> MeshSvc & Pool & Gate & Gw & SwarmCore & WT
-    MeshSvc --> AcpCore & Adapters & Collab & WT & SkillSync
+    MeshSvc --> AcpCore & Adapters & WT & SkillSync
     AcpCore <-->|"ACP v1: initialize / session/new / prompt / update / cancel / permission"| A1 & A2 & A3 & A4
     Gw -.->|"每成员 Bearer 令牌 HTTP MCP (增量挂载)"| A1 & A2 & A3 & A4
     A1 & A2 & A3 & A4 -->|"100% 原生工具直连真实目录"| Repo["本机 Git 仓库 / 独立 Worktree"]
@@ -81,14 +80,13 @@ flowchart TB
 
 ---
 
-## Monorepo 包结构（8 个包）
+## Monorepo 包结构（7 个包）
 
 | 包路径 | 包名 | 核心职责 |
 | :--- | :--- | :--- |
 | `packages/acp-core` | `@agent-mesh/acp-core` | 纯 ACP v1 Client、唯一进程启动与红线守卫（`process.ts` / `launch-guard.ts`）、多轮会话管理、只读探针与进程预热池（`pool.ts`） |
 | `packages/adapters` | `@agent-mesh/adapters` | 声明式适配器注册表（`agents/*`、`registry.ts`）、带缓存的本地发现（`discover.ts`）、`pnpm probe` 诊断与受控 Profile 安装工具 |
 | `packages/worktree-manager` | `@agent-mesh/worktree-manager` | 零运行时依赖的本地 Git Worktree 生命周期（创建、Diff、干跑冲突检测、安全合并与清理） |
-| `packages/collab-mcp` | `@agent-mesh/collab-mcp` | 零运行时依赖的极薄 5 工具协作 MCP Server（`board_post` / `board_read` / `handoff_write` / `handoff_read` / `task_status_update`），读路径走无锁快照 + mtime 缓存 |
 | `packages/swarm` | `@agent-mesh/swarm` | Swarm 状态机内核：成员名册、append-only 留言板 + 归档、唤醒路由、Fork-Join 屏障、三层防循环与幂等存储 |
 | `packages/swarm-mcp` | `@agent-mesh/swarm-mcp` | 成员侧 HTTP MCP Server，提供常量 4 工具并通过每成员 Bearer 令牌鉴别身份 |
 | `packages/skill-sync` | `@agent-mesh/skill-sync` | 将 `~/.agents/skills` / `.agents/skills` 以符号链接 / NTFS Junction 同步至各已注册适配器的原生 Skill 目录 |

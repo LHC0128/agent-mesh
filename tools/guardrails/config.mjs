@@ -8,7 +8,6 @@ export const PACKAGE_LAYERS = {
   'acp-core': { internalDeps: [], role: 'protocol kernel: ACP client + process tree' },
   adapters: { internalDeps: ['acp-core'], role: 'CLI discovery + read-only probe' },
   'worktree-manager': { internalDeps: [], role: 'git worktree lifecycle' },
-  'collab-mcp': { internalDeps: [], role: 'stdio collaboration MCP server' },
   swarm: { internalDeps: [], role: 'swarm state kernel + append-only board' },
   'swarm-mcp': { internalDeps: [], role: 'member-side HTTP MCP server' },
   'skill-sync': { internalDeps: ['adapters'], role: 'native skill directory links' },
@@ -16,7 +15,6 @@ export const PACKAGE_LAYERS = {
     internalDeps: [
       'acp-core',
       'adapters',
-      'collab-mcp',
       'skill-sync',
       'swarm',
       'swarm-mcp',

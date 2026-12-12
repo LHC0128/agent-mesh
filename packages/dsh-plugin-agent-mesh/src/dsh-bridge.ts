@@ -371,12 +371,6 @@ export function registerDshMeshTools(
             type: 'string',
             enum: ['auto_allow', 'read_only', 'deny_all', 'ask_user'],
           },
-          enable_collab_board: {
-            type: 'boolean',
-            description: 'Incrementally attach the lightweight 5-tool collab board MCP.',
-          },
-          board_file: { type: 'string', description: 'Optional shared collab board JSON path.' },
-          agent_name: { type: 'string', description: 'Agent display name on the collab board.' },
         },
         additionalProperties: false,
       },
@@ -403,9 +397,6 @@ export function registerDshMeshTools(
           workspaceMode,
           label: optStr(obj, 'label'),
           permissionPolicy,
-          enableCollabBoard: optBool(obj, 'enable_collab_board', false),
-          boardFile: optStr(obj, 'board_file'),
-          agentName: optStr(obj, 'agent_name'),
         });
       },
     },
@@ -568,7 +559,7 @@ export function registerDshSystemPrompt(
       `Available native ACP v1 agents: ${ready.length > 0 ? ready.join(', ') : 'none currently discovered'}.`,
       '- When the user asks to message, ask, or collaborate with another native ACP agent:',
       '  1. Use `agent_ask` for a quick direct message or single-agent turn (automatically reuses an idle ACP session or spawns one).',
-      '  2. Use `agent_spawn` (with `workspace_mode: "worktree"` and `enable_collab_board: true`) + `agent_send` + `agent_diff` + `agent_merge` + `agent_close` for parallel multi-agent coding.',
+      '  2. Use `agent_spawn` (with `workspace_mode: "worktree"`) + `agent_send` + `agent_diff` + `agent_merge` + `agent_close` for parallel multi-agent coding, or start an Agent Mesh Swarm for autonomous board-coordinated teamwork.',
       providerList
         ? `  3. One-shot delegation is also available via subagent providers ${providerList}.`
         : '  3. One-shot delegation is also available via `acp:<adapter_id>` subagent providers when adapters are available.',

@@ -6280,15 +6280,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
                 placeholder: '自动跟随当前项目',
                 value: settings.defaultCwd,
                 onChange: (e) => setDraft({ ...settings, defaultCwd: e.target.value }),
-            })), h('div', { className: 'am-row' }, h('div', { className: 'am-row-text' }, h('div', { className: 'am-row-title' }, '默认挂载协作看板'), h('div', { className: 'am-row-hint' }, '多 Agent 并行时共享任务状态与接口契约')), h('button', {
-                type: 'button',
-                className: 'am-switch-toggle',
-                'data-on': String(Boolean(settings.defaultEnableCollabBoard)),
-                onClick: () => setDraft({
-                    ...settings,
-                    defaultEnableCollabBoard: !settings.defaultEnableCollabBoard,
-                }),
-            }, h('span', { className: 'am-switch-knob' })))), h('div', { className: 'am-footer-bar', style: { marginTop: '10px' } }, saveMsg ? h('span', { className: 'am-notice' }, saveMsg) : null, h('button', { type: 'button', className: 'am-btn primary', onClick: () => void save() }, '保存更改')));
+            }))), h('div', { className: 'am-footer-bar', style: { marginTop: '10px' } }, saveMsg ? h('span', { className: 'am-notice' }, saveMsg) : null, h('button', { type: 'button', className: 'am-btn primary', onClick: () => void save() }, '保存更改')));
         }
         const SWARM_COORDINATOR = 'coordinator';
         const BOARD_PREVIEW = 5;

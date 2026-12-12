@@ -13,7 +13,6 @@ const settings = {
   defaultPermissionPolicy: 'ask_user',
   defaultWorkspaceMode: 'inherit',
   defaultCwd: '',
-  defaultEnableCollabBoard: false,
   adapters: {
     dsh: {
       defaultModelId: 'model-global',

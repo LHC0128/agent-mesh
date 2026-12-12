@@ -12,7 +12,7 @@ import { apply } from '../dist/index.js';
 const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fakeAcpServer = path.resolve(here, '..', '..', 'acp-core', 'tests', 'fixtures', 'fake-acp-server.mjs');
-const fakeCollabWorker = path.join(here, 'fixtures', 'fake-collab-worker.mjs');
+const fakeWorktreeWorker = path.join(here, 'fixtures', 'fake-worktree-worker.mjs');
 
 async function git(cwd, args) {
   const { stdout } = await execFileAsync('git', args, {
@@ -105,7 +105,7 @@ test('web-panel serves UI, rejects untrusted Host, streams SSE, resolves ask_use
         title: 'Fake Worktree Worker',
         tier: 'native-acp',
         command: process.execPath,
-        args: [fakeCollabWorker],
+        args: [fakeWorktreeWorker],
       },
     },
   });

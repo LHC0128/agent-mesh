@@ -42,18 +42,20 @@ test('a corrupt bindings file is quarantined and treated as empty', async () => 
   }
 });
 
-test('board files supplied by tools/HTTP are confined to allowed roots', async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'am-board-confinement-'));
+test('project file listing supplied by tools/HTTP is confined to allowed roots', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'am-project-confinement-'));
   const service = new AgentMeshService({ configFile: path.join(dir, 'config.json') });
   try {
-    // Allowed: the temp dir (where managed boards live by default).
-    const allowed = path.join(os.tmpdir(), 'agent-mesh-boards', 'board-allowed.json');
-    const board = await service.readCollabBoard(allowed);
-    assert.ok(board && typeof board === 'object', 'temp-dir boards are accepted');
+    // Allowed: a directory inside the temp dir.
+    const allowedDir = path.join(dir, 'project');
+    await fs.mkdir(allowedDir, { recursive: true });
+    await fs.writeFile(path.join(allowedDir, 'hello.txt'), 'hi', 'utf8');
+    const listing = await service.listProjectFiles(allowedDir);
+    assert.ok(listing.files.some((entry) => entry.path === 'hello.txt'));
 
     // Rejected: an arbitrary path outside every allowed root.
-    const outside = path.join(os.homedir(), 'agent-mesh-escape-board.json');
-    await assert.rejects(() => service.readCollabBoard(outside), /allowed roots/i);
+    const outside = os.homedir();
+    await assert.rejects(() => service.listProjectFiles(outside), /allowed roots/i);
   } finally {
     await service.dispose();
     await fs.rm(dir, { recursive: true, force: true });

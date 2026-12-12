@@ -90,9 +90,6 @@ export interface MeshSpawnOptions {
   worktreeBaseDir?: string;
   permissionPolicy?: AcpPermissionPolicy;
   onPermissionRequest?: AcpPermissionDecisionHandler;
-  enableCollabBoard?: boolean;
-  boardFile?: string;
-  agentName?: string;
   mcpServers?: McpServer[];
   resumeSessionId?: string;
   modeId?: string;
@@ -125,7 +122,6 @@ export interface MeshSessionView {
   session: ManagedAcpSession;
   workspaceMode: 'inherit' | 'worktree';
   worktree?: ManagedWorktree;
-  boardFile?: string;
 }
 
 export type MeshEvent =

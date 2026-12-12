@@ -128,8 +128,6 @@ importers:
         specifier: workspace:*
         version: link:../acp-core
 
-  packages/collab-mcp: {}
-
   packages/dsh-plugin-agent-mesh:
     dependencies:
       '@agent-mesh/acp-core':
@@ -138,9 +136,6 @@ importers:
       '@agent-mesh/adapters':
         specifier: workspace:*
         version: link:../adapters
-      '@agent-mesh/collab-mcp':
-        specifier: workspace:*
-        version: link:../collab-mcp
       '@agent-mesh/skill-sync':
         specifier: workspace:*
         version: link:../skill-sync

@@ -89,7 +89,7 @@ flowchart TB
 ### Phase 3：横向协作 MCP + DSH 可视化面板 + Skill 原生软链同步
 - **目标**：补齐 Agent 间横向通信与日常可视化操作体验。
 - **交付**：
-  - [x] `packages/collab-mcp`（极薄协作 MCP，仅提供 `board_post` / `board_read` / `handoff_write` / `handoff_read` / `task_status_update`，通过 ACP `mcpServers` 增量挂载；双进程并发读写测试通过）
+  - ~~`packages/collab-mcp`~~（已彻底移除：已被 Phase 5 的 `@agent-mesh/swarm` + `@agent-mesh/swarm-mcp` 完整替代）
   - [x] DSH Web/Desktop 插件 UI 面板（`ctx.webServer` `/agent-mesh/` + `dsh.client` 浮窗入口 + SSE 实时流 + `ask_user` 审批队列 + Worktree 状态/Diff/一键 Merge）
   - [x] 一键 Skill 目录软链同步助手（`packages/skill-sync` 与 `pnpm skills:sync`，映射 `~/.agents/skills` / `.agents/skills` ↔ 各家原生 skills 目录）
   - [ ] 如有需要，补齐非原生 ACP CLI（如 MiniMax）的极薄外围 Shim

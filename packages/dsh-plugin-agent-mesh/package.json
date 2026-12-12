@@ -30,7 +30,6 @@
   "dependencies": {
     "@agent-mesh/acp-core": "workspace:*",
     "@agent-mesh/adapters": "workspace:*",
-    "@agent-mesh/collab-mcp": "workspace:*",
     "@agent-mesh/skill-sync": "workspace:*",
     "@agent-mesh/swarm": "workspace:*",
     "@agent-mesh/swarm-mcp": "workspace:*",

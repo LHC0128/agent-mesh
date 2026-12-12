@@ -10,7 +10,7 @@ import { apply } from '../dist/index.js';
 
 const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
-const fakeWorker = path.join(here, 'fixtures', 'fake-collab-worker.mjs');
+const fakeWorker = path.join(here, 'fixtures', 'fake-worktree-worker.mjs');
 
 async function git(cwd, args) {
   const { stdout } = await execFileAsync('git', args, {
@@ -32,10 +32,8 @@ async function createTempRepo() {
   return repo;
 }
 
-test('full DSH plugin orchestration: subagents, parallel worktrees, collab MCP, diff, merge, cleanup', async () => {
+test('full DSH plugin orchestration: subagents, parallel worktrees, diff, merge, cleanup', async () => {
   const repo = await createTempRepo();
-  const boardDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-e2e-board-'));
-  const boardFile = path.join(boardDir, 'board.json');
 
   const disposers = [];
   const registeredProviders = new Map();
@@ -111,7 +109,7 @@ test('full DSH plugin orchestration: subagents, parallel worktrees, collab MCP, 
     assert.equal(oneShotRes.stopReason, 'completed');
     assert.ok(oneShotRes.output[0].text.includes('PING_ONESHOT'));
 
-    // 3. Spawn two parallel workers in isolated Git worktrees sharing one Collab MCP board
+    // 3. Spawn two parallel workers in isolated Git worktrees
     const spawnTool = registeredTools.get('agent_spawn');
     const sendTool = registeredTools.get('agent_send');
     const diffTool = registeredTools.get('agent_diff');
@@ -125,9 +123,6 @@ test('full DSH plugin orchestration: subagents, parallel worktrees, collab MCP, 
         cwd: repo,
         workspace_mode: 'worktree',
         label: 'feat-a',
-        enable_collab_board: true,
-        board_file: boardFile,
-        agent_name: 'worker-a',
       },
       execCtx,
     );
@@ -137,36 +132,29 @@ test('full DSH plugin orchestration: subagents, parallel worktrees, collab MCP, 
         cwd: repo,
         workspace_mode: 'worktree',
         label: 'feat-b',
-        enable_collab_board: true,
-        board_file: boardFile,
-        agent_name: 'worker-b',
       },
       execCtx,
     );
 
     assert.notEqual(viewA.worktree.worktreePath, viewB.worktree.worktreePath);
 
-    // 4. Run both workers in parallel: native file writes in their own worktrees + collab MCP handoff
+    // 4. Run both workers in parallel: native file writes in their own worktrees
     await Promise.all([
       sendTool.execute(
         {
           session_id: viewA.session.id,
-          prompt: 'WRITE_FILE:feature-a.txt=hello-from-a POST_HANDOFF:contract-a',
+          prompt: 'WRITE_FILE:feature-a.txt=hello-from-a',
         },
         execCtx,
       ),
       sendTool.execute(
         {
           session_id: viewB.session.id,
-          prompt: 'WRITE_FILE:feature-b.txt=hello-from-b READ_BOARD',
+          prompt: 'WRITE_FILE:feature-b.txt=hello-from-b',
         },
         execCtx,
       ),
     ]);
-
-    const board = await service.readCollabBoard(boardFile);
-    assert.ok(board.handoffs['contract-a']);
-    assert.ok(board.messages.length >= 1);
 
     // 5. Inspect diffs via agent_diff and pass summary to a read-only reviewer session
     const diffA = await diffTool.execute({ session_id: viewA.session.id }, execCtx);
@@ -251,6 +239,5 @@ test('full DSH plugin orchestration: subagents, parallel worktrees, collab MCP, 
       force: true,
     }).catch(() => {});
     await fs.rm(repo, { recursive: true, force: true }).catch(() => {});
-    await fs.rm(boardDir, { recursive: true, force: true }).catch(() => {});
   }
 });

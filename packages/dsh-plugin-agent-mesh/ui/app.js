@@ -13,7 +13,6 @@ const els = {
   json: {
     state: document.getElementById('json-state'),
     swarms: document.getElementById('json-swarms'),
-    board: document.getElementById('json-board'),
   },
 };
 
@@ -46,38 +45,16 @@ function showError(text) {
 
 els.globalError.addEventListener('click', () => showError(''));
 
-const cache = { boardFile: '' };
-
-async function pickBoardFile() {
-  if (cache.boardFile) return cache.boardFile;
-  const data = await apiJson('/agent-mesh/api/state?lite=1');
-  cache.boardFile = (data.sessions || []).find((view) => view.boardFile)?.boardFile || '';
-  return cache.boardFile;
-}
-
 const CHECKS = [
   {
     id: 'state',
     label: 'GET /agent-mesh/api/state?lite=1',
-    run: async () => {
-      const data = await apiJson('/agent-mesh/api/state?lite=1');
-      cache.boardFile = (data.sessions || []).find((view) => view.boardFile)?.boardFile || '';
-      return data;
-    },
+    run: () => apiJson('/agent-mesh/api/state?lite=1'),
   },
   {
     id: 'swarms',
     label: 'GET /agent-mesh/api/swarms',
     run: () => apiJson('/agent-mesh/api/swarms'),
-  },
-  {
-    id: 'board',
-    label: 'GET /agent-mesh/api/board',
-    run: async () => {
-      const file = await pickBoardFile();
-      if (!file) return { skipped: '没有会话挂载协作看板' };
-      return apiJson(`/agent-mesh/api/board?file=${encodeURIComponent(file)}`);
-    },
   },
 ];
 

@@ -588,9 +588,6 @@ export function registerDshWebPanel(
           label: optionalString(body, 'label'),
           baseRef: optionalString(body, 'baseRef'),
           permissionPolicy,
-          enableCollabBoard: optionalBoolean(body, 'enableCollabBoard', false),
-          boardFile: optionalString(body, 'boardFile'),
-          agentName: optionalString(body, 'agentName'),
           modeId: optionalString(body, 'modeId'),
           modelId: optionalString(body, 'modelId'),
           reasoningEffort: optionalString(body, 'reasoningEffort'),
@@ -744,16 +741,6 @@ export function registerDshWebPanel(
           throw new HttpError(404, `Pending approval not found: ${approvalId}`);
         }
         sendJson(res, 200, { ok: true, approvalId, resolution });
-        return;
-      }
-
-      if (pathname === '/agent-mesh/api/board' && method === 'GET') {
-        const file = url.searchParams.get('file');
-        if (!file || !file.trim()) {
-          throw new HttpError(400, "Missing required query parameter 'file'.");
-        }
-        const data = await service.readCollabBoard(file);
-        sendJson(res, 200, data);
         return;
       }
 

@@ -1,6 +1,3 @@
-import { randomBytes } from 'node:crypto';
-import * as fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import {
   AcpSessionManager,
@@ -27,11 +24,6 @@ import {
   invalidateAdapterCache,
   type DiscoveredAcpAdapter,
 } from '@agent-mesh/adapters';
-import {
-  CollabBoardStore,
-  createCollabMcpServerEntry,
-  type CollabBoardData,
-} from '@agent-mesh/collab-mcp';
 import {
   createWorktree,
   diffWorktree,
@@ -86,7 +78,7 @@ import {
   type AgentMeshSettings,
   type SessionBindingRecord,
 } from './config-store.js';
-import { allowedProjectRoots, boardRoots, isWithinRoots } from './path-confinement.js';
+import { allowedProjectRoots, isWithinRoots } from './path-confinement.js';
 import {
   listProjectFiles,
   type ProjectFileEntry,
@@ -129,7 +121,7 @@ export class AgentMeshService {
   private readonly interactiveWarm: InteractiveWarmCoordinator;
   private readonly meshMeta = new Map<
     string,
-    { workspaceMode: 'inherit' | 'worktree'; worktree?: ManagedWorktree; boardFile?: string }
+    { workspaceMode: 'inherit' | 'worktree'; worktree?: ManagedWorktree }
   >();
   private readonly meshListeners = new Set<(event: MeshEvent) => void>();
   private readonly pendingApprovals = new Map<string, PendingApprovalRecord>();
@@ -556,7 +548,6 @@ export class AgentMeshService {
       effectiveCwd = worktree.worktreePath;
     }
 
-    let boardFile = options.boardFile;
     let mcpServers: McpServer[] = [...(options.mcpServers ?? [])];
     let prewarmed = options.prewarmed;
     const attachments: SessionMcpAttachment[] = [];
@@ -566,7 +557,6 @@ export class AgentMeshService {
       !prewarmed &&
       workspaceMode === 'inherit' &&
       !options.resumeSessionId &&
-      !options.enableCollabBoard &&
       mcpServers.length === 0
     ) {
       const claimed = await this.interactiveWarm.claim(options.adapterId, effectiveCwd);
@@ -576,24 +566,6 @@ export class AgentMeshService {
         attachments.push(...claimed.attachments);
         claimedInteractive = true;
       }
-    }
-
-    if (options.enableCollabBoard) {
-      if (boardFile) {
-        boardFile = this.resolveBoardFile(boardFile, [options.cwd]);
-      } else {
-        const dir = path.join(os.tmpdir(), 'agent-mesh-boards');
-        await fs.mkdir(dir, { recursive: true });
-        boardFile = path.join(dir, `board-${randomBytes(4).toString('hex')}.json`);
-      }
-      const agentName =
-        options.agentName ?? `${options.adapterId}-${randomBytes(2).toString('hex')}`;
-      mcpServers.push(
-        createCollabMcpServerEntry({
-          boardFile,
-          agentName,
-        }) as unknown as McpServer,
-      );
     }
 
     const effectivePolicy =
@@ -654,7 +626,6 @@ export class AgentMeshService {
           workspaceMode,
           permissionPolicy: effectivePolicy,
           ...(worktree ? { worktreePath: worktree.worktreePath, branch: worktree.branch } : {}),
-          ...(boardFile ? { boardFile } : {}),
         },
         ...(prewarmed ? { prewarmed } : {}),
       });
@@ -671,7 +642,7 @@ export class AgentMeshService {
       for (const view of earlyApprovals) {
         view.sessionId = session.id;
       }
-      this.meshMeta.set(session.id, { workspaceMode, worktree, boardFile });
+      this.meshMeta.set(session.id, { workspaceMode, worktree });
       void this.capabilities.record(options.adapterId, {
         modes: session.modes,
         models: session.models,
@@ -685,7 +656,7 @@ export class AgentMeshService {
         });
       }
       const updatedSession = this.sessionManager.get(session.id) ?? session;
-      return { session: updatedSession, workspaceMode, worktree, boardFile };
+      return { session: updatedSession, workspaceMode, worktree };
     } catch (error) {
       if (prewarmed) {
         await this.discardWarmEntry(prewarmed);
@@ -936,7 +907,6 @@ export class AgentMeshService {
       session,
       workspaceMode: meta.workspaceMode,
       worktree: meta.worktree,
-      boardFile: meta.boardFile,
     };
   }
 
@@ -947,7 +917,6 @@ export class AgentMeshService {
         session,
         workspaceMode: meta.workspaceMode,
         worktree: meta.worktree,
-        boardFile: meta.boardFile,
       };
     });
   }
@@ -989,12 +958,6 @@ export class AgentMeshService {
     return result;
   }
 
-  async readCollabBoard(boardFile: string): Promise<CollabBoardData> {
-    this.assertNotDisposed();
-    const store = new CollabBoardStore(this.resolveBoardFile(boardFile));
-    return store.snapshot();
-  }
-
   /**
    * Filesystem roots the read-only project file index may touch: temp dir, the config dir, the
    * configured default project, and the workspaces of live sessions (including worktrees).
@@ -1029,20 +992,6 @@ export class AgentMeshService {
       );
     }
     return listProjectFiles({ cwd: resolved, ...options });
-  }
-
-  /**
-   * Caller/model supplied board paths are confined to the temp dir, the configured project
-   * root, the agent-mesh data dir, or the session workspace. Otherwise a tool argument could
-   * overwrite any file the host process can write.
-   */
-  private resolveBoardFile(file: string, extraRoots: string[] = []): string {
-    const resolved = path.resolve(file);
-    const roots = boardRoots(this.config.configFile, this.settings.defaultCwd, extraRoots);
-    if (isWithinRoots(resolved, roots)) return resolved;
-    throw new Error(
-      `Board file is outside the allowed roots (temp dir, project root, agent-mesh data dir): ${resolved}`,
-    );
   }
 
   async closeSession(sessionId: string, options: MeshCloseOptions = {}): Promise<void> {

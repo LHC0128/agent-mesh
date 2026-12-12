@@ -28,7 +28,6 @@ export interface AgentMeshSettings {
   defaultPermissionPolicy: AcpPermissionPolicy;
   defaultWorkspaceMode: 'worktree' | 'inherit';
   defaultCwd: string;
-  defaultEnableCollabBoard: boolean;
   adapters: Record<string, AdapterOverrideConfig>;
 }
 
@@ -60,7 +59,6 @@ export function createDefaultSettings(): AgentMeshSettings {
     defaultPermissionPolicy: 'ask_user',
     defaultWorkspaceMode: 'inherit',
     defaultCwd: '',
-    defaultEnableCollabBoard: false,
     adapters: {},
   };
 }
@@ -153,10 +151,6 @@ export function normalizeSettings(
       typeof obj.defaultCwd === 'string'
         ? obj.defaultCwd.trim()
         : fallback.defaultCwd ?? base.defaultCwd,
-    defaultEnableCollabBoard:
-      typeof obj.defaultEnableCollabBoard === 'boolean'
-        ? obj.defaultEnableCollabBoard
-        : fallback.defaultEnableCollabBoard ?? base.defaultEnableCollabBoard,
     adapters,
   };
 }
