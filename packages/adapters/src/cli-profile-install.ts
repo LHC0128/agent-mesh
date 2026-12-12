@@ -7,7 +7,7 @@ import {
   verifyProfileBundles,
 } from './profile-install.js';
 
-const KNOWN_FLAGS = new Set(['--dir', '--profile', '--verify', '--apply']);
+const KNOWN_FLAGS = new Set(['--dir', '--profile', '--verify', '--apply', '--assume-dsh-closed']);
 
 function argValue(args: string[], flag: string): string | undefined {
   const index = args.indexOf(flag);
@@ -32,6 +32,7 @@ function main(argv: string[]): number {
   const profileArg = argValue(argv, '--profile');
   const verifyOnly = argv.includes('--verify');
   const apply = argv.includes('--apply');
+  const assumeDshClosed = argv.includes('--assume-dsh-closed');
 
   if (!explicitDir && (!profileArg || !profileArg.trim())) {
     return fail(
@@ -53,7 +54,9 @@ function main(argv: string[]): number {
     console.log(
       '[dry-run] Would install declared profile dependencies into: ' +
         profileDir +
-        '\n[dry-run] DSH must be closed. Pass --apply to execute (or --verify to only check).',
+        '\n[dry-run] DSH must be closed. Pass --apply to execute (or --verify to only check).' +
+        '\n[dry-run] --apply refuses to run unless the DSH running-state probe reports not_running;' +
+        ' pass --assume-dsh-closed only after confirming DSH is closed.',
     );
     return 0;
   }
@@ -77,7 +80,7 @@ function main(argv: string[]): number {
     return 0;
   }
 
-  const result = installProfileBundles({ profileDir });
+  const result = installProfileBundles({ profileDir, assumeDshClosed });
   console.log(
     'pnpm ' + result.pnpmVersion + ' installed ' + result.installed + ' declared dependencies into ' + profileDir + '.',
   );

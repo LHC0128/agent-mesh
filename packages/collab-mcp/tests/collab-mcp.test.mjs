@@ -228,4 +228,68 @@ describe('collab-mcp stdio server', () => {
       await fs.rm(tempDir, { recursive: true, force: true });
     }
   });
+
+  it('keeps 2N board posts from two real CLI processes and leaves no lock residue', async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-collab-race-'));
+    const boardFile = path.join(tempDir, 'board.json');
+    const postsPerProcess = 20;
+
+    const clients = [
+      {
+        agent: 'qoder',
+        client: new StdioMcpClient(createCollabMcpServerEntry({ boardFile, agentName: 'qoder' })),
+      },
+      {
+        agent: 'antigravity',
+        client: new StdioMcpClient(createCollabMcpServerEntry({ boardFile, agentName: 'antigravity' })),
+      },
+    ];
+
+    try {
+      await Promise.all(
+        clients.map(({ client }) =>
+          client.request('initialize', {
+            protocolVersion: '2025-03-26',
+            capabilities: {},
+            clientInfo: { name: 'test-collab-race', version: '1.0.0' },
+          }),
+        ),
+      );
+      for (const { client } of clients) {
+        client.notify('notifications/initialized');
+      }
+
+      const requests = [];
+      for (const { agent, client } of clients) {
+        for (let index = 0; index < postsPerProcess; index += 1) {
+          requests.push(client.callTool('board_post', { kind: 'update', body: `${agent} post ${index}` }));
+        }
+      }
+      const results = await Promise.all(requests);
+      assert.equal(new Set(results.map((result) => result.message.id)).size, 2 * postsPerProcess);
+
+      const board = JSON.parse(await fs.readFile(boardFile, 'utf8'));
+      assert.equal(board.messages.length, 2 * postsPerProcess, 'every concurrent post must survive');
+      assert.equal(
+        new Set(board.messages.map((message) => message.body)).size,
+        2 * postsPerProcess,
+        'no post may be lost or duplicated',
+      );
+      assert.deepEqual(await fs.readdir(tempDir), ['board.json'], 'no .lock or temp file may remain');
+
+      const exits = await Promise.all(clients.map(({ client }) => client.closeAndWait()));
+      assert.deepEqual(exits, [
+        { code: 0, signal: null },
+        { code: 0, signal: null },
+      ]);
+      for (const { client } of clients) {
+        assert.equal(client.stderr, '');
+      }
+    } finally {
+      for (const { client } of clients) {
+        client.child.kill();
+      }
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
+  });
 });

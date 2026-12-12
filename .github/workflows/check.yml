@@ -1,0 +1,24 @@
+# CI gate: same machine-checked rules as `pnpm check`.
+# Tests rely on Windows taskkill/tasklist behavior, so CI runs on the same OS as the dev host.
+name: check
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      # Keep pnpm on the version that produced pnpm-lock.yaml so --frozen-lockfile is exact.
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check

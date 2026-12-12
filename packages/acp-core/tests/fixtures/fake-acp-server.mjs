@@ -11,6 +11,7 @@ const stream = ndJsonStream(
 const disableLoadSession = process.env.FAKE_ACP_DISABLE_LOAD_SESSION === '1';
 const failInitialize = process.env.FAKE_ACP_FAIL_INITIALIZE === '1';
 const hangInitialize = process.env.FAKE_ACP_HANG_INITIALIZE === '1';
+const failCloseSession = process.env.FAKE_ACP_FAIL_CLOSE_SESSION === '1';
 const methodLog = process.env.FAKE_ACP_METHOD_LOG;
 const childPidFile = process.env.FAKE_ACP_CHILD_PID_FILE;
 const pidFile = process.env.FAKE_ACP_PID_FILE;
@@ -322,6 +323,9 @@ new AgentSideConnection(
     },
     async closeSession(params) {
       logMethod('session/close');
+      if (failCloseSession) {
+        throw new Error('fake close failure');
+      }
       const pending = pendingTurns.get(params.sessionId);
       if (pending) {
         pending.cancel();

@@ -119,6 +119,8 @@ pnpm install
 pnpm check   # 构建 + 类型/死代码 + 架构红线扫描 + 全部测试
 ```
 
+安装依赖后运行 `pnpm run hooks:install` 启用提交前护栏，CI 见 .github/workflows/check.yml。
+
 ### 只读检测主力 ACP CLI（零模型推理）
 
 ```powershell

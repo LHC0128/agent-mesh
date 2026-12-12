@@ -11,11 +11,13 @@ import type {
   SessionNotification,
 } from '@agentclientprotocol/sdk';
 import { AcpConnection } from './client.js';
+import { reportDiagnostic } from './diagnostics.js';
 import type { AcpTurnEvent } from './events.js';
 import { mcpServersSignature, sameAcpCwd, type AcpPrewarmedSession } from './pool.js';
 import { RingBuffer } from './ring-buffer.js';
 import type {
   AcpAgentId,
+  AcpDiagnosticListener,
   AcpLaunchSpec,
   AcpModelState,
   AcpNewSessionResult,
@@ -86,6 +88,8 @@ export interface AcpSessionManagerOptions {
   maxRecentEvents?: number;
   /** How many closed sessions stay queryable through `get()` / `list({ includeClosed: true })`. Default 50. */
   maxArchivedSessions?: number;
+  /** Receives best-effort spawn/teardown/observer failures; omitted keeps them silent. */
+  onDiagnostic?: AcpDiagnosticListener;
 }
 
 export interface AcpSetModelOptions {
@@ -117,6 +121,7 @@ export class AcpSessionManager {
   private readonly eventListeners = new Set<(event: ManagedSessionEvent) => void>();
   private readonly maxRecentEvents: number;
   private readonly maxArchivedSessions: number;
+  private readonly onDiagnostic: AcpDiagnosticListener | undefined;
 
   constructor(options: AcpSessionManagerOptions = {}) {
     const limit = options.maxRecentEvents ?? DEFAULT_MAX_RECENT_EVENTS;
@@ -127,6 +132,7 @@ export class AcpSessionManager {
       Number.isFinite(archived) && archived > 0
         ? Math.floor(archived)
         : DEFAULT_MAX_ARCHIVED_SESSIONS;
+    this.onDiagnostic = options.onDiagnostic;
   }
 
   onEvent(listener: (event: ManagedSessionEvent) => void): () => void {
@@ -140,8 +146,9 @@ export class AcpSessionManager {
     for (const listener of this.eventListeners) {
       try {
         listener(event);
-      } catch {
+      } catch (error) {
         // Observer errors must not disrupt session lifecycle.
+        reportDiagnostic(this.onDiagnostic, 'session-manager.event-listener', error);
       }
     }
   }
@@ -299,6 +306,7 @@ export class AcpSessionManager {
           permissionPolicy: policy,
           onPermissionRequest: options.onPermissionRequest,
           requestTimeoutMs: options.requestTimeoutMs,
+          onDiagnostic: this.onDiagnostic,
         });
         attachListeners(conn);
         init = await conn.initialize();
@@ -367,7 +375,10 @@ export class AcpSessionManager {
       unsubTurn();
       unsubUpdate();
       if (conn) {
-        await conn.close().catch(() => {});
+        await conn.close().catch((cleanupError) => {
+          // Spawn already failed; the cleanup failure must not replace the spawn error.
+          reportDiagnostic(this.onDiagnostic, 'session-manager.spawn-teardown', cleanupError);
+        });
       }
       throw error;
     }

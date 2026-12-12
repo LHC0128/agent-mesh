@@ -82,6 +82,6 @@
 ### 桌面端挂载与实机复验（2026-12-11）
 
 - **挂载方式**：`~/.dsh/profiles/desktop/package.json` 增加 `link:` 依赖与 `dsh.profile.bundles` 条目；`node_modules/@agent-mesh/dsh-plugin-agent-mesh` 为指向仓库插件包的目录联接；`pnpm-lock.yaml` 仅新增 3 行。备份见该 profile 下的 `.agent-mesh-backup-20261211-1940/`。
-- **注意**：该 profile 的 `node_modules` 缺少 `.modules.yaml`（非 pnpm 创建），用 pnpm v12 直接 `pnpm install` 会尝试整体清空并因拒绝访问失败；DSH 插件管理器自带的 pnpm v11.28.5 可正常安装。仓库提供受控入口 `pnpm dsh:profile-install --profile <name>`（前置检查：DSH 未运行、必须用 DSH 自带 pnpm；装后校验每个 bundle 可解析）与只读校验 `pnpm dsh:profile-install --profile <name> --verify`。
+- **注意**：该 profile 的 `node_modules` 缺少 `.modules.yaml`（非 pnpm 创建），用 pnpm v12 直接 `pnpm install` 会尝试整体清空并因拒绝访问失败；DSH 插件管理器自带的 pnpm v11.28.5 可正常安装。仓库提供受控入口 `pnpm dsh:profile-install --profile <name> --apply`（DSH 运行态三态探测：`running`/`unknown` 默认拒绝安装，确认后需显式 `--assume-dsh-closed`；必须用 DSH 自带 pnpm；装后校验每个 bundle 可解析）与只读校验 `pnpm dsh:profile-install --profile <name> --verify`；不带 `--apply` 只打印计划。
 - **挂载核验（桌面端实例，端口 `61751`）**：`/agent-mesh/` → `200 text/html`；`/agent-mesh/app.js` → `200`；`/agent-mesh/api/swarms` → `200`；三方只读探针 `dsh` / `qoder` / `antigravity` 全部 `ok`。
 - **桌面端真实 swarm 复验**：经面板 API 创建 Antigravity 统筹会话并启动 swarm，两个 worker（`qoder` / `mmodel_latest`、`dsh`）各自独立 worktree 完成并提交，统筹者交叉 review 后合流回 `main`（`26f6efd`，工作区干净）；预算 `4/36`；关闭时 `restored=1, restoreFailures=[]`，随后 `pnpm probe qoder` 复核当前模型为 `dfmodel`。

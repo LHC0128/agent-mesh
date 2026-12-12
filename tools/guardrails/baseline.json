@@ -4,34 +4,6 @@
   "entries": [
     {
       "rule": "hygiene/no-empty-catch",
-      "file": "packages/acp-core/src/client.ts",
-      "snippetHash": "d6aca1e730847c61",
-      "count": 1,
-      "reason": "observer 回调隔离：监听器抛错不得中断协议主流程；主流程错误另有 throw 路径"
-    },
-    {
-      "rule": "hygiene/no-empty-catch",
-      "file": "packages/acp-core/src/client.ts",
-      "snippetHash": "0fbc78149b890517",
-      "count": 1,
-      "reason": "observer 回调隔离：监听器抛错不得中断协议主流程；主流程错误另有 throw 路径"
-    },
-    {
-      "rule": "hygiene/no-empty-catch",
-      "file": "packages/acp-core/src/client.ts",
-      "snippetHash": "c748e5c8f0b71db3",
-      "count": 1,
-      "reason": "observer 回调隔离：监听器抛错不得中断协议主流程；主流程错误另有 throw 路径"
-    },
-    {
-      "rule": "hygiene/no-empty-catch",
-      "file": "packages/acp-core/src/pool.ts",
-      "snippetHash": "92917de66d007bc3",
-      "count": 1,
-      "reason": "observer 回调隔离 / warm 生命周期 teardown：失败不改变池状态机，terminate() 已是最终权威"
-    },
-    {
-      "rule": "hygiene/no-empty-catch",
       "file": "packages/acp-core/src/process.ts",
       "snippetHash": "728e7449d9c7b062",
       "count": 1,
@@ -57,20 +29,6 @@
       "snippetHash": "4532640561415a78",
       "count": 1,
       "reason": "进程 teardown 已知失败态（已退出/管道已关）：terminate() 是最终权威，失败无需上报"
-    },
-    {
-      "rule": "hygiene/no-empty-catch",
-      "file": "packages/acp-core/src/session-manager.ts",
-      "snippetHash": "3f56957dd4a0b444",
-      "count": 1,
-      "reason": "observer 回调隔离：会话生命周期通知失败不得中断管理流程"
-    },
-    {
-      "rule": "hygiene/no-empty-catch",
-      "file": "packages/collab-mcp/src/store.ts",
-      "snippetHash": "268c3594e195cb0e",
-      "count": 1,
-      "reason": "锁/临时文件清理与 stat 探测：属于预期竞态或缺失分支，不影响已提交数据"
     },
     {
       "rule": "hygiene/no-empty-catch",
@@ -151,83 +109,6 @@
     },
     {
       "rule": "hygiene/no-silent-rejection",
-      "file": "packages/acp-core/src/client.ts",
-      "snippetHash": "e76d90a106f49708",
-      "count": 1,
-      "reason": "observer 回调隔离：监听器抛错不得中断协议主流程；主流程错误另有 throw 路径"
-    },
-    {
-      "rule": "hygiene/no-silent-rejection",
-      "file": "packages/acp-core/src/pool.ts",
-      "snippetHash": "9d540bce3322617a",
-      "count": 1,
-      "reason": "observer 回调隔离 / warm 生命周期 teardown：失败不改变池状态机，terminate() 已是最终权威"
-    },
-    {
-      "rule": "hygiene/no-silent-rejection",
-      "file": "packages/acp-core/src/pool.ts",
-      "snippetHash": "a9322c1bda180448",
-      "count": 2,
-      "reason": "observer 回调隔离 / warm 生命周期 teardown：失败不改变池状态机，terminate() 已是最终权威"
-    },
-    {
-      "rule": "hygiene/no-silent-rejection",
-      "file": "packages/acp-core/src/pool.ts",
-      "snippetHash": "8e87edcd40822f13",
-      "count": 1,
-      "reason": "observer 回调隔离 / warm 生命周期 teardown：失败不改变池状态机，terminate() 已是最终权威"
-    },
-    {
-      "rule": "hygiene/no-silent-rejection",
-      "file": "packages/acp-core/src/pool.ts",
-      "snippetHash": "8687ea87dc411d97",
-      "count": 1,
-      "reason": "observer 回调隔离 / warm 生命周期 teardown：失败不改变池状态机，terminate() 已是最终权威"
-    },
-    {
-      "rule": "hygiene/no-silent-rejection",
-      "file": "packages/acp-core/src/probe.ts",
-      "snippetHash": "24131164b0f4c29e",
-      "count": 1,
-      "reason": "只读探针的 best-effort 清理（临时 cwd / 连接关闭），失败不影响探针结果"
-    },
-    {
-      "rule": "hygiene/no-silent-rejection",
-      "file": "packages/acp-core/src/probe.ts",
-      "snippetHash": "7646f77a760b5d5b",
-      "count": 1,
-      "reason": "只读探针的 best-effort 清理（临时 cwd / 连接关闭），失败不影响探针结果"
-    },
-    {
-      "rule": "hygiene/no-silent-rejection",
-      "file": "packages/acp-core/src/session-manager.ts",
-      "snippetHash": "8353a1a2ec47fb4b",
-      "count": 1,
-      "reason": "observer 回调隔离：会话生命周期通知失败不得中断管理流程"
-    },
-    {
-      "rule": "hygiene/no-silent-rejection",
-      "file": "packages/collab-mcp/src/store.ts",
-      "snippetHash": "6696f1593d2d3e36",
-      "count": 1,
-      "reason": "锁/临时文件清理与 stat 探测：属于预期竞态或缺失分支，不影响已提交数据"
-    },
-    {
-      "rule": "hygiene/no-silent-rejection",
-      "file": "packages/collab-mcp/src/store.ts",
-      "snippetHash": "e5a580f714a67c71",
-      "count": 1,
-      "reason": "锁/临时文件清理与 stat 探测：属于预期竞态或缺失分支，不影响已提交数据"
-    },
-    {
-      "rule": "hygiene/no-silent-rejection",
-      "file": "packages/collab-mcp/src/store.ts",
-      "snippetHash": "fce6996f0d5cbc36",
-      "count": 1,
-      "reason": "锁/临时文件清理与 stat 探测：属于预期竞态或缺失分支，不影响已提交数据"
-    },
-    {
-      "rule": "hygiene/no-silent-rejection",
       "file": "packages/dsh-plugin-agent-mesh/src/config-store.ts",
       "snippetHash": "4ab43a03ecedd763",
       "count": 1,
@@ -256,7 +137,7 @@
     }
   ],
   "budget": {
-    "entries": 36,
-    "occurrences": 38
+    "entries": 19,
+    "occurrences": 20
   }
 }

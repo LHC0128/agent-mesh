@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AvailableCommand } from '@agentclientprotocol/sdk';
 import { AcpConnection } from './client.js';
+import { reportDiagnostic } from './diagnostics.js';
 import type { AcpLaunchSpec, AcpProbeOptions, AcpProbeReport } from './types.js';
 
 function normalizeError(err: unknown): { code?: number | string; message: string } {
@@ -51,6 +52,7 @@ export async function probeAcpAgent(
       cwd,
       permissionPolicy: 'deny_all',
       requestTimeoutMs: timeoutMs,
+      onDiagnostic: options.onDiagnostic,
       onSessionUpdate(notification) {
         const update = notification.update;
         if (update.sessionUpdate === 'available_commands_update') {
@@ -101,7 +103,10 @@ export async function probeAcpAgent(
   } catch (error) {
     const stderrTail = conn?.stderrTail();
     if (conn) {
-      await conn.close().catch(() => {});
+      await conn.close().catch((error) => {
+        // The probe already has a verdict; the close failure must not replace it.
+        reportDiagnostic(options.onDiagnostic, 'probe.connection-close', error);
+      });
     }
     return {
       id: spec.id,
@@ -117,7 +122,10 @@ export async function probeAcpAgent(
     };
   } finally {
     if (ownedTempCwd) {
-      await fs.rm(ownedTempCwd, { recursive: true, force: true }).catch(() => {});
+      await fs.rm(ownedTempCwd, { recursive: true, force: true }).catch((error) => {
+        // The probe has already reported; a leaked temp cwd must stay observable.
+        reportDiagnostic(options.onDiagnostic, 'probe.temp-cwd-cleanup', error);
+      });
     }
   }
 }
