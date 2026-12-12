@@ -4759,7 +4759,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
                           onAddAgent(adapter);
                         },
                       },
-                      h(AgentLogo, { adapterId: adapter.id, size: 16 }),
+                      h(AgentFace, { adapterId: adapter.id, size: 18 }),
                       h('span', { className: 'am-menu-label' }, displayAdapterName(adapter.id, adapter.title)),
                     ),
                   ),
@@ -5440,9 +5440,9 @@ button.am-board-pill:hover{filter:brightness(.96)}
                 onClick: () => applyMention(item),
               },
               item.entryKind === 'adapter'
-                ? h(AgentLogo, { adapterId: item.adapter.id, size: 16 })
+                ? h(AgentFace, { adapterId: item.adapter.id, size: 18 })
                 : item.entryKind === 'member'
-                  ? h(AgentLogo, { adapterId: item.adapterId, size: 16 })
+                  ? h(AgentFace, { adapterId: item.adapterId, size: 18 })
                   : null,
               h('span', null, item.label),
               item.hint ? h('span', { className: 'am-menu-hint' }, item.hint) : null,

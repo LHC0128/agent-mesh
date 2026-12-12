@@ -1849,6 +1849,24 @@ test('popup highlight uses explicit RGBA contrast, topology renders pixel avatar
   assert.match(ruleBody(css, '.am-pop-item[data-active="true"]'), /background:rgba\(/);
   assert.match(ruleBody(css, '.am-menu-item[data-active="true"]'), /background:rgba\(/);
 
+  // 1b. Both agent pickers (@ popup and +@Agent menu) show the pixel mascot, not a flat letter logo.
+  assert.match(ruleBody(css, '.am-mascot'), /image-rendering:pixelated/);
+  assert.match(
+    source,
+    /entryKind === 'adapter'\s*\n\s*\?\s*h\(AgentFace, \{ adapterId: item\.adapter\.id, size: 18 \}\)/,
+    '@ popup adapter rows must render the pixel AgentFace mascot',
+  );
+  assert.match(
+    source,
+    /entryKind === 'member'\s*\n\s*\?\s*h\(AgentFace, \{ adapterId: item\.adapterId, size: 18 \}\)/,
+    '@ popup member rows must render the pixel AgentFace mascot',
+  );
+  assert.match(
+    source,
+    /h\(AgentFace, \{ adapterId: adapter\.id, size: 18 \}\)/,
+    '+@Agent picker rows must render the pixel AgentFace mascot',
+  );
+
   // 2. SwarmTopology renders circular avatar badges, @name handles, status dots, and Chinese status labels.
   const moduleExports = loadClientModule();
   const opened = [];
