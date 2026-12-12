@@ -111,8 +111,12 @@ flowchart TB
   - [x] 插件侧 `SwarmService`：统筹者 = 入口会话；回合 = 常驻 ACP 会话的一次 `session/prompt`；成员在独立 Worktree 用原生工具工作；worker 不弹审批；成员模型切换记录原值并在结束时恢复
   - [x] 面板 Swarm 视图与 `/agent-mesh/api/swarms*` 路由
   - [x] 真实三方协同验收（Antigravity 统筹 / Qoder M4 / DSH，见 [docs/ADAPTER_MATRIX.md](docs/ADAPTER_MATRIX.md)）
+  - [x] P0 宿主侧 0-Token 验证闸门（`worktree-gate.ts` + `SwarmService.memberPost` 失败短路回弹 / 通过附 `<host_gate_evidence>`）
+  - [x] P1 证据驱动审查协议与防扯皮熔断（只读成员收到 `review_request` 按需注入 `<review_contract>`、`REVIEW_ROUND_CAP` 默认 2 轮、收紧默认防循环阈值与细化 `hadExternalEvidence`）
+  - [x] P2 Prompt Cache 保鲜与成员生命周期控制（同会话次轮起去重 `<swarm_protocol>`、`sessionTurnCount` 追踪、保 Worktree 会话热重启 `rolloverMember`、中途退场 `retireMember` 及 Web API）
+  - [x] 上下文卫生闭环（瘦身版 `<swarm_charter>` 首轮按需注入显式契约与 Worker 300 字短背景+防越界声明，不嵌静态成员快照，实时分工由 `swarm_status` 按需查询 + Worker 窄收件箱过滤无关同辈噪音，保留 Coordinator 全局视野）
 - **明确不搬（参考实现的坏模式）**：宿主代工写与执行、砍原生工具、双轨 grant/lease/unknown 围栏、每回合重启 provider 进程、超长 prompt 规训、12 工具 / 18 RPC / 10 表的表面积。
-- **后续可选**：证据查证、Staging 合流流水线、0-Token 看门狗、`unknown` 围栏、原生入口（DSH agent preset）。
+- **后续可选（暂缓）**：Staging 合流流水线、单成员卡死熔断（Stuck Breaker）、`unknown` 围栏、原生入口（DSH agent preset）。
 
 ### Phase 6：效率改造与界面统一（2026-12-11）
 

@@ -15,17 +15,22 @@ import {
   SWARM_MAX_MENTIONS,
   SWARM_STATE_FILE_VERSION,
   SwarmError,
+  assertCharter,
+  assertJoinGroupId,
   assertMemberName,
   assertPostBody,
   computeEpochWakeLimit,
   permissionRank,
+  summarizeBriefScope,
   type SwarmBoardMessage,
   type SwarmBoardQuery,
   type SwarmBoardStats,
   type SwarmBreaker,
   type SwarmBudget,
   type SwarmCreateInput,
+  type SwarmJoinGroup,
   type SwarmLoopEdge,
+  type SwarmLoopPolicy,
   type SwarmMemberRecord,
   type SwarmMemberState,
   type SwarmMemberStatus,
@@ -83,6 +88,7 @@ interface SwarmStateFileV2 {
   swarm: SwarmRecord;
   members: SwarmMemberRecord[];
   edges: SwarmLoopEdge[];
+  joinGroups?: SwarmJoinGroup[];
   archivedThroughSeq: number;
 }
 
@@ -114,12 +120,40 @@ function cloneMember(member: SwarmMemberRecord): SwarmMemberRecord {
   return { ...member, recentWakeAt: member.recentWakeAt.slice() };
 }
 
+function normalizeLoopPolicy(policy: SwarmLoopPolicy | undefined): SwarmLoopPolicy | undefined {
+  if (!policy || typeof policy !== 'object') return undefined;
+  const out: SwarmLoopPolicy = {};
+  const assign = (key: keyof SwarmLoopPolicy) => {
+    const value = policy[key];
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 1) {
+      out[key] = Math.floor(value);
+    }
+  };
+  assign('textOnlySoftWarnHops');
+  assign('textOnlyHardPauseHops');
+  assign('pairHardCap');
+  assign('maxReviewRoundsPerPair');
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 function cloneSwarm(swarm: SwarmRecord): SwarmRecord {
-  return { ...swarm, allowedAdapters: swarm.allowedAdapters.slice() };
+  return {
+    ...swarm,
+    allowedAdapters: swarm.allowedAdapters.slice(),
+    ...(swarm.loopPolicy ? { loopPolicy: { ...swarm.loopPolicy } } : {}),
+  };
 }
 
 function cloneEdge(edge: SwarmLoopEdge): SwarmLoopEdge {
   return { ...edge };
+}
+
+function cloneJoinGroup(group: SwarmJoinGroup): SwarmJoinGroup {
+  return {
+    ...group,
+    pendingMembers: group.pendingMembers.slice(),
+    completedMembers: group.completedMembers.slice(),
+  };
 }
 
 function cloneWake(wake: SwarmPlannedWake): SwarmPlannedWake {
@@ -200,7 +234,9 @@ export class SwarmStore {
 
   private swarm!: SwarmRecord;
   private members: SwarmMemberRecord[] = [];
+  private readonly membersByName = new Map<string, SwarmMemberRecord>();
   private edges: SwarmLoopEdge[] = [];
+  private joinGroups: SwarmJoinGroup[] = [];
   private board: SwarmBoardMessage[] = [];
   private readonly intents = new Map<string, SwarmIntentRecord>();
   private archivedThroughSeq = 0;
@@ -235,16 +271,20 @@ export class SwarmStore {
     const allowedAdapters = Array.from(
       new Set([input.coordinatorAdapterId, ...(input.allowedAdapters ?? [])]),
     );
+    const loopPolicy = normalizeLoopPolicy(input.loopPolicy);
+    const charter = assertCharter(input.charter);
     const swarm: SwarmRecord = {
       id: input.id ?? `swarm_${randomUUID().replace(/-/g, '').slice(0, 16)}`,
       projectId: input.projectId,
       hostSessionId: input.hostSessionId,
       title: input.title ?? null,
       goal: input.goal ?? null,
+      ...(charter !== null ? { charter } : {}),
       status: 'active',
       attentionReason: null,
       permissionCeiling,
       allowedAdapters,
+      ...(loopPolicy ? { loopPolicy } : {}),
       epoch: 1,
       epochWakeCount: 0,
       epochWakeLimit: computeEpochWakeLimit(0),
@@ -274,6 +314,8 @@ export class SwarmStore {
       wakeCountedSeq: 0,
       recentWakeAt: [],
       lastTurnHadExternalEvidence: true,
+      sessionTurnCount: 0,
+      scopeSummary: null,
       lastError: null,
       createdAt: iso,
       updatedAt: iso,
@@ -281,8 +323,9 @@ export class SwarmStore {
 
     const store = new SwarmStore(options.filePath, now, options);
     store.swarm = swarm;
-    store.members = [coordinator];
+    store.setMembers([coordinator]);
     store.edges = [];
+    store.joinGroups = [];
     store.board = [];
     store.archivedThroughSeq = 0;
     store.stateDirty = true;
@@ -311,8 +354,9 @@ export class SwarmStore {
     const state = parsed as SwarmStateFileV2;
     const store = new SwarmStore(options.filePath, options.now ?? (() => new Date()), options);
     store.swarm = state.swarm;
-    store.members = state.members ?? [];
+    store.setMembers(state.members ?? []);
     store.edges = state.edges ?? [];
+    store.joinGroups = (state.joinGroups ?? []).map(cloneJoinGroup);
     store.archivedThroughSeq = Number.isFinite(state.archivedThroughSeq)
       ? Math.max(0, Math.floor(state.archivedThroughSeq))
       : 0;
@@ -327,8 +371,9 @@ export class SwarmStore {
   ): Promise<SwarmStore> {
     const store = new SwarmStore(options.filePath, options.now ?? (() => new Date()), options);
     store.swarm = legacy.swarm;
-    store.members = legacy.members ?? [];
+    store.setMembers(legacy.members ?? []);
     store.edges = legacy.edges ?? [];
+    store.joinGroups = [];
     store.board = (legacy.board ?? []).slice().sort((a, b) => a.seq - b.seq);
     store.archivedThroughSeq = 0;
 
@@ -363,7 +408,13 @@ export class SwarmStore {
       members: this.members.map(cloneMember),
       edges: this.edges.map(cloneEdge),
       budget: this.readBudget(),
+      joinGroups: this.joinGroups.map(cloneJoinGroup),
     };
+  }
+
+  /** Narrow read: active Fork-Join barriers, cloned. */
+  readJoinGroups(): SwarmJoinGroup[] {
+    return this.joinGroups.map(cloneJoinGroup);
   }
 
   /** Narrow read: budget only, no member or board copy. */
@@ -401,6 +452,8 @@ export class SwarmStore {
       deliveredSeq: member.deliveredSeq,
       ackedSeq: member.ackedSeq,
       pendingWakeSeq: member.pendingWakeSeq,
+      sessionTurnCount: member.sessionTurnCount ?? 0,
+      scopeSummary: member.scopeSummary ?? null,
       lastError: member.lastError,
       updatedAt: member.updatedAt,
     }));
@@ -445,8 +498,30 @@ export class SwarmStore {
     return this.openWarnings.slice();
   }
 
+  private setMembers(members: SwarmMemberRecord[]): void {
+    this.members = members;
+    this.membersByName.clear();
+    for (const member of members) {
+      this.membersByName.set(member.name, member);
+    }
+  }
+
+  private findBoardIndexAtOrAfter(seq: number): number {
+    let lo = 0;
+    let hi = this.board.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (this.board[mid].seq < seq) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
+
   getMember(name: string): SwarmMemberRecord {
-    const member = this.members.find((m) => m.name === name);
+    const member = this.membersByName.get(name);
     if (!member) {
       throw new SwarmError('NOT_FOUND', `Unknown member "${name}".`);
     }
@@ -488,6 +563,10 @@ export class SwarmStore {
     }
 
     const body = assertPostBody(input.body);
+    const joinGroup = input.joinGroup !== undefined ? assertJoinGroupId(input.joinGroup) : undefined;
+    if (joinGroup && caller === null) {
+      throw new SwarmError('INVALID_REQUEST', 'Only swarm members may attach a join_group to a post.');
+    }
     const mentions = Array.from(new Set(input.mentions ?? []));
     if (mentions.length > SWARM_MAX_MENTIONS) {
       throw new SwarmError(
@@ -497,14 +576,17 @@ export class SwarmStore {
     }
 
     const intentKey = input.idempotencyKey ? `${caller ?? 'host'}:${input.idempotencyKey}` : null;
-    const requestHash = hashRequest({
-      caller,
-      kind: input.kind,
-      body,
-      mentions,
-      priority: input.priority ?? 'normal',
-      replyToSeq: input.replyToSeq ?? null,
-    });
+    const requestHash = intentKey
+      ? hashRequest({
+          caller,
+          kind: input.kind,
+          body,
+          mentions,
+          priority: input.priority ?? 'normal',
+          replyToSeq: input.replyToSeq ?? null,
+          ...(joinGroup !== undefined ? { joinGroup } : {}),
+        })
+      : '';
     if (intentKey) {
       const existing = this.intents.get(intentKey);
       if (existing) {
@@ -532,6 +614,13 @@ export class SwarmStore {
     const message = entry.message;
 
     const routed = this.route(message, caller === null);
+    if (joinGroup && caller !== null && routed.planned.length > 0) {
+      this.registerJoinMembers(
+        caller,
+        joinGroup,
+        routed.planned.map((wake) => wake.memberName),
+      );
+    }
     const result: SwarmPostResult = {
       message: cloneMessage(message),
       plannedWakes: routed.planned.map(cloneWake),
@@ -605,7 +694,7 @@ export class SwarmStore {
       throw new SwarmError('DEPTH_LIMIT', 'Members at depth 2 cannot spawn further members.');
     }
     assertMemberName(input.name);
-    if (this.members.some((m) => m.name === input.name)) {
+    if (this.membersByName.has(input.name)) {
       throw new SwarmError('CONFLICT', `Member "${input.name}" already exists.`);
     }
     if (!this.swarm.allowedAdapters.includes(input.adapterId)) {
@@ -628,18 +717,22 @@ export class SwarmStore {
       throw new SwarmError('INVALID_REQUEST', 'read_only members cannot use an isolated worktree.');
     }
     const body = assertPostBody(input.brief);
+    const joinGroup = input.joinGroup !== undefined ? assertJoinGroupId(input.joinGroup) : undefined;
 
     const intentKey = input.idempotencyKey ? `${input.caller}:${input.idempotencyKey}` : null;
-    const requestHash = hashRequest({
-      caller: input.caller,
-      name: input.name,
-      brief: body,
-      adapterId: input.adapterId,
-      model: input.model ?? null,
-      reasoningEffort: input.reasoningEffort ?? null,
-      permission: input.permission,
-      workspaceMode,
-    });
+    const requestHash = intentKey
+      ? hashRequest({
+          caller: input.caller,
+          name: input.name,
+          brief: body,
+          adapterId: input.adapterId,
+          model: input.model ?? null,
+          reasoningEffort: input.reasoningEffort ?? null,
+          permission: input.permission,
+          workspaceMode,
+          ...(joinGroup !== undefined ? { joinGroup } : {}),
+        })
+      : '';
     if (intentKey) {
       const existing = this.intents.get(intentKey);
       if (existing) {
@@ -678,11 +771,14 @@ export class SwarmStore {
       wakeCountedSeq: headSeq,
       recentWakeAt: [],
       lastTurnHadExternalEvidence: true,
+      sessionTurnCount: 0,
+      scopeSummary: summarizeBriefScope(body) || null,
       lastError: null,
       createdAt: iso,
       updatedAt: iso,
     };
     this.members.push(member);
+    this.membersByName.set(member.name, member);
     this.stateDirty = true;
 
     const briefEntry = this.appendMessage({
@@ -695,6 +791,9 @@ export class SwarmStore {
       body,
     });
     const routed = this.route(briefEntry.message, false);
+    if (joinGroup && routed.planned.length > 0) {
+      this.registerJoinMembers(parent.name, joinGroup, [member.name]);
+    }
 
     const activeWorkers = this.members.filter(
       (m) => m.role === 'worker' && m.state !== 'killed',
@@ -749,7 +848,7 @@ export class SwarmStore {
     const fromSeq = member.deliveredSeq;
     const toSeq = this.swarm.boardHeadSeq;
     const unread = this.collectRange(fromSeq + 1, toSeq);
-    const { kept, folded } = foldDelta(unread, member.name);
+    const { kept, folded } = foldDelta(unread, member, (seq) => this.findMessageSender(seq));
 
     member.state = 'working';
     member.deliveredSeq = toSeq;
@@ -773,6 +872,10 @@ export class SwarmStore {
       throw new SwarmError('STATE_CONFLICT', `Member "${name}" is killed.`);
     }
 
+    if (input.outcome !== 'failed') {
+      this.releaseCompletedOwnedJoinGroups(member);
+    }
+
     if (input.outcome === 'failed') {
       member.state = 'failed';
       member.lastError = input.error ?? 'turn failed';
@@ -781,14 +884,36 @@ export class SwarmStore {
       if (input.outcome === 'succeeded') {
         member.ackedSeq = member.deliveredSeq;
         member.lastTurnHadExternalEvidence = input.hadExternalEvidence ?? true;
+        member.sessionTurnCount = (member.sessionTurnCount ?? 0) + 1;
       }
       member.state = member.pendingWakeSeq > member.deliveredSeq ? 'queued' : 'waiting';
     }
+
+    let releasedWakes: SwarmPlannedWake[] = [];
+    const settledInParents =
+      member.state === 'failed' ||
+      (member.state === 'waiting' &&
+        !this.hasActiveDescendants(name) &&
+        !this.joinGroups.some((group) => group.owner === name));
+    if (settledInParents) {
+      releasedWakes = this.settleMemberInParentJoinGroups(name);
+    }
+
     member.updatedAt = this.now().toISOString();
     this.stateDirty = true;
     await this.persist();
 
-    return { member: cloneMember(member), requeue: member.state === 'queued' };
+    return { member: cloneMember(member), requeue: member.state === 'queued', releasedWakes };
+  }
+
+  /**
+   * Settles a member out of any parent Fork-Join barriers (for example when spawn fails
+   * before the member ever runs a turn) and returns any owner wakes released as a result.
+   */
+  async settleMemberJoinGroups(name: string): Promise<SwarmPlannedWake[]> {
+    const releasedWakes = this.settleMemberInParentJoinGroups(name);
+    if (this.stateDirty) await this.persist();
+    return releasedWakes;
   }
 
   async setMemberSession(
@@ -796,7 +921,12 @@ export class SwarmStore {
     session: { sessionId?: string | null; worktreePath?: string | null; branch?: string | null },
   ): Promise<SwarmMemberRecord> {
     const member = this.getMember(name);
-    if (session.sessionId !== undefined) member.sessionId = session.sessionId;
+    if (session.sessionId !== undefined) {
+      if (session.sessionId !== member.sessionId) {
+        member.sessionTurnCount = 0;
+      }
+      member.sessionId = session.sessionId;
+    }
     if (session.worktreePath !== undefined) member.worktreePath = session.worktreePath;
     if (session.branch !== undefined) member.branch = session.branch;
     member.updatedAt = this.now().toISOString();
@@ -819,7 +949,13 @@ export class SwarmStore {
     return cloneMember(member);
   }
 
-  async killMember(name: string): Promise<{ member: SwarmMemberRecord; killed: SwarmMemberRecord[] }> {
+  async killMember(
+    name: string,
+  ): Promise<{
+    member: SwarmMemberRecord;
+    killed: SwarmMemberRecord[];
+    releasedWakes: SwarmPlannedWake[];
+  }> {
     const member = this.getMember(name);
     const killed: SwarmMemberRecord[] = [];
     const queue = [member];
@@ -834,9 +970,19 @@ export class SwarmStore {
         if (child.spawnedBy === current.name) queue.push(child);
       }
     }
+    const killedNames = new Set(killed.map((entry) => entry.name));
+    for (let i = this.joinGroups.length - 1; i >= 0; i -= 1) {
+      if (killedNames.has(this.joinGroups[i].owner)) {
+        this.joinGroups.splice(i, 1);
+      }
+    }
+    const releasedWakes: SwarmPlannedWake[] = [];
+    for (const killedMember of killed) {
+      releasedWakes.push(...this.settleMemberInParentJoinGroups(killedMember.name));
+    }
     this.stateDirty = true;
     await this.persist();
-    return { member: cloneMember(member), killed };
+    return { member: cloneMember(member), killed, releasedWakes };
   }
 
   async refillBudget(extra: number = SWARM_BUDGET_REFILL_DEFAULT): Promise<SwarmSnapshot> {
@@ -918,12 +1064,122 @@ export class SwarmStore {
       swarm: this.swarm,
       members: this.members,
       edges: this.edges,
+      joinGroups: this.joinGroups,
       message,
       now: this.now().getTime(),
       userOrigin,
     });
     if (routed.mutated) this.stateDirty = true;
     return routed;
+  }
+
+  private registerJoinMembers(owner: string, groupId: string, memberNames: string[]): void {
+    const targets = Array.from(new Set(memberNames)).filter((name) => name !== owner);
+    if (targets.length === 0) return;
+    const iso = this.now().toISOString();
+    let group = this.joinGroups.find((entry) => entry.owner === owner && entry.id === groupId);
+    if (!group) {
+      group = {
+        id: groupId,
+        owner,
+        pendingMembers: [],
+        completedMembers: [],
+        heldWakeSeq: 0,
+        createdAt: iso,
+        updatedAt: iso,
+      };
+      this.joinGroups.push(group);
+    }
+    for (const name of targets) {
+      group.completedMembers = group.completedMembers.filter((done) => done !== name);
+      if (!group.pendingMembers.includes(name)) {
+        group.pendingMembers.push(name);
+      }
+    }
+    group.updatedAt = iso;
+    this.stateDirty = true;
+  }
+
+  private hasActiveDescendants(memberName: string): boolean {
+    const queue = [memberName];
+    while (queue.length > 0) {
+      const current = queue.shift() as string;
+      for (const candidate of this.members) {
+        if (candidate.spawnedBy !== current) continue;
+        if (
+          candidate.state === 'spawning' ||
+          candidate.state === 'queued' ||
+          candidate.state === 'working'
+        ) {
+          return true;
+        }
+        queue.push(candidate.name);
+      }
+    }
+    return false;
+  }
+
+  private releaseJoinGroupForOwner(group: SwarmJoinGroup, minSeq: number): SwarmPlannedWake | null {
+    const owner = this.membersByName.get(group.owner);
+    if (!owner || owner.state === 'killed') return null;
+    const releaseSeq = Math.max(group.heldWakeSeq, minSeq);
+    if (releaseSeq <= owner.deliveredSeq) return null;
+    owner.pendingWakeSeq = Math.max(owner.pendingWakeSeq, releaseSeq);
+    if (owner.wakeCountedSeq < releaseSeq) {
+      owner.wakeCountedSeq = releaseSeq;
+      this.swarm.epochWakeCount += 1;
+    }
+    owner.recentWakeAt.push(this.now().getTime());
+    owner.updatedAt = this.now().toISOString();
+    this.stateDirty = true;
+    return {
+      memberName: owner.name,
+      delayMs: 0,
+      reason: 'join',
+      fromSeq: owner.deliveredSeq,
+    };
+  }
+
+  private releaseCompletedOwnedJoinGroups(owner: SwarmMemberRecord): void {
+    for (let i = this.joinGroups.length - 1; i >= 0; i -= 1) {
+      const group = this.joinGroups[i];
+      if (group.owner !== owner.name || group.pendingMembers.length > 0) continue;
+      this.joinGroups.splice(i, 1);
+      this.stateDirty = true;
+      if (group.heldWakeSeq > owner.deliveredSeq) {
+        this.releaseJoinGroupForOwner(group, group.heldWakeSeq);
+      }
+    }
+  }
+
+  private settleMemberInParentJoinGroups(memberName: string): SwarmPlannedWake[] {
+    const releasedWakes: SwarmPlannedWake[] = [];
+    const iso = this.now().toISOString();
+    for (let i = this.joinGroups.length - 1; i >= 0; i -= 1) {
+      const group = this.joinGroups[i];
+      if (!group.pendingMembers.includes(memberName)) continue;
+      group.pendingMembers = group.pendingMembers.filter((name) => name !== memberName);
+      if (!group.completedMembers.includes(memberName)) {
+        group.completedMembers.push(memberName);
+      }
+      group.heldWakeSeq = Math.max(group.heldWakeSeq, this.swarm.boardHeadSeq);
+      group.updatedAt = iso;
+      this.stateDirty = true;
+
+      if (group.pendingMembers.length === 0) {
+        const owner = this.membersByName.get(group.owner);
+        if (!owner || owner.state === 'killed') {
+          this.joinGroups.splice(i, 1);
+          continue;
+        }
+        if (owner.state !== 'working') {
+          this.joinGroups.splice(i, 1);
+          const wake = this.releaseJoinGroupForOwner(group, this.swarm.boardHeadSeq);
+          if (wake) releasedWakes.push(wake);
+        }
+      }
+    }
+    return releasedWakes;
   }
 
   private replayPost(record: SwarmIntentRecord): SwarmPostResult {
@@ -957,7 +1213,8 @@ export class SwarmStore {
   }
 
   private requireLiveMessage(seq: number, intentKey: string): SwarmBoardMessage {
-    const message = this.board.find((m) => m.seq === seq);
+    const idx = this.findBoardIndexAtOrAfter(seq);
+    const message = idx < this.board.length && this.board[idx].seq === seq ? this.board[idx] : undefined;
     if (!message) {
       throw new SwarmError(
         'NOT_FOUND',
@@ -965,6 +1222,16 @@ export class SwarmStore {
       );
     }
     return message;
+  }
+
+  private findMessageSender(seq: number): string | null | undefined {
+    const live = this.board.find((m) => m.seq === seq);
+    if (live) return live.sender;
+    if (seq <= this.archivedThroughSeq) {
+      const archived = this.loadArchiveEntries().find((e) => e.message.seq === seq);
+      if (archived) return archived.message.sender;
+    }
+    return undefined;
   }
 
   private collectRange(fromSeq: number, toSeq: number): SwarmBoardMessage[] {
@@ -981,8 +1248,9 @@ export class SwarmStore {
       }
     }
 
-    for (const message of this.board) {
-      if (message.seq <= this.archivedThroughSeq || message.seq < fromSeq) continue;
+    const minLiveSeq = Math.max(fromSeq, this.archivedThroughSeq + 1);
+    for (let i = this.findBoardIndexAtOrAfter(minLiveSeq); i < this.board.length; i += 1) {
+      const message = this.board[i];
       if (message.seq > toSeq) break;
       if (message.seq <= lastSeq) continue;
       collected.push(message);
@@ -1125,9 +1393,10 @@ export class SwarmStore {
       swarm: this.swarm,
       members: this.members,
       edges: this.edges,
+      ...(this.joinGroups.length > 0 ? { joinGroups: this.joinGroups } : {}),
       archivedThroughSeq: this.archivedThroughSeq,
     };
-    const payload = JSON.stringify(state, null, 2);
+    const payload = JSON.stringify(state);
     const tmp = `${this.filePath}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`;
     await fs.writeFile(tmp, payload, 'utf8');
     await this.renameWithRetry(tmp, this.filePath);
@@ -1182,19 +1451,40 @@ function migrateIntent(
   };
 }
 
-function foldDelta(
-  unread: SwarmBoardMessage[],
+function isRelevantToWorker(
+  message: SwarmBoardMessage,
+  memberName: string,
+  lookupSender: (seq: number) => string | null | undefined,
+): boolean {
+  if (message.mentions.includes(memberName) || message.mentions.includes('all')) {
+    return true;
+  }
+  if (message.sender === null && message.mentions.length === 0) {
+    return true;
+  }
+  if (
+    message.replyToSeq !== null &&
+    message.sender !== memberName &&
+    lookupSender(message.replyToSeq) === memberName
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function foldBySize(
+  messages: SwarmBoardMessage[],
   memberName: string,
 ): { kept: SwarmBoardMessage[]; folded: SwarmBoardMessage[] } {
-  const totalChars = unread.reduce((sum, m) => sum + m.body.length, 0);
-  if (unread.length <= SWARM_DELTA_MAX_POSTS && totalChars <= SWARM_DELTA_MAX_CHARS) {
-    return { kept: unread, folded: [] };
+  const totalChars = messages.reduce((sum, m) => sum + m.body.length, 0);
+  if (messages.length <= SWARM_DELTA_MAX_POSTS && totalChars <= SWARM_DELTA_MAX_CHARS) {
+    return { kept: messages, folded: [] };
   }
 
-  const recentFrom = unread.length - SWARM_DELTA_KEEP_RECENT_POSTS;
+  const recentFrom = messages.length - SWARM_DELTA_KEEP_RECENT_POSTS;
   const kept: SwarmBoardMessage[] = [];
   const folded: SwarmBoardMessage[] = [];
-  unread.forEach((message, index) => {
+  messages.forEach((message, index) => {
     const isRecent = index >= recentFrom;
     const mentionsMe = message.mentions.includes(memberName) || message.mentions.includes('all');
     const isImportant = message.sender === null || message.kind === 'brief' || message.kind === 'directive';
@@ -1205,4 +1495,33 @@ function foldDelta(
     }
   });
   return { kept, folded };
+}
+
+function foldDelta(
+  unread: SwarmBoardMessage[],
+  member: Pick<SwarmMemberRecord, 'name' | 'role'>,
+  lookupSender: (seq: number) => string | null | undefined,
+): { kept: SwarmBoardMessage[]; folded: SwarmBoardMessage[] } {
+  if (member.role === 'coordinator') {
+    return foldBySize(unread, member.name);
+  }
+
+  // Workers get a narrow inbox: keep messages relevant to them and fold unrelated peer chatter
+  // out of the prompt delta (still recoverable via `swarm_read_board`).
+  const relevant: SwarmBoardMessage[] = [];
+  const unrelated: SwarmBoardMessage[] = [];
+  for (const message of unread) {
+    if (isRelevantToWorker(message, member.name, lookupSender)) {
+      relevant.push(message);
+    } else {
+      unrelated.push(message);
+    }
+  }
+
+  const sized = foldBySize(relevant, member.name);
+  if (unrelated.length === 0) {
+    return sized;
+  }
+  const combinedFolded = [...unrelated, ...sized.folded].sort((a, b) => a.seq - b.seq);
+  return { kept: sized.kept, folded: combinedFolded };
 }

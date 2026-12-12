@@ -14,8 +14,8 @@
 
 | Agent ID | 推荐官方 ACP 入口 | 状态 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `codex` | `@agentclientprotocol/codex-acp`（或本地 `codex-acp`） | 预留 | 官方/ACP Registry 适配器 |
-| `claude` | `@agentclientprotocol/claude-agent-acp` | 预留 | 基于官方 Claude Agent SDK |
+| `codex` | `@agentclientprotocol/codex-acp`（本地 `codex-acp`） | 本机已安装适配器（`2.14.0`），静态发现就绪；**未实机探针/未推理调用** | 按用户要求不调用个人订阅账号；支持 PATH 与标准全局目录兜底发现 |
+| `claude` | `@agentclientprotocol/claude-agent-acp`（本地 `claude-agent-acp`） | 本机已安装适配器（`0.117.1`），静态发现就绪；**未实机探针/未推理调用** | 按用户要求不调用个人订阅账号；支持 PATH 与标准全局目录兜底发现 |
 
 ## 隔离 DSH Profile 真机挂载验证（2026-12-11，零推理）
 

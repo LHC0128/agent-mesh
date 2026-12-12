@@ -673,3 +673,601 @@ test('web panel exposes the swarm routes and includes swarms in the SSE snapshot
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('swarm protocol warns against wait_agent and tool results include async nextStep hints', async () => {
+  const harness = await createHarness();
+  try {
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'auto_allow',
+    });
+    const started = await harness.swarm.start({
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'check protocol\nNATIVE_TOOL@coordinator',
+      allowedAdapters: ['coord', 'worker'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+
+    const logs = await harness.logs();
+    const firstPrompt = logs.find(
+      (record) => record.type === 'prompt' && record.sessionId === coordinator.session.acpSessionId,
+    );
+    assert.ok(firstPrompt, 'expected coordinator prompt');
+    assert.match(firstPrompt.text, /END YOUR TURN immediately/i);
+    assert.match(firstPrompt.text, /MAY spawn your own host-native subagents/i);
+    assert.match(firstPrompt.text, /NEVER call wait_agent/i);
+
+    const coordRecord = await coordinatorRecord(harness, coordinator.session.acpSessionId);
+    const entry = swarmEntry(coordRecord);
+    assert.ok(entry);
+
+    const spawned = await mcpTool(entry, 'swarm_spawn', {
+      idempotency_key: 'spawn-hint-w1',
+      name: 'w1',
+      brief: 'do something',
+      adapter_id: 'worker',
+      permission: 'workspace_full',
+      workspace_mode: 'inherit',
+    });
+    assert.equal(spawned.isError, false);
+    assert.match(spawned.json.nextStep, /End your turn now/i);
+    await harness.swarm.idle(started.swarm.id);
+
+    const posted = await mcpTool(entry, 'swarm_post', {
+      idempotency_key: 'post-hint-1',
+      kind: 'directive',
+      body: 'follow up',
+      mentions: ['w1'],
+    });
+    assert.equal(posted.isError, false);
+    assert.match(posted.json.nextStep, /End your turn now/i);
+    await harness.swarm.idle(started.swarm.id);
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('cancels an open host wait_agent tool call immediately when a swarm wake arrives', async () => {
+  const harness = await createHarness();
+  try {
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'auto_allow',
+    });
+    const started = await harness.swarm.start({
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'init\nNATIVE_TOOL@coordinator',
+      allowedAdapters: ['coord', 'worker'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+
+    const spawnArgs = {
+      idempotency_key: 'spawn-calc-w1',
+      name: 'w1',
+      brief:
+        'SLEEP_MS@w1:80\nSWARM_CALL@w1:swarm_post:{"idempotency_key":"calc-1","kind":"result","body":"1+1=2","mentions":["coordinator"]}',
+      adapter_id: 'worker',
+      permission: 'workspace_full',
+      workspace_mode: 'inherit',
+    };
+
+    const t0 = Date.now();
+    await harness.swarm.send(started.swarm.id, {
+      body: `SWARM_CALL@coordinator:swarm_spawn:${JSON.stringify(spawnArgs)}\nWAIT_AGENT@coordinator:120000`,
+      mentions: ['coordinator'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+    const elapsedMs = Date.now() - t0;
+
+    assert.ok(
+      elapsedMs < 10_000,
+      `expected wait_agent deadlock to be unblocked immediately, but took ${elapsedMs}ms`,
+    );
+
+    const logs = await harness.logs();
+    const coordPrompts = logs.filter(
+      (record) => record.type === 'prompt' && record.sessionId === coordinator.session.acpSessionId,
+    );
+    assert.ok(
+      coordPrompts.some((record) => record.text.includes('1+1=2')),
+      'coordinator received the worker result on its immediate follow-up turn',
+    );
+    assert.ok(
+      harness.events.some(
+        (event) => event.type === 'swarm_warning' && /wait_agent/i.test(event.message),
+      ),
+      'unblocking emits a diagnostic swarm_warning',
+    );
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('cancels wait_agent immediately if a swarm wake was already queued before wait_agent started', async () => {
+  const harness = await createHarness();
+  try {
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'auto_allow',
+    });
+    const started = await harness.swarm.start({
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'init\nNATIVE_TOOL@coordinator',
+      allowedAdapters: ['coord', 'worker'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+
+    const worker = await spawnWorker(harness, started.swarm.id, {
+      name: 'w1',
+      brief: 'ready',
+      workspaceMode: 'inherit',
+    });
+    const logsBefore = await harness.logs();
+    const workerAcpId = harness.service.getSession(worker.sessionId).session.acpSessionId;
+    const workerEntry = swarmEntry(
+      logsBefore.find((r) => r.type === 'session_new' && r.sessionId === workerAcpId),
+    );
+    assert.ok(workerEntry);
+
+    const t0 = Date.now();
+    // Coordinator sleeps 250ms first, then enters a 120s wait_agent.
+    await harness.swarm.send(started.swarm.id, {
+      body: 'SLEEP_MS@coordinator:250\nWAIT_AGENT@coordinator:120000',
+      mentions: ['coordinator'],
+    });
+    await waitFor(
+      () =>
+        harness.swarm
+          .detail(started.swarm.id)
+          .members.find((m) => m.name === 'coordinator')?.state === 'working',
+      { label: 'coordinator working' },
+    );
+    // Worker posts result while coordinator is still in SLEEP_MS (before wait_agent begins).
+    const posted = await mcpTool(workerEntry, 'swarm_post', {
+      idempotency_key: 'early-result',
+      kind: 'result',
+      body: '2+2=4',
+      mentions: ['coordinator'],
+    });
+    assert.equal(posted.isError, false);
+
+    await harness.swarm.idle(started.swarm.id);
+    const elapsedMs = Date.now() - t0;
+
+    assert.ok(
+      elapsedMs < 10_000,
+      `expected already-queued wake to unblock wait_agent immediately, took ${elapsedMs}ms`,
+    );
+    const coordPrompts = (await harness.logs()).filter(
+      (record) => record.type === 'prompt' && record.sessionId === coordinator.session.acpSessionId,
+    );
+    assert.ok(
+      coordPrompts.some((record) => record.text.includes('2+2=4')),
+      'coordinator received the early worker result immediately after wait_agent started',
+    );
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('does not cancel host wait_agent when a member legitimately spawned a native subagent in the same turn', async () => {
+  const harness = await createHarness();
+  try {
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'auto_allow',
+    });
+    const started = await harness.swarm.start({
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'init\nNATIVE_TOOL@coordinator',
+      allowedAdapters: ['coord', 'worker'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+
+    const worker = await spawnWorker(harness, started.swarm.id, {
+      name: 'w1',
+      brief: 'ready',
+      workspaceMode: 'inherit',
+    });
+    const workerAcpId = harness.service.getSession(worker.sessionId).session.acpSessionId;
+
+    const t0 = Date.now();
+    await harness.swarm.send(started.swarm.id, {
+      body: 'SPAWN_NATIVE_SUBAGENT@w1\nWAIT_AGENT@w1:350',
+      mentions: ['w1'],
+    });
+    await waitFor(
+      () =>
+        harness.swarm
+          .detail(started.swarm.id)
+          .members.find((m) => m.name === 'w1')?.state === 'working',
+      { label: 'worker working on native subagent' },
+    );
+
+    // A concurrent swarm wake arrives while w1 is waiting on its own native subagent.
+    await harness.swarm.send(started.swarm.id, {
+      body: 'follow-up while waiting',
+      mentions: ['w1'],
+    });
+
+    await harness.swarm.idle(started.swarm.id);
+    const elapsedMs = Date.now() - t0;
+
+    assert.ok(
+      elapsedMs >= 250,
+      `expected native subagent wait_agent to run to completion instead of being cancelled (elapsed ${elapsedMs}ms)`,
+    );
+    assert.equal(
+      harness.events.some(
+        (event) => event.type === 'swarm_warning' && /wait_agent/i.test(event.message),
+      ),
+      false,
+      'legitimate native subagent wait must not emit a deadlock cancellation warning',
+    );
+
+    const logs = await harness.logs();
+    const workerDone = logs.filter(
+      (record) => record.type === 'turn_done' && record.sessionId === workerAcpId,
+    );
+    assert.ok(
+      workerDone.every((record) => record.cancelled === false),
+      'worker turns must not be cancelled while waiting for a native subagent',
+    );
+    const workerPrompts = logs.filter(
+      (record) => record.type === 'prompt' && record.sessionId === workerAcpId,
+    );
+    assert.ok(
+      workerPrompts.some((record) => record.text.includes('follow-up while waiting')),
+      'concurrent swarm wake is delivered cleanly on the next turn once the native wait completes',
+    );
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('still unblocks host wait_agent on a later turn after a previous native subagent wait completed', async () => {
+  const harness = await createHarness();
+  try {
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'auto_allow',
+    });
+    const started = await harness.swarm.start({
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'init\nNATIVE_TOOL@coordinator',
+      allowedAdapters: ['coord', 'worker'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+
+    // Turn 1: coordinator legitimately uses a native subagent and waits for it to finish.
+    await harness.swarm.send(started.swarm.id, {
+      body: 'SPAWN_NATIVE_SUBAGENT@coordinator\nWAIT_AGENT@coordinator:40',
+      mentions: ['coordinator'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+
+    // Turn 2: coordinator spawns a swarm worker and mistakenly calls wait_agent for it.
+    const spawnArgs = {
+      idempotency_key: 'spawn-after-native-w1',
+      name: 'w1',
+      brief:
+        'SLEEP_MS@w1:80\nSWARM_CALL@w1:swarm_post:{"idempotency_key":"res-after-native","kind":"result","body":"done-after-native","mentions":["coordinator"]}',
+      adapter_id: 'worker',
+      permission: 'workspace_full',
+      workspace_mode: 'inherit',
+    };
+    const t0 = Date.now();
+    await harness.swarm.send(started.swarm.id, {
+      body: `SWARM_CALL@coordinator:swarm_spawn:${JSON.stringify(spawnArgs)}\nWAIT_AGENT@coordinator:120000`,
+      mentions: ['coordinator'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+    const elapsedMs = Date.now() - t0;
+
+    assert.ok(
+      elapsedMs < 10_000,
+      `expected stale native subagent history not to block wait_agent unblocking (took ${elapsedMs}ms)`,
+    );
+    assert.ok(
+      harness.events.some(
+        (event) => event.type === 'swarm_warning' && /wait_agent/i.test(event.message),
+      ),
+      'deadlock cancellation warning should still fire on subsequent turn without native subagents',
+    );
+    const coordPrompts = (await harness.logs()).filter(
+      (record) => record.type === 'prompt' && record.sessionId === coordinator.session.acpSessionId,
+    );
+    assert.ok(
+      coordPrompts.some((record) => record.text.includes('done-after-native')),
+      'coordinator received the swarm worker result after unblocking',
+    );
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('fork-join join_group holds staggered parallel workers and wakes coordinator exactly once with all results', async () => {
+  const harness = await createHarness();
+  try {
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'auto_allow',
+    });
+    const started = await harness.swarm.start({
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'init\nNATIVE_TOOL@coordinator',
+      allowedAdapters: ['coord', 'worker'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+
+    const spawns = [
+      { name: 'w1', sleepMs: 60, result: 'alpha=10' },
+      { name: 'w2', sleepMs: 180, result: 'beta=20' },
+      { name: 'w3', sleepMs: 320, result: 'gamma=30' },
+    ].map(({ name, sleepMs, result }) => ({
+      idempotency_key: `fj-${name}`,
+      name,
+      brief: `SLEEP_MS@${name}:${sleepMs}\nSWARM_CALL@${name}:swarm_post:{"idempotency_key":"res-${name}","kind":"result","body":"${result}","mentions":["coordinator"]}`,
+      adapter_id: 'worker',
+      permission: 'workspace_full',
+      workspace_mode: 'inherit',
+      join_group: 'fanout-1',
+    }));
+
+    const fanoutBody = spawns
+      .map((args) => `SWARM_CALL@coordinator:swarm_spawn:${JSON.stringify(args)}`)
+      .join('\n');
+
+    await harness.swarm.send(started.swarm.id, {
+      body: `NATIVE_TOOL@coordinator\n${fanoutBody}`,
+      mentions: ['coordinator'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+
+    const logs = await harness.logs();
+    const coordPrompts = logs.filter(
+      (record) => record.type === 'prompt' && record.sessionId === coordinator.session.acpSessionId,
+    );
+    // Turn 1: initial goal; Turn 2: fan-out spawn turn; Turn 3: SINGLE joined wake with all 3 results!
+    assert.equal(
+      coordPrompts.length,
+      3,
+      `expected exactly 1 joined wake after 3 staggered workers (3 total prompts), got ${coordPrompts.length}`,
+    );
+    const joinedPrompt = coordPrompts[2].text;
+    assert.ok(joinedPrompt.includes('alpha=10'), 'joined delta includes w1');
+    assert.ok(joinedPrompt.includes('beta=20'), 'joined delta includes w2');
+    assert.ok(joinedPrompt.includes('gamma=30'), 'joined delta includes w3');
+
+    const detail = harness.swarm.detail(started.swarm.id);
+    assert.equal(detail.joinGroups.length, 0, 'completed join group is cleaned up');
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('fork-join barrier releases coordinator when the last pending worker is retired mid-flight', async () => {
+  const harness = await createHarness();
+  try {
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'auto_allow',
+    });
+    const started = await harness.swarm.start({
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'init\nNATIVE_TOOL@coordinator',
+      allowedAdapters: ['coord', 'worker'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+
+    const w1Args = {
+      idempotency_key: 'fj-retire-w1',
+      name: 'w1',
+      brief:
+        'SWARM_CALL@w1:swarm_post:{"idempotency_key":"res-retire-w1","kind":"result","body":"w1-ready","mentions":["coordinator"]}',
+      adapter_id: 'worker',
+      permission: 'workspace_full',
+      workspace_mode: 'inherit',
+      join_group: 'retire-group',
+    };
+    const w2Args = {
+      idempotency_key: 'fj-retire-w2',
+      name: 'w2',
+      brief: 'SLEEP_MS@w2:15000',
+      adapter_id: 'worker',
+      permission: 'workspace_full',
+      workspace_mode: 'inherit',
+      join_group: 'retire-group',
+    };
+
+    await harness.swarm.send(started.swarm.id, {
+      body: `SWARM_CALL@coordinator:swarm_spawn:${JSON.stringify(w1Args)}\nSWARM_CALL@coordinator:swarm_spawn:${JSON.stringify(w2Args)}`,
+      mentions: ['coordinator'],
+    });
+
+    // Wait until w1 has completed (held in barrier) and w2 is actively working.
+    await waitFor(
+      () => {
+        const d = harness.swarm.detail(started.swarm.id);
+        const group = d.joinGroups.find((g) => g.id === 'retire-group');
+        return Boolean(
+          group &&
+            group.completedMembers.includes('w1') &&
+            group.pendingMembers.length === 1 &&
+            group.pendingMembers[0] === 'w2' &&
+            d.members.find((m) => m.name === 'coordinator')?.state === 'waiting',
+        );
+      },
+      { label: 'barrier holding w1 while waiting on w2' },
+    );
+
+    // Retiring w2 must immediately release the barrier and wake coordinator with w1's result.
+    await harness.swarm.retireMember(started.swarm.id, 'w2');
+    await harness.swarm.idle(started.swarm.id);
+
+    const coordPrompts = (await harness.logs()).filter(
+      (record) => record.type === 'prompt' && record.sessionId === coordinator.session.acpSessionId,
+    );
+    assert.equal(coordPrompts.length, 3);
+    assert.ok(coordPrompts[2].text.includes('w1-ready'));
+    assert.equal(harness.swarm.detail(started.swarm.id).joinGroups.length, 0);
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('same-adapter multi-slot dispatch (e.g. DSH -> DSH) preserves distinct model/effort/workspace preferences per worker', async () => {
+  const harness = await createHarness();
+  try {
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'auto_allow',
+    });
+    const started = await harness.swarm.start({
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'dispatch to two same-adapter workers\nNATIVE_TOOL@coordinator',
+      allowedAdapters: ['coord'],
+      slots: [
+        {
+          adapterId: 'coord',
+          name: 'dsh-1',
+          model: 'model-b',
+          permission: 'workspace_full',
+          workspaceMode: 'inherit',
+        },
+        {
+          adapterId: 'coord',
+          name: 'dsh-2',
+          model: 'model-a',
+          reasoningEffort: 'high',
+          permission: 'read_only',
+          workspaceMode: 'worktree',
+        },
+      ],
+    });
+    await harness.swarm.idle(started.swarm.id);
+
+    const logs = await harness.logs();
+    const firstPrompt = logs.find(
+      (record) => record.type === 'prompt' && record.sessionId === coordinator.session.acpSessionId,
+    );
+    assert.ok(firstPrompt, 'expected coordinator prompt');
+    assert.match(firstPrompt.text, /suggested_name="dsh-1"/);
+    assert.match(firstPrompt.text, /suggested_name="dsh-2"/);
+    assert.match(firstPrompt.text, /dsh -> dsh/i);
+
+    const spawn1 = {
+      idempotency_key: 'same-adapter-1',
+      name: 'dsh-1',
+      brief:
+        'SWARM_CALL@dsh-1:swarm_post:{"idempotency_key":"res-dsh-1","kind":"result","body":"1+1=2","mentions":["coordinator"]}',
+      adapter_id: 'coord',
+      permission: 'workspace_full',
+    };
+    const spawn2 = {
+      idempotency_key: 'same-adapter-2',
+      name: 'dsh-2',
+      brief:
+        'SWARM_CALL@dsh-2:swarm_post:{"idempotency_key":"res-dsh-2","kind":"result","body":"verified 2","mentions":["coordinator"]}',
+      adapter_id: 'coord',
+      permission: 'read_only',
+    };
+    await harness.swarm.send(started.swarm.id, {
+      body: `SWARM_CALL@coordinator:swarm_spawn:${JSON.stringify(spawn1)}\nSWARM_CALL@coordinator:swarm_spawn:${JSON.stringify(spawn2)}`,
+      mentions: ['coordinator'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+
+    const detail = harness.swarm.detail(started.swarm.id);
+    const m1 = detail.members.find((m) => m.name === 'dsh-1');
+    const m2 = detail.members.find((m) => m.name === 'dsh-2');
+    assert.ok(m1 && m2, 'both same-adapter workers must be spawned');
+    assert.equal(m1.adapterId, 'coord');
+    assert.equal(m2.adapterId, 'coord');
+    assert.equal(m1.model, 'model-b', 'first slot keeps its own model');
+    assert.equal(m2.model, 'model-a', 'second slot keeps its own model without overwriting first');
+    assert.equal(m2.reasoningEffort, 'high', 'second slot keeps its own reasoningEffort');
+    assert.equal(m2.workspaceMode, 'inherit', 'read_only worker ignores worktree slot preference');
+    assert.notEqual(m1.sessionId, m2.sessionId);
+    assert.notEqual(m1.sessionId, coordinator.session.id);
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('concurrent same-adapter spawns and mid-spawn @all wakes never fail with "Member has no ACP session."', async () => {
+  const harness = await createHarness();
+  try {
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'auto_allow',
+    });
+    const started = await harness.swarm.start({
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'concurrent spawn race guard\nNATIVE_TOOL@coordinator',
+      allowedAdapters: ['coord'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+
+    // Fire two concurrent same-adapter host spawns AND immediately post an @all wake while
+    // both workers are still spawning / contending on the warm slot.
+    const spawn1 = harness.swarm.spawnMember(started.swarm.id, {
+      adapterId: 'coord',
+      name: 'sh1',
+      brief:
+        'SWARM_CALL@sh1:swarm_post:{"idempotency_key":"race-sh1","kind":"result","body":"sh1-ok","mentions":["coordinator"]}',
+      permission: 'workspace_full',
+      workspaceMode: 'inherit',
+    });
+    const spawn2 = harness.swarm.spawnMember(started.swarm.id, {
+      adapterId: 'coord',
+      name: 'sh2',
+      brief:
+        'SWARM_CALL@sh2:swarm_post:{"idempotency_key":"race-sh2","kind":"result","body":"sh2-ok","mentions":["coordinator"]}',
+      permission: 'workspace_full',
+      workspaceMode: 'inherit',
+    });
+    const midWake = harness.swarm.send(started.swarm.id, {
+      body: 'mid-spawn ping to all members',
+      mentions: ['all'],
+    });
+
+    await Promise.all([spawn1, spawn2, midWake]);
+    await harness.swarm.idle(started.swarm.id);
+
+    const detail = harness.swarm.detail(started.swarm.id);
+    const sh1 = detail.members.find((m) => m.name === 'sh1');
+    const sh2 = detail.members.find((m) => m.name === 'sh2');
+    assert.ok(sh1 && sh2, 'both concurrent workers must exist');
+    assert.notEqual(sh1.state, 'failed', `sh1 failed unexpectedly: ${sh1.lastError}`);
+    assert.notEqual(sh2.state, 'failed', `sh2 failed unexpectedly: ${sh2.lastError}`);
+    assert.ok(sh1.sessionId && sh2.sessionId, 'both workers must have bound ACP sessions');
+    assert.notEqual(sh1.sessionId, sh2.sessionId, 'concurrent workers must not share a session');
+    assert.ok(
+      detail.board.some((m) => m.sender === 'sh1' && m.body.includes('sh1-ok')),
+      'sh1 must complete and post its result',
+    );
+    assert.ok(
+      detail.board.some((m) => m.sender === 'sh2' && m.body.includes('sh2-ok')),
+      'sh2 must complete and post its result',
+    );
+    assert.equal(
+      harness.events.some(
+        (ev) => ev.type === 'swarm_turn' && ev.phase === 'failed' && /no ACP session/i.test(ev.error || ''),
+      ),
+      false,
+      'must never emit a failed turn with "Member has no ACP session."',
+    );
+  } finally {
+    await harness.dispose();
+  }
+});

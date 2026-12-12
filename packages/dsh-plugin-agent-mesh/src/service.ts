@@ -1,10 +1,13 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import * as fsSync from 'node:fs';
 import * as fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
   AcpSessionManager,
   AcpWarmPool,
+  decidePermissionByPolicy,
+  findLaunchSpecViolation,
   mcpServersSignature,
   probeAcpAgent,
   type AcpLaunchSpec,
@@ -30,9 +33,11 @@ import {
   type SessionModeState,
 } from '@agent-mesh/acp-core';
 import {
+  buildAdapterLaunchSpec,
   discoverAllAdapters,
   findAdapter,
   invalidateAdapterCache,
+  type AdapterQuirks,
   type DiscoveredAcpAdapter,
 } from '@agent-mesh/adapters';
 import {
@@ -103,6 +108,7 @@ export interface SessionMcpProvider {
 export interface AdapterDetailView {
   id: string;
   title: string;
+  shortName?: string;
   tier: DiscoveredAcpAdapter['tier'];
   protocol: string;
   primary: boolean;
@@ -117,6 +123,7 @@ export interface AdapterDetailView {
   permissionPolicy?: AcpPermissionPolicy;
   workspaceMode?: 'worktree' | 'inherit';
   capabilities?: AdapterCapabilitySnapshot;
+  quirks?: AdapterQuirks;
   notes?: string;
 }
 
@@ -231,6 +238,12 @@ export type MeshEvent =
       type: 'bindings_updated';
       bindings: Record<string, SessionBindingRecord>;
       timestamp: string;
+    }
+  | {
+      type: 'capabilities_updated';
+      adapterId: string;
+      capabilities: AdapterCapabilitySnapshot;
+      timestamp: string;
     };
 
 export interface MeshCloseOptions extends RemoveWorktreeOptions {
@@ -258,11 +271,130 @@ const IGNORED_PROJECT_DIRS = new Set([
 
 const MAX_FILE_SCAN = 20_000;
 const MAX_FILE_DEPTH = 8;
+const FILE_INDEX_TTL_MS = 15_000;
+const FILE_INDEX_MAX_ROOTS = 16;
+const FILE_SCAN_CONCURRENCY = 16;
 
 export interface ProjectFileEntry {
   /** Path relative to the searched root, always with forward slashes. */
   path: string;
   name: string;
+}
+
+interface IndexedProjectFile extends ProjectFileEntry {
+  pathLower: string;
+  nameLower: string;
+}
+
+interface ProjectFileIndex {
+  files: IndexedProjectFile[];
+  truncated: boolean;
+  builtAt: number;
+}
+
+const projectFileIndexes = new Map<string, ProjectFileIndex>();
+const inFlightFileScans = new Map<string, Promise<ProjectFileIndex>>();
+
+function normalizeIndexRoot(root: string): string {
+  return process.platform === 'win32' ? root.toLowerCase() : root;
+}
+
+/** Clears cached project file indexes (used by tests or after bulk filesystem changes). */
+export function invalidateProjectFileCache(cwd?: string): void {
+  if (!cwd) {
+    projectFileIndexes.clear();
+    return;
+  }
+  projectFileIndexes.delete(normalizeIndexRoot(path.resolve(cwd)));
+}
+
+async function scanProjectFiles(root: string): Promise<ProjectFileIndex> {
+  const files: IndexedProjectFile[] = [];
+  let truncated = false;
+  const queue: Array<{ dir: string; rel: string; depth: number }> = [{ dir: root, rel: '', depth: 0 }];
+  let cursor = 0;
+
+  const worker = async (): Promise<void> => {
+    while (cursor < queue.length && !truncated) {
+      const current = queue[cursor++];
+      if (current.depth > MAX_FILE_DEPTH) continue;
+      let entries;
+      try {
+        entries = await fs.readdir(current.dir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (truncated) return;
+        if (entry.isDirectory()) {
+          if (IGNORED_PROJECT_DIRS.has(entry.name)) continue;
+          if (current.depth < MAX_FILE_DEPTH) {
+            queue.push({
+              dir: path.join(current.dir, entry.name),
+              rel: current.rel ? `${current.rel}/${entry.name}` : entry.name,
+              depth: current.depth + 1,
+            });
+          }
+          continue;
+        }
+        if (!entry.isFile()) continue;
+        if (files.length >= MAX_FILE_SCAN) {
+          truncated = true;
+          return;
+        }
+        const relPath = current.rel ? `${current.rel}/${entry.name}` : entry.name;
+        files.push({
+          path: relPath,
+          name: entry.name,
+          pathLower: relPath.toLowerCase(),
+          nameLower: entry.name.toLowerCase(),
+        });
+      }
+    }
+  };
+
+  await worker();
+  if (cursor < queue.length && !truncated) {
+    const workers = Array.from(
+      { length: Math.min(FILE_SCAN_CONCURRENCY, queue.length - cursor) },
+      () => worker(),
+    );
+    await Promise.all(workers);
+  }
+
+  files.sort((a, b) => a.path.length - b.path.length || a.path.localeCompare(b.path));
+  return { files, truncated, builtAt: Date.now() };
+}
+
+async function getProjectFileIndex(root: string): Promise<ProjectFileIndex> {
+  const key = normalizeIndexRoot(root);
+  const cached = projectFileIndexes.get(key);
+  if (cached && Date.now() - cached.builtAt < FILE_INDEX_TTL_MS) {
+    projectFileIndexes.delete(key);
+    projectFileIndexes.set(key, cached);
+    return cached;
+  }
+  const existing = inFlightFileScans.get(key);
+  if (existing) return existing;
+
+  const promise = scanProjectFiles(root)
+    .then((index) => {
+      projectFileIndexes.delete(key);
+      projectFileIndexes.set(key, index);
+      while (projectFileIndexes.size > FILE_INDEX_MAX_ROOTS) {
+        const oldest = projectFileIndexes.keys().next();
+        if (oldest.done) break;
+        projectFileIndexes.delete(oldest.value);
+      }
+      return index;
+    })
+    .finally(() => {
+      if (inFlightFileScans.get(key) === promise) {
+        inFlightFileScans.delete(key);
+      }
+    });
+  inFlightFileScans.set(key, promise);
+  return promise;
 }
 
 /** Lists project files under `cwd` for `@` mentions; never follows symlinks or leaves the root. */
@@ -272,51 +404,41 @@ export async function listProjectFiles(options: {
   limit?: number;
 }): Promise<{ files: ProjectFileEntry[]; truncated: boolean }> {
   const root = path.resolve(options.cwd);
-  const stat = await fs.stat(root);
-  if (!stat.isDirectory()) {
-    throw new Error(`Not a directory: ${root}`);
+  const key = normalizeIndexRoot(root);
+  const cached = projectFileIndexes.get(key);
+  if (!cached || Date.now() - cached.builtAt >= FILE_INDEX_TTL_MS) {
+    const stat = await fs.stat(root);
+    if (!stat.isDirectory()) {
+      throw new Error(`Not a directory: ${root}`);
+    }
   }
 
   const limit = Math.min(200, Math.max(1, Math.floor(options.limit ?? 50)));
   const query = (options.query ?? '').trim().toLowerCase();
-  const files: ProjectFileEntry[] = [];
-  let scanned = 0;
-  let truncated = false;
+  const index = await getProjectFileIndex(root);
 
-  const walk = async (dir: string, rel: string, depth: number): Promise<void> => {
-    if (truncated || depth > MAX_FILE_DEPTH) return;
-    let entries;
-    try {
-      entries = await fs.readdir(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      if (truncated) return;
-      if (entry.isDirectory()) {
-        if (IGNORED_PROJECT_DIRS.has(entry.name)) continue;
-        await walk(path.join(dir, entry.name), rel ? `${rel}/${entry.name}` : entry.name, depth + 1);
-        continue;
-      }
-      if (!entry.isFile()) continue;
-      scanned += 1;
-      if (scanned > MAX_FILE_SCAN) {
-        truncated = true;
-        return;
-      }
-      const relPath = rel ? `${rel}/${entry.name}` : entry.name;
-      if (query && !relPath.toLowerCase().includes(query)) continue;
-      files.push({ path: relPath, name: entry.name });
-      if (files.length >= limit) {
-        truncated = true;
-        return;
-      }
-    }
-  };
+  if (!query) {
+    const slice = index.files.slice(0, limit).map(({ path: p, name }) => ({ path: p, name }));
+    return { files: slice, truncated: index.truncated || index.files.length > limit };
+  }
 
-  await walk(root, '', 0);
-  files.sort((a, b) => a.path.length - b.path.length || a.path.localeCompare(b.path));
-  return { files, truncated };
+  const ranked: Array<{ rank: number; entry: IndexedProjectFile }> = [];
+  for (const entry of index.files) {
+    let rank = -1;
+    if (entry.nameLower === query) rank = 0;
+    else if (entry.nameLower.startsWith(query)) rank = 1;
+    else if (entry.nameLower.includes(query)) rank = 2;
+    else if (entry.pathLower.includes(query)) rank = 3;
+    if (rank >= 0) ranked.push({ rank, entry });
+  }
+  ranked.sort(
+    (a, b) =>
+      a.rank - b.rank ||
+      a.entry.path.length - b.entry.path.length ||
+      a.entry.path.localeCompare(b.entry.path),
+  );
+  const files = ranked.slice(0, limit).map(({ entry }) => ({ path: entry.path, name: entry.name }));
+  return { files, truncated: index.truncated || ranked.length > limit };
 }
 
 const MAX_CONTENT_BLOCKS = 12;
@@ -426,11 +548,28 @@ export function normalizePromptContent(raw: unknown): AcpPromptContent[] {
   return out;
 }
 
+interface InteractiveWarmSlot {
+  key: string;
+  adapterId: string;
+  cwd: string;
+  ready: Promise<AcpPrewarmedSession | null>;
+  entry: AcpPrewarmedSession | null;
+  attachments: SessionMcpAttachment[];
+  mcpServers: McpServer[];
+  claimed: boolean;
+}
+
+function normCwdKey(cwd: string): string {
+  const resolved = path.resolve(cwd);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
 export class AgentMeshService {
   private readonly sessionManager = new AcpSessionManager();
   private readonly warmPool = new AcpWarmPool();
   private readonly customSpecs = new Map<string, AcpLaunchSpec>();
   private readonly sessionMcpProviders = new Set<SessionMcpProvider>();
+  private readonly interactiveWarms = new Map<string, InteractiveWarmSlot>();
   private readonly meshMeta = new Map<
     string,
     { workspaceMode: 'inherit' | 'worktree'; worktree?: ManagedWorktree; boardFile?: string }
@@ -441,6 +580,8 @@ export class AgentMeshService {
     { view: PendingPermissionView; resolve: (response: RequestPermissionResponse) => void }
   >();
   private readonly capabilityCache: Map<string, AdapterCapabilitySnapshot>;
+  private readonly capabilitySignatures = new Map<string, string>();
+  private readonly sourceStampCache = new Map<string, { value: string | undefined; checkedAt: number }>();
   private readonly unsubManager: () => void;
   private settings: AgentMeshSettings;
   private bindings: Record<string, SessionBindingRecord>;
@@ -450,6 +591,12 @@ export class AgentMeshService {
     this.settings = loadSettingsSync(config.configFile);
     this.bindings = loadBindingsSync(config.configFile);
     this.capabilityCache = new Map(Object.entries(loadCapabilitiesSync(config.configFile)));
+    for (const [id, snap] of this.capabilityCache) {
+      this.capabilitySignatures.set(
+        id,
+        JSON.stringify([snap.modes, snap.models, snap.configOptions, snap.sourceStamp ?? null]),
+      );
+    }
     if (config.defaultPermissionPolicy) {
       this.settings = {
         ...this.settings,
@@ -466,7 +613,15 @@ export class AgentMeshService {
     });
   }
 
-  listBindings(): Record<string, SessionBindingRecord> {
+  listBindings(options?: { includeMessages?: boolean }): Record<string, SessionBindingRecord> {
+    if (options?.includeMessages === false) {
+      const out: Record<string, SessionBindingRecord> = {};
+      for (const [id, record] of Object.entries(this.bindings)) {
+        const { messages: _messages, ...rest } = record;
+        out[id] = rest as SessionBindingRecord;
+      }
+      return out;
+    }
     return structuredClone(this.bindings);
   }
 
@@ -589,6 +744,42 @@ export class AgentMeshService {
     return true;
   }
 
+  private createAskUserHandler(
+    adapterId: string,
+    getSessionId: () => string | undefined,
+    earlyApprovals?: PendingPermissionView[],
+  ): AcpPermissionDecisionHandler {
+    return (request) => {
+      if (this.disposed) {
+        return Promise.resolve({ outcome: { outcome: 'cancelled' } });
+      }
+      const approvalId = randomUUID();
+      const now = new Date().toISOString();
+      const sessionId = getSessionId();
+      const view: PendingPermissionView = {
+        id: approvalId,
+        sessionId: sessionId ?? 'pending',
+        adapterId,
+        title: request.toolCall?.title ?? 'Permission Request',
+        ...(request.toolCall?.kind ? { kind: request.toolCall.kind } : {}),
+        toolCall: request.toolCall,
+        options: [...(request.options ?? [])],
+        createdAt: now,
+      };
+      if (!sessionId && earlyApprovals) {
+        earlyApprovals.push(view);
+      }
+      return new Promise<RequestPermissionResponse>((resolve) => {
+        this.pendingApprovals.set(approvalId, { view, resolve });
+        this.emitEvent({
+          type: 'approval_requested',
+          approval: { ...view, options: [...view.options] },
+          timestamp: now,
+        });
+      });
+    };
+  }
+
   private cancelApprovalsForSession(sessionId: string): void {
     for (const [approvalId, pending] of this.pendingApprovals.entries()) {
       if (pending.view.sessionId === sessionId) {
@@ -652,6 +843,169 @@ export class AgentMeshService {
   }
 
   /**
+   * Starts warming an interactive `inherit` session in the background (with real `cwd` and
+   * real MCP attachments) so the user's first prompt adopts it in < 5ms instead of paying a
+   * 2.5–4.2s CLI cold start. Idempotent and safe to fire-and-forget.
+   */
+  prewarmInteractiveSession(
+    adapterId: string,
+    cwd: string,
+  ): { status: 'ready' | 'warming' | 'live' | 'skipped' } {
+    if (this.disposed) return { status: 'skipped' };
+    if (this.settings.adapters[adapterId]?.enabled === false) return { status: 'skipped' };
+    const spec = this.resolveLaunchSpec(adapterId);
+    if (!spec) return { status: 'skipped' };
+    const trimmedCwd = (cwd ?? '').trim();
+    if (!trimmedCwd) return { status: 'skipped' };
+
+    const resolvedCwd = path.resolve(trimmedCwd);
+    const key = `${adapterId}\u0000${normCwdKey(resolvedCwd)}`;
+
+    const hasIdleLive = this.sessionManager
+      .list({ includeEvents: false })
+      .some(
+        (sess) =>
+          sess.adapterId === adapterId &&
+          sess.status === 'idle' &&
+          normCwdKey(sess.cwd) === normCwdKey(resolvedCwd),
+      );
+    if (hasIdleLive) return { status: 'live' };
+
+    const existing = this.interactiveWarms.get(key);
+    if (existing && !existing.claimed) {
+      if (existing.entry && !existing.entry.dead && existing.entry.state === 'idle') {
+        return { status: 'ready' };
+      }
+      if (!existing.entry) {
+        return { status: 'warming' };
+      }
+      this.discardInteractiveSlot(existing);
+    }
+
+    const slot: InteractiveWarmSlot = {
+      key,
+      adapterId,
+      cwd: resolvedCwd,
+      ready: Promise.resolve(null),
+      entry: null,
+      attachments: [],
+      mcpServers: [],
+      claimed: false,
+    };
+
+    slot.ready = (async (): Promise<AcpPrewarmedSession | null> => {
+      try {
+        const stat = await fs.stat(resolvedCwd).catch(() => null);
+        if (!stat?.isDirectory() || this.disposed) {
+          this.discardInteractiveSlot(slot);
+          return null;
+        }
+        const mcpServers: McpServer[] = [];
+        const attachments: SessionMcpAttachment[] = [];
+        for (const provider of this.sessionMcpProviders) {
+          const attachment = await provider.createAttachment({
+            adapterId,
+            cwd: resolvedCwd,
+            existing: mcpServers,
+          });
+          if (!attachment || attachment.entries.length === 0) continue;
+          attachments.push(attachment);
+          mcpServers.push(...attachment.entries);
+        }
+        if (this.disposed) {
+          for (const att of attachments) {
+            try {
+              att.discard();
+            } catch {}
+          }
+          this.discardInteractiveSlot(slot);
+          return null;
+        }
+        slot.attachments = attachments;
+        slot.mcpServers = mcpServers;
+
+        const entry = await this.warmPool.warm({
+          spec,
+          cwd: resolvedCwd,
+          mcpServers,
+        });
+        slot.entry = entry;
+        void this.recordCapabilities(adapterId, {
+          modes: entry.session.modes,
+          models: entry.session.models,
+          configOptions: entry.session.configOptions,
+        });
+        return entry;
+      } catch {
+        this.discardInteractiveSlot(slot);
+        return null;
+      }
+    })();
+
+    this.interactiveWarms.set(key, slot);
+    return { status: 'warming' };
+  }
+
+  private discardInteractiveSlot(slot: InteractiveWarmSlot): void {
+    if (this.interactiveWarms.get(slot.key) === slot) {
+      this.interactiveWarms.delete(slot.key);
+    }
+    if (slot.claimed) return;
+    for (const att of slot.attachments.splice(0)) {
+      try {
+        att.discard();
+      } catch {
+        // Ignore provider cleanup errors.
+      }
+    }
+  }
+
+  private async claimInteractiveWarm(
+    adapterId: string,
+    cwd: string,
+  ): Promise<{
+    entry: AcpPrewarmedSession;
+    attachments: SessionMcpAttachment[];
+    mcpServers: McpServer[];
+  } | null> {
+    const key = `${adapterId}\u0000${normCwdKey(cwd)}`;
+    const slot = this.interactiveWarms.get(key);
+    if (!slot || slot.claimed) return null;
+    slot.claimed = true;
+    this.interactiveWarms.delete(key);
+
+    const warmed = await slot.ready;
+    if (!warmed || warmed.dead || warmed.state !== 'idle' || this.disposed) {
+      for (const att of slot.attachments.splice(0)) {
+        try {
+          att.discard();
+        } catch {}
+      }
+      return null;
+    }
+
+    const acquired = this.acquireWarmSession({
+      adapterId,
+      cwd: slot.cwd,
+      mcpServers: slot.mcpServers,
+    });
+    if (!acquired) {
+      for (const att of slot.attachments.splice(0)) {
+        try {
+          att.discard();
+        } catch {}
+      }
+      return null;
+    }
+
+    return {
+      entry: acquired,
+      attachments: slot.attachments,
+      mcpServers: slot.mcpServers,
+    };
+  }
+
+  /**
    * Registers a provider that attaches extra MCP servers to every external session
    * this plugin creates. Returns a disposer.
    */
@@ -662,6 +1016,31 @@ export class AgentMeshService {
     };
   }
 
+  private applySpecOverrides(
+    base: AcpLaunchSpec,
+    override: AgentMeshSettings['adapters'][string] | undefined,
+  ): AcpLaunchSpec {
+    if (!override) return base;
+    const hasCustomFields =
+      override.title !== undefined ||
+      override.command !== undefined ||
+      override.args !== undefined ||
+      override.env !== undefined;
+    if (!hasCustomFields) return base;
+    const merged: AcpLaunchSpec = {
+      ...base,
+      ...(override.title ? { title: override.title } : {}),
+      ...(override.command ? { command: override.command } : {}),
+      ...(override.args !== undefined ? { args: [...override.args] } : {}),
+      ...(override.env ? { env: { ...(base.env ?? {}), ...override.env } } : {}),
+    };
+    const violation = findLaunchSpecViolation(merged);
+    if (violation) {
+      throw new Error(`Adapter '${base.id}' violates Agent Mesh guardrails: ${violation}.`);
+    }
+    return merged;
+  }
+
   resolveLaunchSpec(id: string): AcpLaunchSpec | undefined {
     const override = this.settings.adapters[id];
     if (override?.enabled === false) {
@@ -669,38 +1048,45 @@ export class AgentMeshService {
     }
     const custom = this.customSpecs.get(id);
     if (custom) {
-      return override?.command ? { ...custom, command: override.command } : custom;
+      return this.applySpecOverrides(custom, override);
     }
     const found = findAdapter(id);
-    if (found?.found && found.spec) {
-      return override?.command ? { ...found.spec, command: override.command } : found.spec;
-    }
-    if (override?.command && found) {
-      const defaultArgs =
-        id === 'qoder'
-          ? ['--acp']
-          : id === 'antigravity'
-            ? ['acp', '--stdio']
-            : id === 'dsh'
-              ? ['--profile', 'acp']
-              : [];
-      return {
+    if (override?.command) {
+      const built = buildAdapterLaunchSpec(id, override.command);
+      if (built) {
+        return this.applySpecOverrides(built, {
+          ...override,
+          command: undefined,
+        });
+      }
+      const spec: AcpLaunchSpec = {
         id,
-        title: found.title,
-        tier: found.tier,
+        title: override.title ?? found?.title ?? id,
+        tier: found?.tier ?? 'native-acp',
         command: override.command,
-        args: defaultArgs,
-        ...(id === 'antigravity' ? { env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } } : {}),
+        args: override.args ? [...override.args] : [],
+        ...(override.env ? { env: { ...override.env } } : {}),
+        notes: found ? undefined : 'Configured via Agent Mesh config.json.',
       };
+      const violation = findLaunchSpecViolation(spec);
+      if (violation) {
+        throw new Error(`Adapter '${id}' violates Agent Mesh guardrails: ${violation}.`);
+      }
+      return spec;
+    }
+    if (found?.found && found.spec) {
+      return this.applySpecOverrides(found.spec, override);
     }
     return undefined;
   }
 
   listDiscoveredAdapters(): DiscoveredAcpAdapter[] {
     const builtIn = discoverAllAdapters();
+    const seen = new Set<string>(builtIn.map((entry) => entry.id));
     const extras: DiscoveredAcpAdapter[] = [];
     for (const [id, spec] of this.customSpecs) {
-      if (builtIn.some((entry) => entry.id === id)) continue;
+      if (seen.has(id)) continue;
+      seen.add(id);
       extras.push({
         id,
         title: spec.title,
@@ -712,19 +1098,80 @@ export class AgentMeshService {
         notes: spec.notes,
       });
     }
+    for (const [id, override] of Object.entries(this.settings.adapters)) {
+      if (seen.has(id) || !override.command) continue;
+      seen.add(id);
+      const spec: AcpLaunchSpec = {
+        id,
+        title: override.title ?? id,
+        tier: 'native-acp',
+        command: override.command,
+        args: override.args ? [...override.args] : [],
+        ...(override.env ? { env: { ...override.env } } : {}),
+        notes: 'Configured via Agent Mesh config.json.',
+      };
+      const violation = findLaunchSpecViolation(spec);
+      extras.push({
+        id,
+        title: spec.title,
+        tier: spec.tier,
+        primary: false,
+        found: !violation,
+        ...(violation ? {} : { spec }),
+        searchedPaths: [spec.command],
+        notes: violation
+          ? `Blocked by Agent Mesh guardrails: ${violation}.`
+          : spec.notes,
+      });
+    }
     return [...builtIn, ...extras];
   }
 
-  listAdapterDetails(): AdapterDetailView[] {
+  private resolveCapabilitySourceStamp(spec: AcpLaunchSpec | undefined): string | undefined {
+    if (!spec?.args?.length) return undefined;
+    const patchIdx = spec.args.indexOf('--patch');
+    if (patchIdx < 0) return undefined;
+    const patchPath = spec.args[patchIdx + 1];
+    if (!patchPath) return undefined;
+    const now = Date.now();
+    const cached = this.sourceStampCache.get(patchPath);
+    if (cached && now - cached.checkedAt < 2000) {
+      return cached.value;
+    }
+    let value: string | undefined;
+    try {
+      const stat = fsSync.statSync(patchPath);
+      value = `patch:${Math.floor(stat.mtimeMs)}:${stat.size}`;
+    } catch {
+      value = undefined;
+    }
+    this.sourceStampCache.set(patchPath, { value, checkedAt: now });
+    return value;
+  }
+
+  listAdapterDetails(options?: { cloneCapabilities?: boolean }): AdapterDetailView[] {
+    const cloneCapabilities = options?.cloneCapabilities ?? true;
     return this.listDiscoveredAdapters().map((entry) => {
       const override = this.settings.adapters[entry.id];
       const enabled = override?.enabled !== false;
-      const effectiveSpec = this.resolveLaunchSpec(entry.id);
-      const found = entry.found || Boolean(override?.command);
-      const cached = this.capabilityCache.get(entry.id);
+      let effectiveSpec: AcpLaunchSpec | undefined;
+      let guardrailError: string | undefined;
+      try {
+        effectiveSpec = this.resolveLaunchSpec(entry.id);
+      } catch (err) {
+        guardrailError = err instanceof Error ? err.message : String(err);
+      }
+      const found = !guardrailError && (entry.found || Boolean(override?.command));
+      const rawCached = this.capabilityCache.get(entry.id);
+      const currentStamp = this.resolveCapabilitySourceStamp(effectiveSpec);
+      const cached =
+        rawCached && (!currentStamp || rawCached.sourceStamp === currentStamp)
+          ? rawCached
+          : undefined;
       return {
         id: entry.id,
-        title: entry.title,
+        title: override?.title ?? entry.title,
+        ...(entry.shortName ? { shortName: entry.shortName } : {}),
         tier: entry.tier,
         protocol: 'ACP v1 (JSON-RPC over stdio)',
         primary: entry.primary,
@@ -740,8 +1187,11 @@ export class AgentMeshService {
         ...(override?.defaultModeId ? { defaultModeId: override.defaultModeId } : {}),
         ...(override?.permissionPolicy ? { permissionPolicy: override.permissionPolicy } : {}),
         ...(override?.workspaceMode ? { workspaceMode: override.workspaceMode } : {}),
-        ...(cached ? { capabilities: structuredClone(cached) } : {}),
-        notes: entry.notes,
+        ...(cached
+          ? { capabilities: cloneCapabilities ? structuredClone(cached) : cached }
+          : {}),
+        ...(entry.quirks ? { quirks: entry.quirks } : {}),
+        notes: guardrailError ?? entry.notes,
       };
     });
   }
@@ -754,11 +1204,29 @@ export class AgentMeshService {
       configOptions?: SessionConfigOption[] | null;
     },
   ): Promise<void> {
-    this.capabilityCache.set(adapterId, {
-      modes: caps.modes ?? null,
-      models: caps.models ?? null,
-      configOptions: caps.configOptions ?? null,
-      updatedAt: new Date().toISOString(),
+    const modes = caps.modes ?? null;
+    const models = caps.models ?? null;
+    const configOptions = caps.configOptions ?? null;
+    const sourceStamp = this.resolveCapabilitySourceStamp(this.resolveLaunchSpec(adapterId));
+    const sig = JSON.stringify([modes, models, configOptions, sourceStamp ?? null]);
+    if (this.capabilitySignatures.get(adapterId) === sig) {
+      return;
+    }
+    const updatedAt = new Date().toISOString();
+    const snapshot: AdapterCapabilitySnapshot = {
+      modes,
+      models,
+      configOptions,
+      updatedAt,
+      ...(sourceStamp ? { sourceStamp } : {}),
+    };
+    this.capabilitySignatures.set(adapterId, sig);
+    this.capabilityCache.set(adapterId, snapshot);
+    this.emitEvent({
+      type: 'capabilities_updated',
+      adapterId,
+      capabilities: structuredClone(snapshot),
+      timestamp: updatedAt,
     });
 
     const known = new Set(this.listDiscoveredAdapters().map((entry) => entry.id));
@@ -783,7 +1251,26 @@ export class AgentMeshService {
         error: { code: 'DISABLED', message: `Adapter '${id}' is disabled in Agent Mesh settings.` },
       };
     }
-    const spec = this.resolveLaunchSpec(id);
+    let spec: AcpLaunchSpec | undefined;
+    try {
+      spec = this.resolveLaunchSpec(id);
+    } catch (err) {
+      const adapter = findAdapter(id);
+      return {
+        id,
+        title: this.settings.adapters[id]?.title ?? adapter?.title ?? id,
+        tier: adapter?.tier ?? 'native-acp',
+        command: this.settings.adapters[id]?.command ?? adapter?.searchedPaths[0] ?? id,
+        args: this.settings.adapters[id]?.args ?? [],
+        cwd: cwd ?? '',
+        ok: false,
+        durationMs: 0,
+        error: {
+          code: 'GUARDRAIL_VIOLATION',
+          message: err instanceof Error ? err.message : String(err),
+        },
+      };
+    }
     if (!spec) {
       const adapter = findAdapter(id);
       return {
@@ -844,7 +1331,26 @@ export class AgentMeshService {
     }
 
     let boardFile = options.boardFile;
-    const mcpServers: McpServer[] = [...(options.mcpServers ?? [])];
+    let mcpServers: McpServer[] = [...(options.mcpServers ?? [])];
+    let prewarmed = options.prewarmed;
+    const attachments: SessionMcpAttachment[] = [];
+    let claimedInteractive = false;
+
+    if (
+      !prewarmed &&
+      workspaceMode === 'inherit' &&
+      !options.resumeSessionId &&
+      !options.enableCollabBoard &&
+      mcpServers.length === 0
+    ) {
+      const claimed = await this.claimInteractiveWarm(options.adapterId, effectiveCwd);
+      if (claimed) {
+        prewarmed = claimed.entry;
+        mcpServers = [...claimed.mcpServers];
+        attachments.push(...claimed.attachments);
+        claimedInteractive = true;
+      }
+    }
 
     if (options.enableCollabBoard) {
       if (!boardFile) {
@@ -868,23 +1374,24 @@ export class AgentMeshService {
       this.settings.defaultPermissionPolicy ??
       'auto_allow';
 
-    const attachments: SessionMcpAttachment[] = [];
-    try {
-      for (const provider of this.sessionMcpProviders) {
-        const attachment = await provider.createAttachment({
-          adapterId: options.adapterId,
-          cwd: effectiveCwd,
-          existing: mcpServers,
-        });
-        if (!attachment || attachment.entries.length === 0) continue;
-        attachments.push(attachment);
-        mcpServers.push(...attachment.entries);
+    if (!claimedInteractive) {
+      try {
+        for (const provider of this.sessionMcpProviders) {
+          const attachment = await provider.createAttachment({
+            adapterId: options.adapterId,
+            cwd: effectiveCwd,
+            existing: mcpServers,
+          });
+          if (!attachment || attachment.entries.length === 0) continue;
+          attachments.push(attachment);
+          mcpServers.push(...attachment.entries);
+        }
+      } catch (error) {
+        if (worktree && !adoptedWorktree) {
+          await removeWorktree(worktree, { deleteBranch: true, force: true }).catch(() => {});
+        }
+        throw error;
       }
-    } catch (error) {
-      if (worktree && !adoptedWorktree) {
-        await removeWorktree(worktree, { deleteBranch: true, force: true }).catch(() => {});
-      }
-      throw error;
     }
 
     const sessionBox: { sessionId?: string } = {};
@@ -892,41 +1399,14 @@ export class AgentMeshService {
     const permissionHandler: AcpPermissionDecisionHandler | undefined =
       options.onPermissionRequest ??
       (effectivePolicy === 'ask_user'
-        ? (request) => {
-            if (this.disposed) {
-              return Promise.resolve({ outcome: { outcome: 'cancelled' } });
-            }
-            const approvalId = randomUUID();
-            const now = new Date().toISOString();
-            const view: PendingPermissionView = {
-              id: approvalId,
-              sessionId: sessionBox.sessionId ?? 'pending',
-              adapterId: options.adapterId,
-              title: request.toolCall?.title ?? 'Permission Request',
-              ...(request.toolCall?.kind ? { kind: request.toolCall.kind } : {}),
-              toolCall: request.toolCall,
-              options: [...(request.options ?? [])],
-              createdAt: now,
-            };
-            if (!sessionBox.sessionId) {
-              earlyApprovals.push(view);
-            }
-            return new Promise<RequestPermissionResponse>((resolve) => {
-              this.pendingApprovals.set(approvalId, { view, resolve });
-              this.emitEvent({
-                type: 'approval_requested',
-                approval: { ...view, options: [...view.options] },
-                timestamp: now,
-              });
-            });
-          }
+        ? this.createAskUserHandler(options.adapterId, () => sessionBox.sessionId, earlyApprovals)
         : undefined);
 
     if (
-      options.prewarmed &&
-      mcpServersSignature(options.prewarmed.mcpServers) !== mcpServersSignature(mcpServers)
+      prewarmed &&
+      mcpServersSignature(prewarmed.mcpServers) !== mcpServersSignature(mcpServers)
     ) {
-      await this.discardWarmEntry(options.prewarmed);
+      await this.discardWarmEntry(prewarmed);
       throw new Error(
         `Prewarmed entry for '${options.adapterId}' was warmed with a different MCP server list; ` +
           'pass the exact list the entry was warmed with or cold-start without it.',
@@ -947,7 +1427,7 @@ export class AgentMeshService {
           ...(worktree ? { worktreePath: worktree.worktreePath, branch: worktree.branch } : {}),
           ...(boardFile ? { boardFile } : {}),
         },
-        ...(options.prewarmed ? { prewarmed: options.prewarmed } : {}),
+        ...(prewarmed ? { prewarmed } : {}),
       });
       sessionBox.sessionId = session.id;
       for (const attachment of attachments) {
@@ -961,7 +1441,7 @@ export class AgentMeshService {
         view.sessionId = session.id;
       }
       this.meshMeta.set(session.id, { workspaceMode, worktree, boardFile });
-      await this.recordCapabilities(options.adapterId, {
+      void this.recordCapabilities(options.adapterId, {
         modes: session.modes,
         models: session.models,
         configOptions: session.configOptions,
@@ -976,8 +1456,8 @@ export class AgentMeshService {
       const updatedSession = this.sessionManager.get(session.id) ?? session;
       return { session: updatedSession, workspaceMode, worktree, boardFile };
     } catch (error) {
-      if (options.prewarmed) {
-        await this.discardWarmEntry(options.prewarmed);
+      if (prewarmed) {
+        await this.discardWarmEntry(prewarmed);
       }
       for (const attachment of attachments) {
         try {
@@ -1029,16 +1509,22 @@ export class AgentMeshService {
     const current = this.sessionManager.get(sessionId);
     if (!current) return;
 
-    if (prefs.modeId && current.modes?.currentModeId !== prefs.modeId) {
+    if (
+      prefs.modeId &&
+      current.modes?.availableModes?.length &&
+      current.modes.currentModeId !== prefs.modeId
+    ) {
       await this.setMode(sessionId, prefs.modeId);
     }
     if (prefs.modelId) {
       const modelOpt = current.configOptions?.find(
         (opt) => opt.category === 'model' || opt.id === 'model',
       );
-      const currentModel = modelOpt?.currentValue ?? current.models?.currentModelId;
-      if (currentModel !== prefs.modelId) {
-        await this.setModel(sessionId, prefs.modelId);
+      if (modelOpt || current.models) {
+        const currentModel = modelOpt?.currentValue ?? current.models?.currentModelId;
+        if (currentModel !== prefs.modelId) {
+          await this.setModel(sessionId, prefs.modelId);
+        }
       }
     }
     if (prefs.reasoningEffort) {
@@ -1061,6 +1547,12 @@ export class AgentMeshService {
       const existing = this.getSession(options.sessionId);
       if (!existing) {
         throw new Error(`Managed session not found: ${options.sessionId}`);
+      }
+      if (
+        options.permissionPolicy &&
+        existing.session.metadata?.permissionPolicy !== options.permissionPolicy
+      ) {
+        this.setPermissionPolicy(existing.session.id, options.permissionPolicy);
       }
       await this.applySessionPreferences(existing.session.id, {
         modeId: options.modeId,
@@ -1092,6 +1584,12 @@ export class AgentMeshService {
           norm(view.session.cwd) === norm(effectiveCwd),
       );
       if (idleMatch) {
+        if (
+          options.permissionPolicy &&
+          idleMatch.session.metadata?.permissionPolicy !== options.permissionPolicy
+        ) {
+          this.setPermissionPolicy(idleMatch.session.id, options.permissionPolicy);
+        }
         await this.applySessionPreferences(idleMatch.session.id, {
           modeId: options.modeId,
           modelId: options.modelId,
@@ -1168,8 +1666,39 @@ export class AgentMeshService {
     return this.sessionManager.setConfigOption(sessionId, configId, value);
   }
 
-  getSession(sessionId: string): MeshSessionView | undefined {
-    const session = this.sessionManager.get(sessionId);
+  setPermissionPolicy(sessionId: string, policy: AcpPermissionPolicy): MeshSessionView {
+    this.assertNotDisposed();
+    const view = this.getSession(sessionId);
+    if (!view) {
+      throw new Error(`Managed session not found: ${sessionId}`);
+    }
+    const handler =
+      policy === 'ask_user'
+        ? this.createAskUserHandler(view.session.adapterId, () => sessionId)
+        : undefined;
+    this.sessionManager.setPermissionPolicy(sessionId, policy, handler);
+
+    if (policy !== 'ask_user') {
+      for (const [approvalId, pending] of Array.from(this.pendingApprovals.entries())) {
+        if (pending.view.sessionId !== sessionId) continue;
+        const decided = decidePermissionByPolicy(policy, {
+          sessionId: view.session.acpSessionId,
+          toolCall: pending.view.toolCall,
+          options: pending.view.options,
+        });
+        const resolution: PermissionResolution =
+          decided.outcome.outcome === 'selected'
+            ? { outcome: 'selected', optionId: decided.outcome.optionId }
+            : { outcome: 'cancelled' };
+        this.resolveApproval(approvalId, resolution);
+      }
+    }
+
+    return this.getSession(sessionId) ?? view;
+  }
+
+  getSession(sessionId: string, options?: { includeEvents?: boolean }): MeshSessionView | undefined {
+    const session = this.sessionManager.get(sessionId, options);
     if (!session) return undefined;
     const meta = this.meshMeta.get(sessionId) ?? { workspaceMode: 'inherit' as const };
     return {
@@ -1180,8 +1709,8 @@ export class AgentMeshService {
     };
   }
 
-  listSessions(): MeshSessionView[] {
-    return this.sessionManager.list().map((session) => {
+  listSessions(options?: { includeEvents?: boolean }): MeshSessionView[] {
+    return this.sessionManager.list(options).map((session) => {
       const meta = this.meshMeta.get(session.id) ?? { workspaceMode: 'inherit' as const };
       return {
         session,
@@ -1261,6 +1790,10 @@ export class AgentMeshService {
     for (const approvalId of Array.from(this.pendingApprovals.keys())) {
       this.resolveApproval(approvalId, { outcome: 'cancelled' });
     }
+    for (const slot of Array.from(this.interactiveWarms.values())) {
+      this.discardInteractiveSlot(slot);
+    }
+    this.interactiveWarms.clear();
     this.unsubManager();
     this.meshListeners.clear();
     this.sessionMcpProviders.clear();

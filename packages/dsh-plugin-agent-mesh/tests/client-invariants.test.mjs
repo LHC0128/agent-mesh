@@ -735,14 +735,20 @@ test('the swarm card shows signal direction, urgency and what every member is bl
   assert.ok(svg, 'the topology must be drawn, not described');
   const nodes = elements.filter((element) => element.props.className === 'am-topo-node');
   assert.equal(nodes.length, 3);
-  const lines = elements.filter((element) => element.type === 'line');
-  assert.equal(lines.length, 2);
+  const edgeEls = elements.filter((element) =>
+    String(element.props.className || '').includes('am-topo-edge'),
+  );
+  assert.equal(edgeEls.length, 2);
   assert.ok(
-    lines.every((line) => String(line.props['marker-end'] || '').startsWith('url(#am-arrow-')),
+    edgeEls.every((edge) => edge.type === 'path'),
+    'all topology edges must use unified smooth SVG paths (never mixing straight lines and curves)',
+  );
+  assert.ok(
+    edgeEls.every((edge) => String(edge.props.markerEnd || '').startsWith('url(#am-arrow-')),
     'a directed edge must carry an arrow head, otherwise the picture does not say who sends to whom',
   );
   assert.ok(
-    lines.some((line) => String(line.props.className).includes('paused')),
+    edgeEls.some((edge) => String(edge.props.className).includes('paused')),
     'a paused pair must be visible in the topology',
   );
 
@@ -894,4 +900,1164 @@ test('every registered component renders headlessly against a full snapshot', ()
     tabs.some((label) => label.startsWith('协同')),
     'the swarm view must be reachable from the board page, not only from the old browser console',
   );
+});
+
+test('layout widths stay uniform across settings, tabs, agents, and single-line switcher items', async () => {
+  const source = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
+  const css = extractCssTemplate(source);
+  const code = source.split(css).join('');
+
+  assert.match(ruleBody(css, '.am-page'), /width:100%/, 'settings page must fill width to avoid jumping per tab/agent');
+  assert.match(ruleBody(css, '.am-board'), /width:100%/, 'board page must fill width to avoid jumping across tabs');
+  assert.match(ruleBody(css, '.am-roster'), /width:100%/);
+  assert.match(ruleBody(css, '.am-profile'), /width:100%/);
+  assert.match(ruleBody(css, '.am-defaults'), /grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+  assert.match(ruleBody(css, '.am-switch'), /white-space:nowrap/);
+  assert.match(ruleBody(css, '.am-menu-item'), /white-space:nowrap/);
+  assert.match(ruleBody(css, '.am-menu-item'), /height:34px/);
+
+  assert.doesNotMatch(code, /本机主控/, 'UI should not render the redundant 本机主控 badge');
+  assert.doesNotMatch(code, /ACP v1/, 'UI should not render redundant ACP v1 protocol labels');
+
+  const moduleExports = loadClientModule();
+  const ctx = createFakeCtx(SESSION_SERVICES);
+  moduleExports.apply(ctx);
+  const {
+    store,
+    AgentSwitch,
+    AgentRoster,
+    MeshConversation,
+    extractCaps,
+    MODE_LABELS,
+    PERMISSION_POLICY_OPTIONS,
+  } = moduleExports.__testables;
+  seedStore(store);
+
+  // AgentRoster must key AgentProfileCard by adapter id and omit onStart in Settings mode.
+  const rosterElements = renderComponent(AgentRoster, {});
+  const profileCardEl = findElement(
+    rosterElements,
+    (el) => typeof el.type === 'function' && el.type.name === 'AgentProfileCard',
+  );
+  assert.ok(profileCardEl, 'AgentRoster must render AgentProfileCard');
+  assert.equal(profileCardEl.props.key, ADAPTERS[0].id);
+  assert.equal(profileCardEl.props.onStart, undefined);
+
+  // Grouped configOptions (e.g. DSH model groups) must flatten cleanly without "undefined" ids.
+  const groupedCaps = extractCaps(
+    {
+      capabilities: {
+        modes: null,
+        models: null,
+        configOptions: [
+          {
+            id: 'model',
+            category: 'model',
+            currentValue: '["deepseek-official","deepseek-v4-flash"]',
+            options: [
+              {
+                group: 'deepseek-official',
+                name: 'DeepSeek',
+                options: [
+                  { value: '["deepseek-official","deepseek-v4-flash"]', name: 'deepseek-v4-flash' },
+                  { value: '["deepseek-official","deepseek-v4-pro"]', name: 'DeepSeek-V4-Pro' },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    },
+    null,
+  );
+  assert.equal(groupedCaps.models.options.length, 2);
+  assert.equal(groupedCaps.models.options[0].id, '["deepseek-official","deepseek-v4-flash"]');
+  assert.equal(groupedCaps.models.options[0].group, 'DeepSeek');
+
+  // Full access permission label is unified for both mode (`yolo`) and permissionPolicy (`auto_allow`).
+  assert.equal(MODE_LABELS.yolo, '完全访问权限');
+  assert.equal(
+    PERMISSION_POLICY_OPTIONS.find((item) => item.id === 'auto_allow')?.label,
+    '完全访问权限',
+  );
+
+  // MeshConversation exposes a DSH-native PermissionSwitch (no raw <select> in composer bar).
+  const convElements = renderTree(MeshConversation, { sessionId: 'dsh-1' });
+  const permTrigger = findElement(
+    convElements,
+    (el) => el.type === 'button' && el.props['data-permission'] !== undefined,
+  );
+  assert.ok(permTrigger, 'MeshConversation must expose a DSH-native PermissionSwitch trigger');
+  assert.equal(
+    convElements.filter((el) => el.type === 'select').length,
+    0,
+    'MeshConversation composer bar must not render cramped raw <select> dropdowns',
+  );
+  assert.doesNotMatch(code, /右侧并排/, 'redundant 右侧并排 button must be removed');
+  assert.doesNotMatch(code, /并排对话/, 'redundant 并排对话 mode must be removed');
+
+  // AgentSwitch renders a single-line trigger without redundant hints.
+  const switchElements = renderComponent(AgentSwitch, { current: 'dsh', onPick() {} });
+  const trigger = findElement(switchElements, (el) => el.props.className === 'am-switch');
+  assert.ok(trigger);
+});
+
+test('swarm quick-start, @Agent slot config, hierarchy tree and right-side swarm dock work cleanly', () => {
+  const moduleExports = loadClientModule();
+  const ctx = createFakeCtx(SESSION_SERVICES);
+  moduleExports.apply(ctx);
+  const {
+    store,
+    SwarmComposerBar,
+    AgentSlotPopover,
+    RightPaneSwarm,
+    RightPaneConversation,
+    parseMentionedMembers,
+    sortMembersTree,
+  } = moduleExports.__testables;
+  seedStore(store);
+
+  // Add a depth-2 sub-agent spawned by worker-a to verify full tree & live inspector visibility.
+  const detail = store.swarms[0];
+  detail.members.push({
+    name: 'sub-lint',
+    memberId: 'm3',
+    role: 'worker',
+    depth: 2,
+    spawnedBy: 'worker-a',
+    adapterId: 'dsh',
+    model: 'deepseek-v4-pro',
+    reasoningEffort: 'high',
+    permission: 'read_only',
+    workspaceMode: 'inherit',
+    state: 'working',
+    sessionId: 'acp-sub-1',
+    deliveredSeq: 3,
+    ackedSeq: 3,
+    pendingWakeSeq: 4,
+    lastError: null,
+  });
+
+  // Hierarchy ordering places depth-2 sub-agent immediately below its parent worker-a.
+  const ordered = sortMembersTree(detail.members);
+  const workerAIdx = ordered.findIndex((m) => m.name === 'worker-a');
+  assert.equal(ordered[workerAIdx + 1]?.name, 'sub-lint');
+
+  // Mention parser extracts @all and specific member names.
+  assert.deepEqual(parseMentionedMembers('@worker-a 把测试补齐 @sub-lint 检查类型', detail.members), [
+    'worker-a',
+    'sub-lint',
+  ]);
+  assert.deepEqual(parseMentionedMembers('@all 同步进度', detail.members), ['all']);
+
+  // Live SSE turn events for a sub-agent (not bound to a DSH sidebar session) feed into sessionFeedBySessionId.
+  store.appendTurnEvent('acp-sub-1', {
+    type: 'tool_call',
+    sessionId: 'acp-sub-1',
+    toolCallId: 'tc-sub',
+    title: 'Run eslint src/parser.ts',
+    status: 'in_progress',
+  });
+  store.appendTurnEvent('acp-sub-1', {
+    type: 'text_delta',
+    sessionId: 'acp-sub-1',
+    text: '正在检查 lint 问题…',
+  });
+  assert.equal((store.sessionFeedBySessionId.get('acp-sub-1') || []).length, 2);
+
+  // SwarmComposerBar & AgentSlotPopover support adding @Agent slots and configuring model + reasoning effort.
+  const slot = store.addSwarmSlot('dsh-1', 'qoder');
+  assert.ok(slot);
+  store.updateSwarmSlot('dsh-1', slot.id, {
+    model: 'mmodel_latest',
+    reasoningEffort: 'high',
+  });
+  const barElements = renderTree(SwarmComposerBar, {
+    sessionId: 'dsh-1',
+    activeSwarm: null,
+    draftState: store.getSwarmDraft('dsh-1'),
+    editingSlotId: slot.id,
+    onEditSlot() {},
+    onOpenDock() {},
+    onAddAgent() {},
+  });
+  assert.ok(
+    barElements.some((el) => el.props.className === 'am-slot-chip'),
+    'SwarmComposerBar must render editable @Agent slot chips',
+  );
+
+  // Give qoder capabilities so AgentSlotPopover renders model select and reasoning effort pills.
+  store.adapters = store.adapters.map((a) =>
+    a.id === 'qoder'
+      ? {
+          ...a,
+          capabilities: {
+            models: { availableModels: [{ modelId: 'mmodel_latest', name: 'MiniMax-M4' }] },
+            configOptions: [
+              {
+                id: 'reasoning_effort',
+                category: 'thought_level',
+                currentValue: 'high',
+                options: [
+                  { value: 'low', name: 'Low' },
+                  { value: 'high', name: 'High' },
+                ],
+              },
+            ],
+          },
+        }
+      : a,
+  );
+  const popElements = renderTree(AgentSlotPopover, {
+    slot: store.getSwarmDraft('dsh-1').slots[0],
+    onUpdate() {},
+    onRemove() {},
+    onClose() {},
+  });
+  assert.ok(
+    popElements.some((el) => el.props.className === 'am-effort-pills'),
+    'AgentSlotPopover must render reasoning effort pills when supported by the adapter',
+  );
+
+  // RightPaneSwarm renders graph, board, members, and sub-agent activity tabs without throwing.
+  store.setRightPaneState({
+    mode: 'swarm',
+    swarmId: 'swarm_1',
+    tab: 'graph',
+    memberName: 'sub-lint',
+  });
+  for (const tab of ['graph', 'board', 'members', 'activity']) {
+    store.setRightPaneState({ tab });
+    const paneElements = renderTree(RightPaneConversation, { sessionId: 'dsh-1' });
+    assert.ok(paneElements.length > 0, `RightPaneSwarm tab "${tab}" must render`);
+    if (tab === 'graph') {
+      assert.ok(
+        paneElements.some((el) => el.props.className === 'am-topo-spawn'),
+        'graph tab must connect sub-agents with spawn hierarchy paths',
+      );
+      assert.ok(
+        paneElements.some((el) => el.props['data-depth'] === '2'),
+        'graph tab must display depth-2 sub-agents in the hierarchy',
+      );
+    }
+    if (tab === 'activity') {
+      assert.ok(
+        paneElements.some(
+          (el) =>
+            el.type === 'p' &&
+            el.children
+              .flat(Infinity)
+              .filter((c) => typeof c === 'string')
+              .join('')
+              .includes('正在检查 lint 问题'),
+        ),
+        'activity tab must stream live text output of depth-2 sub-agents',
+      );
+      assert.ok(
+        paneElements.some((el) => el.type === 'span' && textOf(el).includes('Run eslint src/parser.ts')),
+        'activity tab must stream live tool calls of depth-2 sub-agents',
+      );
+    }
+  }
+});
+
+test('partial snapshot merges keep existing state, capabilities_updated patches in place, and selectors filter updates', () => {
+  const { store } = loadClientModule().__testables;
+  const fetcher = stubFetch(() => jsonResponse({}));
+  const instances = [];
+  const previousEventSource = globalThis.EventSource;
+  globalThis.EventSource = class {
+    constructor(url) {
+      this.url = url;
+      instances.push(this);
+    }
+    close() {}
+  };
+
+  try {
+    seedStore(store);
+    store.connectSse();
+    const es = instances[0];
+
+    // Partial bindings_updated SSE frame must NOT wipe adapters or sessions.
+    es.onmessage({
+      data: JSON.stringify({
+        type: 'bindings_updated',
+        bindings: {
+          ...BINDINGS,
+          'dsh-2': { adapterId: 'antigravity', title: 'New', workspaceMode: 'inherit' },
+        },
+      }),
+    });
+    assert.equal(store.adapters.length, ADAPTERS.length, 'bindings_updated must preserve adapters');
+    assert.equal(store.sessions.length, SESSIONS.length, 'bindings_updated must preserve sessions');
+    assert.equal(store.targetFor('dsh-2'), 'antigravity');
+
+    // capabilities_updated SSE frame patches the matching adapter with 0 HTTP round trips.
+    es.onmessage({
+      data: JSON.stringify({
+        type: 'capabilities_updated',
+        adapterId: 'qoder',
+        capabilities: {
+          modes: null,
+          models: { availableModels: [{ modelId: 'fast-1', name: 'Fast 1' }] },
+          configOptions: null,
+          updatedAt: '2026-12-11T00:10:00.000Z',
+        },
+      }),
+    });
+    assert.equal(
+      store.adapters.find((a) => a.id === 'qoder')?.capabilities?.models?.availableModels?.[0]?.modelId,
+      'fast-1',
+    );
+    assert.equal(fetcher.calls.length, 0, 'in-place SSE patches must trigger zero HTTP refetches');
+  } finally {
+    fetcher.restore();
+    globalThis.EventSource = previousEventSource;
+  }
+});
+
+test('quick Swarm from native DSH keeps DSH as coordinator instead of forcing Antigravity', async () => {
+  const moduleExports = loadClientModule();
+  const ctx = createFakeCtx(SESSION_SERVICES);
+  moduleExports.apply(ctx);
+  const { store, ComposerAgentSwitch } = moduleExports.__testables;
+  store.applySnapshot({
+    adapters: ADAPTERS,
+    sessions: [],
+    pendingApprovals: [],
+    bindings: {},
+  });
+
+  const fetcher = stubFetch(() => jsonResponse({ ok: true }));
+  try {
+    const elements = renderComponent(ComposerAgentSwitch, {
+      sessionId: 'dsh-new',
+      useSession: (sel) => sel({ blank: true }),
+    });
+    const quickBtn = findElement(
+      elements,
+      (el) => el.type === 'button' && textOf(el).includes('⚡ 协同'),
+    );
+    assert.ok(quickBtn, 'ComposerAgentSwitch must render the quick Swarm button');
+
+    await quickBtn.props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    assert.equal(
+      store.targetFor('dsh-new'),
+      'dsh',
+      'quick Swarm from a DSH session must keep dsh instead of hardcoding antigravity',
+    );
+    assert.equal(
+      store.isExternal('dsh-new'),
+      true,
+      'explicit dsh takeover must activate MeshConversation so Swarm composer is visible',
+    );
+    assert.equal(store.getSwarmDraft('dsh-new').active, true);
+  } finally {
+    fetcher.restore();
+  }
+});
+
+test('SwarmStartForm allows starting a swarm with any discovered adapter even when no session is open', async () => {
+  const moduleExports = loadClientModule();
+  const ctx = createFakeCtx(SESSION_SERVICES);
+  moduleExports.apply(ctx);
+  const { store, SwarmStartForm } = moduleExports.__testables;
+  store.applySnapshot({
+    adapters: ADAPTERS,
+    sessions: [],
+    pendingApprovals: [],
+    bindings: {},
+  });
+  store.messagesByPair.set('dsh-1:dsh', [{ id: 'm1', role: 'user', text: '并行排查构建问题' }]);
+
+  const elements = renderComponent(SwarmStartForm, {});
+  const select = findElement(elements, (el) => el.type === 'select');
+  assert.ok(select, 'SwarmStartForm must render coordinator selector when adapters are available');
+  const optionValues = elements
+    .filter((el) => el.type === 'option')
+    .map((el) => el.props.value);
+  assert.deepEqual(
+    optionValues,
+    ['adapter:qoder', 'adapter:antigravity', 'adapter:dsh'],
+    'every ready adapter must be selectable as a fresh Swarm coordinator',
+  );
+  assert.equal(select.props.value, 'adapter:qoder');
+
+  const submit = findElement(
+    elements,
+    (el) => el.type === 'button' && el.props.className === 'am-btn primary',
+  );
+  assert.equal(submit.props.disabled, false);
+
+  const fetcher = stubFetch(() => jsonResponse(swarmDetail()));
+  try {
+    submit.props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const call = fetcher.calls.find((entry) => entry.url === '/agent-mesh/api/swarms');
+    assert.ok(call, 'submitting with an adapter coordinator must POST /agent-mesh/api/swarms');
+    assert.deepEqual(JSON.parse(call.options.body), {
+      coordinatorAdapterId: 'qoder',
+      cwd: 'D:/repo',
+      goal: '并行排查构建问题',
+      allowedAdapters: ['qoder', 'antigravity', 'dsh'],
+    });
+  } finally {
+    fetcher.restore();
+  }
+});
+
+test('MeshConversation starts Swarm under any agent (dsh/qoder/antigravity) without leaking stale session IDs or passive capabilities', async () => {
+  for (const adapterId of ['dsh', 'qoder', 'antigravity']) {
+    const moduleExports = loadClientModule();
+    const ctx = createFakeCtx(SESSION_SERVICES);
+    moduleExports.apply(ctx);
+    const { store, MeshConversation } = moduleExports.__testables;
+    const adaptersWithCaps = ADAPTERS.map((a) => ({
+      ...a,
+      capabilities: {
+        modes: a.id === 'dsh' ? null : { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }] },
+        models: { currentModelId: `${a.id}-passive-model`, availableModels: [{ modelId: `${a.id}-passive-model`, name: 'Passive' }] },
+        configOptions: null,
+      },
+    }));
+    store.applySnapshot({
+      adapters: adaptersWithCaps,
+      sessions: [
+        {
+          session: { id: 'acp-closed', adapterId, status: 'closed', cwd: 'D:/repo' },
+          worktree: null,
+        },
+      ],
+      pendingApprovals: [],
+      bindings: {},
+    });
+    store.targetBySession.set('dsh-1', adapterId);
+    store.boundSessionByPair.set(`dsh-1:${adapterId}`, 'acp-closed');
+    store.setSwarmDraft('dsh-1', { active: true });
+
+    const elements = renderComponent(MeshConversation, { sessionId: 'dsh-1' });
+    const composer = findElement(
+      elements,
+      (el) => typeof el.type === 'function' && typeof el.props?.onSwarmSend === 'function',
+    );
+    assert.ok(composer, `MeshConversation must pass onSwarmSend to MeshComposer for ${adapterId}`);
+    assert.equal(composer.props.swarmMode, true);
+
+    const fetcher = stubFetch((url) =>
+      url.includes('/api/swarms')
+        ? jsonResponse({
+            ...swarmDetail(),
+            coordinatorSessionId: `acp-live-${adapterId}`,
+          })
+        : jsonResponse({ ok: true }),
+    );
+    try {
+      await composer.props.onSwarmSend(`由 ${adapterId} 主持协同`);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const swarmCall = fetcher.calls.find(
+        (entry) => entry.url === '/agent-mesh/api/swarms' && entry.options.method === 'POST',
+      );
+      assert.ok(swarmCall, `Swarm start POST must fire for ${adapterId}`);
+      const body = JSON.parse(swarmCall.options.body);
+      assert.equal(
+        body.coordinatorSessionId,
+        undefined,
+        `closed/stale boundSessionId must not be sent as coordinatorSessionId for ${adapterId}`,
+      );
+      assert.equal(body.coordinatorAdapterId, adapterId);
+      assert.equal(
+        body.coordinatorModelId,
+        undefined,
+        `passive capability currentModelId must not be forced on ${adapterId}`,
+      );
+      assert.equal(
+        body.coordinatorModeId,
+        undefined,
+        `passive capability currentModeId must not be forced on ${adapterId}`,
+      );
+      assert.equal(body.goal, `由 ${adapterId} 主持协同`);
+    } finally {
+      fetcher.restore();
+    }
+  }
+});
+
+test('DSH-native styling, right sidebar Swarm dock, and unified Model/Permission/Workspace controls match DSH philosophy', async () => {
+  const source = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
+  const css = extractCssTemplate(source);
+
+  assert.match(
+    css,
+    /:root,\.am-root\{--am-radius-xs:6px/,
+    'design tokens must live on :root so ComposerAgentSwitch inside DSH native composer inherits radii, padding and typography',
+  );
+  assert.match(
+    css,
+    /\.am-root\{font-family:var\(--dsw-font-family-sans,inherit\)/,
+    'UI must inherit DSH native font family instead of overriding with a mismatched system stack',
+  );
+  assert.match(
+    ruleBody(css, '.am-tool-btn'),
+    /border:0/,
+    'inline composer controls must use DSH borderless ghost pills',
+  );
+
+  const moduleExports = loadClientModule();
+  const ctx = createFakeCtx(SESSION_SERVICES);
+  moduleExports.apply(ctx);
+
+  // betterSidebar registers "协同看板" with icon + description (not the duplicate AgentMeshBoardPage).
+  const betterEntry = ctx.injected.find((entry) => entry.deps.includes('betterSidebar'));
+  assert.ok(betterEntry, 'betterSidebar tab must be registered via ctx.inject');
+  const registeredTabs = [];
+  betterEntry.cb({
+    get: (name) =>
+      name === 'betterSidebar'
+        ? {
+            registerTab: (desc) => {
+              registeredTabs.push(desc);
+              return () => {};
+            },
+          }
+        : undefined,
+    effect: (fn) => {
+      fn();
+      return () => {};
+    },
+  });
+  assert.equal(registeredTabs.length, 1);
+  assert.equal(registeredTabs[0].title(), '协同看板');
+  assert.ok(registeredTabs[0].description(), 'right sidebar card must declare a description');
+  assert.equal(typeof registeredTabs[0].icon, 'function', 'right sidebar card must provide an icon');
+
+  const { ModelConfigSwitch, PermissionSwitch, WorktreeToggle, ComposerAgentSwitch, store } =
+    moduleExports.__testables;
+  seedStore(store);
+
+  // ComposerAgentSwitch wraps native composer buttons in .am-inline-tools with .am-tool-btn.
+  const nativeBar = renderTree(ComposerAgentSwitch, {
+    sessionId: 'dsh-new',
+    useSession: (sel) => sel({ blank: true }),
+  });
+  assert.ok(
+    nativeBar.some((el) => el.props.className === 'am-inline-tools'),
+    'native composer controls must be wrapped in .am-inline-tools for unified DSH typography',
+  );
+  assert.ok(
+    nativeBar.some((el) => el.props.className === 'am-tool-btn' && textOf(el).includes('⚡ 协同')),
+    'quick Swarm button in native composer must use DSH ghost .am-tool-btn',
+  );
+
+  // ModelConfigSwitch renders unified trigger showing model + effort.
+  const modelEls = renderTree(ModelConfigSwitch, {
+    caps: {
+      models: {
+        currentId: 'deepseek-flash',
+        options: [
+          { id: 'deepseek-flash', label: 'deepseek-flash' },
+          { id: 'deepseek-pro', label: 'deepseek-pro' },
+        ],
+      },
+      efforts: {
+        configId: 'reasoning_effort',
+        currentId: 'high',
+        options: [
+          { id: 'low', label: 'Low' },
+          { id: 'high', label: 'High' },
+        ],
+      },
+      modes: null,
+    },
+    isProbing: false,
+    currentModelId: 'deepseek-flash',
+    currentEffortId: 'high',
+    currentModeId: '',
+    onModelChange() {},
+    onEffortChange() {},
+    onModeChange() {},
+  });
+  const modelTrigger = findElement(modelEls, (el) => el.props.className === 'am-tool-btn');
+  assert.ok(modelTrigger, 'ModelConfigSwitch must render a DSH ghost trigger');
+  assert.ok(
+    modelEls.some((el) => el.type === 'span' && textOf(el) === 'deepseek-flash'),
+    'trigger must display active model name',
+  );
+  assert.ok(
+    modelEls.some((el) => el.props.className === 'am-cfg-trigger-effort' && textOf(el) === '高'),
+    'trigger must display active reasoning effort next to model name',
+  );
+
+  // PermissionSwitch & WorktreeToggle render clean DSH ghost triggers.
+  const permEls = renderTree(PermissionSwitch, { value: 'auto_allow', onChange() {} });
+  assert.ok(
+    permEls.some((el) => el.props['data-permission'] === 'auto_allow'),
+    'PermissionSwitch must surface current permission policy',
+  );
+  const wsEls = renderTree(WorktreeToggle, { mode: 'worktree', onChange() {} });
+  assert.ok(
+    wsEls.some((el) => el.props.className === 'am-tool-btn' && el.props['data-on'] === 'true'),
+    'WorktreeToggle must render DSH ghost trigger with active state',
+  );
+});
+
+test('archiving or deleting a DSH session automatically closes its ACP session and dependent swarm', async () => {
+  const sessionListeners = new Set();
+  const workspaceListeners = new Set();
+  let sessionsSnap = {
+    phase: 'ready',
+    current: 'dsh-1',
+    byId: {
+      'dsh-1': { cwd: 'D:/repo', displayTitle: '重构解析器', updatedAt: 2 },
+      'dsh-2': { cwd: 'D:/repo', displayTitle: '清理任务', updatedAt: 3 },
+    },
+  };
+  let workspacesSnap = {
+    items: [{ workspaceId: 'w1', path: 'D:/repo', sessionIds: ['dsh-1', 'dsh-2'] }],
+    archivedSessionIds: [],
+    pinnedSessionIds: [],
+  };
+
+  const services = {
+    sessions: {
+      list: {
+        getSnapshot: () => sessionsSnap,
+        subscribe: (fn) => {
+          sessionListeners.add(fn);
+          return () => sessionListeners.delete(fn);
+        },
+      },
+    },
+    workspaces: {
+      list: {
+        getSnapshot: () => workspacesSnap,
+        subscribe: (fn) => {
+          workspaceListeners.add(fn);
+          return () => workspaceListeners.delete(fn);
+        },
+      },
+    },
+  };
+
+  const moduleExports = loadClientModule();
+  const ctx = createFakeCtx(services);
+  moduleExports.apply(ctx);
+  const { store } = moduleExports.__testables;
+
+  const fetcher = stubFetch(() => jsonResponse({ ok: true }));
+  try {
+    store.applySnapshot({
+      adapters: ADAPTERS,
+      sessions: [
+        { session: { id: 'acp-1', adapterId: 'dsh', status: 'idle', cwd: 'D:/repo' } },
+        { session: { id: 'acp-2', adapterId: 'dsh', status: 'idle', cwd: 'D:/repo' } },
+      ],
+      pendingApprovals: [],
+      bindings: {
+        'dsh-1': {
+          adapterId: 'dsh',
+          acpSessionId: 'acp-1',
+          title: '重构解析器',
+          workspaceMode: 'worktree',
+          messages: [{ id: 'm1', role: 'user', text: 'hello' }],
+        },
+        'dsh-2': {
+          adapterId: 'dsh',
+          acpSessionId: 'acp-2',
+          title: '清理任务',
+          workspaceMode: 'inherit',
+          messages: [],
+        },
+      },
+    });
+    store.swarms = [{ ...swarmDetail(), coordinatorSessionId: 'acp-1' }];
+
+    // 1. Archive dsh-1 via DSH workspaces.list store notification.
+    workspacesSnap = { ...workspacesSnap, archivedSessionIds: ['dsh-1'] };
+    for (const fn of workspaceListeners) fn();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    assert.ok(
+      fetcher.calls.some((c) => c.url === '/agent-mesh/api/swarms/swarm_1/shutdown'),
+      'archiving a DSH session must shut down any swarm coordinated by its ACP session',
+    );
+    const archiveCloseCall = fetcher.calls.find(
+      (c) => c.url === '/agent-mesh/api/sessions/acp-1/close',
+    );
+    assert.ok(archiveCloseCall, 'archiving a DSH session must close its live ACP session');
+    assert.equal(
+      JSON.parse(archiveCloseCall.options.body).removeWorktree,
+      false,
+      'archiving a DSH session must not destroy its git worktree',
+    );
+    const clearBindingCall = fetcher.calls.find(
+      (c) => c.url === '/agent-mesh/api/bindings/dsh-1' && c.options.method === 'POST',
+    );
+    assert.ok(clearBindingCall, 'archiving must clear stale acpSessionId while keeping binding history');
+    assert.equal(JSON.parse(clearBindingCall.options.body).acpSessionId, '');
+    assert.equal(
+      fetcher.calls.some(
+        (c) => c.url === '/agent-mesh/api/bindings/dsh-1' && c.options.method === 'DELETE',
+      ),
+      false,
+      'archiving must not delete the binding record',
+    );
+    assert.equal(
+      store.sessions.find((v) => v.session.id === 'acp-1')?.session.status,
+      'closed',
+      'closed archived ACP session must immediately leave the running list',
+    );
+
+    // 2. Delete dsh-2 via DSH sessions.list store notification.
+    sessionsSnap = {
+      ...sessionsSnap,
+      byId: { 'dsh-1': sessionsSnap.byId['dsh-1'] },
+    };
+    for (const fn of sessionListeners) fn();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    assert.ok(
+      fetcher.calls.some((c) => c.url === '/agent-mesh/api/sessions/acp-2/close'),
+      'deleting a DSH session must close its live ACP session',
+    );
+    assert.ok(
+      fetcher.calls.some(
+        (c) => c.url === '/agent-mesh/api/bindings/dsh-2' && c.options.method === 'DELETE',
+      ),
+      'deleting a DSH session must remove its binding record',
+    );
+  } finally {
+    fetcher.restore();
+  }
+});
+
+test('RightPaneSwarm running session cards support click-to-open for linked chats and direct close for all sessions', async () => {
+  const openedSessions = [];
+  const services = {
+    ...SESSION_SERVICES,
+    workspaces: {
+      list: {
+        getSnapshot: () => ({ items: [], archivedSessionIds: [], pinnedSessionIds: [] }),
+      },
+    },
+    uiWorkspace: {
+      openSession: (id) => openedSessions.push(id),
+    },
+  };
+
+  const moduleExports = loadClientModule();
+  const ctx = createFakeCtx(services);
+  moduleExports.apply(ctx);
+  const { store, RightPaneSwarm } = moduleExports.__testables;
+
+  store.applySnapshot({
+    adapters: ADAPTERS,
+    sessions: [
+      { session: { id: 'acp-1', adapterId: 'dsh', status: 'idle', cwd: 'D:/repo' } },
+      { session: { id: 'acp-orphan', adapterId: 'dsh', status: 'idle', cwd: 'D:/repo' } },
+    ],
+    pendingApprovals: [],
+    bindings: {
+      'dsh-1': {
+        adapterId: 'dsh',
+        acpSessionId: 'acp-1',
+        title: '关联对话',
+        workspaceMode: 'inherit',
+        messages: [],
+      },
+    },
+  });
+  store.swarms = [];
+
+  const elements = renderTree(RightPaneSwarm, { sessionId: 'dsh-1' });
+  const cards = elements.filter((el) => el.props.className === 'am-tree-row');
+  assert.equal(cards.length, 2, 'both running sessions must appear in the dock fallback');
+
+  const linkedCard = cards.find((el) => el.props.key === 'acp-1');
+  const orphanCard = cards.find((el) => el.props.key === 'acp-orphan');
+  assert.equal(linkedCard.props['data-clickable'], 'true');
+  assert.equal(typeof linkedCard.props.onClick, 'function');
+  assert.equal(orphanCard.props['data-clickable'], undefined);
+  assert.equal(orphanCard.props.onClick, undefined);
+
+  // Clicking the linked card opens its DSH conversation.
+  linkedCard.props.onClick();
+  assert.deepEqual(openedSessions, ['dsh-1']);
+
+  // Every card has a direct close button; clicking close on the orphan session closes it immediately.
+  const closeButtons = elements.filter(
+    (el) => el.type === 'button' && textOf(el) === '关闭',
+  );
+  assert.equal(closeButtons.length, 2, 'every running session card must expose a close button');
+
+  const fetcher = stubFetch(() => jsonResponse({ ok: true }));
+  try {
+    closeButtons[1].props.onClick({ stopPropagation() {} });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.ok(
+      fetcher.calls.some((c) => c.url === '/agent-mesh/api/sessions/acp-orphan/close'),
+      'clicking close on an orphan session card must close its ACP session',
+    );
+    assert.equal(
+      store.sessions.find((v) => v.session.id === 'acp-orphan')?.session.status,
+      'closed',
+    );
+  } finally {
+    fetcher.restore();
+  }
+});
+
+test('switching back to native DSH via setTarget closes any live bound ACP session', async () => {
+  const moduleExports = loadClientModule();
+  const ctx = createFakeCtx(SESSION_SERVICES);
+  moduleExports.apply(ctx);
+  const { store } = moduleExports.__testables;
+
+  store.applySnapshot({
+    adapters: ADAPTERS,
+    sessions: [{ session: { id: 'acp-1', adapterId: 'qoder', status: 'idle', cwd: 'D:/repo' } }],
+    pendingApprovals: [],
+    bindings: BINDINGS,
+  });
+
+  const fetcher = stubFetch(() => jsonResponse({ ok: true }));
+  try {
+    await store.setTarget('dsh-1', 'dsh');
+    assert.ok(
+      fetcher.calls.some((c) => c.url === '/agent-mesh/api/sessions/acp-1/close'),
+      'switching back to native DSH must close the bound ACP session',
+    );
+    assert.ok(
+      fetcher.calls.some(
+        (c) => c.url === '/agent-mesh/api/bindings/dsh-1' && c.options.method === 'DELETE',
+      ),
+      'switching back to native DSH must delete the binding',
+    );
+  } finally {
+    fetcher.restore();
+  }
+});
+
+test('multi-@ triggers after CJK/punctuation, multi-DSH slots, inline agent pills, and picker keyboard navigation', async () => {
+  const source = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
+  const css = extractCssTemplate(source);
+
+  // @ popup must sit above AgentSlotPopover so the second @ picker is never hidden underneath.
+  const popZ = Number(/z-index:(\d+)/.exec(ruleBody(css, '.am-pop'))?.[1] || 0);
+  const slotPopZ = Number(/z-index:(\d+)/.exec(ruleBody(css, '.am-slot-pop'))?.[1] || 0);
+  assert.ok(popZ > slotPopZ, `.am-pop z-index (${popZ}) must exceed .am-slot-pop (${slotPopZ})`);
+  assert.match(ruleBody(css, '.am-mention-pill'), /border-radius:var\(--am-radius-pill\)/);
+  assert.match(ruleBody(css, '.am-editor'), /white-space:pre-wrap/);
+
+  const moduleExports = loadClientModule();
+  const ctx = createFakeCtx(SESSION_SERVICES);
+  moduleExports.apply(ctx);
+  const {
+    store,
+    matchMentionTrigger,
+    resolveSwarmSlots,
+    parseMentionedMembers,
+    SwarmComposerBar,
+    MeshComposer,
+  } = moduleExports.__testables;
+  seedStore(store);
+
+  // 1. matchMentionTrigger fires on 1st @, 2nd @ after Chinese text, punctuation, or space, and ignores emails.
+  assert.deepEqual(matchMentionTrigger('@'), { query: '', atOffset: 0 });
+  assert.deepEqual(matchMentionTrigger('你来安排@'), { query: '', atOffset: 4 });
+  assert.deepEqual(matchMentionTrigger('你来安排@Deep'), { query: 'Deep', atOffset: 4 });
+  assert.deepEqual(matchMentionTrigger('让@DSH给@qod'), { query: 'qod', atOffset: 6 });
+  assert.deepEqual(matchMentionTrigger('请，@dsh'), { query: 'dsh', atOffset: 2 });
+  assert.equal(matchMentionTrigger('user@example.com'), null);
+
+  // 2. parseMentionedMembers works inside Chinese text without requiring an ASCII space before @.
+  const detail = swarmDetail();
+  assert.deepEqual(parseMentionedMembers('让@worker-a检查，再让@worker-b修复', detail.members), [
+    'worker-a',
+    'worker-b',
+  ]);
+
+  // 3. Adding two DSH slots creates two independent slots with disambiguated labels and suggested names.
+  store.setSwarmDraft('dsh-multi', { active: true, slots: [] });
+  const slot1 = store.addSwarmSlot('dsh-multi', 'dsh');
+  const slot2 = store.addSwarmSlot('dsh-multi', 'dsh');
+  assert.ok(slot1 && slot2 && slot1.id !== slot2.id, 'must allow multiple DSH slots');
+  store.updateSwarmSlot('dsh-multi', slot1.id, { model: 'deepseek-chat' });
+  store.updateSwarmSlot('dsh-multi', slot2.id, { model: 'deepseek-reasoner', permission: 'read_only', workspaceMode: 'inherit' });
+
+  const resolved = resolveSwarmSlots(store.getSwarmDraft('dsh-multi').slots);
+  assert.equal(resolved.slotsPayload.length, 2);
+  assert.equal(resolved.slotsPayload[0].name, 'dsh-1');
+  assert.equal(resolved.slotsPayload[1].name, 'dsh-2');
+  assert.equal(resolved.slotsPayload[0].model, 'deepseek-chat');
+  assert.equal(resolved.slotsPayload[1].model, 'deepseek-reasoner');
+  assert.equal(resolved.labelById.get(slot1.id), 'DeepSeek Harness #1');
+  assert.equal(resolved.labelById.get(slot2.id), 'DeepSeek Harness #2');
+
+  // 4. MeshComposer renders rich contentEditable .am-editor with placeholder metadata.
+  const composerEls = renderTree(MeshComposer, {
+    sessionId: 'dsh-multi',
+    adapterId: 'dsh',
+    adapterTitle: 'DeepSeek Harness',
+    pair: 'dsh-multi:dsh',
+    busy: false,
+    cwd: 'D:/repo',
+    promptCaps: null,
+    commands: [],
+    queue: [],
+    swarmMode: true,
+    activeSwarm: null,
+    swarmDraft: store.getSwarmDraft('dsh-multi'),
+    onSwarmSend() {},
+    onSend() {},
+  });
+  const editorEl = findElement(
+    composerEls,
+    (el) => el.type === 'div' && el.props.className === 'am-textarea am-editor',
+  );
+  assert.ok(editorEl, 'MeshComposer must render the rich contentEditable .am-editor');
+  assert.equal(editorEl.props.contentEditable, true);
+  assert.equal(typeof editorEl.props.onKeyDown, 'function');
+  assert.equal(typeof editorEl.props.onCompositionEnd, 'function');
+
+  // 5. SwarmComposerBar +@Agent picker supports keyboard navigation (ArrowDown / Enter).
+  const added = [];
+  const barEls = renderTree(SwarmComposerBar, {
+    sessionId: 'dsh-multi',
+    activeSwarm: null,
+    draftState: store.getSwarmDraft('dsh-multi'),
+    editingSlotId: null,
+    onEditSlot() {},
+    onOpenDock() {},
+    onAddAgent: (adapter) => added.push(adapter.id),
+  });
+  const pickerWrap = findElement(
+    barEls,
+    (el) => el.props.className === 'am-switch-wrap' && typeof el.props.onKeyDown === 'function',
+  );
+  assert.ok(pickerWrap, 'SwarmComposerBar +@Agent wrapper must handle keyboard navigation');
+});
+
+test('popup highlight uses explicit RGBA contrast, topology renders pixel avatar nodes with statuses, and Open switches panel/session via property services', async () => {
+  const source = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
+  const css = extractCssTemplate(source);
+
+  // 1. Hover & active highlight in @ popup must not rely on near-white --dsw-alias-bg-layer-2.
+  assert.match(ruleBody(css, '.am-pop-item:hover'), /background:rgba\(/);
+  assert.match(ruleBody(css, '.am-pop-item[data-active="true"]'), /background:rgba\(/);
+  assert.match(ruleBody(css, '.am-menu-item[data-active="true"]'), /background:rgba\(/);
+
+  // 2. SwarmTopology renders circular avatar badges, @name handles, status dots, and Chinese status labels.
+  const moduleExports = loadClientModule();
+  const opened = [];
+  const selectedPanels = [];
+  const propertyCtx = {
+    ...createFakeCtx({}),
+    uiWorkspace: { openSession: (id) => opened.push(id) },
+    layout: { selectPanel: (panel) => selectedPanels.push(panel) },
+    sessions: {
+      list: {
+        getSnapshot: () => ({
+          phase: 'ready',
+          current: 'dsh-other',
+          byId: { 'dsh-1': { cwd: 'D:/repo', displayTitle: 'Qoder 任务' } },
+        }),
+      },
+    },
+    workspaces: {
+      list: {
+        getSnapshot: () => ({ items: [], archivedSessionIds: [], pinnedSessionIds: [] }),
+      },
+    },
+  };
+  moduleExports.apply(propertyCtx);
+  const { store, SwarmTopology, RightPaneSwarm, AgentSlotPopover } = moduleExports.__testables;
+  seedStore(store);
+
+  const detail = swarmDetail();
+  const topoEls = renderTree(SwarmTopology, {
+    id: detail.swarm.id,
+    members: detail.members,
+    edges: [],
+  });
+  assert.equal(
+    topoEls.filter((el) => el.props.className === 'am-topo-avatar-bg').length,
+    3,
+    'every member in SwarmTopology must render a circular avatar badge',
+  );
+  assert.equal(
+    topoEls.filter((el) => el.props.className === 'am-topo-status-dot').length,
+    3,
+    'every member in SwarmTopology must render a colored status dot',
+  );
+  const statusTexts = topoEls
+    .filter((el) => el.props.className === 'am-topo-status')
+    .map((el) => textOf(el));
+  assert.ok(statusTexts.includes('工作中'), 'working member must display 工作中');
+  assert.ok(statusTexts.includes('待命中'), 'waiting member must display 待命中');
+  assert.ok(statusTexts.includes('等待中'), 'queued member must display 等待中');
+  const nameTexts = topoEls
+    .filter((el) => el.props.className === 'am-topo-name')
+    .map((el) => textOf(el));
+  assert.ok(nameTexts.includes('@coordinator'), 'topology node must show @coordinator handle');
+
+  // 2b. RightPaneSwarm collaboration graph tab surfaces Goal, optional Charter, member scopeSummary, and turn count.
+  const enrichedDetail = swarmDetail();
+  enrichedDetail.swarm.goal = 'Build multi-agent telemetry sync pipeline';
+  enrichedDetail.swarm.charter = 'Shared contract: packages/core/types.ts';
+  enrichedDetail.members[1].scopeSummary = 'Implement parser module';
+  enrichedDetail.members[1].sessionTurnCount = 9;
+  store.swarms = [enrichedDetail];
+  store.rightSwarmId = enrichedDetail.swarm.id;
+  store.rightSwarmTab = 'graph';
+  const graphPaneEls = renderTree(RightPaneSwarm, { sessionId: 'dsh-other' });
+  assert.ok(
+    graphPaneEls.some(
+      (el) =>
+        el.props.className === 'am-topo-goal-text' &&
+        textOf(el).includes('Build multi-agent telemetry sync pipeline'),
+    ),
+    'collaboration graph tab must display the swarm goal',
+  );
+  assert.ok(
+    graphPaneEls.some(
+      (el) =>
+        el.props.className === 'am-topo-charter-text' &&
+        textOf(el).includes('Shared contract: packages/core/types.ts'),
+    ),
+    'collaboration graph tab must display the shared charter when set',
+  );
+  assert.ok(
+    graphPaneEls.some(
+      (el) =>
+        el.props.className === 'am-topo-roster-scope' &&
+        textOf(el).includes('Implement parser module'),
+    ),
+    'collaboration graph tab must display each member scopeSummary',
+  );
+  assert.ok(
+    graphPaneEls.some(
+      (el) =>
+        el.props.className === 'am-topo-chip' && textOf(el).includes('9 轮·建议轮换'),
+    ),
+    'collaboration graph tab must highlight members past the rollover turn threshold',
+  );
+  const enrichedTopoEls = renderTree(SwarmTopology, {
+    id: enrichedDetail.swarm.id,
+    members: enrichedDetail.members,
+    edges: [],
+  });
+  assert.ok(
+    enrichedTopoEls.some(
+      (el) =>
+        el.type === 'title' &&
+        textOf(el).includes('分工：Implement parser module') &&
+        textOf(el).includes('9 轮'),
+    ),
+    'SwarmTopology node tooltips must include scopeSummary and sessionTurnCount',
+  );
+
+  // 3. Clicking 打开 in RightPaneSwarm opens the session via property-exposed uiWorkspace AND clears panel via layout.selectPanel(null).
+  store.swarms = [];
+  const paneEls = renderTree(RightPaneSwarm, { sessionId: 'dsh-other' });
+  const openBtn = findElement(paneEls, (el) => el.type === 'button' && textOf(el) === '打开');
+  assert.ok(openBtn, 'RightPaneSwarm must render 打开 button for linked session');
+  openBtn.props.onClick({ stopPropagation() {} });
+  assert.deepEqual(opened, ['dsh-1']);
+  assert.deepEqual(selectedPanels, [null]);
+
+  // 4. AgentSlotPopover exposes custom member naming with Enter-to-close and shows slotLabel in header.
+  let closed = false;
+  let updatedName = '';
+  const popEls = renderTree(AgentSlotPopover, {
+    slot: { id: 's1', adapterId: 'dsh', name: '', model: '', reasoningEffort: '', permission: 'workspace_full', workspaceMode: 'worktree' },
+    slotLabel: 'DeepSeek Harness #1',
+    suggestedName: 'dsh-1',
+    onUpdate: (patch) => {
+      if (patch.name !== undefined) updatedName = patch.name;
+    },
+    onRemove() {},
+    onClose: () => {
+      closed = true;
+    },
+  });
+  assert.ok(
+    popEls.some((el) => textOf(el).includes('DeepSeek Harness #1')),
+    'AgentSlotPopover header must display the disambiguated slotLabel',
+  );
+  const nameInput = findElement(
+    popEls,
+    (el) => el.type === 'input' && String(el.props.placeholder || '').includes('dsh-1'),
+  );
+  assert.ok(nameInput, 'AgentSlotPopover must show suggestedName in the custom name input placeholder');
+  nameInput.props.onChange({ target: { value: 'calc-a' } });
+  assert.equal(updatedName, 'calc-a');
+  nameInput.props.onKeyDown({ key: 'Enter', preventDefault() {}, nativeEvent: { isComposing: false } });
+  assert.equal(closed, true, 'pressing Enter in the name input must close the popover');
+});
+
+test('AgentRoster uses Plan A card gallery with auto-save profile drawer, collapsible CLI path, and renamed 智能体 tab', async () => {
+  const source = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
+  assert.doesNotMatch(source, /'成员档案'/, 'settings/board tabs should be renamed to 智能体');
+  assert.doesNotMatch(source, /'成员与子 Agent 层级'/, 'graph tab should not duplicate the member hierarchy list');
+
+  const moduleExports = loadClientModule();
+  const ctx = createFakeCtx(SESSION_SERVICES);
+  moduleExports.apply(ctx);
+  const { store, AgentRoster, AgentProfileCard } = moduleExports.__testables;
+  seedStore(store);
+
+  // 1. AgentRoster renders installed agents in .am-agent-grid, collapses missing CLI behind a toggle,
+  // and stays configuration-focused without a workspace selector or inline "新建会话" buttons.
+  const rosterTree = renderTree(AgentRoster, {});
+  const cards = rosterTree.filter((el) => el.props.className === 'am-agent-card');
+  assert.equal(cards.length, 3, 'card gallery must render all 3 installed agents by default');
+  assert.equal(
+    rosterTree.some((el) => el.type === 'select' && el.props.title === '新会话所在工作区'),
+    false,
+    'AgentRoster must not render the redundant workspace selector',
+  );
+  assert.equal(
+    rosterTree.some((el) => el.type === 'button' && textOf(el).trim() === '新建会话'),
+    false,
+    'AgentRoster cards must not render inline 新建会话 buttons',
+  );
+  const moreBtn = findElement(rosterTree, (el) => el.props.className === 'am-agent-more-btn');
+  assert.ok(moreBtn, 'uninstalled optional CLIs must be collapsed behind a toggle button');
+  assert.match(textOf(moreBtn), /1 个未安装/);
+
+  // 2. AgentProfileCard hides CLI path inside collapsible Advanced section and auto-saves permission pill clicks.
+  const profileTree = renderTree(AgentProfileCard, { adapter: ADAPTERS[0] });
+  assert.equal(
+    profileTree.some((el) => el.type === 'button' && textOf(el).trim() === '新建会话'),
+    false,
+    'AgentProfileCard must not render inline 新建会话 button',
+  );
+  assert.ok(
+    profileTree.some((el) => el.props.className === 'am-adv-toggle'),
+    'AgentProfileCard must collapse CLI path under an Advanced toggle',
+  );
+  assert.equal(
+    profileTree.some((el) => el.props.className === 'am-mono'),
+    false,
+    'raw CLI command line must stay hidden until Advanced is expanded',
+  );
+  const autoAllowBtn = findElement(
+    profileTree,
+    (el) => el.props.className === 'am-chip-toggle' && textOf(el).includes('完全访问'),
+  );
+  assert.ok(autoAllowBtn, 'AgentProfileCard must render segmented permission pill buttons');
+
+  const fetcher = stubFetch(() => jsonResponse({ settings: { adapters: { qoder: { permissionPolicy: 'auto_allow' } } } }));
+  try {
+    autoAllowBtn.props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const saveCall = fetcher.calls.find((c) => c.url === '/agent-mesh/api/config' && c.options.method === 'POST');
+    assert.ok(saveCall, 'clicking a preference pill must auto-save immediately');
+    assert.equal(JSON.parse(saveCall.options.body).adapters.qoder.permissionPolicy, 'auto_allow');
+  } finally {
+    fetcher.restore();
+  }
 });

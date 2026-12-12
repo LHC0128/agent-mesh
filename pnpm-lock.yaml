@@ -53,7 +53,11 @@ importers:
         specifier: workspace:*
         version: link:../worktree-manager
 
-  packages/skill-sync: {}
+  packages/skill-sync:
+    dependencies:
+      '@agent-mesh/adapters':
+        specifier: workspace:*
+        version: link:../adapters
 
   packages/swarm: {}
 

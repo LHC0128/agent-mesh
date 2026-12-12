@@ -273,14 +273,14 @@ export function registerDshMeshTools(
     {
       name: 'agent_ask',
       description:
-        'Send a prompt directly to a native ACP external agent (e.g. qoder, antigravity, dsh). Reuses an idle session for the same adapter and cwd, or automatically spawns a new ACP session.',
+        'Send a prompt directly to a native ACP external agent (call `agent_list` to see available IDs). Reuses an idle session for the same adapter and cwd, or automatically spawns a new ACP session.',
       parameters: {
         type: 'object',
         required: ['adapter_id', 'prompt'],
         properties: {
           adapter_id: {
             type: 'string',
-            description: 'Target ACP adapter ID (e.g. qoder, antigravity, dsh).',
+            description: 'Target ACP adapter ID (from `agent_list`).',
           },
           prompt: {
             type: 'string',
@@ -346,7 +346,7 @@ export function registerDshMeshTools(
         type: 'object',
         required: ['adapter_id', 'cwd'],
         properties: {
-          adapter_id: { type: 'string', description: 'Adapter ID (e.g. qoder, antigravity, dsh).' },
+          adapter_id: { type: 'string', description: 'Target ACP adapter ID (from `agent_list`).' },
           cwd: { type: 'string', description: 'Absolute repository or project path.' },
           workspace_mode: {
             type: 'string',
@@ -529,18 +529,21 @@ export function registerDshSystemPrompt(
   if (!ctx.systemPrompt) return [];
 
   const buildText = () => {
-    const ready = service
+    const readyAdapters = service
       .listAdapterDetails()
-      .filter((a) => a.found && a.enabled)
-      .map((a) => `${a.id} (${a.command} ${a.args.join(' ')})`.trim());
+      .filter((a) => a.found && a.enabled);
+    const ready = readyAdapters.map((a) => `${a.id} (${a.command} ${a.args.join(' ')})`.trim());
+    const providerList = readyAdapters.map((a) => `\`acp:${a.id}\``).join(', ');
 
     return [
       '## Agent Mesh (Native ACP v1 Multi-Agent Orchestration)',
       `Available native ACP v1 agents: ${ready.length > 0 ? ready.join(', ') : 'none currently discovered'}.`,
-      '- When the user asks to message, ask, or collaborate with Qoder, Antigravity, or another DSH instance:',
+      '- When the user asks to message, ask, or collaborate with another native ACP agent:',
       '  1. Use `agent_ask` for a quick direct message or single-agent turn (automatically reuses an idle ACP session or spawns one).',
       '  2. Use `agent_spawn` (with `workspace_mode: "worktree"` and `enable_collab_board: true`) + `agent_send` + `agent_diff` + `agent_merge` + `agent_close` for parallel multi-agent coding.',
-      '  3. One-shot delegation is also available via subagent providers `acp:qoder`, `acp:antigravity`, and `acp:dsh`.',
+      providerList
+        ? `  3. One-shot delegation is also available via subagent providers ${providerList}.`
+        : '  3. One-shot delegation is also available via `acp:<adapter_id>` subagent providers when adapters are available.',
     ].join('\n');
   };
 

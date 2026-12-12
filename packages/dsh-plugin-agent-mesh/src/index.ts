@@ -18,6 +18,7 @@ export * from './dsh-bridge.js';
 export * from './web-panel.js';
 export * from './swarm-mcp-gateway.js';
 export * from './swarm-service.js';
+export * from './worktree-gate.js';
 
 function attachDisposers(
   targetCtx: CordisLikeContext,

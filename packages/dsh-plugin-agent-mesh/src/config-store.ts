@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import * as fsSync from 'node:fs';
 import * as fs from 'node:fs/promises';
 import os from 'node:os';
@@ -11,7 +12,10 @@ import type {
 
 export interface AdapterOverrideConfig {
   enabled?: boolean;
+  title?: string;
   command?: string;
+  args?: string[];
+  env?: Record<string, string>;
   defaultModelId?: string;
   defaultReasoningEffort?: string;
   defaultModeId?: string;
@@ -43,6 +47,7 @@ export interface SessionBindingRecord {
   modelId?: string;
   reasoningEffort?: string;
   modeId?: string;
+  permissionPolicy?: AcpPermissionPolicy;
   updatedAt: string;
   messages: SessionBindingMessage[];
 }
@@ -92,8 +97,27 @@ export function normalizeSettings(
     const rec = entry as Record<string, unknown>;
     const normalized: AdapterOverrideConfig = {};
     if (typeof rec.enabled === 'boolean') normalized.enabled = rec.enabled;
+    const title = optTrimmedString(rec.title);
+    if (title) normalized.title = title;
     const cmd = optTrimmedString(rec.command);
     if (cmd) normalized.command = cmd;
+    if (Array.isArray(rec.args)) {
+      const stringArgs = rec.args.filter((item): item is string => typeof item === 'string');
+      if (stringArgs.length === rec.args.length) {
+        normalized.args = stringArgs;
+      }
+    }
+    if (rec.env && typeof rec.env === 'object' && !Array.isArray(rec.env)) {
+      const envEntries: Record<string, string> = {};
+      for (const [k, v] of Object.entries(rec.env as Record<string, unknown>)) {
+        if (k.trim() && typeof v === 'string') {
+          envEntries[k] = v;
+        }
+      }
+      if (Object.keys(envEntries).length > 0) {
+        normalized.env = envEntries;
+      }
+    }
     const defaultModelId = optTrimmedString(rec.defaultModelId);
     if (defaultModelId) normalized.defaultModelId = defaultModelId;
     const defaultReasoningEffort = optTrimmedString(rec.defaultReasoningEffort);
@@ -107,7 +131,10 @@ export function normalizeSettings(
 
     if (
       normalized.enabled !== undefined ||
+      normalized.title !== undefined ||
       normalized.command !== undefined ||
+      normalized.args !== undefined ||
+      normalized.env !== undefined ||
       normalized.defaultModelId !== undefined ||
       normalized.defaultReasoningEffort !== undefined ||
       normalized.defaultModeId !== undefined ||
@@ -151,18 +178,63 @@ export function loadSettingsSync(configFile: string | null | undefined): AgentMe
   }
 }
 
+const TRANSIENT_FS_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
+const RENAME_MAX_ATTEMPTS = 8;
+const fileWriteQueues = new Map<string, Promise<void>>();
+const ensuredDirs = new Set<string>();
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function enqueueFileWrite(target: string, op: () => Promise<void>): Promise<void> {
+  const prev = fileWriteQueues.get(target) ?? Promise.resolve();
+  const next = prev.then(op, op);
+  const tail = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  fileWriteQueues.set(target, tail);
+  void tail.finally(() => {
+    if (fileWriteQueues.get(target) === tail) {
+      fileWriteQueues.delete(target);
+    }
+  });
+  return next;
+}
+
+async function atomicWriteJson(target: string, prefix: string, payload: string): Promise<void> {
+  await enqueueFileWrite(target, async () => {
+    const dir = path.dirname(target);
+    if (!ensuredDirs.has(dir)) {
+      await fs.mkdir(dir, { recursive: true });
+      ensuredDirs.add(dir);
+    }
+    const tmpFile = path.join(dir, `.${prefix}-${process.pid}-${randomUUID().slice(0, 8)}.tmp`);
+    await fs.writeFile(tmpFile, payload, 'utf8');
+    for (let attempt = 1; attempt <= RENAME_MAX_ATTEMPTS; attempt += 1) {
+      try {
+        await fs.rename(tmpFile, target);
+        return;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (!code || !TRANSIENT_FS_CODES.has(code) || attempt === RENAME_MAX_ATTEMPTS) {
+          await fs.rm(tmpFile, { force: true }).catch(() => {});
+          throw error;
+        }
+        await sleep(15 * attempt);
+      }
+    }
+  });
+}
+
 export async function saveSettings(
   configFile: string | null | undefined,
   settings: AgentMeshSettings,
 ): Promise<void> {
   const target = configFile === undefined ? DEFAULT_CONFIG_FILE : configFile;
   if (!target) return;
-
-  const dir = path.dirname(target);
-  await fs.mkdir(dir, { recursive: true });
-  const tmpFile = path.join(dir, `.config-${process.pid}-${Date.now()}.tmp`);
-  await fs.writeFile(tmpFile, JSON.stringify(settings, null, 2) + '\n', 'utf8');
-  await fs.rename(tmpFile, target);
+  await atomicWriteJson(target, 'config', JSON.stringify(settings, null, 2) + '\n');
 }
 
 function resolveBindingsFile(configFile: string | null | undefined): string | null {
@@ -214,6 +286,7 @@ export function normalizeBindingRecord(
       ? { reasoningEffort: optTrimmedString(obj.reasoningEffort) }
       : {}),
     ...(optTrimmedString(obj.modeId) ? { modeId: optTrimmedString(obj.modeId) } : {}),
+    ...(isValidPolicy(obj.permissionPolicy) ? { permissionPolicy: obj.permissionPolicy } : {}),
     updatedAt: optTrimmedString(obj.updatedAt) ?? new Date().toISOString(),
     messages: trimmedMessages,
   };
@@ -244,12 +317,7 @@ export async function saveBindings(
 ): Promise<void> {
   const target = resolveBindingsFile(configFile);
   if (!target) return;
-
-  const dir = path.dirname(target);
-  await fs.mkdir(dir, { recursive: true });
-  const tmpFile = path.join(dir, `.bindings-${process.pid}-${Date.now()}.tmp`);
-  await fs.writeFile(tmpFile, JSON.stringify(bindings, null, 2) + '\n', 'utf8');
-  await fs.rename(tmpFile, target);
+  await atomicWriteJson(target, 'bindings', JSON.stringify(bindings) + '\n');
 }
 
 /** Cached probe result for one adapter. */
@@ -258,6 +326,8 @@ export interface AdapterCapabilitySnapshot {
   models: AcpModelState | null;
   configOptions: SessionConfigOption[] | null;
   updatedAt: string;
+  /** Optional stamp of external overlay inputs (e.g. DSH desktop cordis.patch.yml mtime) used to invalidate stale caches. */
+  sourceStamp?: string;
 }
 
 function resolveCapabilitiesFile(configFile: string | null | undefined): string | null {
@@ -281,11 +351,13 @@ function normalizeCapabilitySnapshot(raw: unknown): AdapterCapabilitySnapshot | 
     ? (obj.configOptions as SessionConfigOption[])
     : null;
   if (!modes && !models && !configOptions) return undefined;
+  const sourceStamp = optTrimmedString(obj.sourceStamp);
   return {
     modes,
     models,
     configOptions,
     updatedAt: optTrimmedString(obj.updatedAt) ?? new Date().toISOString(),
+    ...(sourceStamp ? { sourceStamp } : {}),
   };
 }
 
@@ -314,10 +386,5 @@ export async function saveCapabilities(
 ): Promise<void> {
   const target = resolveCapabilitiesFile(configFile);
   if (!target) return;
-
-  const dir = path.dirname(target);
-  await fs.mkdir(dir, { recursive: true });
-  const tmpFile = path.join(dir, `.capabilities-${process.pid}-${Date.now()}.tmp`);
-  await fs.writeFile(tmpFile, JSON.stringify(capabilities, null, 2) + '\n', 'utf8');
-  await fs.rename(tmpFile, target);
+  await atomicWriteJson(target, 'capabilities', JSON.stringify(capabilities) + '\n');
 }

@@ -15,6 +15,7 @@ export interface SwarmMcpPostInput {
   mentions?: string[];
   priority?: string;
   reply_to_seq?: number;
+  join_group?: string;
 }
 
 export interface SwarmMcpReadBoardInput {
@@ -34,6 +35,7 @@ export interface SwarmMcpSpawnInput {
   workspace_mode?: string;
   model?: string;
   reasoning_effort?: string;
+  join_group?: string;
 }
 
 export interface SwarmMcpBackend {
@@ -66,14 +68,14 @@ export interface SwarmMcpLogEntry {
 const STATUS_TOOL: SwarmMcpToolDefinition = {
   name: 'swarm_status',
   description:
-    'Show this swarm: goal, roster with states, board head sequence and remaining wake budget.',
+    'Show this swarm: goal, roster with states, board head sequence and remaining wake budget. Do not poll in a loop waiting for replies; end your turn to be woken automatically.',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
 };
 
 const POST_TOOL: SwarmMcpToolDefinition = {
   name: 'swarm_post',
   description:
-    'Append a message to the shared swarm board. Use structured mentions to wake members; mentioning yourself is ignored.',
+    'Append a message to the shared swarm board. Use structured mentions to wake members asynchronously (mentioning yourself is ignored). Pass the same join_group id across parallel posts to Fork-Join (wake once after all finish, 0 intermediate tokens). After posting a waking mention, end your turn so replies can wake you; never call wait_agent or poll for swarm replies.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -100,6 +102,11 @@ const POST_TOOL: SwarmMcpToolDefinition = {
       },
       priority: { type: 'string', enum: ['normal', 'urgent'] },
       reply_to_seq: { type: 'integer', description: 'Board sequence this message replies to.' },
+      join_group: {
+        type: 'string',
+        description:
+          'Optional Fork-Join barrier id (e.g. "batch-1"). Routine replies from mentioned members are held until every member in this group completes, then delivered in one wake.',
+      },
     },
     required: ['idempotency_key', 'kind', 'body'],
     additionalProperties: false,
@@ -126,7 +133,7 @@ const READ_BOARD_TOOL: SwarmMcpToolDefinition = {
 const SPAWN_TOOL: SwarmMcpToolDefinition = {
   name: 'swarm_spawn',
   description:
-    'Spawn a worker member with a brief. Depth is limited to 2; members at depth 2 cannot spawn.',
+    'Spawn a worker member with a brief (non-blocking). Pass the same join_group id across parallel spawns to Fork-Join (0-token wait until all workers complete, then wake once). End your turn after dispatching; never call wait_agent or poll for swarm replies. Depth is limited to 2; members at depth 2 cannot spawn.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -138,6 +145,11 @@ const SPAWN_TOOL: SwarmMcpToolDefinition = {
       workspace_mode: { type: 'string', enum: ['inherit', 'worktree'] },
       model: { type: 'string' },
       reasoning_effort: { type: 'string' },
+      join_group: {
+        type: 'string',
+        description:
+          'Optional Fork-Join barrier id (e.g. "phase-1"). Routine replies from workers in the same group are held until all finish, then delivered in one wake.',
+      },
     },
     required: ['idempotency_key', 'name', 'brief', 'adapter_id', 'permission'],
     additionalProperties: false,
@@ -412,6 +424,7 @@ export class SwarmMcpHttpServer {
         if (mentions !== undefined && !Array.isArray(mentions)) {
           throw new Error('"mentions" must be an array of member names.');
         }
+        const joinGroup = optionalString(args, 'join_group');
         return this.backend.post(ctx, {
           idempotency_key: requireString(args, 'idempotency_key'),
           kind: requireString(args, 'kind'),
@@ -422,6 +435,7 @@ export class SwarmMcpHttpServer {
           }),
           priority: optionalString(args, 'priority'),
           reply_to_seq: optionalNumber(args, 'reply_to_seq'),
+          ...(joinGroup !== undefined ? { join_group: joinGroup } : {}),
         });
       }
       case 'swarm_read_board':
@@ -432,7 +446,8 @@ export class SwarmMcpHttpServer {
           sender: optionalString(args, 'sender'),
           mentions_me: typeof args.mentions_me === 'boolean' ? args.mentions_me : undefined,
         });
-      case 'swarm_spawn':
+      case 'swarm_spawn': {
+        const joinGroup = optionalString(args, 'join_group');
         return this.backend.spawn(ctx, {
           idempotency_key: requireString(args, 'idempotency_key'),
           name: requireString(args, 'name'),
@@ -442,7 +457,9 @@ export class SwarmMcpHttpServer {
           workspace_mode: optionalString(args, 'workspace_mode'),
           model: optionalString(args, 'model'),
           reasoning_effort: optionalString(args, 'reasoning_effort'),
+          ...(joinGroup !== undefined ? { join_group: joinGroup } : {}),
         });
+      }
       default:
         throw new Error(`Unhandled tool "${name}".`);
     }

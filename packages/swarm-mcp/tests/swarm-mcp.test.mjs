@@ -206,4 +206,30 @@ describe('swarm mcp tool calls', () => {
     assert.equal(res.body.result.isError, true);
     assert.match(res.body.result.content[0].text, /board exploded/);
   });
+
+  it('forwards optional join_group on swarm_spawn and swarm_post', async () => {
+    calls.length = 0;
+    const spawned = await callTool('tok-coord', 'swarm_spawn', {
+      idempotency_key: 'jg-spawn',
+      name: 'w2',
+      brief: 'parallel work',
+      adapter_id: 'qoder',
+      permission: 'workspace_full',
+      join_group: 'batch-1',
+    });
+    assert.equal(spawned.body.result.isError, false);
+    assert.equal(calls[0].tool, 'spawn');
+    assert.equal(calls[0].input.join_group, 'batch-1');
+
+    const posted = await callTool('tok-coord', 'swarm_post', {
+      idempotency_key: 'jg-post',
+      kind: 'directive',
+      body: 'next batch',
+      mentions: ['w1'],
+      join_group: 'batch-2',
+    });
+    assert.equal(posted.body.result.isError, false);
+    assert.equal(calls[1].tool, 'post');
+    assert.equal(calls[1].input.join_group, 'batch-2');
+  });
 });

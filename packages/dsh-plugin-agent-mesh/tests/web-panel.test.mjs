@@ -318,6 +318,39 @@ test('web-panel serves UI, rejects untrusted Host, streams SSE, resolves ask_use
 
     const sendDone = await sendPromise;
     assert.equal(sendDone.status, 200);
+
+    // 5b. Switch live session permissionPolicy from ask_user -> auto_allow (full access)
+    const badPolicyRes = await fetch(
+      `${baseUrl}/agent-mesh/api/sessions/${permView.session.id}/permission-policy`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ permissionPolicy: 'invalid_policy' }),
+      },
+    );
+    assert.equal(badPolicyRes.status, 400);
+
+    const switchPolicyRes = await fetch(
+      `${baseUrl}/agent-mesh/api/sessions/${permView.session.id}/permission-policy`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ permissionPolicy: 'auto_allow' }),
+      },
+    );
+    assert.equal(switchPolicyRes.status, 200);
+    const switchPolicyJson = await switchPolicyRes.json();
+    assert.equal(switchPolicyJson.session.session.metadata.permissionPolicy, 'auto_allow');
+
+    const autoSendRes = await fetch(
+      `${baseUrl}/agent-mesh/api/sessions/${permView.session.id}/send`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt: 'NEED_PERMISSION_WRITE' }),
+      },
+    );
+    assert.equal(autoSendRes.status, 200);
     const turnJson = await sendDone.json();
     assert.equal(turnJson.text, 'permission:allow_once');
 

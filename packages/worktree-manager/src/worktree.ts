@@ -218,12 +218,14 @@ async function getPorcelainStatus(cwd: string): Promise<string> {
  */
 export async function inspectRepo(repoRoot: string): Promise<RepoInspection> {
   const resolvedRoot = await resolveGitToplevel(repoRoot);
-  const currentBranch = await resolveCurrentBranch(resolvedRoot);
-  const headRes = await execGit(['rev-parse', '--verify', '-q', 'HEAD'], resolvedRoot, {
-    allowFailure: true,
-  });
+  const [currentBranch, headRes, status] = await Promise.all([
+    resolveCurrentBranch(resolvedRoot),
+    execGit(['rev-parse', '--verify', '-q', 'HEAD'], resolvedRoot, {
+      allowFailure: true,
+    }),
+    getPorcelainStatus(resolvedRoot),
+  ]);
   const headCommit = headRes.exitCode === 0 ? headRes.stdout.trim() : null;
-  const status = await getPorcelainStatus(resolvedRoot);
   const dirtyCount = status ? splitLines(status).length : 0;
 
   return {
@@ -241,18 +243,23 @@ export async function createWorktree(
   repoRoot: string,
   options: CreateWorktreeOptions,
 ): Promise<ManagedWorktree> {
-  const resolvedRoot = await resolveGitToplevel(repoRoot);
   const sanitized = sanitizeLabel(options.label);
   const hex = randomBytes(3).toString('hex');
   const id = `${sanitized}-${hex}`;
   const branch = `agent-mesh/${id}`;
   const baseRef = options.baseRef ?? 'HEAD';
 
-  const commitRes = await execGit(
-    ['rev-parse', '--verify', `${baseRef}^{commit}`],
-    resolvedRoot,
+  // Resolve toplevel and base commit in a single git invocation (saves a full process spawn on Windows).
+  const revRes = await execGit(
+    ['rev-parse', '--show-toplevel', '--verify', `${baseRef}^{commit}`],
+    path.resolve(repoRoot),
   );
-  const baseCommit = commitRes.stdout.trim();
+  const revLines = splitLines(revRes.stdout);
+  if (revLines.length < 2) {
+    throw new Error(`Path "${repoRoot}" is not inside a Git working tree or "${baseRef}" is not a commit.`);
+  }
+  const resolvedRoot = path.resolve(revLines[0]);
+  const baseCommit = revLines[1].trim();
 
   const worktreePath = options.baseDir
     ? path.join(path.resolve(options.baseDir), id)
@@ -340,31 +347,53 @@ export async function diffWorktree(
 ): Promise<WorktreeDiff> {
   const resolvedWorktree = await resolveGitToplevel(worktreePath);
   const maxDiffBytes = options?.maxDiffBytes ?? DEFAULT_MAX_DIFF_BYTES;
-  const statusPorcelain = await getPorcelainStatus(resolvedWorktree);
 
-  const untrackedRes = await execGit(
-    ['-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard', '-z'],
-    resolvedWorktree,
-  );
+  if (options?.baseRef) {
+    const ref = options.baseRef;
+    const [statusPorcelain, untrackedRes, namesRes, diffRes] = await Promise.all([
+      getPorcelainStatus(resolvedWorktree),
+      execGit(
+        ['-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard', '-z'],
+        resolvedWorktree,
+      ),
+      execGit(['-c', 'core.quotePath=false', 'diff', '--name-only', '-z', ref], resolvedWorktree),
+      execGit(['diff', ref], resolvedWorktree, {
+        maxBuffer: Math.max(DEFAULT_MAX_BUFFER, maxDiffBytes * 2),
+      }),
+    ]);
+    const untrackedFiles = splitNul(untrackedRes.stdout);
+    const changedFiles = splitNul(namesRes.stdout);
+    const { text: diffText, truncated } = truncateUtf8(diffRes.stdout, maxDiffBytes);
+    return {
+      changedFiles,
+      untrackedFiles,
+      statusPorcelain,
+      diffText,
+      truncated,
+    };
+  }
+
+  const [statusPorcelain, untrackedRes, headExists] = await Promise.all([
+    getPorcelainStatus(resolvedWorktree),
+    execGit(
+      ['-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard', '-z'],
+      resolvedWorktree,
+    ),
+    hasHeadCommit(resolvedWorktree),
+  ]);
   const untrackedFiles = splitNul(untrackedRes.stdout);
-
-  const ref = options?.baseRef ?? ((await hasHeadCommit(resolvedWorktree)) ? 'HEAD' : null);
 
   let changedFiles: string[];
   let rawDiff: string;
 
-  if (ref) {
-    const namesRes = await execGit(
-      ['-c', 'core.quotePath=false', 'diff', '--name-only', '-z', ref],
-      resolvedWorktree,
-    );
+  if (headExists) {
+    const [namesRes, diffRes] = await Promise.all([
+      execGit(['-c', 'core.quotePath=false', 'diff', '--name-only', '-z', 'HEAD'], resolvedWorktree),
+      execGit(['diff', 'HEAD'], resolvedWorktree, {
+        maxBuffer: Math.max(DEFAULT_MAX_BUFFER, maxDiffBytes * 2),
+      }),
+    ]);
     changedFiles = splitNul(namesRes.stdout);
-
-    const diffRes = await execGit(
-      ['diff', ref],
-      resolvedWorktree,
-      { maxBuffer: Math.max(DEFAULT_MAX_BUFFER, maxDiffBytes * 2) },
-    );
     rawDiff = diffRes.stdout;
   } else {
     const [unstagedNames, stagedNames, unstagedDiff, stagedDiff] = await Promise.all([

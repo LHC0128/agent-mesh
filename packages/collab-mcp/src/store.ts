@@ -147,6 +147,7 @@ export class CollabBoardStore {
   private readonly lockFile: string;
   private cache: { key: string; data: CollabBoardData } | null = null;
   private inFlightRead: Promise<CollabBoardData> | null = null;
+  private dirEnsured = false;
   private fileReads = 0;
   private cacheHits = 0;
 
@@ -267,7 +268,9 @@ export class CollabBoardStore {
   }
 
   private async ensureParentDir(): Promise<void> {
+    if (this.dirEnsured) return;
     await fs.mkdir(path.dirname(this.boardFile), { recursive: true });
+    this.dirEnsured = true;
   }
 
   private async withLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -333,6 +336,16 @@ export class CollabBoardStore {
 
   private async readBoardUnlocked(): Promise<CollabBoardData> {
     try {
+      if (this.cache) {
+        const stat = await fs.stat(this.boardFile);
+        if (statKey(stat) === this.cache.key) {
+          return {
+            messages: this.cache.data.messages.slice(),
+            handoffs: { ...this.cache.data.handoffs },
+            tasks: { ...this.cache.data.tasks },
+          };
+        }
+      }
       const raw = await fs.readFile(this.boardFile, 'utf8');
       if (!raw.trim()) {
         return createEmptyBoard();
@@ -399,7 +412,7 @@ export class CollabBoardStore {
     const dir = path.dirname(this.boardFile);
     const base = path.basename(this.boardFile);
     const tempFile = path.join(dir, `.${base}.${process.pid}.${randomUUID()}.tmp`);
-    const payload = `${JSON.stringify(board, null, 2)}\n`;
+    const payload = `${JSON.stringify(board)}\n`;
 
     try {
       await fs.writeFile(tempFile, payload, 'utf8');

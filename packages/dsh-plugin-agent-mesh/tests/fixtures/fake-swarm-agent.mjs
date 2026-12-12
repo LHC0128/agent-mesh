@@ -53,6 +53,7 @@ function createSessionState(sessionId, params) {
     cwd: params.cwd,
     mcpServers: Array.isArray(params.mcpServers) ? params.mcpServers : [],
     cancelled: false,
+    cancelWaiters: new Set(),
     modes: {
       currentModeId: 'default',
       availableModes: [
@@ -169,17 +170,41 @@ async function handlePrompt(params) {
 
   // Directives are scoped to one member (`TAG@member:...`) because board bodies are
   // visible to every member; a turn only executes the directives addressed to itself.
-  const memberName = /<swarm_protocol[^>]*\sname="([a-z0-9_-]+)"/i.exec(promptText)?.[1] ?? null;
+  // Subsequent turns on the same session omit `<swarm_protocol>` for prompt-cache hygiene,
+  // so remember the member identity established on the first turn of the session.
+  const parsedMember = /<swarm_protocol[^>]*\sname="([a-z0-9_-]+)"/i.exec(promptText)?.[1] ?? null;
+  if (parsedMember) state.memberName = parsedMember;
+  const memberName = parsedMember ?? state.memberName ?? null;
   const mine = (tag, suffix = '') =>
     new RegExp(`\\b${tag}@([a-z0-9_-]+)${suffix}`, 'gi');
   const isMine = (value) => memberName !== null && value === memberName;
 
-  for (const match of promptText.matchAll(mine('SLEEP_MS', ':(\\d+)'))) {
+  state.cancelled = false;
+
+  // Execute test directives only from the live board delta (not from `<swarm_charter>` or
+  // `<rollover_handoff>` metadata summaries that quote the goal or brief).
+  const directiveText =
+    /<swarm_board_delta[^>]*>([\s\S]*?)<\/swarm_board_delta>/i.exec(promptText)?.[1] ?? promptText;
+
+  for (const match of directiveText.matchAll(mine('SLEEP_MS', ':(\\d+)'))) {
     if (!isMine(match[1])) continue;
-    await new Promise((resolve) => setTimeout(resolve, Number(match[2])));
+    if (!state.cancelled) {
+      await new Promise((resolve) => {
+        const onCancel = () => {
+          clearTimeout(timer);
+          state.cancelWaiters.delete(onCancel);
+          resolve();
+        };
+        const timer = setTimeout(() => {
+          state.cancelWaiters.delete(onCancel);
+          resolve();
+        }, Number(match[2]));
+        state.cancelWaiters.add(onCancel);
+      });
+    }
   }
 
-  for (const match of promptText.matchAll(mine('SWARM_CALL', ':([a-z_]+):(\\{[^\\n]*\\})'))) {
+  for (const match of directiveText.matchAll(mine('SWARM_CALL', ':([a-z_]+):(\\{[^\\n]*\\})'))) {
     const [, owner, toolName, rawArgs] = match;
     if (!isMine(owner)) continue;
     let args = {};
@@ -199,7 +224,51 @@ async function handlePrompt(params) {
     textChunk(state.id, `swarm:${toolName}:${result.text}`);
   }
 
-  for (const match of promptText.matchAll(mine('NATIVE_TOOL'))) {
+  let nativeSpawnSeq = 0;
+  for (const match of directiveText.matchAll(mine('SPAWN_NATIVE_SUBAGENT'))) {
+    if (!isMine(match[1])) continue;
+    update(state.id, {
+      sessionUpdate: 'tool_call',
+      toolCallId: `call-spawn-agent-${Date.now()}-${++nativeSpawnSeq}`,
+      title: 'spawn_agent',
+      kind: 'other',
+      status: 'completed',
+    });
+  }
+
+  for (const match of directiveText.matchAll(mine('WAIT_AGENT', ':(\\d+)'))) {
+    if (!isMine(match[1])) continue;
+    const waitMs = Number(match[2]);
+    const callId = `call-wait-agent-${Date.now()}`;
+    update(state.id, {
+      sessionUpdate: 'tool_call',
+      toolCallId: callId,
+      title: 'wait_agent',
+      kind: 'other',
+      status: 'in_progress',
+    });
+    if (!state.cancelled) {
+      await new Promise((resolve) => {
+        const onCancel = () => {
+          clearTimeout(timer);
+          state.cancelWaiters.delete(onCancel);
+          resolve();
+        };
+        const timer = setTimeout(() => {
+          state.cancelWaiters.delete(onCancel);
+          resolve();
+        }, waitMs);
+        state.cancelWaiters.add(onCancel);
+      });
+    }
+    update(state.id, {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: callId,
+      status: state.cancelled ? 'failed' : 'completed',
+    });
+  }
+
+  for (const match of directiveText.matchAll(mine('NATIVE_TOOL'))) {
     if (!isMine(match[1])) continue;
     update(state.id, {
       sessionUpdate: 'tool_call',
@@ -210,7 +279,7 @@ async function handlePrompt(params) {
     });
   }
 
-  for (const match of promptText.matchAll(mine('REQUEST_PERMISSION'))) {
+  for (const match of directiveText.matchAll(mine('REQUEST_PERMISSION'))) {
     if (!isMine(match[1])) continue;
     const response = await request('session/request_permission', {
       sessionId: state.id,
@@ -349,7 +418,10 @@ async function handleRequest(id, method, params) {
 function handleNotification(method, params) {
   if (method === 'session/cancel') {
     const state = sessions.get(params?.sessionId);
-    if (state) state.cancelled = true;
+    if (state) {
+      state.cancelled = true;
+      for (const wake of Array.from(state.cancelWaiters)) wake();
+    }
     void log({ type: 'cancel', sessionId: params?.sessionId });
   }
 }

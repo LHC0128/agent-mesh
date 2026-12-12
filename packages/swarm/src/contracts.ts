@@ -19,15 +19,19 @@ export class SwarmError extends Error {
 
 export const SWARM_COORDINATOR_NAME = 'coordinator';
 export const SWARM_MAX_BODY_CHARS = 16_000;
+export const SWARM_MAX_CHARTER_CHARS = 4_000;
+export const SWARM_SCOPE_SUMMARY_MAX_CHARS = 120;
 export const SWARM_MAX_MENTIONS = 32;
 export const SWARM_DEFAULT_MAX_ACTIVE_WORKERS = 6;
 export const SWARM_DELTA_MAX_POSTS = 20;
 export const SWARM_DELTA_MAX_CHARS = 16_000;
 export const SWARM_DELTA_KEEP_RECENT_POSTS = 5;
-export const SWARM_PEER_WAKE_DEBOUNCE_MS = 350;
-export const SWARM_TEXT_ONLY_SOFT_WARN_HOPS = 7;
-export const SWARM_TEXT_ONLY_HARD_PAUSE_HOPS = 9;
-export const SWARM_DEFAULT_PAIR_HARD_CAP = 28;
+export const SWARM_PEER_WAKE_DEBOUNCE_MS = 50;
+export const SWARM_TEXT_ONLY_SOFT_WARN_HOPS = 4;
+export const SWARM_TEXT_ONLY_HARD_PAUSE_HOPS = 6;
+export const SWARM_DEFAULT_PAIR_HARD_CAP = 20;
+export const SWARM_DEFAULT_MAX_REVIEW_ROUNDS_PER_PAIR = 2;
+export const SWARM_DEFAULT_ROLLOVER_SUGGEST_TURNS = 8;
 export const SWARM_RATE_LIMIT_WINDOW_MS = 60_000;
 export const SWARM_RATE_LIMIT_MAX_WAKES = 12;
 export const SWARM_EPOCH_WAKE_LIMIT_MIN = 30;
@@ -97,6 +101,10 @@ export interface SwarmMemberRecord {
   wakeCountedSeq: number;
   recentWakeAt: number[];
   lastTurnHadExternalEvidence: boolean;
+  /** Completed turns executed on the member's current ACP session (resets on session rollover). */
+  sessionTurnCount?: number;
+  /** Compact one-line summary of the member's brief, used in shared `<swarm_charter>` division maps. */
+  scopeSummary?: string | null;
   lastError: string | null;
   createdAt: string;
   updatedAt: string;
@@ -116,12 +124,35 @@ export interface SwarmBoardMessage {
   createdAt: string;
 }
 
+export interface SwarmLoopPolicy {
+  textOnlySoftWarnHops?: number;
+  textOnlyHardPauseHops?: number;
+  pairHardCap?: number;
+  maxReviewRoundsPerPair?: number;
+}
+
 export interface SwarmLoopEdge {
   pairKey: string;
   textOnlyStreak: number;
   totalHops: number;
+  reviewRounds?: number;
   paused: boolean;
   pauseReason: string | null;
+  updatedAt: string;
+}
+
+/**
+ * Host-side Fork-Join barrier: holds routine completion wakes for `owner` while
+ * other members in `pendingMembers` are still running, then wakes `owner` once
+ * with all results in a single board delta (0 intermediate LLM tokens).
+ */
+export interface SwarmJoinGroup {
+  id: string;
+  owner: string;
+  pendingMembers: string[];
+  completedMembers: string[];
+  heldWakeSeq: number;
+  createdAt: string;
   updatedAt: string;
 }
 
@@ -131,10 +162,13 @@ export interface SwarmRecord {
   hostSessionId: string;
   title: string | null;
   goal: string | null;
+  /** Optional shared contract pointers, boundaries, or team conventions injected on first turn. */
+  charter?: string | null;
   status: SwarmStatus;
   attentionReason: string | null;
   permissionCeiling: SwarmPermission;
   allowedAdapters: string[];
+  loopPolicy?: SwarmLoopPolicy;
   epoch: number;
   epochWakeCount: number;
   epochWakeLimit: number;
@@ -155,6 +189,7 @@ export interface SwarmSnapshot {
   members: SwarmMemberRecord[];
   edges: SwarmLoopEdge[];
   budget: SwarmBudget;
+  joinGroups: SwarmJoinGroup[];
 }
 
 /** Roster projection returned by `SwarmStore.readRoster()`; no deep copy of the board involved. */
@@ -176,6 +211,8 @@ export interface SwarmRosterEntry {
   deliveredSeq: number;
   ackedSeq: number;
   pendingWakeSeq: number;
+  sessionTurnCount?: number;
+  scopeSummary?: string | null;
   lastError: string | null;
   updatedAt: string;
 }
@@ -187,6 +224,8 @@ export interface SwarmMemberStatus {
   deliveredSeq: number;
   ackedSeq: number;
   pendingWakeSeq: number;
+  sessionTurnCount?: number;
+  scopeSummary?: string | null;
   lastError: string | null;
   updatedAt: string;
 }
@@ -206,9 +245,11 @@ export interface SwarmCreateInput {
   coordinatorReasoningEffort?: string | null;
   title?: string | null;
   goal?: string | null;
+  charter?: string | null;
   permissionCeiling?: SwarmPermission;
   allowedAdapters?: string[];
   maxActiveWorkers?: number;
+  loopPolicy?: SwarmLoopPolicy;
 }
 
 export interface SwarmSpawnInput {
@@ -220,6 +261,7 @@ export interface SwarmSpawnInput {
   reasoningEffort?: string | null;
   permission: SwarmPermission;
   workspaceMode?: SwarmWorkspaceMode;
+  joinGroup?: string;
   idempotencyKey?: string;
 }
 
@@ -230,13 +272,14 @@ export interface SwarmPostInput {
   mentions?: string[];
   priority?: SwarmPriority;
   replyToSeq?: number | null;
+  joinGroup?: string;
   idempotencyKey?: string;
 }
 
 export interface SwarmPlannedWake {
   memberName: string;
   delayMs: number;
-  reason: 'brief' | 'user' | 'urgent' | 'mention' | 'breaker';
+  reason: 'brief' | 'user' | 'urgent' | 'mention' | 'breaker' | 'join';
   fromSeq: number;
 }
 
@@ -249,12 +292,14 @@ export interface SwarmSkippedWake {
     | 'rate_limited'
     | 'epoch_budget'
     | 'pair_hard_cap'
-    | 'text_only_hard_pause';
+    | 'text_only_hard_pause'
+    | 'review_round_cap'
+    | 'join_barrier';
 }
 
 export interface SwarmBreaker {
   pairKey: string;
-  reason: 'PAIR_HARD_CAP' | 'PING_PONG_TEXT_ONLY';
+  reason: 'PAIR_HARD_CAP' | 'PING_PONG_TEXT_ONLY' | 'REVIEW_ROUND_CAP';
   escalatedTo: string;
 }
 
@@ -300,9 +345,11 @@ export interface SwarmTurnSettleInput {
 export interface SwarmTurnSettleResult {
   member: SwarmMemberRecord;
   requeue: boolean;
+  releasedWakes: SwarmPlannedWake[];
 }
 
 const MEMBER_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const JOIN_GROUP_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$/;
 
 export function assertMemberName(name: string): void {
   if (!MEMBER_NAME_RE.test(name)) {
@@ -311,6 +358,17 @@ export function assertMemberName(name: string): void {
       `Member name must match ${MEMBER_NAME_RE.source} (got "${name}").`,
     );
   }
+}
+
+export function assertJoinGroupId(id: string): string {
+  const trimmed = id.trim();
+  if (!JOIN_GROUP_RE.test(trimmed)) {
+    throw new SwarmError(
+      'INVALID_REQUEST',
+      `join_group must match ${JOIN_GROUP_RE.source} (got "${id}").`,
+    );
+  }
+  return trimmed;
 }
 
 export function assertPostBody(body: string): string {
@@ -325,6 +383,29 @@ export function assertPostBody(body: string): string {
     );
   }
   return trimmed;
+}
+
+export function assertCharter(charter: string | null | undefined): string | null {
+  if (charter === undefined || charter === null) return null;
+  const trimmed = charter.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > SWARM_MAX_CHARTER_CHARS) {
+    throw new SwarmError(
+      'INVALID_REQUEST',
+      `Swarm charter exceeds ${SWARM_MAX_CHARTER_CHARS} characters (got ${trimmed.length}).`,
+    );
+  }
+  return trimmed;
+}
+
+export function summarizeBriefScope(brief: string): string {
+  const firstLine = brief
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .find((line) => line.length > 0);
+  if (!firstLine) return '';
+  if (firstLine.length <= SWARM_SCOPE_SUMMARY_MAX_CHARS) return firstLine;
+  return `${firstLine.slice(0, SWARM_SCOPE_SUMMARY_MAX_CHARS - 1)}…`;
 }
 
 export function canonicalPairKey(a: string, b: string): string {

@@ -1,5 +1,6 @@
 import {
   SWARM_COORDINATOR_NAME,
+  SWARM_DEFAULT_MAX_REVIEW_ROUNDS_PER_PAIR,
   SWARM_DEFAULT_PAIR_HARD_CAP,
   SWARM_NON_WAKING_KINDS,
   SWARM_PEER_WAKE_DEBOUNCE_MS,
@@ -11,6 +12,7 @@ import {
   canonicalPairKey,
   type SwarmBoardMessage,
   type SwarmBreaker,
+  type SwarmJoinGroup,
   type SwarmLoopEdge,
   type SwarmMemberRecord,
   type SwarmPlannedWake,
@@ -22,6 +24,7 @@ export interface SwarmRouteInput {
   swarm: SwarmRecord;
   members: SwarmMemberRecord[];
   edges: SwarmLoopEdge[];
+  joinGroups?: SwarmJoinGroup[];
   message: SwarmBoardMessage;
   now: number;
   userOrigin: boolean;
@@ -52,6 +55,7 @@ function getOrCreateEdge(
       pairKey,
       textOnlyStreak: 0,
       totalHops: 0,
+      reviewRounds: 0,
       paused: false,
       pauseReason: null,
       updatedAt: nowIso,
@@ -60,6 +64,26 @@ function getOrCreateEdge(
     return { edge, created: true };
   }
   return { edge, created: false };
+}
+
+function resolveLoopPolicy(swarm: SwarmRecord): {
+  textOnlySoftWarnHops: number;
+  textOnlyHardPauseHops: number;
+  pairHardCap: number;
+  maxReviewRoundsPerPair: number;
+} {
+  const policy = swarm.loopPolicy;
+  const posInt = (value: number | undefined, fallback: number): number =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 1 ? Math.floor(value) : fallback;
+  return {
+    textOnlySoftWarnHops: posInt(policy?.textOnlySoftWarnHops, SWARM_TEXT_ONLY_SOFT_WARN_HOPS),
+    textOnlyHardPauseHops: posInt(policy?.textOnlyHardPauseHops, SWARM_TEXT_ONLY_HARD_PAUSE_HOPS),
+    pairHardCap: posInt(policy?.pairHardCap, SWARM_DEFAULT_PAIR_HARD_CAP),
+    maxReviewRoundsPerPair: posInt(
+      policy?.maxReviewRoundsPerPair,
+      SWARM_DEFAULT_MAX_REVIEW_ROUNDS_PER_PAIR,
+    ),
+  };
 }
 
 function isRateLimited(
@@ -113,6 +137,7 @@ function resolveTargets(
 
 export function routePost(input: SwarmRouteInput): SwarmRouteResult {
   const { swarm, members, edges, message, now, userOrigin } = input;
+  const joinGroups = input.joinGroups ?? [];
   const planned: SwarmPlannedWake[] = [];
   const breakers: SwarmBreaker[] = [];
   const warnings: string[] = [];
@@ -124,6 +149,7 @@ export function routePost(input: SwarmRouteInput): SwarmRouteResult {
   const sender = message.sender ? findMember(members, message.sender) : null;
   const nonWaking = SWARM_NON_WAKING_KINDS.includes(message.kind);
   const peerAuto = !userOrigin && message.sender !== null && message.kind !== 'brief';
+  const limits = resolveLoopPolicy(swarm);
 
   for (const target of targets) {
     if (target.state === 'killed') {
@@ -157,18 +183,32 @@ export function routePost(input: SwarmRouteInput): SwarmRouteResult {
       }
 
       edge.totalHops += 1;
+      if (message.kind === 'review_request') {
+        edge.reviewRounds = (edge.reviewRounds ?? 0) + 1;
+      }
       edge.textOnlyStreak = sender?.lastTurnHadExternalEvidence === false ? edge.textOnlyStreak + 1 : 0;
       edge.updatedAt = nowIso;
       mutated = true;
 
-      if (edge.totalHops > SWARM_DEFAULT_PAIR_HARD_CAP) {
+      if (message.kind === 'review_request' && (edge.reviewRounds ?? 0) > limits.maxReviewRoundsPerPair) {
+        edge.paused = true;
+        edge.pauseReason = 'REVIEW_ROUND_CAP';
+        breakers.push({
+          pairKey,
+          reason: 'REVIEW_ROUND_CAP',
+          escalatedTo: SWARM_COORDINATOR_NAME,
+        });
+        skipped.push({ memberName: target.name, reason: 'review_round_cap' });
+        continue;
+      }
+      if (edge.totalHops > limits.pairHardCap) {
         edge.paused = true;
         edge.pauseReason = 'PAIR_HARD_CAP';
         breakers.push({ pairKey, reason: 'PAIR_HARD_CAP', escalatedTo: SWARM_COORDINATOR_NAME });
         skipped.push({ memberName: target.name, reason: 'pair_hard_cap' });
         continue;
       }
-      if (edge.textOnlyStreak >= SWARM_TEXT_ONLY_HARD_PAUSE_HOPS) {
+      if (edge.textOnlyStreak >= limits.textOnlyHardPauseHops) {
         edge.paused = true;
         edge.pauseReason = 'PING_PONG_TEXT_ONLY';
         breakers.push({
@@ -179,10 +219,49 @@ export function routePost(input: SwarmRouteInput): SwarmRouteResult {
         skipped.push({ memberName: target.name, reason: 'text_only_hard_pause' });
         continue;
       }
-      if (edge.textOnlyStreak >= SWARM_TEXT_ONLY_SOFT_WARN_HOPS) {
+      if (edge.textOnlyStreak >= limits.textOnlySoftWarnHops) {
         warnings.push(
           `Pair ${pairKey} reached ${edge.textOnlyStreak} consecutive text-only hops; converge or attach evidence.`,
         );
+      }
+    }
+
+    let releasedJoin = false;
+    const canJoinHold =
+      !userOrigin &&
+      sender != null &&
+      message.priority !== 'urgent' &&
+      message.kind !== 'brief' &&
+      message.kind !== 'blocker' &&
+      message.kind !== 'question';
+    if (canJoinHold && sender && joinGroups.length > 0) {
+      const senderName = sender.name;
+      const matched = joinGroups.filter(
+        (group) => group.owner === target.name && group.pendingMembers.includes(senderName),
+      );
+      if (matched.length > 0) {
+        const released = new Set<SwarmJoinGroup>();
+        for (const group of matched) {
+          group.pendingMembers = group.pendingMembers.filter((name) => name !== senderName);
+          if (!group.completedMembers.includes(senderName)) {
+            group.completedMembers.push(senderName);
+          }
+          group.heldWakeSeq = Math.max(group.heldWakeSeq, message.seq);
+          group.updatedAt = nowIso;
+          mutated = true;
+          if (group.pendingMembers.length === 0 && target.state !== 'working') {
+            released.add(group);
+          }
+        }
+        if (released.size > 0) {
+          for (let i = joinGroups.length - 1; i >= 0; i -= 1) {
+            if (released.has(joinGroups[i])) joinGroups.splice(i, 1);
+          }
+          releasedJoin = true;
+        } else {
+          skipped.push({ memberName: target.name, reason: 'join_barrier' });
+          continue;
+        }
       }
     }
 
@@ -197,8 +276,9 @@ export function routePost(input: SwarmRouteInput): SwarmRouteResult {
     target.updatedAt = nowIso;
     mutated = true;
 
-    const reason: SwarmPlannedWake['reason'] =
-      message.kind === 'brief'
+    const reason: SwarmPlannedWake['reason'] = releasedJoin
+      ? 'join'
+      : message.kind === 'brief'
         ? 'brief'
         : userOrigin
           ? 'user'
@@ -206,7 +286,7 @@ export function routePost(input: SwarmRouteInput): SwarmRouteResult {
             ? 'urgent'
             : 'mention';
     const delayMs =
-      userOrigin || message.kind === 'brief' || message.priority === 'urgent'
+      releasedJoin || userOrigin || message.kind === 'brief' || message.priority === 'urgent'
         ? 0
         : SWARM_PEER_WAKE_DEBOUNCE_MS;
 

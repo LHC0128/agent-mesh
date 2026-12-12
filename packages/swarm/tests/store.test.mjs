@@ -391,6 +391,8 @@ describe('swarm store narrow reads', () => {
         deliveredSeq: member.deliveredSeq,
         ackedSeq: member.ackedSeq,
         pendingWakeSeq: member.pendingWakeSeq,
+        sessionTurnCount: member.sessionTurnCount ?? 0,
+        scopeSummary: member.scopeSummary ?? null,
         lastError: member.lastError,
         updatedAt: member.updatedAt,
       })),

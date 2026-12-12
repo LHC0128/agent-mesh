@@ -1,5 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
+import { listAdapterDefinitions } from '@agent-mesh/adapters';
 
 export type SkillSyncScope = 'global' | 'project';
 
@@ -39,90 +40,23 @@ export function resolveTargetSpecs(options: ResolveTargetsOptions = {}): SkillTa
   const scope = options.scope ?? 'global';
   const homeDir = options.homeDir ? path.resolve(options.homeDir) : os.homedir();
   const projectDir = options.projectDir ? path.resolve(options.projectDir) : process.cwd();
+  const baseDir = scope === 'project' ? projectDir : homeDir;
   const includeOptional = options.includeOptional ?? false;
 
-  const builtIn: SkillTargetSpec[] =
-    scope === 'project'
-      ? [
-          {
-            id: 'dsh',
-            label: 'DeepSeek Harness (project)',
-            scope: 'project',
-            targetDir: path.join(projectDir, '.dsh', 'skills'),
-            optional: false,
-            protectedEntries: [],
-            notes: 'DSH also scans <project>/.agents/skills natively.',
-          },
-          {
-            id: 'antigravity',
-            label: 'Antigravity (project)',
-            scope: 'project',
-            targetDir: path.join(projectDir, '.gemini', 'skills'),
-            optional: false,
-            protectedEntries: [],
-          },
-          {
-            id: 'qoder',
-            label: 'Qoder CLI (project)',
-            scope: 'project',
-            targetDir: path.join(projectDir, '.qoder', 'skills'),
-            optional: false,
-            protectedEntries: [],
-          },
-          {
-            id: 'claude',
-            label: 'Claude Code (project)',
-            scope: 'project',
-            targetDir: path.join(projectDir, '.claude', 'skills'),
-            optional: true,
-            protectedEntries: [],
-          },
-        ]
-      : [
-          {
-            id: 'dsh',
-            label: 'DeepSeek Harness (global)',
-            scope: 'global',
-            targetDir: path.join(homeDir, '.dsh', 'skills'),
-            optional: false,
-            protectedEntries: [],
-            notes: 'DSH also scans ~/.agents/skills natively.',
-          },
-          {
-            id: 'antigravity',
-            label: 'Antigravity (global)',
-            scope: 'global',
-            targetDir: path.join(homeDir, '.gemini', 'config', 'skills'),
-            optional: false,
-            protectedEntries: [],
-          },
-          {
-            id: 'qoder',
-            label: 'Qoder CLI CN (global)',
-            scope: 'global',
-            targetDir: path.join(homeDir, '.qoder-cn', 'skills'),
-            optional: false,
-            protectedEntries: [],
-            notes: 'Qoder CLI CN also discovers ~/.agents/skills directly.',
-          },
-          {
-            id: 'claude',
-            label: 'Claude Code (global)',
-            scope: 'global',
-            targetDir: path.join(homeDir, '.claude', 'skills'),
-            optional: true,
-            protectedEntries: [],
-          },
-          {
-            id: 'codex',
-            label: 'Codex (global)',
-            scope: 'global',
-            targetDir: path.join(homeDir, '.codex', 'skills'),
-            optional: true,
-            protectedEntries: ['.system'],
-            notes: 'Preserves built-in .system directory.',
-          },
-        ];
+  const builtIn: SkillTargetSpec[] = [];
+  for (const definition of listAdapterDefinitions()) {
+    const entry = definition.skillDirs?.[scope];
+    if (!entry) continue;
+    builtIn.push({
+      id: definition.id,
+      label: entry.label,
+      scope,
+      targetDir: entry.resolveDir(baseDir),
+      optional: entry.optional ?? !definition.primary,
+      protectedEntries: [...(entry.protectedEntries ?? [])],
+      ...(entry.notes ? { notes: entry.notes } : {}),
+    });
+  }
 
   const filterSet =
     options.targets && options.targets.length > 0 ? new Set(options.targets) : undefined;

@@ -1,22 +1,23 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AcpPromptContent } from '@agent-mesh/acp-core';
 import type { CordisLikeContext } from './dsh-bridge.js';
-import type { SessionBindingRecord } from './config-store.js';
 import {
   listProjectFiles,
   normalizePromptContent,
   type AgentMeshPluginConfig,
   type AgentMeshService,
+  type MeshEvent,
   type MeshSessionView,
   type PermissionResolution,
 } from './service.js';
-import type { SwarmService } from './swarm-service.js';
-import type { SwarmPostKind } from '@agent-mesh/swarm';
+import type { SwarmService, SwarmSlotPreference } from './swarm-service.js';
+import { SwarmError, type SwarmPostKind } from '@agent-mesh/swarm';
 import { inspectSkillSync, syncSkills, type SkillSyncScope } from '@agent-mesh/skill-sync';
 
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const SSE_HEARTBEAT_MS = 25_000;
+const SSE_DELTA_COALESCE_MS = 16;
 
 class HttpError extends Error {
   constructor(
@@ -28,20 +29,32 @@ class HttpError extends Error {
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
-  const payload = JSON.stringify(body);
+  const buf = Buffer.from(JSON.stringify(body), 'utf8');
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
-    'content-length': Buffer.byteLength(payload),
+    'content-length': buf.byteLength,
     'cache-control': 'no-store',
   });
-  res.end(payload);
+  res.end(buf);
 }
 
-function sendStatic(res: ServerResponse, contentType: string, body: string): void {
+function sendStatic(
+  req: IncomingMessage,
+  res: ServerResponse,
+  contentType: string,
+  body: Buffer,
+  etag: string,
+): void {
+  if (req.headers['if-none-match'] === etag) {
+    res.writeHead(304, { etag, 'cache-control': 'no-cache' });
+    res.end();
+    return;
+  }
   res.writeHead(200, {
     'content-type': contentType,
-    'content-length': Buffer.byteLength(body),
-    'cache-control': 'no-store',
+    'content-length': body.byteLength,
+    etag,
+    'cache-control': 'no-cache',
   });
   res.end(body);
 }
@@ -116,26 +129,16 @@ function liteSessionView(view: MeshSessionView): Record<string, unknown> {
   return { ...view, session };
 }
 
-function liteBindings(
-  bindings: Record<string, SessionBindingRecord>,
-): Record<string, Record<string, unknown>> {
-  return Object.fromEntries(
-    Object.entries(bindings).map(([id, record]) => {
-      const { messages, ...rest } = record;
-      return [id, rest];
-    }),
-  );
-}
-
 function buildStateSnapshot(service: AgentMeshService, options: { lite?: boolean } = {}) {
-  const sessions = service.listSessions();
-  const bindings = service.listBindings();
+  const lite = Boolean(options.lite);
+  const sessions = service.listSessions({ includeEvents: !lite });
+  const bindings = service.listBindings({ includeMessages: !lite });
   return {
-    adapters: service.listAdapterDetails(),
+    adapters: service.listAdapterDetails({ cloneCapabilities: false }),
     settings: service.getSettings(),
-    sessions: options.lite ? sessions.map(liteSessionView) : sessions,
+    sessions: lite ? sessions.map(liteSessionView) : sessions,
     pendingApprovals: service.listPendingApprovals(),
-    bindings: options.lite ? liteBindings(bindings) : bindings,
+    bindings,
   };
 }
 
@@ -153,13 +156,43 @@ function withSessionView(service: AgentMeshService, event: unknown): unknown {
       ? (event as { session?: { id?: string } }).session?.id
       : (event as { sessionId?: string }).sessionId;
   if (!sessionId) return event;
-  const view = service.getSession(sessionId);
+  const view = service.getSession(sessionId, { includeEvents: false });
   return view ? { ...(event as object), view: liteSessionView(view) } : event;
 }
 
 function stringList(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const out = value.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()));
+  return out.length > 0 ? out : undefined;
+}
+
+function parseSwarmSlots(value: unknown): SwarmSlotPreference[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: SwarmSlotPreference[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    const adapterId = optionalString(rec, 'adapterId');
+    if (!adapterId) continue;
+    const permission =
+      rec.permission === 'read_only' || rec.permission === 'workspace_full'
+        ? rec.permission
+        : undefined;
+    const workspaceMode =
+      rec.workspaceMode === 'inherit' || rec.workspaceMode === 'worktree'
+        ? rec.workspaceMode
+        : undefined;
+    out.push({
+      adapterId,
+      ...(optionalString(rec, 'name') ? { name: optionalString(rec, 'name') } : {}),
+      ...(optionalString(rec, 'model') ? { model: optionalString(rec, 'model') } : {}),
+      ...(optionalString(rec, 'reasoningEffort')
+        ? { reasoningEffort: optionalString(rec, 'reasoningEffort') }
+        : {}),
+      ...(permission ? { permission } : {}),
+      ...(workspaceMode ? { workspaceMode } : {}),
+    });
+  }
   return out.length > 0 ? out : undefined;
 }
 
@@ -183,15 +216,138 @@ export function registerDshWebPanel(
     cleanup: () => void;
   }>();
 
+  const staticAssetCache = new Map<
+    string,
+    { mtimeMs: number; size: number; etag: string; body: Buffer }
+  >();
+
+  // Shared SSE broadcaster with 16ms delta coalescing: serializes each event ONCE for all
+  // clients and merges rapid text_delta / thought_delta chunks while keeping strict ordering.
+  const pendingDeltas = new Map<
+    string,
+    {
+      type: 'turn_event';
+      sessionId: string;
+      event: { type: 'text_delta' | 'thought_delta'; sessionId: string; text: string };
+      timestamp: string;
+    }
+  >();
+  let deltaFlushTimer: NodeJS.Timeout | null = null;
+  let sharedUnsubService: (() => void) | null = null;
+  let sharedUnsubSwarm: (() => void) | null = null;
+
+  const writeFrameToAll = (frame: string): void => {
+    for (const client of Array.from(sseClients)) {
+      if (client.res.writableEnded || client.res.destroyed) {
+        client.cleanup();
+        continue;
+      }
+      try {
+        client.res.write(frame);
+      } catch {
+        client.cleanup();
+      }
+    }
+  };
+
+  const flushPendingDeltas = (): void => {
+    if (deltaFlushTimer) {
+      clearTimeout(deltaFlushTimer);
+      deltaFlushTimer = null;
+    }
+    if (pendingDeltas.size === 0) return;
+    if (sseClients.size === 0) {
+      pendingDeltas.clear();
+      return;
+    }
+    let batch = '';
+    for (const payload of pendingDeltas.values()) {
+      batch += `data: ${JSON.stringify(payload)}\n\n`;
+    }
+    pendingDeltas.clear();
+    writeFrameToAll(batch);
+  };
+
+  const broadcastEvent = (payload: unknown): void => {
+    if (sseClients.size === 0) return;
+    const ev = payload as MeshEvent;
+    if (
+      ev &&
+      ev.type === 'turn_event' &&
+      (ev.event.type === 'text_delta' || ev.event.type === 'thought_delta')
+    ) {
+      const key = `${ev.sessionId}\u0000${ev.event.type}`;
+      const existing = pendingDeltas.get(key);
+      if (existing) {
+        existing.event.text += ev.event.text;
+        existing.timestamp = ev.timestamp;
+      } else {
+        pendingDeltas.set(key, {
+          type: 'turn_event',
+          sessionId: ev.sessionId,
+          event: {
+            type: ev.event.type,
+            sessionId: ev.event.sessionId,
+            text: ev.event.text,
+          },
+          timestamp: ev.timestamp,
+        });
+      }
+      if (!deltaFlushTimer) {
+        deltaFlushTimer = setTimeout(flushPendingDeltas, SSE_DELTA_COALESCE_MS);
+        deltaFlushTimer.unref();
+      }
+      return;
+    }
+    // Preserve strict ordering: flush any buffered deltas before emitting non-delta events.
+    if (pendingDeltas.size > 0) flushPendingDeltas();
+    writeFrameToAll(`data: ${JSON.stringify(payload)}\n\n`);
+  };
+
+  const ensureBroadcaster = (): void => {
+    if (sharedUnsubService) return;
+    sharedUnsubService = service.subscribe((event) => {
+      broadcastEvent(withSessionView(service, event));
+    });
+    sharedUnsubSwarm = swarmService?.subscribe((event) => {
+      broadcastEvent(event);
+    }) ?? null;
+  };
+
+  const stopBroadcasterIfIdle = (): void => {
+    if (sseClients.size > 0) return;
+    if (deltaFlushTimer) {
+      clearTimeout(deltaFlushTimer);
+      deltaFlushTimer = null;
+    }
+    pendingDeltas.clear();
+    sharedUnsubService?.();
+    sharedUnsubService = null;
+    sharedUnsubSwarm?.();
+    sharedUnsubSwarm = null;
+  };
+
   const serveUiAsset = async (
+    req: IncomingMessage,
     res: ServerResponse,
     filename: string,
     contentType: string,
   ): Promise<void> => {
     try {
       const assetUrl = new URL(`../ui/${filename}`, import.meta.url);
-      const body = await readFile(assetUrl, 'utf8');
-      sendStatic(res, contentType, body);
+      const st = await stat(assetUrl);
+      let cached = staticAssetCache.get(filename);
+      if (!cached || cached.mtimeMs !== st.mtimeMs || cached.size !== st.size) {
+        const body = await readFile(assetUrl);
+        cached = {
+          mtimeMs: st.mtimeMs,
+          size: st.size,
+          etag: `"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`,
+          body,
+        };
+        staticAssetCache.set(filename, cached);
+      }
+      sendStatic(req, res, contentType, cached.body, cached.etag);
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       sendJson(res, 500, { error: `Failed to load UI asset ${filename}: ${msg}` });
@@ -228,6 +384,16 @@ export function registerDshWebPanel(
           sendJson(res, 200, { settings, adapters: service.listAdapterDetails() });
           return;
         }
+      }
+
+      if (pathname === '/agent-mesh/api/prewarm' && method === 'POST') {
+        const body = await readJsonBody(req);
+        const adapterId = requiredString(body, 'adapterId');
+        const cwd =
+          optionalString(body, 'cwd') || service.getSettings().defaultCwd.trim() || process.cwd();
+        const result = service.prewarmInteractiveSession(adapterId, cwd);
+        sendJson(res, result.status === 'warming' ? 202 : 200, { ok: true, ...result });
+        return;
       }
 
       if (pathname === '/agent-mesh/api/ask' && method === 'POST') {
@@ -308,6 +474,8 @@ export function registerDshWebPanel(
       }
 
       if (pathname === '/agent-mesh/api/events' && method === 'GET') {
+        const liteParam = url.searchParams.get('lite');
+        const lite = liteParam === '1' || liteParam === 'true';
         res.writeHead(200, {
           'content-type': 'text/event-stream; charset=utf-8',
           'cache-control': 'no-store',
@@ -317,23 +485,11 @@ export function registerDshWebPanel(
         res.write(
           `data: ${JSON.stringify({
             type: 'snapshot',
-            ...buildStateSnapshot(service),
-            swarms: swarmService?.list() ?? [],
+            ...buildStateSnapshot(service, { lite }),
+            swarms: swarmService?.listDetails() ?? [],
             timestamp: new Date().toISOString(),
           })}\n\n`,
         );
-
-        const write = (payload: unknown): void => {
-          if (res.writableEnded || res.destroyed) return;
-          try {
-            res.write(`data: ${JSON.stringify(payload)}\n\n`);
-          } catch {
-            entry.cleanup();
-          }
-        };
-
-        const unsub = service.subscribe((event) => write(withSessionView(service, event)));
-        const unsubSwarm = swarmService?.subscribe((event) => write(event));
 
         const heartbeat = setInterval(() => {
           if (res.writableEnded || res.destroyed) {
@@ -355,9 +511,8 @@ export function registerDshWebPanel(
             if (cleaned) return;
             cleaned = true;
             clearInterval(heartbeat);
-            unsub();
-            unsubSwarm?.();
             sseClients.delete(entry);
+            stopBroadcasterIfIdle();
             if (!res.writableEnded && !res.destroyed) {
               res.end();
             }
@@ -365,6 +520,7 @@ export function registerDshWebPanel(
         };
 
         sseClients.add(entry);
+        ensureBroadcaster();
         req.on('close', entry.cleanup);
         res.on('close', entry.cleanup);
         return;
@@ -409,6 +565,17 @@ export function registerDshWebPanel(
         return;
       }
 
+      const sessionDetailMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)$/.exec(pathname);
+      if (sessionDetailMatch && method === 'GET') {
+        const sessionId = decodeURIComponent(sessionDetailMatch[1]);
+        const view = service.getSession(sessionId);
+        if (!view) {
+          throw new HttpError(404, `Managed session not found: ${sessionId}`);
+        }
+        sendJson(res, 200, view);
+        return;
+      }
+
       const modeMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/mode$/.exec(pathname);
       if (modeMatch && method === 'POST') {
         const sessionId = decodeURIComponent(modeMatch[1]);
@@ -437,6 +604,28 @@ export function registerDshWebPanel(
           requiredString(body, 'value'),
         );
         sendJson(res, 200, { ok: true, session: service.getSession(sessionId), result });
+        return;
+      }
+
+      const policyMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/permission-policy$/.exec(pathname);
+      if (policyMatch && method === 'POST') {
+        const sessionId = decodeURIComponent(policyMatch[1]);
+        const body = await readJsonBody(req);
+        const permissionPolicy =
+          body.permissionPolicy === 'auto_allow' ||
+          body.permissionPolicy === 'read_only' ||
+          body.permissionPolicy === 'deny_all' ||
+          body.permissionPolicy === 'ask_user'
+            ? body.permissionPolicy
+            : undefined;
+        if (!permissionPolicy) {
+          throw new HttpError(
+            400,
+            "Field 'permissionPolicy' must be one of 'ask_user', 'auto_allow', 'read_only', 'deny_all'.",
+          );
+        }
+        const session = service.setPermissionPolicy(sessionId, permissionPolicy);
+        sendJson(res, 200, { ok: true, session });
         return;
       }
 
@@ -577,12 +766,75 @@ export function registerDshWebPanel(
             body.permissionCeiling === 'read_only' || body.permissionCeiling === 'workspace_full'
               ? body.permissionCeiling
               : undefined;
+          const verifyTimeoutMs =
+            typeof body.verifyTimeoutMs === 'number' &&
+            Number.isFinite(body.verifyTimeoutMs) &&
+            body.verifyTimeoutMs > 0
+              ? body.verifyTimeoutMs
+              : undefined;
+          const loopPolicyRaw =
+            body.loopPolicy && typeof body.loopPolicy === 'object' && !Array.isArray(body.loopPolicy)
+              ? (body.loopPolicy as Record<string, unknown>)
+              : undefined;
+          const posIntOpt = (value: unknown): number | undefined =>
+            typeof value === 'number' && Number.isFinite(value) && value >= 1
+              ? Math.floor(value)
+              : undefined;
+          const loopPolicy = loopPolicyRaw
+            ? {
+                ...(posIntOpt(loopPolicyRaw.textOnlySoftWarnHops) !== undefined
+                  ? { textOnlySoftWarnHops: posIntOpt(loopPolicyRaw.textOnlySoftWarnHops) }
+                  : {}),
+                ...(posIntOpt(loopPolicyRaw.textOnlyHardPauseHops) !== undefined
+                  ? { textOnlyHardPauseHops: posIntOpt(loopPolicyRaw.textOnlyHardPauseHops) }
+                  : {}),
+                ...(posIntOpt(loopPolicyRaw.pairHardCap) !== undefined
+                  ? { pairHardCap: posIntOpt(loopPolicyRaw.pairHardCap) }
+                  : {}),
+                ...(posIntOpt(loopPolicyRaw.maxReviewRoundsPerPair) !== undefined
+                  ? { maxReviewRoundsPerPair: posIntOpt(loopPolicyRaw.maxReviewRoundsPerPair) }
+                  : {}),
+              }
+            : undefined;
+          const coordinatorSessionId = optionalString(body, 'coordinatorSessionId');
+          const coordinatorAdapterId = optionalString(body, 'coordinatorAdapterId');
+          if (!coordinatorSessionId && !coordinatorAdapterId) {
+            throw new HttpError(
+              400,
+              "Missing required string field 'coordinatorSessionId' or 'coordinatorAdapterId'.",
+            );
+          }
+          const coordinatorPermissionPolicy =
+            body.coordinatorPermissionPolicy === 'auto_allow' ||
+            body.coordinatorPermissionPolicy === 'read_only' ||
+            body.coordinatorPermissionPolicy === 'deny_all' ||
+            body.coordinatorPermissionPolicy === 'ask_user'
+              ? body.coordinatorPermissionPolicy
+              : undefined;
+          const slots = parseSwarmSlots(body.slots);
           const started = await swarmService.start({
-            coordinatorSessionId: requiredString(body, 'coordinatorSessionId'),
+            ...(coordinatorSessionId ? { coordinatorSessionId } : {}),
+            ...(coordinatorAdapterId ? { coordinatorAdapterId } : {}),
+            ...(optionalString(body, 'cwd') ? { cwd: optionalString(body, 'cwd') } : {}),
+            ...(optionalString(body, 'coordinatorModelId')
+              ? { coordinatorModelId: optionalString(body, 'coordinatorModelId') }
+              : {}),
+            ...(optionalString(body, 'coordinatorReasoningEffort')
+              ? { coordinatorReasoningEffort: optionalString(body, 'coordinatorReasoningEffort') }
+              : {}),
+            ...(optionalString(body, 'coordinatorModeId')
+              ? { coordinatorModeId: optionalString(body, 'coordinatorModeId') }
+              : {}),
+            ...(coordinatorPermissionPolicy ? { coordinatorPermissionPolicy } : {}),
             goal: requiredString(body, 'goal'),
+            ...(optionalString(body, 'charter') ? { charter: optionalString(body, 'charter') } : {}),
             ...(optionalString(body, 'title') ? { title: optionalString(body, 'title') } : {}),
             ...(stringList(body.allowedAdapters) ? { allowedAdapters: stringList(body.allowedAdapters) } : {}),
+            ...(slots ? { slots } : {}),
             ...(permissionCeiling ? { permissionCeiling } : {}),
+            ...(stringList(body.verifyCommands) ? { verifyCommands: stringList(body.verifyCommands) } : {}),
+            ...(verifyTimeoutMs !== undefined ? { verifyTimeoutMs } : {}),
+            ...(loopPolicy && Object.keys(loopPolicy).length > 0 ? { loopPolicy } : {}),
           });
           sendJson(res, 201, started);
           return;
@@ -610,6 +862,7 @@ export function registerDshWebPanel(
         const body = await readJsonBody(req);
         const kind = optionalString(body, 'kind');
         const priority = optionalString(body, 'priority');
+        const slots = parseSwarmSlots(body.slots);
         const result = await swarmService.send(swarmId, {
           body: requiredString(body, 'body'),
           ...(kind ? { kind: kind as SwarmPostKind } : {}),
@@ -619,6 +872,7 @@ export function registerDshWebPanel(
           ...(optionalString(body, 'idempotencyKey')
             ? { idempotencyKey: optionalString(body, 'idempotencyKey') }
             : {}),
+          ...(slots ? { slots } : {}),
         });
         sendJson(res, 200, {
           seq: result.message.seq,
@@ -650,10 +904,83 @@ export function registerDshWebPanel(
         return;
       }
 
+      const swarmSpawnMemberMatch = /^\/agent-mesh\/api\/swarms\/([^/]+)\/members$/.exec(pathname);
+      if (swarmSpawnMemberMatch && method === 'POST') {
+        if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
+        const swarmId = decodeURIComponent(swarmSpawnMemberMatch[1]);
+        const body = await readJsonBody(req);
+        const permission =
+          body.permission === 'read_only' || body.permission === 'workspace_full'
+            ? body.permission
+            : undefined;
+        const workspaceMode =
+          body.workspaceMode === 'inherit' || body.workspaceMode === 'worktree'
+            ? body.workspaceMode
+            : undefined;
+        const spawned = await swarmService.spawnMember(swarmId, {
+          adapterId: requiredString(body, 'adapterId'),
+          brief: requiredString(body, 'brief'),
+          ...(optionalString(body, 'name') ? { name: optionalString(body, 'name') } : {}),
+          ...(optionalString(body, 'model') ? { model: optionalString(body, 'model') } : {}),
+          ...(optionalString(body, 'reasoningEffort')
+            ? { reasoningEffort: optionalString(body, 'reasoningEffort') }
+            : {}),
+          ...(permission ? { permission } : {}),
+          ...(workspaceMode ? { workspaceMode } : {}),
+          ...(optionalString(body, 'idempotencyKey')
+            ? { idempotencyKey: optionalString(body, 'idempotencyKey') }
+            : {}),
+        });
+        sendJson(res, 201, spawned);
+        return;
+      }
+
+      const swarmRolloverMatch = /^\/agent-mesh\/api\/swarms\/([^/]+)\/members\/([^/]+)\/rollover$/.exec(
+        pathname,
+      );
+      if (swarmRolloverMatch && method === 'POST') {
+        if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
+        const swarmId = decodeURIComponent(swarmRolloverMatch[1]);
+        const memberName = decodeURIComponent(swarmRolloverMatch[2]);
+        const body = await readJsonBody(req);
+        const result = await swarmService.rolloverMember(swarmId, memberName, {
+          ...(optionalString(body, 'handoff') ? { handoff: optionalString(body, 'handoff') } : {}),
+          ...(optionalString(body, 'resumePrompt')
+            ? { resumePrompt: optionalString(body, 'resumePrompt') }
+            : {}),
+        });
+        sendJson(res, 200, result);
+        return;
+      }
+
+      const swarmRetireMatch = /^\/agent-mesh\/api\/swarms\/([^/]+)\/members\/([^/]+)\/retire$/.exec(
+        pathname,
+      );
+      if (swarmRetireMatch && method === 'POST') {
+        if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
+        const swarmId = decodeURIComponent(swarmRetireMatch[1]);
+        const memberName = decodeURIComponent(swarmRetireMatch[2]);
+        const result = await swarmService.retireMember(swarmId, memberName);
+        sendJson(res, 200, result);
+        return;
+      }
+
       sendJson(res, 404, { error: `Unknown Agent Mesh endpoint: ${method} ${pathname}` });
     } catch (error) {
       if (error instanceof HttpError) {
         sendJson(res, error.status, { error: error.message });
+        return;
+      }
+      if (error instanceof SwarmError) {
+        const status =
+          error.code === 'NOT_FOUND'
+            ? 404
+            : error.code === 'INVALID_REQUEST'
+              ? 400
+              : error.code === 'SCOPE_DENIED'
+                ? 403
+                : 409;
+        sendJson(res, status, { error: error.message, code: error.code });
         return;
       }
       const message = error instanceof Error ? error.message : String(error);
@@ -675,17 +1002,17 @@ export function registerDshWebPanel(
     ctx.webServer.register({
       kind: 'exact',
       path: '/agent-mesh/',
-      handler: (_req, res) => serveUiAsset(res, 'index.html', 'text/html; charset=utf-8'),
+      handler: (req, res) => serveUiAsset(req, res, 'index.html', 'text/html; charset=utf-8'),
     }),
     ctx.webServer.register({
       kind: 'exact',
       path: '/agent-mesh/app.js',
-      handler: (_req, res) => serveUiAsset(res, 'app.js', 'text/javascript; charset=utf-8'),
+      handler: (req, res) => serveUiAsset(req, res, 'app.js', 'text/javascript; charset=utf-8'),
     }),
     ctx.webServer.register({
       kind: 'exact',
       path: '/agent-mesh/styles.css',
-      handler: (_req, res) => serveUiAsset(res, 'styles.css', 'text/css; charset=utf-8'),
+      handler: (req, res) => serveUiAsset(req, res, 'styles.css', 'text/css; charset=utf-8'),
     }),
     ctx.webServer.register({
       kind: 'prefix',
@@ -696,6 +1023,8 @@ export function registerDshWebPanel(
       for (const client of Array.from(sseClients)) {
         client.cleanup();
       }
+      stopBroadcasterIfIdle();
+      staticAssetCache.clear();
     },
   ];
 

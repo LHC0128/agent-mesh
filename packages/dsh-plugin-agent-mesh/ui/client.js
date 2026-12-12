@@ -4,6 +4,7 @@ window.__ModuleLoader__.load({
     const module = { exports: {} };
     const React = require('react');
     const h = React.createElement;
+    const memoComponent = (fn) => (typeof React.memo === 'function' ? React.memo(fn) : fn);
 
     const NS = 'agentMesh';
 
@@ -111,15 +112,15 @@ window.__ModuleLoader__.load({
 
     /** The one place a failed request becomes visible. */
     function ErrorRow() {
-      const s = useMeshStore();
-      if (!s.lastError) return null;
+      const lastError = useMeshStore((s) => s.lastError);
+      if (!lastError) return null;
       return h(
         'div',
         { className: 'am-error-inline', role: 'alert' },
-        s.lastError,
+        lastError,
         h(
           'button',
-          { type: 'button', className: 'am-chip-x', title: '关闭', onClick: () => s.setError('') },
+          { type: 'button', className: 'am-chip-x', title: '关闭', onClick: () => store.setError('') },
           '×',
         ),
       );
@@ -188,6 +189,13 @@ window.__ModuleLoader__.load({
       return apiJson(sessionUrl(sessionId, '/config-option'), {
         method: 'POST',
         body: JSON.stringify({ configId, value }),
+      });
+    }
+
+    async function setSessionPermissionPolicy(sessionId, permissionPolicy) {
+      return apiJson(sessionUrl(sessionId, '/permission-policy'), {
+        method: 'POST',
+        body: JSON.stringify({ permissionPolicy }),
       });
     }
 
@@ -307,8 +315,10 @@ window.__ModuleLoader__.load({
     };
 
     const CSS = `
-.am-root{--am-radius-xs:6px;--am-radius-sm:8px;--am-radius-md:12px;--am-radius-lg:16px;--am-radius-pill:999px;--am-text-xs:11px;--am-text-sm:12px;--am-text-md:13px;--am-text-lg:14px;--am-text-xl:16px;--am-space-1:4px;--am-space-2:6px;--am-space-3:8px;--am-space-4:10px;--am-space-5:12px;--am-space-6:16px;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--dsw-alias-label-primary,#111827)}
-.am-root button,.am-root select,.am-root textarea,.am-root input{font-family:inherit}
+:root,.am-root{--am-radius-xs:6px;--am-radius-sm:8px;--am-radius-md:12px;--am-radius-lg:16px;--am-radius-pill:999px;--am-text-xs:11px;--am-text-sm:12px;--am-text-md:13px;--am-text-lg:14px;--am-text-xl:16px;--am-space-1:4px;--am-space-2:6px;--am-space-3:8px;--am-space-4:10px;--am-space-5:12px;--am-space-6:16px}
+.am-root{font-family:var(--dsw-font-family-sans,inherit);color:var(--dsw-alias-label-primary,#111827)}
+.am-root button,.am-root select,.am-root textarea,.am-root input,.am-inline-tools,.am-inline-tools button,.am-menu,.am-menu button,.am-cfg-card,.am-cfg-card button{font-family:inherit}
+.am-inline-tools{display:inline-flex;align-items:center;gap:2px;font-family:var(--dsw-font-family-sans,inherit)}
 .am-logo{display:block;flex:none}
 .am-logo-fallback{display:inline-flex;align-items:center;justify-content:center;border-radius:var(--am-radius-pill);background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.16));color:var(--dsw-alias-label-secondary,#4b5563);font-weight:600;flex:none}
 
@@ -338,97 +348,152 @@ window.__ModuleLoader__.load({
 .am-tool[data-status="failed"],.am-tool[data-status="error"]{color:#dc2626}
 
 .am-composer,.am-composer *,.am-status-row{box-sizing:border-box}
+.am-page,.am-page *,.am-board,.am-board *{box-sizing:border-box}
 .am-composer{position:relative;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));border-radius:28px;background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.04));padding:8px 0 0;display:flex;flex-direction:column;gap:12px;box-shadow:0 2px 12px rgba(0,0,0,.04)}
+.am-composer > .am-attach-row,.am-composer > .am-queue,.am-composer > .am-error-inline{padding:0 14px}
 .am-textarea{width:100%;border:0;background:transparent;color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-lg);line-height:24px;resize:none;outline:none;min-height:36px;max-height:var(--dsh-composer-text-max-height,336px);padding:4px 14px 0;overflow-y:auto}
 .am-bar{display:flex;align-items:center;gap:var(--am-space-3);flex-wrap:nowrap;padding:0 var(--am-space-5) var(--am-space-3);min-height:42px}
 .am-bar > .am-ctrl-group{flex-wrap:nowrap;min-width:0;flex:1 1 auto}
 .am-bar > .am-ctrl-group:last-child{flex:none;margin-left:auto}
 .am-status-row{display:flex;align-items:center;justify-content:center;gap:var(--am-space-5);min-height:24px;padding:0 var(--am-space-6) var(--am-space-1);margin-top:-4px}
 .am-ctrl-group{display:flex;align-items:center;flex-wrap:wrap;gap:var(--am-space-1)}
-.am-ghost-select{height:26px;max-width:150px;min-width:56px;flex:0 1 auto;padding:0 var(--am-space-2);border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-weight:500;font-size:var(--am-text-sm);cursor:pointer;outline:none}
+.am-ghost-select{height:26px;max-width:144px;min-width:0;flex:0 1 auto;padding:0 var(--am-space-2);border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-weight:500;font-size:var(--am-text-sm);cursor:pointer;outline:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .am-ghost-select:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08));color:var(--dsw-alias-label-primary,#111827)}
 .am-ghost-input{height:26px;width:150px;flex:0 1 auto;padding:0 var(--am-space-2);border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-sm);outline:none}
 .am-ghost-input::placeholder{color:var(--dsw-alias-label-tertiary,#9ca3af)}
 .am-send-circle{width:30px;height:30px;border-radius:var(--am-radius-pill);border:0;background:var(--dsw-alias-label-primary,#111827);color:var(--dsw-alias-bg-base,#fff);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none;font-size:var(--am-text-lg)}
 .am-send-circle:disabled{opacity:.3;cursor:not-allowed}
 
-.am-btn{height:28px;padding:0 11px;border-radius:var(--am-radius-sm);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:transparent;color:var(--dsw-alias-label-primary,#111827);font-weight:500;font-size:var(--am-text-sm);cursor:pointer;display:inline-flex;align-items:center;gap:5px}
+.am-btn{height:28px;padding:0 11px;border-radius:var(--am-radius-sm);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:transparent;color:var(--dsw-alias-label-primary,#111827);font-family:inherit;font-weight:500;font-size:var(--am-text-sm);line-height:1;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;flex:none}
 .am-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08))}
 .am-btn:disabled{opacity:.45;cursor:not-allowed}
+.am-btn[data-on="true"]{background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.14));border-color:var(--dsw-alias-label-secondary,#4b5563);color:var(--dsw-alias-label-primary,#111827)}
 .am-btn.primary{background:var(--dsw-alias-label-primary,#111827);border-color:transparent;color:var(--dsw-alias-bg-base,#ffffff)}
 .am-btn.primary:hover:not(:disabled){opacity:.88;background:var(--dsw-alias-label-primary,#111827)}
 .am-btn.tiny{height:24px;padding:0 var(--am-space-3);font-size:var(--am-text-sm);border-radius:var(--am-radius-xs)}
 .am-btn.danger{color:#dc2626;border-color:rgba(220,38,38,.35)}
+.am-tool-btn{height:26px;padding:0 8px;border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-family:inherit;font-weight:500;font-size:var(--am-text-sm);line-height:1;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;flex:none;transition:background .12s,color .12s}
+.am-tool-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08));color:var(--dsw-alias-label-primary,#111827)}
+.am-tool-btn[data-on="true"]{background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.14));color:var(--dsw-alias-label-primary,#111827)}
+.am-tool-btn:disabled{opacity:.45;cursor:not-allowed}
+.am-tool-btn.icon-only{width:26px;padding:0;justify-content:center}
+.am-cfg-trigger-effort{color:var(--dsw-alias-label-tertiary,#6b7280);font-weight:400}
+.am-cfg-card{position:absolute;left:0;bottom:calc(100% + 8px);z-index:42;min-width:252px;width:max-content;max-width:320px;padding:6px;border-radius:14px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));background:var(--dsw-alias-bg-base,#fff);box-shadow:0 10px 30px rgba(0,0,0,.14);display:flex;flex-direction:column;gap:2px}
+.am-cfg-card[data-open="down"]{bottom:auto;top:calc(100% + 8px)}
+.am-cfg-row{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;min-height:36px;padding:6px 10px;border:0;border-radius:10px;background:transparent;color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-md);font-weight:500;cursor:pointer;text-align:left;white-space:nowrap}
+.am-cfg-row:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08))}
+.am-cfg-val{display:inline-flex;align-items:center;gap:5px;color:var(--dsw-alias-label-tertiary,#6b7280);font-weight:400;font-size:var(--am-text-sm);max-width:168px;overflow:hidden;text-overflow:ellipsis}
+.am-cfg-subhead{display:flex;align-items:center;gap:6px;padding:3px 4px 6px;border-bottom:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16));margin-bottom:2px;font-size:var(--am-text-sm);font-weight:600;color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-cfg-back{display:inline-flex;align-items:center;gap:3px;border:0;background:transparent;padding:2px 6px;border-radius:var(--am-radius-xs);color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-sm);cursor:pointer}
+.am-cfg-back:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08));color:var(--dsw-alias-label-primary,#111827)}
+.am-cfg-list{display:flex;flex-direction:column;gap:1px;max-height:240px;overflow-y:auto}
+.am-cfg-group{padding:6px 10px 2px;font-size:var(--am-text-xs);font-weight:600;color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-cfg-opt{display:flex;align-items:flex-start;gap:8px;width:100%;padding:7px 10px;border:0;border-radius:10px;background:transparent;color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-sm);cursor:pointer;text-align:left}
+.am-cfg-opt:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08))}
+.am-cfg-opt[data-active="true"]{background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.12))}
+.am-cfg-opt-icon{margin-top:2px;color:var(--dsw-alias-label-secondary,#4b5563);flex:none}
+.am-cfg-opt-body{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.am-cfg-opt-title{font-weight:500;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.am-cfg-opt-desc{font-size:var(--am-text-xs);font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280);line-height:1.35;white-space:normal}
 .am-dot{width:7px;height:7px;border-radius:var(--am-radius-pill);display:inline-block;flex:none;background:var(--dsw-alias-label-tertiary,#9ca3af)}
 .am-dot.ok{background:#22c55e}
 .am-dot.warn{background:#f59e0b}
 .am-dot.err{background:#dc2626}
 .am-notice{font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);word-break:break-all}
+.am-empty-card{width:100%;padding:28px 20px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));border-radius:var(--am-radius-md);background:var(--dsw-alias-bg-layer-1,transparent);text-align:center;font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);word-break:break-all;overflow-wrap:anywhere}
 
 /* single agent switcher (composer tool row) */
-.am-switch-wrap{position:relative;display:inline-flex}
-.am-switch{height:26px;padding:0 var(--am-space-3);border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-weight:500;font-size:var(--am-text-sm);cursor:pointer;display:inline-flex;align-items:center;gap:var(--am-space-2)}
+.am-switch-wrap{position:relative;display:inline-flex;flex:none}
+.am-switch{height:26px;padding:0 var(--am-space-3);border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-family:inherit;font-weight:500;font-size:var(--am-text-sm);line-height:1;cursor:pointer;display:inline-flex;align-items:center;gap:var(--am-space-2);white-space:nowrap;flex:none}
 .am-switch:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08));color:var(--dsw-alias-label-primary,#111827)}
 .am-switch-caret{font-size:var(--am-text-xs);opacity:.6}
-.am-menu{position:absolute;left:0;bottom:calc(100% + 6px);z-index:40;min-width:230px;padding:var(--am-space-2);border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,#fff);box-shadow:0 12px 32px rgba(0,0,0,.16);display:flex;flex-direction:column;gap:2px}
+.am-menu{position:absolute;left:0;bottom:calc(100% + 6px);z-index:40;min-width:200px;width:max-content;max-width:280px;padding:var(--am-space-2);border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,#fff);box-shadow:0 12px 32px rgba(0,0,0,.16);display:flex;flex-direction:column;gap:2px}
 .am-menu[data-open="down"]{bottom:auto;top:calc(100% + 6px)}
-.am-menu-item{display:flex;align-items:center;gap:var(--am-space-3);width:100%;padding:7px 8px;border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-primary,#111827);font-weight:500;font-size:var(--am-text-sm);cursor:pointer;text-align:left}
-.am-menu-item:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08))}
-.am-menu-item[data-active="true"]{background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.12))}
+.am-menu-item{display:flex;align-items:center;gap:var(--am-space-3);width:100%;height:34px;padding:0 10px;border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-primary,#111827);font-weight:500;font-size:var(--am-text-sm);cursor:pointer;text-align:left;white-space:nowrap;transition:background .1s}
+.am-menu-item:hover{background:rgba(128,128,128,.11)}
+.am-menu-item[data-active="true"]{background:rgba(77,107,254,.12);box-shadow:inset 2px 0 0 #4D6BFE}
+.am-menu-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-menu-check{margin-left:auto;font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563);flex:none}
 .am-menu-danger{color:#dc2626}
-.am-menu-item .am-menu-hint,.am-pop-item .am-menu-hint{margin-left:auto;font-size:var(--am-text-xs);font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-menu-item .am-menu-hint,.am-pop-item .am-menu-hint{margin-left:auto;font-size:var(--am-text-xs);font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280);white-space:nowrap;flex:none}
 .am-menu-sep{height:0.5px;margin:4px 2px;background:var(--dsw-alias-border-l1,rgba(128,128,128,.18))}
-.am-check{display:flex;align-items:center;gap:var(--am-space-2);padding:5px 8px;font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563);cursor:pointer;user-select:none}
+.am-check{display:flex;align-items:center;gap:var(--am-space-2);padding:5px 8px;font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563);cursor:pointer;user-select:none;white-space:nowrap}
 
 .am-approval-row{border:0.5px solid rgba(245,158,11,.55);border-radius:var(--am-radius-md);padding:var(--am-space-3) var(--am-space-4);background:rgba(245,158,11,.06);display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-4);flex-wrap:wrap;font-size:var(--am-text-sm)}
 .am-diff-box{margin:0;padding:var(--am-space-4) var(--am-space-5);border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.04));font:11.5px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;max-height:220px;overflow:auto;white-space:pre-wrap}
 
 /* board / settings */
-.am-page{max-width:780px;padding:8px 0 36px;display:flex;flex-direction:column;gap:18px;color:var(--dsw-alias-label-primary,#111827)}
-.am-board{max-width:1080px;margin:0 auto;padding:24px 28px 48px;display:flex;flex-direction:column;gap:18px;color:var(--dsw-alias-label-primary,#111827)}
-.am-head-row{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--am-space-5)}
+.am-page{width:100%;max-width:780px;min-width:0;padding:8px 0 36px;display:flex;flex-direction:column;gap:18px;color:var(--dsw-alias-label-primary,#111827)}
+.am-board{width:100%;max-width:1080px;min-width:0;margin:0 auto;padding:24px 28px 48px;display:flex;flex-direction:column;gap:18px;color:var(--dsw-alias-label-primary,#111827)}
+.am-page > *,.am-board > *{width:100%;min-width:0}
+.am-head-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--am-space-4);width:100%;min-width:0}
+.am-head-row > div:first-child{min-width:0;flex:1 1 220px}
 .am-h1{margin:0;font-size:var(--am-text-xl);font-weight:600;line-height:26px}
 .am-sub{margin:4px 0 0;font-size:var(--am-text-md);color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-tabs{display:flex;gap:22px;border-bottom:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));margin-top:2px}
-.am-tab{position:relative;border:0;background:transparent;padding:7px 1px 9px;font-weight:500;font-size:var(--am-text-md);line-height:20px;color:var(--dsw-alias-label-tertiary,#6b7280);cursor:pointer}
+.am-tabs{display:flex;flex-wrap:wrap;gap:22px;width:100%;border-bottom:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));margin-top:2px}
+.am-tab{position:relative;border:0;background:transparent;padding:7px 1px 9px;font-weight:500;font-size:var(--am-text-md);line-height:20px;color:var(--dsw-alias-label-tertiary,#6b7280);cursor:pointer;white-space:nowrap}
 .am-tab:hover{color:var(--dsw-alias-label-primary,#111827)}
 .am-tab[data-active=true]{color:var(--dsw-alias-label-primary,#111827);font-weight:600}
 .am-tab[data-active=true]::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;border-radius:var(--am-radius-xs) var(--am-radius-xs) 0 0;background:var(--dsw-alias-label-primary,#111827)}
 .am-group-title{margin:0 0 8px;font-size:var(--am-text-sm);font-weight:600;color:var(--dsw-alias-label-secondary,#4b5563)}
-.am-list{border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));border-radius:var(--am-radius-md);overflow:hidden;background:var(--dsw-alias-bg-layer-1,transparent)}
-.am-row{display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-5);padding:12px 14px;border-top:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
+.am-list{width:100%;min-width:0;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));border-radius:var(--am-radius-md);overflow:hidden;background:var(--dsw-alias-bg-layer-1,transparent)}
+.am-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--am-space-4);padding:12px 14px;border-top:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
 .am-row:first-child{border-top:0}
-.am-row-main{display:flex;align-items:center;gap:var(--am-space-4);min-width:0;flex:1}
-.am-row-text{min-width:0;flex:1}
+.am-row-main{display:flex;align-items:center;gap:var(--am-space-4);min-width:0;flex:1 1 200px}
+.am-row-text{min-width:0;flex:1 1 180px}
 .am-row-title{display:flex;align-items:center;gap:var(--am-space-2);font-size:var(--am-text-md);font-weight:500;color:var(--dsw-alias-label-primary,#111827)}
 .am-row-hint{font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-row-actions{display:flex;align-items:center;gap:var(--am-space-3);flex:none}
-.am-switch-toggle{position:relative;width:32px;height:18px;border-radius:var(--am-radius-pill);border:0;background:var(--dsw-alias-border-l2,rgba(128,128,128,.35));cursor:pointer;padding:2px;transition:background .15s}
+.am-row-actions{display:flex;align-items:center;flex-wrap:wrap;gap:var(--am-space-3);flex:none}
+.am-row > .am-select,.am-row > .am-input{width:220px;max-width:100%;flex:none}
+.am-switch-toggle{position:relative;width:32px;height:18px;border-radius:var(--am-radius-pill);border:0;background:var(--dsw-alias-border-l2,rgba(128,128,128,.35));cursor:pointer;padding:2px;transition:background .15s;flex:none}
 .am-switch-toggle[data-on=true]{background:var(--dsw-alias-label-primary,#111827)}
 .am-switch-knob{display:block;width:14px;height:14px;border-radius:var(--am-radius-pill);background:var(--dsw-alias-bg-base,#fff);transition:transform .15s}
 .am-switch-toggle[data-on=true] .am-switch-knob{transform:translateX(14px)}
-.am-footer-bar{display:flex;align-items:center;justify-content:flex-end;gap:var(--am-space-4)}
+.am-footer-bar{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:var(--am-space-3);width:100%}
 
-/* member profile */
-.am-roster{display:grid;grid-template-columns:240px minmax(0,1fr);gap:var(--am-space-6);align-items:start}
-@media (max-width:860px){.am-roster{grid-template-columns:1fr}}
-.am-roster-list{display:flex;flex-direction:column;gap:var(--am-space-2)}
-.am-roster-item{display:flex;align-items:center;gap:var(--am-space-4);width:100%;padding:var(--am-space-4) var(--am-space-5);border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));background:transparent;color:inherit;cursor:pointer;text-align:left}
-.am-roster-item:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.06))}
-.am-roster-item[data-selected=true]{border-color:var(--dsw-alias-label-primary,#111827);background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.06))}
-.am-profile{border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));border-radius:var(--am-radius-lg);padding:var(--am-space-6);display:flex;flex-direction:column;gap:14px;background:var(--dsw-alias-bg-layer-1,transparent)}
-.am-profile-head{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--am-space-5);flex-wrap:wrap}
-.am-profile-id{display:flex;align-items:center;gap:var(--am-space-5);min-width:0}
-.am-profile-name{margin:0;font-size:var(--am-text-xl);font-weight:600}
+/* agent gallery & profile drawer */
+.am-roster{display:flex;flex-direction:column;gap:14px;width:100%;min-width:0}
+.am-agent-toolbar{display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-4);flex-wrap:wrap;width:100%}
+.am-agent-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(228px,1fr));gap:12px;width:100%;min-width:0}
+.am-agent-card{display:flex;flex-direction:column;gap:10px;min-width:0;padding:14px;border-radius:var(--am-radius-lg);border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22));background:var(--dsw-alias-bg-base,#fff);cursor:pointer;transition:border-color .15s,box-shadow .15s,transform .15s,opacity .15s}
+.am-agent-card:hover{border-color:var(--dsw-alias-label-tertiary,rgba(128,128,128,.48));box-shadow:0 4px 14px rgba(0,0,0,.05)}
+.am-agent-card[data-selected="true"]{border-color:#4D6BFE;box-shadow:0 0 0 2px rgba(77,107,254,.15)}
+.am-agent-card[data-disabled="true"]{opacity:.68}
+.am-agent-card-top{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+.am-agent-card-id{display:flex;align-items:center;gap:10px;min-width:0;flex:1 1 auto}
+.am-agent-avatar{width:40px;height:40px;border-radius:var(--am-radius-pill);border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.04));box-shadow:0 2px 6px rgba(0,0,0,.05);display:inline-flex;align-items:center;justify-content:center;flex:none}
+.am-agent-card-title{font-size:var(--am-text-md);font-weight:600;color:var(--dsw-alias-label-primary,#111827);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-agent-card-sub{display:flex;align-items:center;gap:6px;margin-top:3px;min-width:0}
+.am-agent-summary{font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563);padding:6px 9px;border-radius:var(--am-radius-sm);background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.05));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-agent-caps{display:flex;align-items:center;flex-wrap:wrap;gap:5px}
+.am-agent-card-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:auto;padding-top:4px;border-top:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.14))}
+.am-agent-more-btn{display:inline-flex;align-items:center;gap:6px;border:0;background:transparent;padding:4px 2px;font-size:var(--am-text-sm);font-weight:500;color:var(--dsw-alias-label-tertiary,#6b7280);cursor:pointer}
+.am-agent-more-btn:hover{color:var(--dsw-alias-label-primary,#111827)}
+.am-profile{width:100%;min-width:0;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));border-radius:var(--am-radius-lg);padding:18px;display:flex;flex-direction:column;gap:16px;background:var(--dsw-alias-bg-base,#fff);box-shadow:0 4px 18px rgba(0,0,0,.04)}
+.am-profile-head{display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-5);flex-wrap:wrap}
+.am-profile-id{display:flex;align-items:center;gap:12px;min-width:0;flex:1 1 auto}
+.am-profile-id > div{min-width:0}
+.am-profile-name{margin:0;font-size:var(--am-text-xl);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .am-profile-meta{display:flex;align-items:center;gap:var(--am-space-3);flex-wrap:wrap;margin-top:3px;font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-pill{display:inline-flex;align-items:center;gap:var(--am-space-1);padding:2px 8px;border-radius:var(--am-radius-pill);font-size:var(--am-text-xs);font-weight:500;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-profile-section{display:flex;flex-direction:column;gap:12px}
+.am-profile .am-mono{padding:8px 10px;border-radius:var(--am-radius-sm);background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.07));font-size:var(--am-text-xs);line-height:1.45;min-width:0}
+.am-adv-box{border-top:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));padding-top:10px;display:flex;flex-direction:column;gap:10px}
+.am-adv-toggle{display:inline-flex;align-items:center;gap:6px;border:0;background:transparent;padding:2px 0;font-size:var(--am-text-sm);font-weight:500;color:var(--dsw-alias-label-tertiary,#6b7280);cursor:pointer;align-self:flex-start}
+.am-adv-toggle:hover{color:var(--dsw-alias-label-primary,#111827)}
+.am-adv-row{display:flex;align-items:center;gap:8px;width:100%}
+.am-adv-row .am-input{flex:1 1 auto}
+.am-save-badge{font-size:var(--am-text-xs);color:#15803d;font-weight:500}
+.am-pill{display:inline-flex;align-items:center;gap:var(--am-space-1);padding:2px 8px;border-radius:var(--am-radius-pill);font-size:var(--am-text-xs);font-weight:500;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));color:var(--dsw-alias-label-tertiary,#6b7280);white-space:nowrap;flex:none}
 .am-pill.ok{color:#15803d;border-color:rgba(21,128,61,.35)}
 .am-pill.warn{color:#b45309;border-color:rgba(180,83,9,.35)}
 .am-pill.err{color:#b91c1c;border-color:rgba(185,28,28,.35)}
-.am-defaults{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:var(--am-space-4)}
-.am-field{display:flex;flex-direction:column;gap:var(--am-space-1);font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-input,.am-select{height:30px;padding:0 9px;border-radius:var(--am-radius-sm);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,transparent);color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-sm);outline:none}
+.am-defaults{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--am-space-4);width:100%}
+@media (max-width:560px){.am-defaults{grid-template-columns:1fr}}
+.am-field{display:flex;flex-direction:column;gap:var(--am-space-1);min-width:0;width:100%;font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-input,.am-select{height:30px;padding:0 9px;border-radius:var(--am-radius-sm);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,transparent);color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-sm);outline:none;min-width:0}
+.am-field > .am-input,.am-field > .am-select{width:100%;max-width:100%}
+.am-input:disabled,.am-select:disabled{opacity:.6;cursor:not-allowed}
 .am-input:focus,.am-select:focus{border-color:var(--dsw-alias-label-primary,#111827)}
 .am-kv{display:grid;grid-template-columns:110px minmax(0,1fr);gap:var(--am-space-2) var(--am-space-5);font-size:var(--am-text-sm)}
 .am-kv dt{color:var(--dsw-alias-label-tertiary,#6b7280)}
@@ -449,9 +514,25 @@ window.__ModuleLoader__.load({
 .am-chip-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .am-chip-x{border:0;background:transparent;color:inherit;cursor:pointer;font-size:var(--am-text-sm);line-height:1;padding:0 2px}
 .am-drop{outline:1.5px dashed var(--dsw-alias-label-tertiary,#9ca3af);outline-offset:3px}
-.am-pop{position:absolute;left:8px;right:8px;bottom:calc(100% + 6px);z-index:40;max-height:230px;overflow-y:auto;padding:5px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,#fff);box-shadow:0 12px 32px rgba(0,0,0,.16);display:flex;flex-direction:column;gap:1px}
-.am-pop-item{display:flex;align-items:center;gap:var(--am-space-3);width:100%;padding:var(--am-space-2) var(--am-space-3);border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-primary,#111827);font-weight:500;font-size:var(--am-text-sm);cursor:pointer;text-align:left}
-.am-pop-item[data-active="true"]{background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.12))}
+.am-pop{position:absolute;left:8px;right:8px;bottom:calc(100% + 6px);z-index:46;max-height:230px;overflow-y:auto;padding:5px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,#fff);box-shadow:0 12px 32px rgba(0,0,0,.16);display:flex;flex-direction:column;gap:1px}
+.am-pop-item{display:flex;align-items:center;gap:var(--am-space-3);width:100%;padding:var(--am-space-2) var(--am-space-3);border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-primary,#111827);font-weight:500;font-size:var(--am-text-sm);cursor:pointer;text-align:left;transition:background .1s}
+.am-pop-item:hover{background:rgba(128,128,128,.11)}
+.am-pop-item[data-active="true"]{background:rgba(77,107,254,.12);box-shadow:inset 2px 0 0 #4D6BFE}
+.am-editor{position:relative;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;cursor:text}
+.am-editor[data-empty="true"]::before{content:attr(data-placeholder);color:var(--dsw-alias-label-tertiary,#9ca3af);pointer-events:none;position:absolute;left:14px;right:14px;top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.am-mention-pill{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px 0 6px;margin:0 2px;border-radius:var(--am-radius-pill);border:1px solid rgba(77,107,254,.30);background:rgba(77,107,254,.10);color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-md);font-weight:500;line-height:20px;vertical-align:-2px;user-select:none;cursor:pointer;white-space:nowrap;transition:background .12s,border-color .12s,box-shadow .12s}
+.am-mention-pill:hover{background:rgba(77,107,254,.16);border-color:rgba(77,107,254,.46)}
+.am-mention-pill[data-open="true"]{border-color:#4D6BFE;box-shadow:0 0 0 2px rgba(77,107,254,.18)}
+.am-mention-pill[data-adapter="qoder"]{border-color:rgba(42,219,92,.36);background:rgba(42,219,92,.10)}
+.am-mention-pill[data-adapter="qoder"]:hover{background:rgba(42,219,92,.17);border-color:rgba(42,219,92,.52)}
+.am-mention-pill[data-adapter="qoder"][data-open="true"]{border-color:#22c55e;box-shadow:0 0 0 2px rgba(42,219,92,.20)}
+.am-mention-pill[data-adapter="antigravity"]{border-color:rgba(49,134,255,.34);background:rgba(49,134,255,.10)}
+.am-mention-pill[data-adapter="antigravity"]:hover{background:rgba(49,134,255,.16);border-color:rgba(49,134,255,.50)}
+.am-mention-pill[data-adapter="antigravity"][data-open="true"]{border-color:#3186FF;box-shadow:0 0 0 2px rgba(49,134,255,.20)}
+.am-mention-pill[data-kind="member"]{border-color:var(--dsw-alias-border-l2,rgba(128,128,128,.34));background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.12));cursor:default}
+.am-mention-pill.in-msg{height:20px;padding:0 6px 0 5px;font-size:var(--am-text-sm);line-height:18px;vertical-align:-2px;cursor:default}
+.am-mention-meta{font-size:var(--am-text-xs);font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280);max-width:110px;overflow:hidden;text-overflow:ellipsis}
+.am-mention-caret{font-size:10px;opacity:.65;margin-left:1px}
 .am-pop-empty{padding:var(--am-space-2) var(--am-space-3);font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
 .am-queue{display:flex;flex-direction:column;gap:var(--am-space-1)}
 .am-queue-row{display:flex;align-items:center;gap:var(--am-space-3);padding:5px 8px;border-radius:var(--am-radius-md);border:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.32));font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563)}
@@ -477,12 +558,12 @@ window.__ModuleLoader__.load({
 .am-dim{font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280)}
 
 /* swarm */
-.am-swarm{display:flex;flex-direction:column;gap:16px}
-.am-swarm-start{display:flex;flex-direction:column;gap:12px;padding:14px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));border-radius:var(--am-radius-lg);background:var(--dsw-alias-bg-layer-1,transparent)}
+.am-swarm{display:flex;flex-direction:column;gap:16px;width:100%;min-width:0}
+.am-swarm-start{display:flex;flex-direction:column;gap:12px;width:100%;min-width:0;padding:14px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));border-radius:var(--am-radius-lg);background:var(--dsw-alias-bg-layer-1,transparent)}
 .am-swarm-goal{height:auto;min-height:60px;padding:8px 9px;line-height:1.5;resize:vertical}
-.am-chip-toggle{height:26px;padding:0 10px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:transparent;color:var(--dsw-alias-label-tertiary,#6b7280);font-size:var(--am-text-sm);font-weight:500;cursor:pointer}
+.am-chip-toggle{height:26px;padding:0 10px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:transparent;color:var(--dsw-alias-label-tertiary,#6b7280);font-size:var(--am-text-sm);font-weight:500;cursor:pointer;white-space:nowrap}
 .am-chip-toggle[data-on=true]{background:var(--dsw-alias-label-primary,#111827);border-color:transparent;color:var(--dsw-alias-bg-base,#ffffff)}
-.am-swarm-card{display:flex;flex-direction:column;gap:12px;padding:14px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));border-radius:var(--am-radius-lg);background:var(--dsw-alias-bg-layer-1,transparent)}
+.am-swarm-card{display:flex;flex-direction:column;gap:12px;width:100%;min-width:0;padding:14px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));border-radius:var(--am-radius-lg);background:var(--dsw-alias-bg-layer-1,transparent)}
 .am-swarm-head{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--am-space-5);flex-wrap:wrap}
 .am-swarm-members{display:flex;flex-direction:column;gap:8px}
 .am-member{padding:8px 10px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
@@ -490,28 +571,182 @@ window.__ModuleLoader__.load({
 .am-line{font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .am-line[data-kind=blocked]{color:#b45309}
 .am-line[data-kind=waiting]{color:var(--dsw-alias-label-secondary,#4b5563)}
-.am-topo{width:100%;max-height:220px;color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-topo-node rect{fill:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.12));stroke:var(--dsw-alias-border-l2,rgba(128,128,128,.3))}
-.am-topo-node[data-role=coordinator] rect{stroke:var(--dsw-alias-label-primary,#111827)}
-.am-topo-node text{fill:var(--dsw-alias-label-primary,#111827);font-size:12px}
-.am-topo-edge{stroke:currentColor;stroke-width:1.2}
+.am-topo{width:100%;max-height:360px;min-height:116px;color:var(--dsw-alias-label-tertiary,#6b7280);display:block;overflow:visible}
+.am-topo-node{transition:opacity .15s,transform .15s}
+.am-topo-node[data-clickable="true"]{cursor:pointer}
+.am-topo-avatar-bg{fill:var(--dsw-alias-bg-base,#ffffff);stroke:rgba(156,163,175,.55);stroke-width:1.8;transition:stroke .15s,stroke-width .15s}
+.am-topo-node:hover .am-topo-avatar-bg{stroke-width:2.2}
+.am-topo-node[data-state=waiting] .am-topo-avatar-bg{stroke:rgba(34,197,94,.72)}
+.am-topo-node[data-state=working] .am-topo-avatar-bg{stroke:#f59e0b;stroke-width:2.2}
+.am-topo-node[data-state=spawning] .am-topo-avatar-bg{stroke:rgba(245,158,11,.78)}
+.am-topo-node[data-state=queued] .am-topo-avatar-bg{stroke:rgba(107,114,128,.55)}
+.am-topo-node[data-state=failed] .am-topo-avatar-bg{stroke:#dc2626;stroke-width:2.2}
+.am-topo-node[data-state=killed]{opacity:.52}
+.am-topo-node[data-state=killed] .am-topo-avatar-bg{stroke:rgba(156,163,175,.45)}
+.am-topo-node[data-selected="true"] .am-topo-avatar-bg{stroke-width:2.6}
+.am-topo-mascot{image-rendering:pixelated}
+.am-topo-name{fill:var(--dsw-alias-label-primary,#111827);font-size:12.5px;font-weight:600}
+.am-topo-status{fill:var(--dsw-alias-label-tertiary,#6b7280);font-size:11.5px;font-weight:400}
+.am-topo-edge{fill:none;stroke:rgba(128,128,128,.42);stroke-width:1.4;stroke-linecap:round}
+.am-topo-edge.peer{stroke-dasharray:3 3;stroke:rgba(128,128,128,.35)}
 .am-topo-edge.paused{stroke:#dc2626;stroke-dasharray:4 3}
-.am-swarm-board{display:flex;flex-direction:column;gap:6px}
-.am-post{padding:6px 9px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16));font-size:var(--am-text-sm)}
-.am-post[data-urgent=true]{border-color:rgba(220,38,38,.5);background:rgba(220,38,38,.05)}
+.am-topo-spawn{fill:none;stroke:rgba(128,128,128,.34);stroke-width:1.4;stroke-linecap:round;stroke-dasharray:4 3}
+.am-topo-overview{display:flex;flex-direction:column;gap:10px;padding:11px 12px;border-radius:var(--am-radius-lg);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.04))}
+.am-topo-section{display:flex;flex-direction:column;gap:4px;min-width:0}
+.am-topo-section-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.am-topo-label{font-size:11px;font-weight:600;color:var(--dsw-alias-label-tertiary,#6b7280);letter-spacing:.02em}
+.am-topo-goal-text{font-size:var(--am-text-sm);color:var(--dsw-alias-label-primary,#111827);line-height:1.5;white-space:pre-wrap;word-break:break-word}
+.am-topo-goal-text[data-clamped="true"]{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.am-topo-charter-text{font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563);line-height:1.45;white-space:pre-wrap;word-break:break-word;padding:6px 8px;border-radius:var(--am-radius-sm);background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.07));border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
+.am-topo-chips{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.am-topo-chip{display:inline-flex;align-items:center;gap:4px;height:21px;padding:0 7px;border-radius:var(--am-radius-pill);font-size:11px;font-weight:500;background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.09));color:var(--dsw-alias-label-secondary,#4b5563);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
+.am-topo-chip[data-tone="warn"]{background:rgba(245,158,11,.12);color:#b45309;border-color:rgba(245,158,11,.32)}
+.am-topo-chip[data-tone="danger"]{background:rgba(220,38,38,.10);color:#dc2626;border-color:rgba(220,38,38,.30)}
+.am-topo-chip[data-tone="ok"]{background:rgba(34,197,94,.11);color:#15803d;border-color:rgba(34,197,94,.28)}
+.am-topo-roster{display:flex;flex-direction:column;gap:5px;padding-top:8px;border-top:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
+.am-topo-roster-item{display:flex;align-items:flex-start;gap:8px;width:100%;padding:6px 8px;border-radius:var(--am-radius-sm);border:0.5px solid transparent;background:transparent;text-align:left;cursor:pointer;transition:background .12s,border-color .12s}
+.am-topo-roster-item:hover{background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.08));border-color:var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
+.am-topo-roster-item[data-selected="true"]{background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.10));border-color:var(--dsw-alias-border-l2,rgba(128,128,128,.28))}
+.am-topo-roster-dot{width:7px;height:7px;border-radius:50%;margin-top:5px;flex:none}
+.am-topo-roster-main{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.am-topo-roster-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:var(--am-text-xs)}
+.am-topo-roster-name{font-weight:600;color:var(--dsw-alias-label-primary,#111827)}
+.am-topo-roster-meta{color:var(--dsw-alias-label-tertiary,#6b7280);font-size:11px}
+.am-topo-roster-scope{font-size:11.5px;color:var(--dsw-alias-label-secondary,#4b5563);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-swarm-board{display:flex;flex-direction:column;gap:8px}
+.am-post{padding:10px 12px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22));background:var(--dsw-alias-bg-base,#fff);box-shadow:0 1px 3px rgba(0,0,0,.03);font-size:var(--am-text-sm);display:flex;flex-direction:column;gap:7px}
+.am-post[data-kind="result"]{border-left:2.5px solid rgba(34,197,94,.65)}
+.am-post[data-kind="question"]{border-left:2.5px solid rgba(245,158,11,.7)}
+.am-post[data-kind="blocker"]{border-left:2.5px solid rgba(220,38,38,.7)}
+.am-post[data-kind="brief"],.am-post[data-kind="directive"]{border-left:2.5px solid rgba(77,107,254,.55)}
+.am-post[data-urgent=true]{border-color:rgba(220,38,38,.5);background:rgba(220,38,38,.04)}
 .am-post-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:var(--dsw-alias-label-tertiary,#6b7280);font-size:var(--am-text-xs)}
-.am-post-from,.am-post-to{color:var(--dsw-alias-label-secondary,#4b5563);font-weight:500}
-.am-arrow{opacity:.7}
-.am-post-body{margin-top:3px;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-primary,#111827)}
+.am-post-seq{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;color:var(--dsw-alias-label-tertiary,#9ca3af)}
+.am-post-meta-right{margin-left:auto;display:inline-flex;align-items:center;gap:5px;flex:none}
+.am-board-pill{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px 0 5px;border-radius:var(--am-radius-pill);border:1px solid rgba(128,128,128,.24);background:rgba(128,128,128,.08);color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-xs);font-weight:500;line-height:1;white-space:nowrap;transition:background .12s,border-color .12s}
+button.am-board-pill{cursor:pointer}
+button.am-board-pill:hover{filter:brightness(.96)}
+.am-board-pill[data-adapter="dsh"]{border-color:rgba(77,107,254,.30);background:rgba(77,107,254,.10)}
+.am-board-pill[data-adapter="qoder"]{border-color:rgba(42,219,92,.36);background:rgba(42,219,92,.11)}
+.am-board-pill[data-adapter="antigravity"]{border-color:rgba(49,134,255,.32);background:rgba(49,134,255,.10)}
+.am-board-pill[data-adapter="claude"]{border-color:rgba(201,106,75,.34);background:rgba(201,106,75,.10)}
+.am-board-pill[data-adapter="codex"]{border-color:rgba(132,102,246,.34);background:rgba(132,102,246,.10)}
+.am-board-pill[data-role="host"]{border-color:var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.1));padding:0 8px}
+.am-board-pill[data-role="all"]{border-color:rgba(99,102,241,.3);background:rgba(99,102,241,.09);padding:0 8px}
+.am-post-kind{display:inline-flex;align-items:center;height:19px;padding:0 6px;border-radius:var(--am-radius-xs);background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.10));color:var(--dsw-alias-label-secondary,#4b5563);font-size:10.5px;font-weight:500;white-space:nowrap}
+.am-post-kind[data-kind="result"]{background:rgba(34,197,94,.12);color:#15803d}
+.am-post-kind[data-kind="question"]{background:rgba(245,158,11,.13);color:#b45309}
+.am-post-kind[data-kind="blocker"]{background:rgba(220,38,38,.12);color:#b91c1c}
+.am-post-kind[data-kind="brief"],.am-post-kind[data-kind="directive"]{background:rgba(77,107,254,.11);color:#3b56d9}
+.am-arrow{opacity:.55;font-size:11px}
+.am-post-body{white-space:pre-wrap;word-break:break-word;line-height:1.55;color:var(--dsw-alias-label-primary,#111827)}
 .am-restores{padding:8px 10px;border-radius:var(--am-radius-md);border:0.5px solid rgba(245,158,11,.5);background:rgba(245,158,11,.06);font-size:var(--am-text-sm);color:#b45309;display:flex;flex-direction:column;gap:2px}
+
+/* swarm composer bar, @Agent slot capsules & popover */
+.am-swarm-strip{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--am-space-3);padding:7px 11px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.05));font-size:var(--am-text-sm)}
+.am-swarm-strip-main{display:flex;align-items:center;gap:var(--am-space-2);min-width:0;flex-wrap:wrap}
+.am-swarm-bar{display:flex;flex-direction:column;gap:6px;padding:6px 14px 4px;border-bottom:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
+.am-swarm-bar-top{display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-2);flex-wrap:wrap;font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-slot-row{display:flex;align-items:center;flex-wrap:wrap;gap:var(--am-space-2)}
+.am-slot-chip{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 6px 0 7px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.32));background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-xs);font-weight:500;max-width:100%}
+.am-slot-chip[data-open="true"]{border-color:var(--dsw-alias-label-primary,#111827)}
+.am-slot-btn{display:inline-flex;align-items:center;gap:5px;border:0;background:transparent;padding:0;color:inherit;font:inherit;cursor:pointer;white-space:nowrap}
+.am-slot-meta{color:var(--dsw-alias-label-tertiary,#6b7280);font-weight:400;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-slot-pop{position:absolute;left:12px;right:12px;bottom:calc(100% + 6px);z-index:45;padding:12px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.32));background:var(--dsw-alias-bg-base,#fff);box-shadow:0 14px 36px rgba(0,0,0,.18);display:flex;flex-direction:column;gap:10px}
+.am-slot-pop-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:var(--am-text-sm);font-weight:600}
+.am-slot-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%}
+.am-effort-pills{display:flex;flex-wrap:wrap;gap:4px}
+.am-pop-section{padding:4px 8px 2px;font-size:var(--am-text-xs);font-weight:600;color:var(--dsw-alias-label-tertiary,#6b7280)}
+
+/* right-side swarm dock */
+.am-dock{display:flex;flex-direction:column;height:100%;min-height:0;width:100%;padding:10px 12px 12px;gap:10px;box-sizing:border-box}
+.am-dock *{box-sizing:border-box}
+.am-dock-modebar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none}
+.am-seg{display:inline-flex;padding:2px;border-radius:var(--am-radius-sm);background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.12));gap:2px}
+.am-seg-btn{height:24px;padding:0 10px;border:0;border-radius:var(--am-radius-xs);background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-xs);font-weight:500;cursor:pointer;white-space:nowrap}
+.am-seg-btn[data-active="true"]{background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#111827);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.am-dock-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex:none}
+.am-dock-body{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding-right:2px}
+.am-dock-tabs{display:flex;gap:14px;border-bottom:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));flex:none}
+.am-dock-tabs .am-tab{padding:5px 1px 7px;font-size:var(--am-text-sm)}
+.am-tree-row{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));background:var(--dsw-alias-bg-layer-1,transparent)}
+.am-tree-row[data-depth="1"]{margin-left:14px;border-left:2px solid var(--dsw-alias-border-l2,rgba(128,128,128,.35))}
+.am-tree-row[data-depth="2"]{margin-left:28px;border-left:2px solid rgba(59,130,246,.45)}
+.am-tree-row[data-selected="true"]{border-color:var(--dsw-alias-label-primary,#111827)}
+.am-tree-row[data-clickable="true"]{cursor:pointer;transition:background .12s,border-color .12s}
+.am-tree-row[data-clickable="true"]:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.06));border-color:var(--dsw-alias-border-l2,rgba(128,128,128,.36))}
+.am-tree-row-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.am-tree-row-actions{display:inline-flex;align-items:center;gap:4px;flex:none}
+.am-member-strip{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;flex:none}
+.am-member-pill{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 9px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-xs);font-weight:500;cursor:pointer;white-space:nowrap;flex:none}
+.am-member-pill[data-active="true"]{background:var(--dsw-alias-label-primary,#111827);border-color:transparent;color:var(--dsw-alias-bg-base,#fff)}
+.am-board-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:none}
+.am-tag{display:inline-flex;align-items:center;padding:1px 6px;border-radius:var(--am-radius-xs);background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.12));color:var(--dsw-alias-label-secondary,#4b5563);font-size:10.5px;font-weight:500;white-space:nowrap}
+.am-code-wrap{position:relative;margin:0 0 8px}
+.am-code-wrap pre{margin:0}
+.am-code-copy{position:absolute;top:6px;right:6px;height:22px;padding:0 7px;border-radius:var(--am-radius-xs);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-xs);cursor:pointer;opacity:.75;transition:opacity .12s}
+.am-code-copy:hover{opacity:1;color:var(--dsw-alias-label-primary,#111827)}
+.am-scroll-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
+.am-scroll-bottom{position:absolute;right:12px;bottom:10px;z-index:10;height:26px;padding:0 10px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.32));background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-xs);font-weight:500;cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,.12)}
+.am-typing{display:inline-flex;align-items:center;gap:6px;font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);padding:2px 0}
+.am-typing-pulse{width:6px;height:6px;border-radius:var(--am-radius-pill);background:currentColor;animation:am-pulse 1.1s ease-in-out infinite}
+@keyframes am-pulse{0%,100%{opacity:.25;transform:scale(.85)}50%{opacity:1;transform:scale(1.15)}}
 `;
 
     const RIGHT_TAB_ID = 'agent-mesh-chat';
 
     let appCtx = null;
+    let injectedSessionsSvc = null;
+    let injectedWorkspacesSvc = null;
+    let injectedUiWorkspaceSvc = null;
+    let injectedLayoutSvc = null;
     let takeoverDispose = null;
     let takeoverSignature = '';
     let warnedMissingStatus = false;
+
+    function getSessionsService(ctx) {
+      return (
+        ctx?.get?.('sessions') ||
+        ctx?.sessions ||
+        injectedSessionsSvc ||
+        appCtx?.get?.('sessions') ||
+        appCtx?.sessions ||
+        null
+      );
+    }
+
+    function getWorkspacesService(ctx) {
+      return (
+        ctx?.get?.('workspaces') ||
+        ctx?.workspaces ||
+        injectedWorkspacesSvc ||
+        appCtx?.get?.('workspaces') ||
+        appCtx?.workspaces ||
+        null
+      );
+    }
+
+    function getUiWorkspaceService(ctx) {
+      return (
+        ctx?.get?.('uiWorkspace') ||
+        ctx?.uiWorkspace ||
+        injectedUiWorkspaceSvc ||
+        appCtx?.get?.('uiWorkspace') ||
+        appCtx?.uiWorkspace ||
+        null
+      );
+    }
+
+    function getLayoutService(ctx) {
+      return (
+        ctx?.get?.('layout') ||
+        ctx?.layout ||
+        injectedLayoutSvc ||
+        appCtx?.get?.('layout') ||
+        appCtx?.layout ||
+        null
+      );
+    }
 
     function AgentLogo(props) {
       const id = props.adapterId === 'dsh-native' ? 'dsh' : props.adapterId;
@@ -773,6 +1008,8 @@ window.__ModuleLoader__.load({
       if (id === 'qoder') return 'Qoder CLI';
       if (id === 'antigravity') return 'Antigravity';
       if (id === 'dsh') return 'DeepSeek Harness';
+      if (id === 'codex') return 'Codex';
+      if (id === 'claude') return 'Claude Code';
       return title || id;
     }
 
@@ -783,12 +1020,43 @@ window.__ModuleLoader__.load({
       'accept-edits': '接受编辑',
       acceptedits: '接受编辑',
       dontask: '不询问',
-      yolo: '全权自动',
+      yolo: '完全访问权限',
+      bypass: '完全访问权限',
+      'bypass-permissions': '完全访问权限',
+      bypasspermissions: '完全访问权限',
+      'full-access': '完全访问权限',
+      full_access: '完全访问权限',
       'read-only': '只读',
       readonly: '只读',
       architect: '架构',
       ask: '每次询问',
     };
+    const PERMISSION_POLICY_OPTIONS = [
+      {
+        id: 'auto_allow',
+        label: '完全访问权限',
+        shortLabel: '完全访问',
+        desc: '自动放行工具读写文件与执行命令',
+      },
+      {
+        id: 'ask_user',
+        label: '人工审批',
+        shortLabel: '每次询问',
+        desc: '工具执行前弹出审批确认',
+      },
+      {
+        id: 'read_only',
+        label: '仅允许只读',
+        shortLabel: '仅只读',
+        desc: '仅允许读取与检索，拦截修改操作',
+      },
+      {
+        id: 'deny_all',
+        label: '全部拒绝',
+        shortLabel: '全部拒绝',
+        desc: '拒绝全部工具执行请求',
+      },
+    ];
     const EFFORT_LABELS = {
       off: '关闭',
       none: '关闭',
@@ -803,6 +1071,68 @@ window.__ModuleLoader__.load({
     function localizeOption(map, id, fallback) {
       const key = String(id || '');
       return map[key] || map[key.toLowerCase()] || fallback || key;
+    }
+
+    /** Handles both flat ACP config options and grouped `{ group, name, options }` lists. */
+    function flattenConfigOptions(rawOptions) {
+      if (!Array.isArray(rawOptions)) return [];
+      const out = [];
+      for (const entry of rawOptions) {
+        if (!entry || typeof entry !== 'object') continue;
+        if (Array.isArray(entry.options)) {
+          const groupLabel = entry.name || entry.group || '';
+          for (const child of entry.options) {
+            if (!child || typeof child !== 'object' || child.value === undefined) continue;
+            out.push({
+              id: String(child.value),
+              label: child.name || String(child.value),
+              ...(groupLabel ? { group: groupLabel } : {}),
+              ...(child.description ? { description: child.description } : {}),
+            });
+          }
+          continue;
+        }
+        if (entry.value === undefined) continue;
+        out.push({
+          id: String(entry.value),
+          label: entry.name || String(entry.value),
+          ...(entry.description ? { description: entry.description } : {}),
+        });
+      }
+      return out;
+    }
+
+    function renderSelectOptions(options) {
+      const hasGroups = options.some((opt) => opt.group);
+      if (!hasGroups) {
+        return options.map((opt) =>
+          h('option', { key: opt.id, value: opt.id, title: opt.description || undefined }, opt.label),
+        );
+      }
+      const groups = [];
+      const byGroup = new Map();
+      for (const opt of options) {
+        const key = opt.group || '';
+        if (!byGroup.has(key)) {
+          const bucket = [];
+          byGroup.set(key, bucket);
+          groups.push([key, bucket]);
+        }
+        byGroup.get(key).push(opt);
+      }
+      return groups.map(([groupLabel, items]) =>
+        groupLabel
+          ? h(
+              'optgroup',
+              { key: groupLabel, label: groupLabel },
+              ...items.map((opt) =>
+                h('option', { key: opt.id, value: opt.id, title: opt.description || undefined }, opt.label),
+              ),
+            )
+          : items.map((opt) =>
+              h('option', { key: opt.id, value: opt.id, title: opt.description || undefined }, opt.label),
+            ),
+      );
     }
 
     function extractCaps(adapter, liveSession) {
@@ -820,15 +1150,13 @@ window.__ModuleLoader__.load({
       const modelCfg = (caps.configOptions || []).find(
         (o) => o.category === 'model' || o.id === 'model',
       );
-      if (modelCfg && Array.isArray(modelCfg.options) && modelCfg.options.length > 0) {
+      const modelCfgOptions = modelCfg ? flattenConfigOptions(modelCfg.options) : [];
+      if (modelCfg && modelCfgOptions.length > 0) {
         models = {
           source: 'config',
           configId: modelCfg.id,
           currentId: String(modelCfg.currentValue || ''),
-          options: modelCfg.options.map((o) => ({
-            id: String(o.value),
-            label: o.name || String(o.value),
-          })),
+          options: modelCfgOptions,
         };
       } else if (caps.models?.availableModels?.length) {
         models = {
@@ -837,6 +1165,7 @@ window.__ModuleLoader__.load({
           options: caps.models.availableModels.map((m) => ({
             id: m.modelId,
             label: m.name || m.modelId,
+            ...(m.description ? { description: m.description } : {}),
           })),
         };
       }
@@ -845,15 +1174,13 @@ window.__ModuleLoader__.load({
       const effortCfg = (caps.configOptions || []).find(
         (o) => o.category === 'thought_level' || /reason|thought|effort/i.test(o.id),
       );
-      if (effortCfg && Array.isArray(effortCfg.options) && effortCfg.options.length > 0) {
+      const effortCfgOptions = effortCfg ? flattenConfigOptions(effortCfg.options) : [];
+      if (effortCfg && effortCfgOptions.length > 0) {
         efforts = {
           configId: effortCfg.id,
           label: effortCfg.name || '思考强度',
           currentId: String(effortCfg.currentValue || ''),
-          options: effortCfg.options.map((o) => ({
-            id: String(o.value),
-            label: o.name || String(o.value),
-          })),
+          options: effortCfgOptions,
         };
       }
 
@@ -864,6 +1191,7 @@ window.__ModuleLoader__.load({
           options: caps.modes.availableModes.map((m) => ({
             id: m.id,
             label: m.name || m.id,
+            ...(m.description ? { description: m.description } : {}),
           })),
         };
       }
@@ -884,12 +1212,20 @@ window.__ModuleLoader__.load({
       selectedModelByPair: new Map(),
       selectedEffortByPair: new Map(),
       selectedModeByPair: new Map(),
+      selectedPermissionByPair: new Map(),
       busyPairs: new Set(),
       diffByPair: new Map(),
       probingIds: new Set(),
       autoProbedOnce: new Set(),
+      prewarmedAt: new Map(),
       nudgedIds: new Set(),
       seenInList: new Set(),
+      recentlyCreatedDshIds: new Map(),
+      closingSessionIds: new Set(),
+      closingSwarmIds: new Set(),
+      deletingBindingIds: new Set(),
+      clearingBindingIds: new Set(),
+      sessionsLoaded: false,
       commandsByPair: new Map(),
       usageByPair: new Map(),
       tokenTotalsByPair: new Map(),
@@ -898,6 +1234,13 @@ window.__ModuleLoader__.load({
       queueByPair: new Map(),
       statsByPair: new Map(),
       splitSessionId: null,
+      rightPaneMode: 'chat',
+      rightSwarmId: null,
+      rightSwarmTab: 'graph',
+      rightInspectMember: null,
+      swarmDraftBySession: new Map(),
+      sessionFeedBySessionId: new Map(),
+      hydratedFeedSessions: new Set(),
       swarms: [],
       swarmWarnings: new Map(),
       activityBySession: new Map(),
@@ -907,6 +1250,7 @@ window.__ModuleLoader__.load({
       lastError: '',
       sseState: 'connecting',
       notifyTimer: null,
+      notifyRaf: null,
 
       notify() {
         for (const fn of this.listeners) {
@@ -920,13 +1264,36 @@ window.__ModuleLoader__.load({
         }
       },
 
-      /** Coalesces the burst of SSE-driven updates into one render per 100 ms. */
+      /** Coalesces SSE-driven updates to animation-frame cadence (60fps) for smooth streaming. */
       scheduleNotify() {
-        if (this.notifyTimer) return;
+        if (this.notifyRaf || this.notifyTimer) return;
+        if (typeof requestAnimationFrame === 'function') {
+          this.notifyRaf = requestAnimationFrame(() => {
+            this.notifyRaf = null;
+            this.notify();
+          });
+          return;
+        }
         this.notifyTimer = setTimeout(() => {
           this.notifyTimer = null;
           this.notify();
-        }, 100);
+        }, 16);
+      },
+
+      prewarmAgent(adapterId, cwd) {
+        if (!adapterId) return;
+        const effectiveCwd = cwd || this.settings?.defaultCwd || '';
+        if (!effectiveCwd) return;
+        const adapter = this.adapters.find((a) => a.id === adapterId);
+        if (adapter && (!adapter.found || !adapter.enabled)) return;
+        const key = `${adapterId}:${effectiveCwd}`;
+        const last = this.prewarmedAt.get(key) || 0;
+        if (Date.now() - last < 15_000) return;
+        this.prewarmedAt.set(key, Date.now());
+        void apiJson('/agent-mesh/api/prewarm', {
+          method: 'POST',
+          body: JSON.stringify({ adapterId, cwd: effectiveCwd }),
+        }).catch(() => {});
       },
 
       setError(text) {
@@ -1017,8 +1384,11 @@ window.__ModuleLoader__.load({
       retain() {
         this.refCount += 1;
         if (this.refCount === 1) {
-          void this.refreshState();
-          this.connectSse();
+          if (typeof EventSource !== 'undefined') {
+            this.connectSse();
+          } else {
+            void this.refreshState();
+          }
         }
       },
 
@@ -1032,16 +1402,23 @@ window.__ModuleLoader__.load({
           clearTimeout(this.notifyTimer);
           this.notifyTimer = null;
         }
+        if (this.refCount === 0 && this.notifyRaf && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(this.notifyRaf);
+          this.notifyRaf = null;
+        }
       },
 
       applySnapshot(data) {
-        this.adapters = data.adapters || [];
-        this.settings = data.settings || this.settings;
-        this.sessions = data.sessions || [];
-        this.pendingApprovals = data.pendingApprovals || [];
+        if (Array.isArray(data.adapters)) this.adapters = data.adapters;
+        if (data.settings) this.settings = data.settings;
+        if (Array.isArray(data.sessions)) {
+          this.sessions = data.sessions;
+          this.sessionsLoaded = true;
+        }
+        if (Array.isArray(data.pendingApprovals)) this.pendingApprovals = data.pendingApprovals;
         if (data.bindings) {
           this.bindings = data.bindings;
-          for (const id of Object.keys(this.targetBySession)) {
+          for (const id of [...this.targetBySession.keys()]) {
             if (!this.bindings[id]) this.targetBySession.delete(id);
           }
           for (const [dshId, b] of Object.entries(this.bindings)) {
@@ -1064,6 +1441,9 @@ window.__ModuleLoader__.load({
             }
             if (b.modeId && !this.selectedModeByPair.has(pair)) {
               this.selectedModeByPair.set(pair, b.modeId);
+            }
+            if (b.permissionPolicy && !this.selectedPermissionByPair.has(pair)) {
+              this.selectedPermissionByPair.set(pair, b.permissionPolicy);
             }
           }
         }
@@ -1149,6 +1529,192 @@ window.__ModuleLoader__.load({
           method: 'POST',
           body: JSON.stringify(payload ?? {}),
         });
+      },
+
+      async spawnSwarmMember(swarmId, payload) {
+        const result = await apiJson(
+          `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/members`,
+          {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          },
+        );
+        if (this.sseState !== 'open') await this.refreshSwarms();
+        return result;
+      },
+
+      getSwarmDraft(sessionId) {
+        return (
+          this.swarmDraftBySession.get(sessionId) || {
+            active: false,
+            permissionCeiling: 'workspace_full',
+            slots: [],
+          }
+        );
+      },
+
+      setSwarmDraft(sessionId, patch) {
+        if (!sessionId) return;
+        const prev = this.getSwarmDraft(sessionId);
+        this.swarmDraftBySession.set(sessionId, { ...prev, ...patch });
+        this.notify();
+      },
+
+      addSwarmSlot(sessionId, adapterId, options = {}) {
+        if (!sessionId || !adapterId) return null;
+        const prev = this.getSwarmDraft(sessionId);
+        if (options.reuseExisting) {
+          const existing = prev.slots.find((slot) => slot.adapterId === adapterId);
+          if (existing) {
+            this.ensureProbed(adapterId);
+            return existing;
+          }
+        }
+        const permission = prev.permissionCeiling || 'workspace_full';
+        const slot = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          adapterId,
+          name: '',
+          model: '',
+          reasoningEffort: '',
+          permission,
+          workspaceMode: permission === 'read_only' ? 'inherit' : 'worktree',
+        };
+        this.swarmDraftBySession.set(sessionId, {
+          ...prev,
+          active: true,
+          slots: [...prev.slots, slot],
+        });
+        this.ensureProbed(adapterId);
+        this.notify();
+        return slot;
+      },
+
+      updateSwarmSlot(sessionId, slotId, patch) {
+        if (!sessionId) return;
+        const prev = this.getSwarmDraft(sessionId);
+        this.swarmDraftBySession.set(sessionId, {
+          ...prev,
+          slots: prev.slots.map((slot) => (slot.id === slotId ? { ...slot, ...patch } : slot)),
+        });
+        this.notify();
+      },
+
+      removeSwarmSlot(sessionId, slotId) {
+        if (!sessionId) return;
+        const prev = this.getSwarmDraft(sessionId);
+        this.swarmDraftBySession.set(sessionId, {
+          ...prev,
+          slots: prev.slots.filter((slot) => slot.id !== slotId),
+        });
+        this.notify();
+      },
+
+      findSwarmForSession(dshSessionId) {
+        if (!dshSessionId) return null;
+        const candidateIds = new Set();
+        const target = this.targetBySession.get(dshSessionId);
+        if (target) {
+          const bound = this.boundSessionByPair.get(`${dshSessionId}:${target}`);
+          if (bound) candidateIds.add(bound);
+        }
+        for (const [pair, sid] of this.boundSessionByPair.entries()) {
+          if (pair.startsWith(`${dshSessionId}:`)) candidateIds.add(sid);
+        }
+        if (candidateIds.size === 0) return null;
+        return (
+          this.swarms.find(
+            (entry) =>
+              candidateIds.has(entry.coordinatorSessionId) ||
+              (entry.members || []).some((m) => m.sessionId && candidateIds.has(m.sessionId)),
+          ) || null
+        );
+      },
+
+      setRightPaneState(patch) {
+        if (patch.mode) this.rightPaneMode = patch.mode;
+        if (patch.dshSessionId !== undefined) this.splitSessionId = patch.dshSessionId;
+        if (patch.swarmId !== undefined) this.rightSwarmId = patch.swarmId;
+        if (patch.tab) this.rightSwarmTab = patch.tab;
+        if (patch.memberName !== undefined) this.rightInspectMember = patch.memberName;
+        this.notify();
+      },
+
+      appendSessionFeed(sessionId, te) {
+        if (!sessionId || !te) return;
+        const list = this.sessionFeedBySessionId.get(sessionId) || [];
+        const pushItem = (item) => {
+          const last = list[list.length - 1];
+          if (
+            last &&
+            (item.role === 'assistant' || item.role === 'thought') &&
+            last.role === item.role &&
+            last.streaming
+          ) {
+            const updated = [...list.slice(0, -1), { ...last, text: last.text + item.text }];
+            this.sessionFeedBySessionId.set(sessionId, updated);
+          } else {
+            const next = [
+              ...list,
+              { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, ...item },
+            ];
+            if (next.length > 120) next.splice(0, next.length - 120);
+            this.sessionFeedBySessionId.set(sessionId, next);
+          }
+          this.scheduleNotify();
+        };
+
+        if (te.type === 'thought_delta') {
+          pushItem({ role: 'thought', text: te.text, streaming: true });
+        } else if (te.type === 'text_delta') {
+          pushItem({ role: 'assistant', text: te.text, streaming: true });
+        } else if (te.type === 'tool_call') {
+          pushItem({
+            role: 'tool',
+            text: te.title || te.kind || '工具调用',
+            toolCallId: te.toolCallId,
+            status: te.status,
+            kind: te.kind,
+            ...(te.content ? { content: te.content } : {}),
+          });
+        } else if (te.type === 'tool_update') {
+          const idx = list.findIndex((m) => m.role === 'tool' && m.toolCallId === te.toolCallId);
+          if (idx >= 0) {
+            const next = [...list];
+            next[idx] = {
+              ...next[idx],
+              ...(te.title ? { text: te.title } : {}),
+              ...(te.status ? { status: te.status } : {}),
+              ...(te.content ? { content: te.content } : {}),
+            };
+            this.sessionFeedBySessionId.set(sessionId, next);
+            this.scheduleNotify();
+          }
+        } else if (te.type === 'permission_requested') {
+          pushItem({ role: 'tool', text: `等待授权：${te.title}`, status: 'pending' });
+        }
+      },
+
+      async loadSessionHistory(sessionId) {
+        if (!sessionId || this.hydratedFeedSessions.has(sessionId)) return;
+        this.hydratedFeedSessions.add(sessionId);
+        try {
+          const view = await apiJson(sessionUrl(sessionId, ''));
+          const events = view?.session?.recentEvents;
+          if (Array.isArray(events) && events.length > 0 && !(this.sessionFeedBySessionId.get(sessionId)?.length > 0)) {
+            for (const te of events) {
+              this.trackActivity(sessionId, te);
+              this.appendSessionFeed(sessionId, te);
+            }
+          }
+          if (view?.session?.plan && Array.isArray(view.session.plan)) {
+            const prev = this.activityBySession.get(sessionId) || {};
+            this.activityBySession.set(sessionId, { ...prev, plan: view.session.plan });
+          }
+          this.notify();
+        } catch {
+          this.hydratedFeedSessions.delete(sessionId);
+        }
       },
 
       upsertSwarm(detail) {
@@ -1267,7 +1833,7 @@ window.__ModuleLoader__.load({
       },
 
       ensureProbed(adapterId) {
-        if (!adapterId || adapterId === 'dsh') return;
+        if (!adapterId) return;
         const adapter = this.adapters.find((a) => a.id === adapterId);
         if (!adapter || !adapter.found || !adapter.enabled) return;
         if (adapter.capabilities || this.autoProbedOnce.has(adapterId)) return;
@@ -1277,7 +1843,7 @@ window.__ModuleLoader__.load({
 
       connectSse() {
         if (typeof EventSource === 'undefined' || this.es) return;
-        const es = new EventSource('/agent-mesh/api/events');
+        const es = new EventSource('/agent-mesh/api/events?lite=1');
         this.es = es;
         this.sseState = 'connecting';
         es.onopen = () => {
@@ -1299,8 +1865,21 @@ window.__ModuleLoader__.load({
           }
           try {
             if (ev.type === 'snapshot') {
+              const hasInlineSwarms =
+                Array.isArray(ev.swarms) &&
+                (ev.swarms.length === 0 || Array.isArray(ev.swarms[0]?.board));
+              if (hasInlineSwarms) {
+                this.swarms = ev.swarms;
+              }
               this.applySnapshot(ev);
-              void this.refreshSwarms();
+              if (!hasInlineSwarms) void this.refreshSwarms();
+              return;
+            }
+            if (ev.type === 'capabilities_updated' && ev.adapterId && ev.capabilities) {
+              this.adapters = this.adapters.map((a) =>
+                a.id === ev.adapterId ? { ...a, capabilities: ev.capabilities } : a,
+              );
+              this.scheduleNotify();
               return;
             }
             if (ev.type === 'bindings_updated') {
@@ -1335,7 +1914,10 @@ window.__ModuleLoader__.load({
               ev.type === 'session_spawned'
             ) {
               if (ev.view && this.mergeSessionView(ev.view)) {
-                if (ev.type === 'session_closed') this.activityBySession.delete(ev.view.session.id);
+                if (ev.type === 'session_closed') {
+                  this.activityBySession.delete(ev.view.session.id);
+                  this.clearBoundSession(ev.view.session.id);
+                }
                 this.syncSessionDerived();
                 this.scheduleNotify();
                 return;
@@ -1345,8 +1927,17 @@ window.__ModuleLoader__.load({
                 return;
               }
               const status = ev.type === 'session_closed' ? 'closed' : ev.status;
+              if (ev.type === 'session_closed' && ev.sessionId) {
+                this.activityBySession.delete(ev.sessionId);
+                this.clearBoundSession(ev.sessionId);
+              }
               if (this.patchSession(ev.sessionId, { status })) this.scheduleNotify();
               else void this.refreshState();
+              return;
+            }
+            if (ev.type === 'config_updated' && ev.settings) {
+              this.settings = ev.settings;
+              this.scheduleNotify();
               return;
             }
             if (ev.type === 'session_merged' || ev.type === 'config_updated') {
@@ -1363,6 +1954,26 @@ window.__ModuleLoader__.load({
           if (sid === acpSessionId) return pair;
         }
         return null;
+      },
+
+      clearBoundSession(acpSessionId) {
+        if (!acpSessionId) return;
+        for (const [pair, sid] of [...this.boundSessionByPair.entries()]) {
+          if (sid === acpSessionId) this.boundSessionByPair.delete(pair);
+        }
+      },
+
+      findDshSessionByAcpSession(acpSessionId) {
+        if (!acpSessionId) return '';
+        for (const [dshId, binding] of Object.entries(this.bindings)) {
+          if (binding?.acpSessionId === acpSessionId) return dshId;
+        }
+        const pair = this.findPairByBoundSession(acpSessionId);
+        if (pair) {
+          const splitAt = pair.lastIndexOf(':');
+          if (splitAt > 0) return pair.slice(0, splitAt);
+        }
+        return '';
       },
 
       appendMessage(pair, item) {
@@ -1413,6 +2024,7 @@ window.__ModuleLoader__.load({
 
       appendTurnEvent(acpSessionId, te) {
         this.trackActivity(acpSessionId, te);
+        this.appendSessionFeed(acpSessionId, te);
         const pair = this.findPairByBoundSession(acpSessionId);
         if (!pair || !te) return;
         if (te.type === 'thought_delta') {
@@ -1483,13 +2095,13 @@ window.__ModuleLoader__.load({
       },
 
       isExternal(sessionId) {
-        return this.targetFor(sessionId) !== 'dsh';
+        return this.targetBySession.has(sessionId);
       },
 
       externalIds() {
         const ids = [];
         for (const [id, adapterId] of this.targetBySession.entries()) {
-          if (adapterId && adapterId !== 'dsh') ids.push(id);
+          if (adapterId) ids.push(id);
         }
         return ids;
       },
@@ -1516,24 +2128,37 @@ window.__ModuleLoader__.load({
         this.notify();
       },
 
-      async setTarget(sessionId, adapterId) {
+      async setTarget(sessionId, adapterId, options = {}) {
         if (!sessionId || sessionId === '__hero__') return;
-        if (adapterId === 'dsh') {
+        if (adapterId === 'dsh' && !options.takeover) {
+          const binding = this.bindings[sessionId];
+          const boundIds = collectAcpSessionsForDsh(sessionId);
           this.targetBySession.delete(sessionId);
+          clearBoundPairsForDsh(sessionId);
           syncTakeover();
           this.notify();
+          for (const acpId of boundIds) {
+            const view = this.sessions.find((v) => v.session?.id === acpId);
+            if (!this.sessionsLoaded || (view && view.session?.status !== 'closed')) {
+              await closeAcpSessionSafe(acpId, {
+                worktree: Boolean(view?.worktree) || binding?.workspaceMode === 'worktree',
+              }).catch((error) => this.reportError(error, '关闭会话失败'));
+            }
+          }
           try {
             await deleteBinding(sessionId);
           } catch (error) {
             this.reportError(error, '解除绑定失败');
           }
-          await this.refreshState();
+          if (this.sseState !== 'open') await this.refreshState();
           return;
         }
+        markDshSessionTouched(sessionId);
         const cwd = resolveSessionCwd(appCtx, sessionId);
         this.targetBySession.set(sessionId, adapterId);
         syncTakeover();
         this.notify();
+        this.prewarmAgent(adapterId, cwd);
         await persistBinding(sessionId, adapterId, {
           title: displayAdapterName(adapterId),
           cwd,
@@ -1542,14 +2167,42 @@ window.__ModuleLoader__.load({
         if (this.messageCount(sessionId) === 0) {
           await renameDshSession(sessionId, displayAdapterName(adapterId));
         }
-        await this.refreshState();
+        if (this.sseState !== 'open') await this.refreshState();
       },
     };
 
-    function useMeshStore() {
+    function shallowEqual(a, b) {
+      if (Object.is(a, b)) return true;
+      if (Array.isArray(a) && Array.isArray(b)) {
+        if (a.length !== b.length) return false;
+        for (let i = 0; i < a.length; i += 1) {
+          if (!Object.is(a[i], b[i])) return false;
+        }
+        return true;
+      }
+      return false;
+    }
+
+    function useMeshStore(selector) {
       const [, setTick] = React.useState(0);
-      React.useEffect(() => store.subscribe(() => setTick((n) => n + 1)), []);
-      return store;
+      const selRef = React.useRef(null);
+      const prevRef = React.useRef(null);
+      selRef.current = selector;
+      const current = typeof selector === 'function' ? selector(store) : store;
+      prevRef.current = current;
+      React.useEffect(
+        () =>
+          store.subscribe(() => {
+            if (typeof selRef.current === 'function') {
+              const next = selRef.current(store);
+              if (shallowEqual(prevRef.current, next)) return;
+              prevRef.current = next;
+            }
+            setTick((n) => n + 1);
+          }),
+        [],
+      );
+      return current;
     }
 
     function resolveSessionCwd(ctx, sessionId) {
@@ -1577,31 +2230,207 @@ window.__ModuleLoader__.load({
       return store.settings?.defaultCwd || '';
     }
 
+    const NEW_DSH_SESSION_GRACE_MS = 10_000;
+
+    function markDshSessionTouched(dshSessionId) {
+      if (!dshSessionId || dshSessionId === '__hero__') return;
+      store.recentlyCreatedDshIds.set(dshSessionId, Date.now());
+    }
+
+    function isRecentlyCreatedDshSession(dshSessionId) {
+      const ts = store.recentlyCreatedDshIds.get(dshSessionId);
+      if (!ts) return false;
+      if (Date.now() - ts > NEW_DSH_SESSION_GRACE_MS) {
+        store.recentlyCreatedDshIds.delete(dshSessionId);
+        return false;
+      }
+      return true;
+    }
+
+    function getArchivedDshSessionIds() {
+      try {
+        const ids = getWorkspacesService()?.list?.getSnapshot?.()?.archivedSessionIds;
+        if (Array.isArray(ids) && ids.length > 0) return new Set(ids);
+      } catch (error) {
+        console.warn('[agent-mesh] could not read archived sessions:', error);
+      }
+      return new Set();
+    }
+
+    function isDshSessionArchived(dshSessionId, listSnap, archivedIds) {
+      if (!dshSessionId) return false;
+      const set = archivedIds || getArchivedDshSessionIds();
+      if (set.has(dshSessionId)) return true;
+      const row = listSnap?.byId?.[dshSessionId];
+      return Boolean(row && (row.archived || row.archivedAt));
+    }
+
+    function isDshSessionOpenable(dshSessionId, listSnap, archivedIds) {
+      if (!dshSessionId || dshSessionId === '__hero__') return false;
+      const snap = listSnap || getSessionsService()?.list?.getSnapshot?.();
+      if (isDshSessionArchived(dshSessionId, snap, archivedIds)) return false;
+      if (snap && snap.phase === 'ready') {
+        return Boolean(snap.byId?.[dshSessionId]);
+      }
+      return true;
+    }
+
+    function collectAcpSessionsForDsh(dshSessionId) {
+      const ids = new Set();
+      const binding = store.bindings[dshSessionId];
+      if (binding?.acpSessionId) ids.add(binding.acpSessionId);
+      const prefix = `${dshSessionId}:`;
+      for (const [pair, acpId] of store.boundSessionByPair.entries()) {
+        if (pair.startsWith(prefix) && acpId) ids.add(acpId);
+      }
+      return [...ids];
+    }
+
+    function clearBoundPairsForDsh(dshSessionId) {
+      const prefix = `${dshSessionId}:`;
+      for (const pair of [...store.boundSessionByPair.keys()]) {
+        if (pair.startsWith(prefix)) store.boundSessionByPair.delete(pair);
+      }
+    }
+
+    async function clearBindingAcpSession(dshSessionId, binding) {
+      if (!dshSessionId || !binding?.adapterId || !binding.acpSessionId) return;
+      if (store.clearingBindingIds.has(dshSessionId)) return;
+      store.clearingBindingIds.add(dshSessionId);
+      try {
+        await apiJson(`/agent-mesh/api/bindings/${encodeURIComponent(dshSessionId)}`, {
+          method: 'POST',
+          body: JSON.stringify({
+            adapterId: binding.adapterId,
+            acpSessionId: '',
+          }),
+        });
+        if (store.bindings[dshSessionId]) {
+          const next = { ...store.bindings[dshSessionId] };
+          delete next.acpSessionId;
+          store.bindings = { ...store.bindings, [dshSessionId]: next };
+        }
+      } catch (error) {
+        store.reportError(error, '更新已归档会话绑定失败');
+      } finally {
+        store.clearingBindingIds.delete(dshSessionId);
+      }
+    }
+
+    async function closeAcpSessionSafe(acpSessionId, options = {}) {
+      if (!acpSessionId || store.closingSessionIds.has(acpSessionId)) return;
+      store.closingSessionIds.add(acpSessionId);
+      try {
+        const dependentSwarms = store.swarms.filter(
+          (entry) => entry?.coordinatorSessionId === acpSessionId && entry?.swarm?.id,
+        );
+        for (const entry of dependentSwarms) {
+          const swarmId = entry.swarm.id;
+          if (store.closingSwarmIds.has(swarmId)) continue;
+          store.closingSwarmIds.add(swarmId);
+          try {
+            await store.swarmAction(swarmId, '/shutdown', {});
+            store.swarms = store.swarms.filter((item) => item.swarm.id !== swarmId);
+          } catch (error) {
+            console.warn('[agent-mesh] shutdown dependent swarm failed:', error);
+          } finally {
+            store.closingSwarmIds.delete(swarmId);
+          }
+        }
+        await closeAcpSession(acpSessionId, options);
+        store.clearBoundSession(acpSessionId);
+        store.activityBySession.delete(acpSessionId);
+        store.patchSession(acpSessionId, { status: 'closed' });
+        store.notify();
+      } finally {
+        store.closingSessionIds.delete(acpSessionId);
+      }
+    }
+
     function pruneDeadBindings() {
-      const sessions = appCtx?.get?.('sessions');
+      const sessions = getSessionsService();
       const snap = sessions?.list?.getSnapshot?.();
-      if (!snap || snap.phase !== 'ready') return;
-      const byId = snap.byId || {};
-      for (const id of store.externalIds()) {
-        if (byId[id]) {
-          store.seenInList.add(id);
+      const archivedIds = getArchivedDshSessionIds();
+      const ready = Boolean(snap && snap.phase === 'ready');
+      if (!ready && archivedIds.size === 0) return;
+
+      const byId = snap?.byId || {};
+      const candidateIds = new Set([
+        ...store.externalIds(),
+        ...Object.keys(store.bindings || {}),
+      ]);
+      let changed = false;
+
+      for (const id of candidateIds) {
+        if (!id || id === '__hero__') continue;
+        const binding = store.bindings[id];
+        const acpIds = collectAcpSessionsForDsh(id);
+
+        // 1. Archived DSH session: keep binding metadata for unarchive, but shut down live ACP processes & swarms.
+        if (isDshSessionArchived(id, snap, archivedIds)) {
+          store.nudgedIds.delete(id);
+          const liveIds = acpIds.filter((acpId) => {
+            if (!store.sessionsLoaded) return true;
+            const view = store.sessions.find((v) => v.session?.id === acpId);
+            return Boolean(view && view.session?.status !== 'closed');
+          });
+          if (liveIds.length > 0 || binding?.acpSessionId) {
+            clearBoundPairsForDsh(id);
+            changed = true;
+            for (const acpId of liveIds) {
+              void closeAcpSessionSafe(acpId, { worktree: false }).catch((error) =>
+                store.reportError(error, '清理已归档会话失败'),
+              );
+            }
+            if (binding?.acpSessionId) {
+              void clearBindingAcpSession(id, binding);
+            }
+          }
           continue;
         }
-        if (!store.seenInList.has(id)) continue;
-        store.seenInList.delete(id);
-        store.targetBySession.delete(id);
-        const binding = store.bindings[id];
-        if (binding?.acpSessionId) {
-          void closeAcpSession(binding.acpSessionId, {
-            worktree: binding.workspaceMode === 'worktree',
-          }).catch((error) => store.reportError(error, '清理已删除会话失败'));
+
+        if (!ready) continue;
+
+        if (byId[id]) {
+          store.seenInList.add(id);
+          store.recentlyCreatedDshIds.delete(id);
+          continue;
         }
-        void deleteBinding(id).catch((error) => store.reportError(error, '解除绑定失败'));
+
+        // 2. Deleted DSH session: absent from ready list (skip brand-new sessions still registering with DSH).
+        if (!store.seenInList.has(id) && isRecentlyCreatedDshSession(id)) continue;
+
+        store.seenInList.delete(id);
+        store.recentlyCreatedDshIds.delete(id);
+        store.nudgedIds.delete(id);
+        store.targetBySession.delete(id);
+        clearBoundPairsForDsh(id);
+        changed = true;
+
+        for (const acpId of acpIds) {
+          const view = store.sessions.find((v) => v.session?.id === acpId);
+          if (!store.sessionsLoaded || (view && view.session?.status !== 'closed')) {
+            void closeAcpSessionSafe(acpId, {
+              worktree: Boolean(view?.worktree) || binding?.workspaceMode === 'worktree',
+            }).catch((error) => store.reportError(error, '清理已删除会话失败'));
+          }
+        }
+        if (binding && !store.deletingBindingIds.has(id)) {
+          store.deletingBindingIds.add(id);
+          void deleteBinding(id)
+            .catch((error) => store.reportError(error, '解除绑定失败'))
+            .finally(() => store.deletingBindingIds.delete(id));
+        }
+      }
+
+      if (changed) {
+        syncTakeover();
+        store.scheduleNotify();
       }
     }
 
     function keepRowsVisible() {
-      const sessions = appCtx?.get?.('sessions');
+      const sessions = getSessionsService();
       if (!sessions?.handleSessionStatus) {
         if (!warnedMissingStatus) {
           warnedMissingStatus = true;
@@ -1609,9 +2438,12 @@ window.__ModuleLoader__.load({
         }
         return;
       }
-      const byId = sessions.list?.getSnapshot?.()?.byId || {};
+      const snap = sessions.list?.getSnapshot?.();
+      const byId = snap?.byId || {};
+      const archivedIds = getArchivedDshSessionIds();
       for (const id of store.externalIds()) {
         if (store.nudgedIds.has(id)) continue;
+        if (isDshSessionArchived(id, snap, archivedIds)) continue;
         const row = byId[id];
         if (!row) continue;
         store.nudgedIds.add(id);
@@ -1665,11 +2497,51 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function openDshSession(sessionId) {
+    function openDshSession(sessionId, options = {}) {
+      if (!sessionId) return false;
       try {
-        appCtx?.get?.('uiWorkspace')?.openSession?.(sessionId);
+        if (options.adapterId) {
+          store.targetBySession.set(sessionId, options.adapterId);
+          if (options.acpSessionId) {
+            store.boundSessionByPair.set(`${sessionId}:${options.adapterId}`, options.acpSessionId);
+          }
+          syncTakeover();
+          store.notify();
+        }
+        const uiWorkspace = getUiWorkspaceService();
+        const layout = getLayoutService();
+        let opened = false;
+        if (typeof uiWorkspace?.openSession === 'function') {
+          uiWorkspace.openSession(sessionId);
+          opened = true;
+        } else {
+          const sessions = getSessionsService();
+          if (typeof sessions?.openSession === 'function') {
+            sessions.openSession(sessionId);
+            opened = true;
+          } else if (typeof sessions?.select === 'function') {
+            sessions.select(sessionId);
+            opened = true;
+          }
+        }
+        if (typeof layout?.selectPanel === 'function') {
+          layout.selectPanel(null);
+        }
+        if (!opened) {
+          store.setError('无法打开关联对话：未检测到 DSH 工作区导航服务。');
+          return false;
+        }
+        if (typeof requestAnimationFrame === 'function' && typeof document !== 'undefined') {
+          requestAnimationFrame(() => {
+            const input = document.querySelector('.am-mesh .am-editor, .am-mesh .am-textarea');
+            input?.focus?.();
+          });
+        }
+        return true;
       } catch (error) {
         console.warn('[agent-mesh] open session failed:', error);
+        store.reportError(error, '打开关联对话失败');
+        return false;
       }
     }
 
@@ -1680,8 +2552,11 @@ window.__ModuleLoader__.load({
       const match = Array.isArray(workspaces?.items)
         ? workspaces.items.find((w) => w.path && cwd && w.path.toLowerCase() === cwd.toLowerCase())
         : undefined;
-      if (match?.workspaceId) return sessions.create({ workspaceId: match.workspaceId });
-      return sessions.create(cwd ? { cwd } : {});
+      const created = match?.workspaceId
+        ? await sessions.create({ workspaceId: match.workspaceId })
+        : await sessions.create(cwd ? { cwd } : {});
+      if (typeof created === 'string' && created) markDshSessionTouched(created);
+      return created;
     }
 
     async function persistBinding(dshSessionId, adapterId, extra) {
@@ -1730,26 +2605,38 @@ window.__ModuleLoader__.load({
       syncTakeover();
       store.notify();
       openDshSession(sessionId);
+      if (mode === 'inherit') store.prewarmAgent(adapterId, cwd);
       await persistBinding(sessionId, adapterId, {
         title: displayAdapterName(adapterId),
         cwd,
         workspaceMode: mode,
       });
       await renameDshSession(sessionId, displayAdapterName(adapterId));
-      await store.refreshState();
+      if (store.sseState !== 'open') await store.refreshState();
       return sessionId;
     }
 
     async function sendToExternalAgent(opts) {
       const { sessionKey, adapterId, prompt, cwd, content, attachments } = opts;
       const pair = `${sessionKey}:${adapterId}`;
-      const boundSessionId = store.boundSessionByPair.get(pair);
+      const rawBoundSessionId = store.boundSessionByPair.get(pair);
+      const rawBoundView = rawBoundSessionId
+        ? store.sessions.find((v) => v.session?.id === rawBoundSessionId)
+        : null;
+      const boundSessionId =
+        rawBoundSessionId && rawBoundView?.session?.status === 'closed'
+          ? undefined
+          : rawBoundSessionId;
       const wsMode = store.getWorkspaceMode(sessionKey);
       const adapter = store.adapters.find((a) => a.id === adapterId);
       const modelId = store.selectedModelByPair.get(pair) || adapter?.defaultModelId;
       const reasoningEffort =
         store.selectedEffortByPair.get(pair) || adapter?.defaultReasoningEffort;
       const modeId = store.selectedModeByPair.get(pair) || adapter?.defaultModeId;
+      const permissionPolicy =
+        store.selectedPermissionByPair.get(pair) ||
+        adapter?.permissionPolicy ||
+        store.settings?.defaultPermissionPolicy;
 
       if (store.busyPairs.has(pair)) return false;
       store.busyPairs.add(pair);
@@ -1776,6 +2663,7 @@ window.__ModuleLoader__.load({
             modelId: modelId || undefined,
             reasoningEffort: reasoningEffort || undefined,
             modeId: modeId || undefined,
+            permissionPolicy: permissionPolicy || undefined,
           }),
         });
 
@@ -1808,10 +2696,11 @@ window.__ModuleLoader__.load({
           modelId,
           reasoningEffort,
           modeId,
+          permissionPolicy,
         });
         if (isFirstTurn) await renameDshSession(sessionKey, title);
 
-        await store.refreshState();
+        if (store.sseState !== 'open') await store.refreshState();
       } catch (err) {
         store.appendMessage(pair, {
           role: 'error',
@@ -1861,7 +2750,14 @@ window.__ModuleLoader__.load({
       );
       store.notify();
 
-      const boundSessionId = store.boundSessionByPair.get(pair);
+      const rawBoundSessionId = store.boundSessionByPair.get(pair);
+      const rawBoundView = rawBoundSessionId
+        ? store.sessions.find((v) => v.session?.id === rawBoundSessionId)
+        : null;
+      const boundSessionId =
+        rawBoundSessionId && rawBoundView?.session?.status === 'closed'
+          ? undefined
+          : rawBoundSessionId;
       if (boundSessionId) {
         try {
           await cancelSession(boundSessionId);
@@ -1887,54 +2783,55 @@ window.__ModuleLoader__.load({
       });
     }
 
-    /** Small markdown subset: fenced code, inline code, bold, links, paragraphs. */
-    function renderInline(text, keyPrefix) {
-      const nodes = [];
+    /** Small markdown subset with 512-entry LRU parse cache and one-click code copy. */
+    const MARKDOWN_CACHE_MAX = 512;
+    const markdownBlocksCache = new Map();
+
+    function tokenizeInline(text) {
+      const tokens = [];
       const pattern = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\[[^\]\n]+\]\([^)\s]+\))/g;
       let last = 0;
       let match;
-      let index = 0;
       while ((match = pattern.exec(text)) !== null) {
-        if (match.index > last) nodes.push(text.slice(last, match.index));
+        if (match.index > last) tokens.push(text.slice(last, match.index));
         const token = match[0];
         if (token.startsWith('`')) {
-          nodes.push(h('code', { key: `${keyPrefix}-${index++}` }, token.slice(1, -1)));
+          tokens.push({ t: 'code', v: token.slice(1, -1) });
         } else if (token.startsWith('**')) {
-          nodes.push(h('strong', { key: `${keyPrefix}-${index++}` }, token.slice(2, -2)));
+          tokens.push({ t: 'bold', v: token.slice(2, -2) });
         } else {
           const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(token);
-          nodes.push(
-            h('a', { key: `${keyPrefix}-${index++}`, href: link[2], target: '_blank', rel: 'noreferrer' }, link[1]),
-          );
+          tokens.push({ t: 'link', v: link[1], href: link[2] });
         }
         last = match.index + token.length;
       }
-      if (last < text.length) nodes.push(text.slice(last));
-      return nodes;
+      if (last < text.length) tokens.push(text.slice(last));
+      return tokens;
     }
 
-    function Markdown(props) {
-      const blocks = [];
-      const lines = String(props.text || '').split('\n');
+    function parseMarkdownBlocks(rawText) {
+      const key = String(rawText || '');
+      const hit = markdownBlocksCache.get(key);
+      if (hit) {
+        markdownBlocksCache.delete(key);
+        markdownBlocksCache.set(key, hit);
+        return hit;
+      }
+      const parsed = [];
+      const lines = key.split('\n');
       let buffer = [];
       let fence = null;
       let fenceLines = [];
-      const flushParagraph = (key) => {
+      const flushParagraph = (keyPrefix) => {
         if (buffer.length === 0) return;
         const paragraphs = buffer.join('\n').split(/\n{2,}/);
         for (const [pIndex, para] of paragraphs.entries()) {
           const pieces = para.split('\n');
-          blocks.push(
-            h(
-              'p',
-              { key: `${key}-p${pIndex}` },
-              ...pieces.map((piece, lineIndex) =>
-                lineIndex === 0
-                  ? renderInline(piece, `${key}-p${pIndex}-${lineIndex}`)
-                  : h(React.Fragment, { key: `${key}-p${pIndex}-${lineIndex}` }, h('br'), ...renderInline(piece, `${key}-p${pIndex}-${lineIndex}`)),
-              ),
-            ),
-          );
+          parsed.push({
+            type: 'para',
+            key: `${keyPrefix}-p${pIndex}`,
+            lines: pieces.map((piece) => tokenizeInline(piece)),
+          });
         }
         buffer = [];
       };
@@ -1946,9 +2843,7 @@ window.__ModuleLoader__.load({
             fence = fenceMatch[1] || '';
             fenceLines = [];
           } else {
-            blocks.push(
-              h('pre', { key: `code-${lineIndex}` }, h('code', null, fenceLines.join('\n'))),
-            );
+            parsed.push({ type: 'code', key: `code-${lineIndex}`, code: fenceLines.join('\n') });
             fence = null;
             fenceLines = [];
           }
@@ -1961,13 +2856,78 @@ window.__ModuleLoader__.load({
         buffer.push(line);
       }
       if (fence !== null) {
-        blocks.push(h('pre', { key: 'code-open' }, h('code', null, fenceLines.join('\n'))));
+        parsed.push({ type: 'code', key: 'code-open', code: fenceLines.join('\n') });
       }
       flushParagraph('tail');
-      return h('div', { className: 'am-md' }, ...blocks);
+      markdownBlocksCache.set(key, parsed);
+      if (markdownBlocksCache.size > MARKDOWN_CACHE_MAX) {
+        const oldest = markdownBlocksCache.keys().next();
+        if (!oldest.done) markdownBlocksCache.delete(oldest.value);
+      }
+      return parsed;
     }
 
-    function ThoughtBlock(props) {
+    function renderTokens(tokens, keyPrefix) {
+      return tokens.map((tok, index) => {
+        if (typeof tok === 'string') return tok;
+        if (tok.t === 'code') return h('code', { key: `${keyPrefix}-${index}` }, tok.v);
+        if (tok.t === 'bold') return h('strong', { key: `${keyPrefix}-${index}` }, tok.v);
+        return h(
+          'a',
+          { key: `${keyPrefix}-${index}`, href: tok.href, target: '_blank', rel: 'noreferrer' },
+          tok.v,
+        );
+      });
+    }
+
+    function CopyCodeButton(props) {
+      const [copied, setCopied] = React.useState(false);
+      const copy = () => {
+        try {
+          navigator?.clipboard?.writeText?.(props.code);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1400);
+        } catch {
+          // Clipboard may be unavailable in headless contexts.
+        }
+      };
+      return h(
+        'button',
+        { type: 'button', className: 'am-code-copy', title: '复制代码', onClick: copy },
+        copied ? '已复制' : '复制',
+      );
+    }
+
+    const Markdown = memoComponent(function Markdown(props) {
+      const parsed = parseMarkdownBlocks(props.text);
+      const blocks = parsed.map((block) => {
+        if (block.type === 'code') {
+          return h(
+            'div',
+            { key: block.key, className: 'am-code-wrap' },
+            h('pre', null, h('code', null, block.code)),
+            h(CopyCodeButton, { code: block.code }),
+          );
+        }
+        return h(
+          'p',
+          { key: block.key },
+          ...block.lines.map((lineTokens, lineIndex) =>
+            lineIndex === 0
+              ? renderTokens(lineTokens, `${block.key}-${lineIndex}`)
+              : h(
+                  React.Fragment,
+                  { key: `${block.key}-${lineIndex}` },
+                  h('br'),
+                  ...renderTokens(lineTokens, `${block.key}-${lineIndex}`),
+                ),
+          ),
+        );
+      });
+      return h('div', { className: 'am-md' }, ...blocks);
+    });
+
+    const ThoughtBlock = memoComponent(function ThoughtBlock(props) {
       const [open, setOpen] = React.useState(false);
       return h(
         'div',
@@ -1979,7 +2939,7 @@ window.__ModuleLoader__.load({
         ),
         open ? h('div', { className: 'am-think-body' }, props.text) : null,
       );
-    }
+    });
 
     const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
@@ -2115,7 +3075,7 @@ window.__ModuleLoader__.load({
       return { summary: summaries.join(' · '), body: parts.join('\n\n') || '(无文本内容)' };
     }
 
-    function ToolRow(props) {
+    const ToolRow = memoComponent(function ToolRow(props) {
       const message = props.message;
       const [open, setOpen] = React.useState(false);
       const detail = describeToolContent(message.content);
@@ -2141,7 +3101,7 @@ window.__ModuleLoader__.load({
         ),
         open && detail ? h('pre', { className: 'am-tool-detail' }, detail.body) : null,
       );
-    }
+    });
 
     function PlanBlock(props) {
       const entries = props.entries || [];
@@ -2244,57 +3204,130 @@ window.__ModuleLoader__.load({
       if (stats?.turns) parts.push(`${stats.turns} 轮`);
       if (stats?.sentChars) parts.push(`发 ${fmt(stats.sentChars)} 字`);
       if (stats?.recvChars) parts.push(`收 ${fmt(stats.recvChars)} 字`);
+      if (parts.length === 0 && !totals) return null;
       return h(
         'span',
-        { className: 'am-meter', title: `该 Agent 未上报上下文用量（ACP usage_update）${totalText}` },
+        { className: 'am-meter', title: `该 Agent 未上报上下文用量${totalText}` },
         h('span', null, parts.length ? `用量未上报 · ${parts.join(' · ')}` : '用量未上报'),
       );
     }
 
     function TranscriptView(props) {
+      const bodyRef = React.useRef(null);
       const bottomRef = React.useRef(null);
+      const stickyRef = React.useRef(null);
+      if (stickyRef.current === null) stickyRef.current = true;
+      const [showJump, setShowJump] = React.useState(false);
+
+      const handleScroll = () => {
+        const el = bodyRef.current;
+        if (!el) return;
+        const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+        stickyRef.current = nearBottom;
+        setShowJump((prev) => (prev === !nearBottom ? prev : !nearBottom));
+      };
+
       React.useEffect(() => {
-        bottomRef.current?.scrollIntoView?.({ block: 'end' });
-      }, [props.messages.length, props.messages[props.messages.length - 1]?.text]);
+        if (stickyRef.current) {
+          bottomRef.current?.scrollIntoView?.({ block: 'end' });
+        }
+      }, [props.messages.length, props.messages[props.messages.length - 1]?.text, props.busy]);
+
+      const lastMsg = props.messages[props.messages.length - 1];
+      const waitingFirstToken = Boolean(props.busy) && !(lastMsg?.role === 'assistant' && lastMsg?.streaming);
 
       return h(
         'div',
-        { className: props.className || 'am-mesh-body' },
-        ...props.messages.map((m) => {
-          if (m.role === 'thought') return h(ThoughtBlock, { key: m.id, text: m.text });
-          if (m.role === 'tool') return h(ToolRow, { key: m.id, message: m });
-          if (m.role === 'user') {
+        { className: 'am-scroll-wrap' },
+        h(
+          'div',
+          { ref: bodyRef, className: props.className || 'am-mesh-body', onScroll: handleScroll },
+          ...props.messages.map((m) => {
+            if (m.role === 'thought') return h(ThoughtBlock, { key: m.id, text: m.text });
+            if (m.role === 'tool') return h(ToolRow, { key: m.id, message: m });
+            if (m.role === 'user') {
+              const hasSegments = Array.isArray(m.segments) && m.segments.length > 0;
+              return h(
+                'div',
+                { key: m.id, className: 'am-msg user' },
+                hasSegments
+                  ? m.segments.map((seg, idx) =>
+                      seg.type === 'agent' || seg.type === 'member'
+                        ? h(
+                            'span',
+                            {
+                              key: `seg-${idx}`,
+                              className: 'am-mention-pill in-msg',
+                              'data-kind': seg.type === 'member' ? 'member' : 'adapter',
+                              'data-adapter': seg.adapterId || '',
+                              title:
+                                seg.type === 'agent'
+                                  ? `智能体：${seg.label}${seg.meta ? ` (${seg.meta})` : ''}`
+                                  : `协同成员：@${seg.memberName || seg.label}`,
+                            },
+                            h(AgentLogo, { adapterId: seg.adapterId || 'dsh', size: 13 }),
+                            h('span', null, seg.label),
+                            seg.meta ? h('span', { className: 'am-mention-meta' }, `· ${seg.meta}`) : null,
+                          )
+                        : seg.text,
+                    )
+                  : m.text,
+                m.attachments && m.attachments.length
+                  ? h(
+                      'div',
+                      { className: 'am-attach-row' },
+                      ...m.attachments.map((item, index) =>
+                        h(
+                          'span',
+                          { key: index, className: 'am-chip' },
+                          item.preview ? h('img', { src: item.preview, alt: '' }) : null,
+                          h('span', { className: 'am-chip-name' }, item.name),
+                        ),
+                      ),
+                    )
+                  : null,
+              );
+            }
+            if (m.role === 'error') {
+              return h('div', { key: m.id, className: 'am-msg error' }, m.text);
+            }
             return h(
               'div',
-              { key: m.id, className: 'am-msg user' },
-              m.text,
-              m.attachments && m.attachments.length
-                ? h(
-                    'div',
-                    { className: 'am-attach-row' },
-                    ...m.attachments.map((item, index) =>
-                      h(
-                        'span',
-                        { key: index, className: 'am-chip' },
-                        item.preview ? h('img', { src: item.preview, alt: '' }) : null,
-                        h('span', { className: 'am-chip-name' }, item.name),
-                      ),
-                    ),
-                  )
-                : null,
+              { key: m.id, className: 'am-msg assistant' },
+              h(AgentFace, { adapterId: props.adapterId, size: 22 }),
+              h('div', { className: 'am-msg-body' }, h(Markdown, { text: m.text })),
             );
-          }
-          if (m.role === 'error') {
-            return h('div', { key: m.id, className: 'am-msg error' }, m.text);
-          }
-          return h(
-            'div',
-            { key: m.id, className: 'am-msg assistant' },
-            h(AgentFace, { adapterId: props.adapterId, size: 22 }),
-            h('div', { className: 'am-msg-body' }, h(Markdown, { text: m.text })),
-          );
-        }),
-        h('div', { ref: bottomRef }),
+          }),
+          waitingFirstToken
+            ? h(
+                'div',
+                { className: 'am-msg assistant' },
+                h(AgentFace, { adapterId: props.adapterId, size: 22 }),
+                h(
+                  'div',
+                  { className: 'am-typing' },
+                  h('span', { className: 'am-typing-pulse' }),
+                  h('span', null, '正在响应…'),
+                ),
+              )
+            : null,
+          h('div', { ref: bottomRef }),
+        ),
+        showJump
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'am-scroll-bottom',
+                onClick: () => {
+                  stickyRef.current = true;
+                  setShowJump(false);
+                  bottomRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' });
+                },
+              },
+              '↓ 回到底部',
+            )
+          : null,
       );
     }
 
@@ -2307,7 +3340,7 @@ window.__ModuleLoader__.load({
         } catch (error) {
           store.reportError(error, '提交审批失败');
         }
-        await store.refreshState();
+        if (store.sseState !== 'open') await store.refreshState();
       };
 
       return h(
@@ -2353,28 +3386,525 @@ window.__ModuleLoader__.load({
       );
     }
 
-    /** The one worktree switch: a toolbar button, never duplicated inside a menu. */
-    function WorktreeToggle(props) {
-      const on = props.mode === 'worktree';
+    function FolderIcon(props) {
+      const size = (props && props.size) || 14;
       return h(
-        'button',
+        'svg',
         {
-          type: 'button',
-          className: 'am-btn tiny',
-          'data-on': String(on),
-          title: on ? '新会话使用独立 Git 工作树' : '新会话直接使用当前目录',
-          onClick: () => props.onChange(on ? 'inherit' : 'worktree'),
+          width: size,
+          height: size,
+          viewBox: '0 0 16 16',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.4,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': true,
         },
-        on ? '独立工作树' : '当前目录',
+        h('path', { d: 'M2.2 4.4c0-.66.54-1.2 1.2-1.2h3l1.3 1.4h4.9c.66 0 1.2.54 1.2 1.2v5.8c0 .66-.54 1.2-1.2 1.2H3.4c-.66 0-1.2-.54-1.2-1.2V4.4Z' }),
+      );
+    }
+
+    function BranchIcon(props) {
+      const size = (props && props.size) || 14;
+      return h(
+        'svg',
+        {
+          width: size,
+          height: size,
+          viewBox: '0 0 16 16',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.4,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': true,
+        },
+        h('circle', { cx: 4.5, cy: 3.5, r: 1.5 }),
+        h('circle', { cx: 4.5, cy: 12.5, r: 1.5 }),
+        h('circle', { cx: 11.5, cy: 5.5, r: 1.5 }),
+        h('path', { d: 'M4.5 5v6M11.5 7c0 2.2-1.8 3.5-7 3.5' }),
+      );
+    }
+
+    function ShieldIcon(props) {
+      const size = (props && props.size) || 14;
+      return h(
+        'svg',
+        {
+          width: size,
+          height: size,
+          viewBox: '0 0 16 16',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.4,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': true,
+        },
+        h('path', { d: 'M8 2.2 12.8 4v3.8c0 2.8-1.9 4.9-4.8 6-2.9-1.1-4.8-3.2-4.8-6V4L8 2.2Z' }),
+      );
+    }
+
+    function useDismissPopover(open, setOpen, wrapRef) {
+      React.useEffect(() => {
+        if (!open) return undefined;
+        const onDoc = (event) => {
+          if (wrapRef.current && !wrapRef.current.contains(event.target)) setOpen(false);
+        };
+        const onKey = (event) => {
+          if (event.key === 'Escape') setOpen(false);
+        };
+        document.addEventListener('mousedown', onDoc);
+        document.addEventListener('keydown', onKey);
+        return () => {
+          document.removeEventListener('mousedown', onDoc);
+          document.removeEventListener('keydown', onKey);
+        };
+      }, [open]);
+    }
+
+    /** DSH-style workspace selector: inherit current directory vs isolated Git worktree. */
+    function WorktreeToggle(props) {
+      const [open, setOpen] = React.useState(false);
+      const wrapRef = React.useRef(null);
+      const on = props.mode === 'worktree';
+      useDismissPopover(open, setOpen, wrapRef);
+
+      const options = [
+        {
+          id: 'inherit',
+          title: '当前目录',
+          desc: '直接在当前工作区读写文件，不新建分支',
+          icon: h(FolderIcon, { size: 14 }),
+        },
+        {
+          id: 'worktree',
+          title: '独立工作树',
+          desc: '创建隔离 Git 分支与工作树，完成后可 Diff / 合并',
+          icon: h(BranchIcon, { size: 14 }),
+        },
+      ];
+
+      return h(
+        'div',
+        { className: 'am-switch-wrap', ref: wrapRef },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'am-tool-btn',
+            'data-on': String(on),
+            title: on ? '新会话使用独立 Git 工作树' : '新会话直接使用当前目录',
+            onClick: () => setOpen((v) => !v),
+          },
+          on ? h(BranchIcon, { size: 14 }) : h(FolderIcon, { size: 14 }),
+          h('span', null, on ? '独立工作树' : '当前目录'),
+          h('span', { className: 'am-switch-caret' }, open ? '▴' : '▾'),
+        ),
+        open
+          ? h(
+              'div',
+              { className: 'am-cfg-card', 'data-open': props.openDirection || 'up', role: 'menu' },
+              ...options.map((opt) =>
+                h(
+                  'button',
+                  {
+                    key: opt.id,
+                    type: 'button',
+                    role: 'menuitem',
+                    className: 'am-cfg-opt',
+                    'data-active': String((props.mode || 'inherit') === opt.id),
+                    'data-value': opt.id,
+                    onClick: () => {
+                      setOpen(false);
+                      props.onChange(opt.id);
+                    },
+                  },
+                  h('span', { className: 'am-cfg-opt-icon' }, opt.icon),
+                  h(
+                    'span',
+                    { className: 'am-cfg-opt-body' },
+                    h('span', { className: 'am-cfg-opt-title' }, opt.title),
+                    h('span', { className: 'am-cfg-opt-desc' }, opt.desc),
+                  ),
+                  (props.mode || 'inherit') === opt.id
+                    ? h('span', { className: 'am-menu-check', 'aria-hidden': true }, '✓')
+                    : null,
+                ),
+              ),
+            )
+          : null,
+      );
+    }
+
+    /** DSH-style unified Model + Reasoning Effort (+ optional Mode) floating card popover. */
+    function ModelConfigSwitch(props) {
+      const {
+        caps,
+        isProbing,
+        currentModelId,
+        currentEffortId,
+        currentModeId,
+        onModelChange,
+        onEffortChange,
+        onModeChange,
+      } = props;
+      const [open, setOpen] = React.useState(false);
+      const [view, setView] = React.useState('root');
+      const wrapRef = React.useRef(null);
+      useDismissPopover(open, setOpen, wrapRef);
+
+      const hasModels = Boolean(caps?.models && caps.models.options.length > 0);
+      const hasEfforts = Boolean(caps?.efforts && caps.efforts.options.length > 0);
+      const hasModes = Boolean(caps?.modes && caps.modes.options.length > 0);
+
+      if (!hasModels && !hasEfforts && !hasModes) {
+        return isProbing ? h('span', { className: 'am-notice' }, '读取模型中…') : null;
+      }
+
+      const activeModelOpt = hasModels
+        ? caps.models.options.find((o) => o.id === currentModelId) || caps.models.options[0]
+        : null;
+      const activeEffortOpt = hasEfforts
+        ? caps.efforts.options.find((o) => o.id === currentEffortId) || caps.efforts.options[0]
+        : null;
+      const activeModeOpt = hasModes
+        ? caps.modes.options.find((o) => o.id === currentModeId) || caps.modes.options[0]
+        : null;
+
+      const modelLabel = activeModelOpt ? activeModelOpt.label || activeModelOpt.id : '默认模型';
+      const effortLabel = activeEffortOpt
+        ? localizeOption(EFFORT_LABELS, activeEffortOpt.id, activeEffortOpt.label)
+        : '';
+      const modeLabel = activeModeOpt
+        ? localizeOption(MODE_LABELS, activeModeOpt.id, activeModeOpt.label)
+        : '';
+
+      const toggleOpen = () => {
+        setOpen((prev) => {
+          if (!prev) setView('root');
+          return !prev;
+        });
+      };
+
+      const renderModelOptions = () => {
+        const grouped = new Map();
+        const ungrouped = [];
+        for (const opt of caps.models.options) {
+          if (opt.group) {
+            if (!grouped.has(opt.group)) grouped.set(opt.group, []);
+            grouped.get(opt.group).push(opt);
+          } else {
+            ungrouped.push(opt);
+          }
+        }
+        const renderItem = (opt) =>
+          h(
+            'button',
+            {
+              key: opt.id,
+              type: 'button',
+              role: 'menuitem',
+              className: 'am-cfg-opt',
+              'data-active': String(opt.id === (activeModelOpt?.id || '')),
+              'data-value': opt.id,
+              onClick: () => {
+                setOpen(false);
+                setView('root');
+                onModelChange(opt.id);
+              },
+            },
+            h(
+              'span',
+              { className: 'am-cfg-opt-body' },
+              h('span', { className: 'am-cfg-opt-title' }, opt.label || opt.id),
+              opt.description ? h('span', { className: 'am-cfg-opt-desc' }, opt.description) : null,
+            ),
+            opt.id === (activeModelOpt?.id || '')
+              ? h('span', { className: 'am-menu-check', 'aria-hidden': true }, '✓')
+              : null,
+          );
+        const rows = ungrouped.map(renderItem);
+        for (const [groupName, items] of grouped.entries()) {
+          rows.push(h('div', { key: `g:${groupName}`, className: 'am-cfg-group' }, groupName));
+          for (const item of items) rows.push(renderItem(item));
+        }
+        return rows;
+      };
+
+      return h(
+        'div',
+        { className: 'am-switch-wrap', ref: wrapRef },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'am-tool-btn',
+            title: '模型与推理设置',
+            onClick: toggleOpen,
+          },
+          h('span', null, hasModels ? shorten(modelLabel, 24) : hasModes ? modeLabel : '配置'),
+          hasEfforts && effortLabel
+            ? h('span', { className: 'am-cfg-trigger-effort' }, effortLabel)
+            : null,
+          h('span', { className: 'am-switch-caret' }, open ? '▾' : '⌃'),
+        ),
+        open
+          ? h(
+              'div',
+              { className: 'am-cfg-card', role: 'menu', 'aria-label': '模型与推理设置' },
+              view === 'root'
+                ? h(
+                    React.Fragment,
+                    null,
+                    hasModels
+                      ? h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'am-cfg-row',
+                            onClick: () => setView('model'),
+                          },
+                          h('span', null, '模型'),
+                          h(
+                            'span',
+                            { className: 'am-cfg-val' },
+                            h('span', null, modelLabel),
+                            h('span', { 'aria-hidden': true }, '›'),
+                          ),
+                        )
+                      : null,
+                    hasEfforts
+                      ? h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'am-cfg-row',
+                            onClick: () => setView('effort'),
+                          },
+                          h('span', null, '推理等级'),
+                          h(
+                            'span',
+                            { className: 'am-cfg-val' },
+                            h('span', null, effortLabel),
+                            h('span', { 'aria-hidden': true }, '›'),
+                          ),
+                        )
+                      : null,
+                    hasModes
+                      ? h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'am-cfg-row',
+                            onClick: () => setView('mode'),
+                          },
+                          h('span', null, '运行模式'),
+                          h(
+                            'span',
+                            { className: 'am-cfg-val' },
+                            h('span', null, modeLabel),
+                            h('span', { 'aria-hidden': true }, '›'),
+                          ),
+                        )
+                      : null,
+                  )
+                : null,
+              view === 'model' && hasModels
+                ? h(
+                    React.Fragment,
+                    null,
+                    h(
+                      'div',
+                      { className: 'am-cfg-subhead' },
+                      h(
+                        'button',
+                        { type: 'button', className: 'am-cfg-back', onClick: () => setView('root') },
+                        '‹',
+                      ),
+                      h('span', null, '选择模型'),
+                    ),
+                    h('div', { className: 'am-cfg-list' }, ...renderModelOptions()),
+                  )
+                : null,
+              view === 'effort' && hasEfforts
+                ? h(
+                    React.Fragment,
+                    null,
+                    h(
+                      'div',
+                      { className: 'am-cfg-subhead' },
+                      h(
+                        'button',
+                        { type: 'button', className: 'am-cfg-back', onClick: () => setView('root') },
+                        '‹',
+                      ),
+                      h('span', null, '推理等级'),
+                    ),
+                    h(
+                      'div',
+                      { className: 'am-cfg-list' },
+                      ...caps.efforts.options.map((opt) =>
+                        h(
+                          'button',
+                          {
+                            key: opt.id,
+                            type: 'button',
+                            role: 'menuitem',
+                            className: 'am-cfg-opt',
+                            'data-active': String(opt.id === (activeEffortOpt?.id || '')),
+                            'data-value': opt.id,
+                            onClick: () => {
+                              setOpen(false);
+                              setView('root');
+                              onEffortChange(opt.id);
+                            },
+                          },
+                          h(
+                            'span',
+                            { className: 'am-cfg-opt-body' },
+                            h(
+                              'span',
+                              { className: 'am-cfg-opt-title' },
+                              localizeOption(EFFORT_LABELS, opt.id, opt.label),
+                            ),
+                            opt.description
+                              ? h('span', { className: 'am-cfg-opt-desc' }, opt.description)
+                              : null,
+                          ),
+                          opt.id === (activeEffortOpt?.id || '')
+                            ? h('span', { className: 'am-menu-check', 'aria-hidden': true }, '✓')
+                            : null,
+                        ),
+                      ),
+                    ),
+                  )
+                : null,
+              view === 'mode' && hasModes
+                ? h(
+                    React.Fragment,
+                    null,
+                    h(
+                      'div',
+                      { className: 'am-cfg-subhead' },
+                      h(
+                        'button',
+                        { type: 'button', className: 'am-cfg-back', onClick: () => setView('root') },
+                        '‹',
+                      ),
+                      h('span', null, '运行模式'),
+                    ),
+                    h(
+                      'div',
+                      { className: 'am-cfg-list' },
+                      ...caps.modes.options.map((m) =>
+                        h(
+                          'button',
+                          {
+                            key: m.id,
+                            type: 'button',
+                            role: 'menuitem',
+                            className: 'am-cfg-opt',
+                            'data-active': String(m.id === (activeModeOpt?.id || '')),
+                            'data-value': m.id,
+                            onClick: () => {
+                              setOpen(false);
+                              setView('root');
+                              onModeChange(m.id);
+                            },
+                          },
+                          h(
+                            'span',
+                            { className: 'am-cfg-opt-body' },
+                            h(
+                              'span',
+                              { className: 'am-cfg-opt-title' },
+                              localizeOption(MODE_LABELS, m.id, m.label),
+                            ),
+                            m.description
+                              ? h('span', { className: 'am-cfg-opt-desc' }, m.description)
+                              : null,
+                          ),
+                          m.id === (activeModeOpt?.id || '')
+                            ? h('span', { className: 'am-menu-check', 'aria-hidden': true }, '✓')
+                            : null,
+                        ),
+                      ),
+                    ),
+                  )
+                : null,
+            )
+          : null,
+      );
+    }
+
+    /** DSH-style permission policy pill + floating card popover. */
+    function PermissionSwitch(props) {
+      const [open, setOpen] = React.useState(false);
+      const wrapRef = React.useRef(null);
+      useDismissPopover(open, setOpen, wrapRef);
+      const current =
+        PERMISSION_POLICY_OPTIONS.find((p) => p.id === props.value) ||
+        PERMISSION_POLICY_OPTIONS[1];
+
+      return h(
+        'div',
+        { className: 'am-switch-wrap', ref: wrapRef },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'am-tool-btn',
+            'data-permission': current.id,
+            title: `工具执行权限：${current.label}`,
+            onClick: () => setOpen((v) => !v),
+          },
+          h(ShieldIcon, { size: 14 }),
+          h('span', null, current.shortLabel),
+          h('span', { className: 'am-switch-caret' }, open ? '▴' : '▾'),
+        ),
+        open
+          ? h(
+              'div',
+              { className: 'am-cfg-card', role: 'menu', 'aria-label': '工具执行权限' },
+              ...PERMISSION_POLICY_OPTIONS.map((p) =>
+                h(
+                  'button',
+                  {
+                    key: p.id,
+                    type: 'button',
+                    role: 'menuitem',
+                    className: 'am-cfg-opt',
+                    'data-active': String(p.id === current.id),
+                    'data-value': p.id,
+                    onClick: () => {
+                      setOpen(false);
+                      props.onChange(p.id);
+                    },
+                  },
+                  h(
+                    'span',
+                    { className: 'am-cfg-opt-body' },
+                    h('span', { className: 'am-cfg-opt-title' }, p.label),
+                    p.desc ? h('span', { className: 'am-cfg-opt-desc' }, p.desc) : null,
+                  ),
+                  p.id === current.id
+                    ? h('span', { className: 'am-menu-check', 'aria-hidden': true }, '✓')
+                    : null,
+                ),
+              ),
+            )
+          : null,
       );
     }
 
     /** The one agent switcher: same control in the native composer and in the takeover composer. */
     function AgentSwitch(props) {
-      const s = useMeshStore();
+      const adapters = useMeshStore((s) => s.adapters);
       const [open, setOpen] = React.useState(false);
       const wrapRef = React.useRef(null);
-      const external = s.adapters.filter((a) => a.found && a.enabled && a.id !== 'dsh');
+      const external = adapters.filter((a) => a.found && a.enabled && a.id !== 'dsh');
       const current = props.current || 'dsh';
 
       React.useEffect(() => {
@@ -2396,8 +3926,8 @@ window.__ModuleLoader__.load({
       if (external.length === 0) return null;
 
       const options = [
-        { id: 'dsh', title: 'DeepSeek Harness', hint: '本机主控' },
-        ...external.map((a) => ({ id: a.id, title: displayAdapterName(a.id, a.title), hint: 'ACP v1' })),
+        { id: 'dsh', title: displayAdapterName('dsh') },
+        ...external.map((a) => ({ id: a.id, title: displayAdapterName(a.id, a.title) })),
       ];
 
       return h(
@@ -2434,8 +3964,8 @@ window.__ModuleLoader__.load({
                     },
                   },
                   h(AgentFace, { adapterId: opt.id, size: 18 }),
-                  h('span', null, opt.title),
-                  h('span', { className: 'am-menu-hint' }, opt.hint),
+                  h('span', { className: 'am-menu-label' }, opt.title),
+                  current === opt.id ? h('span', { className: 'am-menu-check', 'aria-hidden': true }, '✓') : null,
                 ),
               ),
               props.onEnd
@@ -2449,13 +3979,13 @@ window.__ModuleLoader__.load({
                         type: 'button',
                         role: 'menuitem',
                         className: 'am-menu-item am-menu-danger',
+                        title: '关闭外部进程并清理工作树',
                         onClick: () => {
                           setOpen(false);
                           props.onEnd();
                         },
                       },
-                      h('span', null, '结束外部会话'),
-                      h('span', { className: 'am-menu-hint' }, '关闭进程并清理工作树'),
+                      h('span', { className: 'am-menu-label' }, '结束外部会话'),
                     ),
                   )
                 : null,
@@ -2464,26 +3994,861 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /** Detects an active `@query` immediately before the caret, including after CJK text or punctuation. */
+    function matchMentionTrigger(beforeText) {
+      const source = String(beforeText || '');
+      const match = /(?:^|[^A-Za-z0-9._%+-])@([^\s@]*)$/.exec(source);
+      if (!match) return null;
+      const query = match[1];
+      return {
+        query,
+        atOffset: source.length - query.length - 1,
+      };
+    }
+
+    /** Computes payload slots and disambiguated display/prompt names when multiple slots share an adapter (e.g. 2x DSH). */
+    function resolveSwarmSlots(slots) {
+      const list = Array.isArray(slots) ? slots : [];
+      const countByAdapter = new Map();
+      const usedNames = new Set();
+      for (const slot of list) {
+        if (!slot?.adapterId) continue;
+        countByAdapter.set(slot.adapterId, (countByAdapter.get(slot.adapterId) || 0) + 1);
+        if (slot.name && slot.name.trim()) {
+          usedNames.add(slot.name.trim().toLowerCase());
+        }
+      }
+      const seqByAdapter = new Map();
+      const labelById = new Map();
+      const tokenById = new Map();
+      const slotsPayload = [];
+      for (const slot of list) {
+        if (!slot?.adapterId) continue;
+        const baseTitle = displayAdapterName(slot.adapterId);
+        const total = countByAdapter.get(slot.adapterId) || 1;
+        const idx = (seqByAdapter.get(slot.adapterId) || 0) + 1;
+        seqByAdapter.set(slot.adapterId, idx);
+        let effectiveName = (slot.name || '').trim();
+        let displayLabel = effectiveName || (total > 1 ? `${baseTitle} #${idx}` : baseTitle);
+        if (!effectiveName && total > 1) {
+          let n = idx;
+          while (usedNames.has(`${slot.adapterId}-${n}`.toLowerCase())) n += 1;
+          effectiveName = `${slot.adapterId}-${n}`;
+          usedNames.add(effectiveName.toLowerCase());
+        }
+        const promptToken = effectiveName ? `@${effectiveName}` : `@${baseTitle}`;
+        labelById.set(slot.id, displayLabel);
+        tokenById.set(slot.id, promptToken);
+        slotsPayload.push({
+          adapterId: slot.adapterId,
+          ...(effectiveName ? { name: effectiveName } : {}),
+          ...(slot.model ? { model: slot.model } : {}),
+          ...(slot.reasoningEffort ? { reasoningEffort: slot.reasoningEffort } : {}),
+          ...(slot.permission ? { permission: slot.permission } : {}),
+          ...(slot.workspaceMode ? { workspaceMode: slot.workspaceMode } : {}),
+        });
+      }
+      return { slotsPayload, labelById, tokenById };
+    }
+
+    function buildSlotMetaSummary(slot, adapters) {
+      if (!slot) return '';
+      const adapter = (adapters || []).find((a) => a.id === slot.adapterId);
+      const caps = extractCaps(adapter, null);
+      const parts = [];
+      if (slot.model) {
+        const hit = caps.models?.options?.find((m) => m.id === slot.model);
+        parts.push(hit?.label || slot.model);
+      }
+      if (slot.reasoningEffort) {
+        parts.push(localizeOption(EFFORT_LABELS, slot.reasoningEffort, slot.reasoningEffort));
+      }
+      if (slot.permission === 'read_only') parts.push('只读');
+      return parts.join(' · ');
+    }
+
+    function createLogoDomElement(adapterId, size = 14) {
+      if (typeof document === 'undefined') return null;
+      const id = adapterId === 'dsh-native' ? 'dsh' : adapterId;
+      const mark = MARKS[id];
+      if (!mark) {
+        const span = document.createElement('span');
+        span.className = 'am-logo-fallback';
+        span.style.width = `${size}px`;
+        span.style.height = `${size}px`;
+        span.style.fontSize = `${Math.max(9, Math.round(size * 0.6))}px`;
+        span.textContent = String(id || '?').slice(0, 1).toUpperCase();
+        return span;
+      }
+      const SVG_NS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(SVG_NS, 'svg');
+      svg.setAttribute('class', 'am-logo');
+      svg.setAttribute('width', String(size));
+      svg.setAttribute('height', String(size));
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('aria-hidden', 'true');
+      if (mark.image) {
+        const img = document.createElementNS(SVG_NS, 'image');
+        img.setAttribute('href', mark.image);
+        img.setAttribute('width', '24');
+        img.setAttribute('height', '24');
+        svg.appendChild(img);
+      } else if (mark.paths) {
+        for (const part of mark.paths) {
+          const p = document.createElementNS(SVG_NS, 'path');
+          p.setAttribute('d', part.d);
+          p.setAttribute('fill', part.fill);
+          svg.appendChild(p);
+        }
+      } else if (mark.d) {
+        const p = document.createElementNS(SVG_NS, 'path');
+        p.setAttribute('d', mark.d);
+        p.setAttribute('fill', mark.fill);
+        svg.appendChild(p);
+      }
+      return svg;
+    }
+
+    function createMentionPillElement(opts) {
+      if (typeof document === 'undefined') return null;
+      const span = document.createElement('span');
+      span.className = 'am-mention-pill';
+      span.setAttribute('contenteditable', 'false');
+      span.setAttribute('data-kind', opts.kind || 'adapter');
+      span.setAttribute('data-adapter', opts.adapterId || 'dsh');
+      if (opts.slotId) span.setAttribute('data-slot-id', opts.slotId);
+      if (opts.memberName) span.setAttribute('data-member-name', opts.memberName);
+      span.setAttribute('data-open', String(Boolean(opts.open)));
+      span.title =
+        opts.title ||
+        (opts.kind === 'member'
+          ? `已选协同成员：@${opts.memberName || opts.label}`
+          : `已选智能体：${opts.label}（点击配置模型、推理强度与权限）`);
+
+      const logo = createLogoDomElement(opts.adapterId || 'dsh', 14);
+      if (logo) span.appendChild(logo);
+
+      const labelEl = document.createElement('span');
+      labelEl.className = 'am-mention-label';
+      labelEl.textContent = opts.label || '';
+      span.appendChild(labelEl);
+
+      const metaEl = document.createElement('span');
+      metaEl.className = 'am-mention-meta';
+      if (opts.meta) {
+        metaEl.textContent = `· ${opts.meta}`;
+      } else {
+        metaEl.style.display = 'none';
+      }
+      span.appendChild(metaEl);
+
+      if (opts.kind !== 'member') {
+        const caretEl = document.createElement('span');
+        caretEl.className = 'am-mention-caret';
+        caretEl.textContent = '▾';
+        span.appendChild(caretEl);
+      }
+      return span;
+    }
+
+    function updateMentionPillElement(el, opts) {
+      if (!el) return;
+      el.setAttribute('data-open', String(Boolean(opts.open)));
+      if (opts.title) el.title = opts.title;
+      const labelEl = el.querySelector('.am-mention-label');
+      if (labelEl && typeof opts.label === 'string') {
+        labelEl.textContent = opts.label;
+      }
+      const metaEl = el.querySelector('.am-mention-meta');
+      if (metaEl) {
+        if (opts.meta) {
+          metaEl.textContent = `· ${opts.meta}`;
+          metaEl.style.display = '';
+        } else {
+          metaEl.textContent = '';
+          metaEl.style.display = 'none';
+        }
+      }
+    }
+
+    function serializeEditorNode(root, slots, adapters) {
+      if (!root) return { text: '', segments: [], activeSlotIds: new Set() };
+      const { labelById, tokenById } = resolveSwarmSlots(slots);
+      const slotById = new Map((slots || []).map((slot) => [slot.id, slot]));
+      const activeSlotIds = new Set();
+      const segments = [];
+      const textParts = [];
+
+      const pushText = (str) => {
+        if (!str) return;
+        textParts.push(str);
+        const prev = segments[segments.length - 1];
+        if (prev && prev.type === 'text') prev.text += str;
+        else segments.push({ type: 'text', text: str });
+      };
+
+      const walk = (node) => {
+        for (let child = node.firstChild; child; child = child.nextSibling) {
+          if (child.nodeType === 3) {
+            pushText(child.nodeValue || '');
+            continue;
+          }
+          if (child.nodeType !== 1) continue;
+          if (child.classList && child.classList.contains('am-mention-pill')) {
+            const kind = child.getAttribute('data-kind') || 'adapter';
+            const adapterId = child.getAttribute('data-adapter') || 'dsh';
+            if (kind === 'member') {
+              const memberName = child.getAttribute('data-member-name') || '';
+              const label = `@${memberName}`;
+              textParts.push(label);
+              segments.push({ type: 'member', memberName, adapterId, label });
+            } else {
+              const slotId = child.getAttribute('data-slot-id') || '';
+              if (slotId) activeSlotIds.add(slotId);
+              const slot = slotById.get(slotId);
+              const label =
+                (slotId && labelById.get(slotId)) ||
+                child.querySelector?.('.am-mention-label')?.textContent ||
+                displayAdapterName(adapterId);
+              const token = (slotId && tokenById.get(slotId)) || `@${displayAdapterName(adapterId)}`;
+              const meta = slot ? buildSlotMetaSummary(slot, adapters) : '';
+              textParts.push(token);
+              segments.push({ type: 'agent', slotId, adapterId, label, meta });
+            }
+            continue;
+          }
+          const tag = child.tagName;
+          if (tag === 'BR') {
+            pushText('\n');
+            continue;
+          }
+          const isBlock = tag === 'DIV' || tag === 'P';
+          if (isBlock && textParts.length > 0 && !textParts[textParts.length - 1].endsWith('\n')) {
+            pushText('\n');
+          }
+          walk(child);
+        }
+      };
+
+      walk(root);
+      const rawText = textParts.join('').replace(/\u00a0/g, ' ');
+      return { text: rawText, segments, activeSlotIds };
+    }
+
+    function getCaretTriggerInfo(root) {
+      if (typeof window === 'undefined' || !root) return null;
+      const sel = window.getSelection?.();
+      if (!sel || sel.rangeCount === 0 || !sel.isCollapsed) return null;
+      const range = sel.getRangeAt(0);
+      if (!root.contains(range.startContainer)) return null;
+
+      let textNode = null;
+      let offset = 0;
+      if (range.startContainer.nodeType === 3) {
+        textNode = range.startContainer;
+        offset = range.startOffset;
+      } else if (range.startContainer.nodeType === 1 && range.startOffset > 0) {
+        const prev = range.startContainer.childNodes[range.startOffset - 1];
+        if (prev && prev.nodeType === 3) {
+          textNode = prev;
+          offset = (prev.nodeValue || '').length;
+        }
+      }
+      if (!textNode) return null;
+
+      const beforeInNode = (textNode.nodeValue || '').slice(0, offset).replace(/\u00a0/g, ' ');
+      const mention = matchMentionTrigger(beforeInNode);
+      if (mention) {
+        return {
+          kind: 'mention',
+          query: mention.query,
+          node: textNode,
+          startOffset: mention.atOffset,
+          endOffset: offset,
+        };
+      }
+
+      // Check `/` slash command only when the entire content before caret has no pills and matches /^\/.../
+      const hasPills = Boolean(root.querySelector?.('.am-mention-pill'));
+      if (!hasPills) {
+        const fullBefore = (root.textContent || '').slice(0, offset).replace(/\u00a0/g, ' ');
+        if (fullBefore === beforeInNode) {
+          const command = /^\/([\w:.-]*)$/.exec(beforeInNode);
+          if (command) {
+            return {
+              kind: 'command',
+              query: command[1].toLowerCase(),
+              node: textNode,
+              startOffset: 0,
+              endOffset: offset,
+            };
+          }
+        }
+      }
+      return null;
+    }
+
+    function parseMentionedMembers(text, members) {
+      const source = String(text || '');
+      if (!source) return [];
+      const found = [];
+      if (/(?:^|[^A-Za-z0-9._%+-])@(?:all|全体)(?=$|[^A-Za-z0-9_-])/i.test(source)) {
+        found.push('all');
+      }
+      const sorted = [...(members || [])].sort((a, b) => b.name.length - a.name.length);
+      for (const member of sorted) {
+        const escaped = member.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const re = new RegExp(`(?:^|[^A-Za-z0-9._%+-])@${escaped}(?=$|[^A-Za-z0-9_-])`, 'i');
+        if (re.test(source) && !found.includes(member.name)) {
+          found.push(member.name);
+        }
+      }
+      return found;
+    }
+
+    /** Orders swarm members in parent-child hierarchy (depth 0 -> 1 -> 2) so sub-agents sit under their spawner. */
+    function sortMembersTree(members) {
+      const list = Array.isArray(members) ? members : [];
+      const byName = new Map(list.map((m) => [m.name, m]));
+      const children = new Map();
+      const roots = [];
+      for (const member of list) {
+        if (member.spawnedBy && byName.has(member.spawnedBy)) {
+          const bucket = children.get(member.spawnedBy) || [];
+          bucket.push(member);
+          children.set(member.spawnedBy, bucket);
+        } else {
+          roots.push(member);
+        }
+      }
+      const order = (a, b) =>
+        (a.depth || 0) - (b.depth || 0) ||
+        (a.state === 'killed' ? 1 : 0) - (b.state === 'killed' ? 1 : 0) ||
+        a.name.localeCompare(b.name);
+      roots.sort(order);
+      const out = [];
+      const visit = (node) => {
+        out.push(node);
+        const kids = (children.get(node.name) || []).slice().sort(order);
+        for (const kid of kids) visit(kid);
+      };
+      for (const root of roots) visit(root);
+      return out;
+    }
+
+    function openRightPane(options = {}) {
+      store.setRightPaneState(options);
+      const right = appCtx?.get?.('sidebarRight');
+      const dshSessionId =
+        options.dshSessionId ||
+        store.splitSessionId ||
+        appCtx?.get?.('sessions')?.list?.getSnapshot?.()?.current ||
+        '';
+      const params = {
+        ...(dshSessionId ? { dshSessionId } : {}),
+        ...(options.swarmId ? { swarmId: options.swarmId } : {}),
+        ...(options.mode ? { mode: options.mode } : {}),
+      };
+      try {
+        if (typeof right?.openTab === 'function') {
+          right.openTab(RIGHT_TAB_ID, { params });
+          return '';
+        }
+        if (dshSessionId && typeof right?.openTabIn === 'function') {
+          right.openTabIn(dshSessionId, RIGHT_TAB_ID, { params });
+          return '';
+        }
+        const betterSidebar = appCtx?.get?.('betterSidebar');
+        if (typeof betterSidebar?.openTab === 'function') {
+          betterSidebar.openTab(
+            { type: 'agent-mesh', id: 'agent-mesh', title: '协同看板' },
+            dshSessionId ? { sessionId: dshSessionId } : undefined,
+          );
+          return '';
+        }
+        return '当前界面没有可用的右侧面板。';
+      } catch (error) {
+        return describeError(error, '打开右侧面板失败');
+      }
+    }
+
+    function AgentSlotPopover(props) {
+      const s = useMeshStore();
+      const { slot, slotLabel, suggestedName, onUpdate, onRemove, onClose } = props;
+      const adapter = s.adapters.find((a) => a.id === slot.adapterId);
+      const caps = extractCaps(adapter, null);
+      const isProbing = s.probingIds.has(slot.adapterId);
+      const headerLabel = slotLabel || slot.name || displayAdapterName(slot.adapterId, adapter?.title);
+
+      React.useEffect(() => {
+        s.ensureProbed(slot.adapterId);
+      }, [slot.adapterId]);
+
+      return h(
+        'div',
+        { className: 'am-slot-pop', role: 'dialog', 'aria-label': '配置协同 Agent 参数' },
+        h(
+          'div',
+          { className: 'am-slot-pop-head' },
+          h(
+            'span',
+            { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
+            h(AgentFace, { adapterId: slot.adapterId, size: 18 }),
+            headerLabel,
+            isProbing ? h('span', { className: 'am-notice' }, '读取模型中…') : null,
+          ),
+          h(
+            'button',
+            { type: 'button', className: 'am-chip-x', title: '关闭', onClick: onClose },
+            '×',
+          ),
+        ),
+        h(
+          'div',
+          { className: 'am-slot-grid' },
+          h(
+            'label',
+            { className: 'am-field' },
+            '模型',
+            caps.models && caps.models.options.length > 0
+              ? h(
+                  'select',
+                  {
+                    className: 'am-select',
+                    value: slot.model || '',
+                    onChange: (e) => onUpdate({ model: e.target.value }),
+                  },
+                  h('option', { value: '' }, '跟随默认模型'),
+                  ...renderSelectOptions(caps.models.options),
+                )
+              : h('input', {
+                  className: 'am-input',
+                  value: slot.model || '',
+                  placeholder: isProbing ? '探测中…' : '模型 ID（留空用默认）',
+                  onChange: (e) => onUpdate({ model: e.target.value }),
+                }),
+          ),
+          h(
+            'label',
+            { className: 'am-field' },
+            '成员名称（同步到胶囊与协作图）',
+            h('input', {
+              className: 'am-input',
+              value: slot.name || '',
+              placeholder: `如 ${suggestedName || `${slot.adapterId}-1`}（留空自动命名，回车完成）`,
+              onChange: (e) => onUpdate({ name: e.target.value }),
+              onKeyDown: (e) => {
+                if (e.key === 'Enter' && !e.nativeEvent?.isComposing) {
+                  e.preventDefault();
+                  onClose();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  onClose();
+                }
+              },
+            }),
+          ),
+          h(
+            'label',
+            { className: 'am-field' },
+            '权限',
+            h(
+              'select',
+              {
+                className: 'am-select',
+                value: slot.permission || 'workspace_full',
+                onChange: (e) => {
+                  const nextPermission = e.target.value;
+                  onUpdate(
+                    nextPermission === 'read_only'
+                      ? { permission: nextPermission, workspaceMode: 'inherit' }
+                      : { permission: nextPermission },
+                  );
+                },
+              },
+              h('option', { value: 'workspace_full' }, '完全访问权限（可读写）'),
+              h('option', { value: 'read_only' }, '仅只读（适合审查/调研）'),
+            ),
+          ),
+          h(
+            'label',
+            { className: 'am-field' },
+            '工作区',
+            h(
+              'select',
+              {
+                className: 'am-select',
+                value: slot.workspaceMode || 'worktree',
+                onChange: (e) => onUpdate({ workspaceMode: e.target.value }),
+              },
+              h('option', { value: 'worktree' }, '独立工作树（推荐）'),
+              h('option', { value: 'inherit' }, '共享当前目录'),
+            ),
+          ),
+        ),
+        caps.efforts && caps.efforts.options.length > 0
+          ? h(
+              'div',
+              { className: 'am-field' },
+              '推理 / 思考强度',
+              h(
+                'div',
+                { className: 'am-effort-pills' },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'am-chip-toggle',
+                    'data-on': String(!slot.reasoningEffort),
+                    onClick: () => onUpdate({ reasoningEffort: '' }),
+                  },
+                  '默认',
+                ),
+                ...caps.efforts.options.map((opt) =>
+                  h(
+                    'button',
+                    {
+                      key: opt.id,
+                      type: 'button',
+                      className: 'am-chip-toggle',
+                      'data-on': String(slot.reasoningEffort === opt.id),
+                      onClick: () => onUpdate({ reasoningEffort: opt.id }),
+                    },
+                    localizeOption(EFFORT_LABELS, opt.id, opt.label),
+                  ),
+                ),
+              ),
+            )
+          : null,
+        h(
+          'div',
+          { className: 'am-footer-bar' },
+          h(
+            'button',
+            { type: 'button', className: 'am-btn tiny danger', onClick: onRemove },
+            '移除成员',
+          ),
+          h(
+            'button',
+            { type: 'button', className: 'am-btn tiny primary', onClick: onClose },
+            '完成',
+          ),
+        ),
+      );
+    }
+
+    function SwarmComposerBar(props) {
+      const s = useMeshStore();
+      const { sessionId, activeSwarm, draftState, editingSlotId, onEditSlot, onOpenDock, onAddAgent } = props;
+      const [pickerOpen, setPickerOpen] = React.useState(false);
+      const [pickerIndex, setPickerIndex] = React.useState(0);
+      const pickerWrapRef = React.useRef(null);
+      useDismissPopover(pickerOpen, setPickerOpen, pickerWrapRef);
+      const readyAdapters = s.adapters.filter((a) => a.found && a.enabled);
+      const slots = draftState.slots || [];
+      const { labelById } = resolveSwarmSlots(slots);
+
+      React.useEffect(() => {
+        if (pickerOpen) setPickerIndex(0);
+      }, [pickerOpen]);
+
+      const onPickerKeyDown = (event) => {
+        if (!pickerOpen) {
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            setPickerOpen(true);
+            setPickerIndex(0);
+          }
+          return;
+        }
+        if (readyAdapters.length === 0) return;
+        if (event.key === 'ArrowDown') {
+          event.preventDefault();
+          setPickerIndex((prev) => (prev + 1) % readyAdapters.length);
+        } else if (event.key === 'ArrowUp') {
+          event.preventDefault();
+          setPickerIndex((prev) => (prev - 1 + readyAdapters.length) % readyAdapters.length);
+        } else if (event.key === 'Enter' || event.key === 'Tab') {
+          event.preventDefault();
+          const chosen = readyAdapters[Math.min(pickerIndex, readyAdapters.length - 1)];
+          if (chosen) {
+            setPickerOpen(false);
+            onAddAgent(chosen);
+          }
+        } else if (event.key === 'Escape') {
+          event.preventDefault();
+          setPickerOpen(false);
+        }
+      };
+
+      const slotSummary = (slot) => buildSlotMetaSummary(slot, s.adapters);
+
+      return h(
+        'div',
+        { className: 'am-swarm-bar' },
+        h(
+          'div',
+          { className: 'am-swarm-bar-top' },
+          h(
+            'span',
+            { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } },
+            h('strong', null, activeSwarm ? '⚡ Swarm 协同进行中' : '⚡ Swarm 协同模式'),
+            activeSwarm
+              ? h(
+                  'span',
+                  { className: 'am-dim' },
+                  `${(activeSwarm.members || []).length} 成员 · 预算 ${activeSwarm.budget?.used ?? 0}/${activeSwarm.budget?.limit ?? 0}`,
+                )
+              : h('span', { className: 'am-dim' }, '输入 @ 选择智能体（↑↓ 回车确认，可多次 @ 同类型 Agent），点击胶囊调模型'),
+          ),
+          h(
+            'div',
+            { className: 'am-ctrl-group' },
+            !activeSwarm
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'am-btn tiny',
+                    'data-on': String(draftState.permissionCeiling === 'workspace_full'),
+                    title: '切换本次协同成员的权限上限',
+                    onClick: () =>
+                      s.setSwarmDraft(sessionId, {
+                        permissionCeiling:
+                          draftState.permissionCeiling === 'read_only'
+                            ? 'workspace_full'
+                            : 'read_only',
+                      }),
+                  },
+                  draftState.permissionCeiling === 'read_only' ? '权限上限: 仅只读' : '权限上限: 完全访问',
+                )
+              : h(
+                  'button',
+                  { type: 'button', className: 'am-btn tiny', onClick: onOpenDock },
+                  '右侧看板',
+                ),
+            !activeSwarm
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'am-btn tiny',
+                    onClick: () => {
+                      s.setSwarmDraft(sessionId, { active: false, slots: [] });
+                      if (props.onExitSwarm) props.onExitSwarm();
+                    },
+                  },
+                  '退出协同',
+                )
+              : null,
+          ),
+        ),
+        h(
+          'div',
+          { className: 'am-slot-row' },
+          ...slots.map((slot) => {
+            const summary = slotSummary(slot);
+            const chipLabel = labelById.get(slot.id) || slot.name || displayAdapterName(slot.adapterId);
+            return h(
+              'span',
+              {
+                key: slot.id,
+                className: 'am-slot-chip',
+                'data-open': String(editingSlotId === slot.id),
+              },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'am-slot-btn',
+                  title: '点击调整该 Agent 的模型、推理强度与工作区',
+                  onClick: () => onEditSlot(editingSlotId === slot.id ? null : slot.id),
+                },
+                h(AgentLogo, { adapterId: slot.adapterId, size: 14 }),
+                h('span', null, chipLabel),
+                summary ? h('span', { className: 'am-slot-meta' }, `· ${summary}`) : null,
+                h('span', { className: 'am-switch-caret' }, '▾'),
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'am-chip-x',
+                  title: '移除',
+                  onClick: () => {
+                    if (editingSlotId === slot.id) onEditSlot(null);
+                    s.removeSwarmSlot(sessionId, slot.id);
+                  },
+                },
+                '×',
+              ),
+            );
+          }),
+          h(
+            'div',
+            { className: 'am-switch-wrap', ref: pickerWrapRef, onKeyDown: onPickerKeyDown },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'am-btn tiny',
+                'aria-haspopup': 'menu',
+                'aria-expanded': String(pickerOpen),
+                title: '添加指定 Agent 并配置模型与推理强度（支持 ↑↓ 回车选择）',
+                onClick: () => setPickerOpen((v) => !v),
+              },
+              '＋ @Agent',
+            ),
+            pickerOpen
+              ? h(
+                  'div',
+                  { className: 'am-menu', 'data-open': 'up', role: 'menu' },
+                  ...readyAdapters.map((adapter, idx) =>
+                    h(
+                      'button',
+                      {
+                        key: adapter.id,
+                        type: 'button',
+                        role: 'menuitem',
+                        className: 'am-menu-item',
+                        'data-active': String(idx === pickerIndex),
+                        onMouseEnter: () => setPickerIndex(idx),
+                        onClick: () => {
+                          setPickerOpen(false);
+                          onAddAgent(adapter);
+                        },
+                      },
+                      h(AgentLogo, { adapterId: adapter.id, size: 16 }),
+                      h('span', { className: 'am-menu-label' }, displayAdapterName(adapter.id, adapter.title)),
+                    ),
+                  ),
+                )
+              : null,
+          ),
+        ),
+      );
+    }
+
     function MeshComposer(props) {
+      const s = useMeshStore();
       const { sessionId, adapterId, busy, cwd, promptCaps } = props;
       const [draft, setDraft] = React.useState('');
       const [attachments, setAttachments] = React.useState([]);
       const [menu, setMenu] = React.useState(null);
+      const [editingSlotId, setEditingSlotId] = React.useState(null);
       const [error, setError] = React.useState('');
       const [dragging, setDragging] = React.useState(false);
-      const textareaRef = React.useRef(null);
+      const composerRef = React.useRef(null);
+      const editorRef = React.useRef(null);
+      const popRef = React.useRef(null);
       const fileInputRef = React.useRef(null);
+      useDismissPopover(
+        Boolean(menu),
+        (next) => {
+          if (!next) setMenu(null);
+        },
+        composerRef,
+      );
       const searchTimer = React.useRef(null);
+      const searchSeq = React.useRef(null);
+      const composingRef = React.useRef(null);
+      const lastRangeRef = React.useRef(null);
+      const editorSlotIdsRef = React.useRef(null);
+      if (searchSeq.current === null) searchSeq.current = 0;
+      if (composingRef.current === null) composingRef.current = false;
+      if (editorSlotIdsRef.current === null) editorSlotIdsRef.current = new Set();
+      const swarmMode = Boolean(props.swarmMode);
+      const activeSwarm = props.activeSwarm || null;
+      const swarmDraft = props.swarmDraft || { active: false, permissionCeiling: 'workspace_full', slots: [] };
+      const editingSlot = (swarmDraft.slots || []).find((slot) => slot.id === editingSlotId) || null;
+      const canMentionAgents = Boolean(swarmMode || props.onSwarmSend);
+
+      const clearEditorDom = () => {
+        const el = editorRef.current;
+        if (el) el.textContent = '';
+        editorSlotIdsRef.current.clear();
+        lastRangeRef.current = null;
+        setDraft('');
+      };
+
+      const saveCurrentSelection = () => {
+        if (typeof window === 'undefined') return;
+        const el = editorRef.current;
+        const sel = window.getSelection?.();
+        if (!el || !sel || sel.rangeCount === 0) return;
+        const range = sel.getRangeAt(0);
+        if (el.contains(range.startContainer)) {
+          lastRangeRef.current = range.cloneRange();
+        }
+      };
+
+      const syncFromEditor = (options = {}) => {
+        const el = editorRef.current;
+        if (!el) return { text: draft, segments: [], activeSlotIds: new Set() };
+        const serialized = serializeEditorNode(el, swarmDraft.slots || [], s.adapters);
+        const hasPills = serialized.activeSlotIds.size > 0 || Boolean(el.querySelector?.('.am-mention-pill'));
+        if (!serialized.text.trim() && !hasPills && el.childNodes.length > 0) {
+          // Strip stray Chromium `<br>` left after clearing content so placeholder shows immediately.
+          const onlyEmptyBreaks = Array.from(el.childNodes).every(
+            (n) => (n.nodeType === 1 && n.tagName === 'BR') || (n.nodeType === 3 && !(n.nodeValue || '').trim()),
+          );
+          if (onlyEmptyBreaks && serialized.text.replace(/\n/g, '').length === 0) {
+            el.textContent = '';
+            serialized.text = '';
+            serialized.segments = [];
+          }
+        }
+        setDraft(serialized.text);
+        if (options.pruneRemovedSlots !== false) {
+          for (const prevId of Array.from(editorSlotIdsRef.current)) {
+            if (!serialized.activeSlotIds.has(prevId)) {
+              editorSlotIdsRef.current.delete(prevId);
+              if (editingSlotId === prevId) setEditingSlotId(null);
+              s.removeSwarmSlot(sessionId, prevId);
+            }
+          }
+        }
+        return serialized;
+      };
 
       React.useEffect(() => {
-        textareaRef.current?.focus?.();
+        editorRef.current?.focus?.();
       }, [sessionId, adapterId]);
       React.useEffect(() => {
-        const el = textareaRef.current;
+        const el = editorRef.current;
         if (!el) return;
-        el.style.height = 'auto';
-        el.style.height = `${el.scrollHeight}px`;
-      }, [draft]);
+        const slots = swarmDraft.slots || [];
+        const { labelById } = resolveSwarmSlots(slots);
+        const slotById = new Map(slots.map((slot) => [slot.id, slot]));
+        let mutated = false;
+        const pills = el.querySelectorAll?.('.am-mention-pill[data-slot-id]') || [];
+        for (const pill of pills) {
+          const sid = pill.getAttribute('data-slot-id');
+          if (!sid) continue;
+          const slot = slotById.get(sid);
+          if (!slot) {
+            pill.remove();
+            editorSlotIdsRef.current.delete(sid);
+            mutated = true;
+            continue;
+          }
+          const label = labelById.get(sid) || slot.name || displayAdapterName(slot.adapterId);
+          const meta = buildSlotMetaSummary(slot, s.adapters);
+          updateMentionPillElement(pill, {
+            label,
+            meta,
+            open: editingSlotId === sid,
+            title: `已选智能体：${label}${meta ? `（${meta}）` : ''}，点击重命名或配置模型/推理强度`,
+          });
+        }
+        if (mutated || pills.length > 0) {
+          syncFromEditor({ pruneRemovedSlots: false });
+        }
+      }, [swarmDraft.slots, editingSlotId, s.adapters]);
+      React.useEffect(() => {
+        const activeEl = popRef.current?.querySelector?.('[data-active="true"]');
+        activeEl?.scrollIntoView?.({ block: 'nearest' });
+      }, [menu?.index, menu?.kind]);
       React.useEffect(
         () => () => {
           if (searchTimer.current) clearTimeout(searchTimer.current);
@@ -2541,61 +4906,313 @@ window.__ModuleLoader__.load({
         if (next.length > 0) setAttachments((prev) => [...prev, ...next]);
       };
 
-      const openFileMenu = (query, start) => {
-        setMenu({ kind: 'file', query, start, items: [], index: 0, loading: true });
+      const buildMentionCandidates = (query) => {
+        const q = String(query || '').toLowerCase();
+        const items = [];
+        if (canMentionAgents) {
+          if (activeSwarm) {
+            if (!q || 'all'.startsWith(q) || '全体'.includes(q)) {
+              items.push({
+                entryKind: 'member',
+                key: 'member:all',
+                name: 'all',
+                label: '@all',
+                hint: '唤醒全部成员',
+                adapterId,
+              });
+            }
+            for (const member of sortMembersTree(activeSwarm.members || [])) {
+              if (member.state === 'killed') continue;
+              const adapterName = displayAdapterName(member.adapterId);
+              if (
+                !q ||
+                member.name.toLowerCase().includes(q) ||
+                adapterName.toLowerCase().includes(q)
+              ) {
+                items.push({
+                  entryKind: 'member',
+                  key: `member:${member.name}`,
+                  name: member.name,
+                  label: `@${member.name}`,
+                  hint: `d${member.depth} · ${adapterName} · ${STATUS_LABELS[member.state] || member.state}`,
+                  adapterId: member.adapterId,
+                });
+              }
+            }
+          }
+          const readyAdapters = s.adapters.filter((a) => a.found && a.enabled);
+          for (const adapter of readyAdapters) {
+            const label = displayAdapterName(adapter.id, adapter.title);
+            if (!q || adapter.id.toLowerCase().includes(q) || label.toLowerCase().includes(q)) {
+              items.push({
+                entryKind: 'adapter',
+                key: `adapter:${adapter.id}`,
+                adapter,
+                label: `@${label}`,
+                hint: swarmMode ? '指派此 Agent（可点击胶囊调模型）' : '选择此 Agent（自动开启协同）',
+              });
+            }
+          }
+        }
+        return items;
+      };
+
+      const openMentionMenu = (trigger) => {
+        const { query } = trigger;
+        const baseItems = buildMentionCandidates(query);
+        // Never allow an open AgentSlotPopover to cover the `@` picker.
+        setEditingSlotId(null);
+        setMenu((prev) => {
+          const sameQuery = prev && prev.kind === 'mention' && prev.query === query;
+          const nextIndex = sameQuery && baseItems.length > 0 ? Math.min(prev.index, baseItems.length - 1) : 0;
+          return {
+            kind: 'mention',
+            query,
+            rangeInfo: trigger,
+            items: baseItems,
+            index: nextIndex,
+            loading: Boolean(cwd),
+          };
+        });
         if (searchTimer.current) clearTimeout(searchTimer.current);
+        if (!cwd) return;
+        const seq = (searchSeq.current = (searchSeq.current || 0) + 1);
         searchTimer.current = setTimeout(async () => {
           const files = await searchProjectFiles(cwd, query);
-          setMenu((prev) =>
-            prev && prev.kind === 'file' && prev.query === query
-              ? { ...prev, items: files, index: 0, loading: false }
-              : prev,
-          );
-        }, 160);
-      };
-
-      const handleChange = (event) => {
-        const value = event.target.value;
-        setDraft(value);
-        const caret = event.target.selectionStart ?? value.length;
-        const before = value.slice(0, caret);
-        const mention = /(?:^|\s)@([^\s@]*)$/.exec(before);
-        if (mention) {
-          openFileMenu(mention[1], caret - mention[1].length - 1);
-          return;
-        }
-        const command = /^\/([\w:.-]*)$/.exec(before);
-        if (command && props.commands.length > 0) {
-          const query = command[1].toLowerCase();
-          setMenu({
-            kind: 'command',
-            query,
-            index: 0,
-            items: props.commands.filter((entry) => entry.name.toLowerCase().startsWith(query)),
+          if (searchSeq.current !== seq) return;
+          const fileItems = files.map((file) => ({
+            entryKind: 'file',
+            key: `file:${file.path}`,
+            path: file.path,
+            label: file.path,
+            hint: '项目文件',
+          }));
+          setMenu((prev) => {
+            if (!prev || prev.kind !== 'mention' || prev.query !== query) return prev;
+            const combined = [...baseItems, ...fileItems];
+            const clampedIndex =
+              combined.length > 0 ? Math.min(prev.index || 0, combined.length - 1) : 0;
+            return { ...prev, items: combined, index: clampedIndex, loading: false };
           });
+        }, 35);
+      };
+
+      const refreshTriggerFromCaret = () => {
+        const el = editorRef.current;
+        if (!el) return;
+        const trigger = getCaretTriggerInfo(el);
+        if (!trigger) {
+          setMenu(null);
           return;
+        }
+        if (trigger.kind === 'mention') {
+          openMentionMenu(trigger);
+          return;
+        }
+        if (trigger.kind === 'command') {
+          const query = trigger.query;
+          const builtIn = [
+            {
+              name: 'swarm',
+              description: activeSwarm
+                ? '向当前协同发送任务（支持 @ 成员与模型配置）'
+                : '启动 Swarm 多 Agent 协同模式',
+            },
+          ];
+          const allCommands = [
+            ...builtIn,
+            ...(props.commands || []).filter((entry) => entry.name.toLowerCase() !== 'swarm'),
+          ];
+          const matched = allCommands.filter((entry) => entry.name.toLowerCase().startsWith(query));
+          if (matched.length > 0) {
+            setEditingSlotId(null);
+            setMenu({
+              kind: 'command',
+              query,
+              rangeInfo: trigger,
+              index: 0,
+              items: matched,
+            });
+            return;
+          }
         }
         setMenu(null);
       };
 
-      const applyMention = (file) => {
-        if (!menu) return;
-        const caret = textareaRef.current?.selectionStart ?? draft.length;
-        const mention = formatMention(file.path);
-        setDraft(`${draft.slice(0, menu.start)}${mention} ${draft.slice(caret)}`);
+      const handleEditorInput = () => {
+        saveCurrentSelection();
+        syncFromEditor();
+        if (!composingRef.current) {
+          refreshTriggerFromCaret();
+        }
+      };
+
+      const insertNodeIntoEditor = (insertedNode, rangeInfo) => {
+        const el = editorRef.current;
+        if (!el || typeof document === 'undefined' || !insertedNode) return;
+        el.focus();
+        const sel = window.getSelection?.();
+        let range = null;
+        if (
+          rangeInfo &&
+          rangeInfo.node &&
+          el.contains(rangeInfo.node) &&
+          rangeInfo.node.nodeType === 3
+        ) {
+          const maxLen = (rangeInfo.node.nodeValue || '').length;
+          const start = Math.max(0, Math.min(rangeInfo.startOffset, maxLen));
+          const end = Math.max(start, Math.min(rangeInfo.endOffset, maxLen));
+          range = document.createRange();
+          range.setStart(rangeInfo.node, start);
+          range.setEnd(rangeInfo.node, end);
+          range.deleteContents();
+        } else if (sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).startContainer)) {
+          range = sel.getRangeAt(0).cloneRange();
+          range.deleteContents();
+        } else if (lastRangeRef.current && el.contains(lastRangeRef.current.startContainer)) {
+          range = lastRangeRef.current.cloneRange();
+          range.deleteContents();
+        } else {
+          range = document.createRange();
+          range.selectNodeContents(el);
+          range.collapse(false);
+        }
+
+        const spaceNode = document.createTextNode(' ');
+        range.insertNode(spaceNode);
+        range.insertNode(insertedNode);
+
+        const afterRange = document.createRange();
+        afterRange.setStart(spaceNode, 1);
+        afterRange.collapse(true);
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(afterRange);
+        }
+        lastRangeRef.current = afterRange.cloneRange();
+      };
+
+      const addAdapterMention = (adapter, rangeInfo) => {
+        const slot = s.addSwarmSlot(sessionId, adapter.id);
+        const latestSlots = s.getSwarmDraft(sessionId).slots || [];
+        const { labelById } = resolveSwarmSlots(latestSlots);
+        const label =
+          (slot && labelById.get(slot.id)) || displayAdapterName(adapter.id, adapter.title);
+        if (slot) editorSlotIdsRef.current.add(slot.id);
+        const pillEl = createMentionPillElement({
+          kind: 'adapter',
+          slotId: slot?.id || '',
+          adapterId: adapter.id,
+          label,
+          meta: '',
+          open: false,
+        });
+        if (pillEl) {
+          insertNodeIntoEditor(pillEl, rangeInfo);
+          syncFromEditor({ pruneRemovedSlots: false });
+        } else {
+          const token = `@${label}`;
+          setDraft((prev) => `${prev}${prev && !/\s$/.test(prev) ? ' ' : ''}${token} `);
+        }
         setMenu(null);
-        requestAnimationFrame(() => textareaRef.current?.focus?.());
+        requestAnimationFrame(() => editorRef.current?.focus?.());
+      };
+
+      const applyMention = (item) => {
+        if (!menu || !item) return;
+        const rangeInfo = menu.rangeInfo || null;
+        if (item.entryKind === 'adapter') {
+          addAdapterMention(item.adapter, rangeInfo);
+          return;
+        }
+        if (item.entryKind === 'member') {
+          const pillEl = createMentionPillElement({
+            kind: 'member',
+            memberName: item.name,
+            adapterId: item.adapterId || adapterId,
+            label: `@${item.name}`,
+          });
+          if (pillEl) {
+            insertNodeIntoEditor(pillEl, rangeInfo);
+            syncFromEditor({ pruneRemovedSlots: false });
+          } else {
+            setDraft((prev) => `${prev}@${item.name} `);
+          }
+          setMenu(null);
+          requestAnimationFrame(() => editorRef.current?.focus?.());
+          return;
+        }
+        const mention = formatMention(item.path);
+        if (typeof document !== 'undefined' && editorRef.current) {
+          insertNodeIntoEditor(document.createTextNode(mention), rangeInfo);
+          syncFromEditor({ pruneRemovedSlots: false });
+        } else {
+          setDraft((prev) => `${prev}${mention} `);
+        }
+        setMenu(null);
+        requestAnimationFrame(() => editorRef.current?.focus?.());
       };
 
       const applyCommand = (command) => {
-        setDraft(`/${command.name} `);
+        if (!command) return;
+        if (command.name === 'swarm') {
+          if (!activeSwarm) s.setSwarmDraft(sessionId, { active: true });
+          clearEditorDom();
+          setMenu(null);
+          requestAnimationFrame(() => editorRef.current?.focus?.());
+          return;
+        }
+        const el = editorRef.current;
+        if (el) {
+          el.textContent = `/${command.name} `;
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          range.collapse(false);
+          const sel = window.getSelection?.();
+          if (sel) {
+            sel.removeAllRanges();
+            sel.addRange(range);
+          }
+          syncFromEditor({ pruneRemovedSlots: false });
+        } else {
+          setDraft(`/${command.name} `);
+        }
         setMenu(null);
-        requestAnimationFrame(() => textareaRef.current?.focus?.());
+        requestAnimationFrame(() => editorRef.current?.focus?.());
       };
 
       const submit = () => {
-        const text = draft.trim();
+        const serialized = editorRef.current
+          ? serializeEditorNode(editorRef.current, swarmDraft.slots || [], s.adapters)
+          : { text: draft, segments: [] };
+        const text = serialized.text.trim();
+        const segments = serialized.segments;
         if (!text && attachments.length === 0) return;
+        if (/^\/swarm(?:\s|$)/i.test(text)) {
+          const rest = text.replace(/^\/swarm\s*/i, '').trim();
+          if (!rest) {
+            if (!activeSwarm) s.setSwarmDraft(sessionId, { active: true });
+            clearEditorDom();
+            setMenu(null);
+            return;
+          }
+          setError('');
+          clearEditorDom();
+          setAttachments([]);
+          setMenu(null);
+          setEditingSlotId(null);
+          props.onSwarmSend?.(rest, segments);
+          return;
+        }
+        if ((swarmMode || (swarmDraft.slots || []).length > 0) && props.onSwarmSend) {
+          setError('');
+          clearEditorDom();
+          setAttachments([]);
+          setMenu(null);
+          setEditingSlotId(null);
+          props.onSwarmSend(text, segments);
+          return;
+        }
         const built = buildPromptContent(attachments, promptCaps);
         if (built.error) {
           setError(built.error);
@@ -2608,7 +5225,7 @@ window.__ModuleLoader__.load({
           ...(item.preview ? { preview: item.preview } : {}),
         }));
         setError('');
-        setDraft('');
+        clearEditorDom();
         setAttachments([]);
         setMenu(null);
         if (busy) {
@@ -2619,24 +5236,30 @@ window.__ModuleLoader__.load({
       };
 
       const onKeyDown = (event) => {
+        const isComposing = Boolean(event.nativeEvent?.isComposing || composingRef.current);
         if (menu && menu.items.length > 0) {
           if (event.key === 'ArrowDown') {
             event.preventDefault();
-            setMenu((prev) => ({ ...prev, index: (prev.index + 1) % prev.items.length }));
+            setMenu((prev) =>
+              prev && prev.items.length > 0
+                ? { ...prev, index: (prev.index + 1) % prev.items.length }
+                : prev,
+            );
             return;
           }
           if (event.key === 'ArrowUp') {
             event.preventDefault();
-            setMenu((prev) => ({
-              ...prev,
-              index: (prev.index - 1 + prev.items.length) % prev.items.length,
-            }));
+            setMenu((prev) =>
+              prev && prev.items.length > 0
+                ? { ...prev, index: (prev.index - 1 + prev.items.length) % prev.items.length }
+                : prev,
+            );
             return;
           }
-          if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+          if ((event.key === 'Enter' || event.key === 'Tab') && !isComposing) {
             event.preventDefault();
-            const item = menu.items[menu.index];
-            if (menu.kind === 'file') applyMention(item);
+            const item = menu.items[Math.min(menu.index, menu.items.length - 1)];
+            if (menu.kind === 'mention') applyMention(item);
             else applyCommand(item);
             return;
           }
@@ -2646,54 +5269,166 @@ window.__ModuleLoader__.load({
             return;
           }
         }
-        if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+        if (event.key === 'Enter' && !event.shiftKey && !isComposing) {
           event.preventDefault();
           submit();
         }
       };
 
-      const renderMenu = () =>
-        h(
-          'div',
-          { className: 'am-pop' },
-          menu.loading
-            ? h('div', { className: 'am-pop-empty' }, '搜索项目文件…')
-            : menu.items.length === 0
-              ? h(
-                  'div',
-                  { className: 'am-pop-empty' },
-                  menu.kind === 'file'
-                    ? cwd
-                      ? '没有匹配的项目文件'
-                      : '当前会话没有工作目录'
-                    : '没有可用命令',
-                )
+      const onKeyUp = (event) => {
+        if (
+          event.key === 'ArrowDown' ||
+          event.key === 'ArrowUp' ||
+          event.key === 'Enter' ||
+          event.key === 'Tab' ||
+          event.key === 'Escape'
+        ) {
+          return;
+        }
+        saveCurrentSelection();
+        if (!composingRef.current) {
+          refreshTriggerFromCaret();
+        }
+      };
+
+      const onEditorClick = (event) => {
+        const pill = event.target?.closest?.('.am-mention-pill[data-slot-id]');
+        if (pill) {
+          event.preventDefault();
+          event.stopPropagation();
+          const sid = pill.getAttribute('data-slot-id');
+          if (sid) {
+            setMenu(null);
+            setEditingSlotId((prev) => (prev === sid ? null : sid));
+          }
+          return;
+        }
+        saveCurrentSelection();
+        refreshTriggerFromCaret();
+      };
+
+      const onEditorPaste = (event) => {
+        const files = Array.from(event.clipboardData?.files || []);
+        if (files.length > 0) {
+          event.preventDefault();
+          void addFiles(files);
+          return;
+        }
+        const plain = event.clipboardData?.getData?.('text/plain');
+        if (typeof plain === 'string') {
+          event.preventDefault();
+          if (typeof document !== 'undefined' && editorRef.current) {
+            const sel = window.getSelection?.();
+            if (sel && sel.rangeCount > 0 && editorRef.current.contains(sel.getRangeAt(0).startContainer)) {
+              const range = sel.getRangeAt(0);
+              range.deleteContents();
+              const textNode = document.createTextNode(plain);
+              range.insertNode(textNode);
+              range.setStartAfter(textNode);
+              range.collapse(true);
+              sel.removeAllRanges();
+              sel.addRange(range);
+              handleEditorInput();
+            }
+          }
+        }
+      };
+
+      const renderMenu = () => {
+        if (menu.kind === 'command') {
+          return h(
+            'div',
+            { className: 'am-pop', ref: popRef, role: 'listbox', 'aria-label': '可用命令' },
+            menu.items.length === 0
+              ? h('div', { className: 'am-pop-empty' }, '没有可用命令')
               : menu.items.map((item, index) =>
                   h(
                     'button',
                     {
-                      key: menu.kind === 'file' ? item.path : item.name,
+                      key: item.name,
                       type: 'button',
+                      role: 'option',
                       className: 'am-pop-item',
                       'data-active': String(index === menu.index),
-                      onMouseEnter: () => setMenu((prev) => ({ ...prev, index })),
-                      onClick: () => (menu.kind === 'file' ? applyMention(item) : applyCommand(item)),
+                      'aria-selected': String(index === menu.index),
+                      onMouseDown: (e) => e.preventDefault(),
+                      onMouseEnter: () => setMenu((prev) => (prev ? { ...prev, index } : prev)),
+                      onClick: () => applyCommand(item),
                     },
-                    menu.kind === 'file'
-                      ? h('span', null, item.path)
-                      : h(
-                          React.Fragment,
-                          null,
-                          h('span', null, `/${item.name}`),
-                          h(
-                            'span',
-                            { className: 'am-menu-hint' },
-                            item.description || item.input?.hint || '',
-                          ),
-                        ),
+                    h('span', null, `/${item.name}`),
+                    h(
+                      'span',
+                      { className: 'am-menu-hint' },
+                      item.description || item.input?.hint || '',
+                    ),
                   ),
                 ),
-        );
+          );
+        }
+
+        const sectionLabel = {
+          member: '当前协同成员（↑↓ 选择，Enter / Tab 插入）',
+          adapter: swarmMode
+            ? '本机智能体（↑↓ 选择，Enter / Tab 插入胶囊，可多次 @ 同类型）'
+            : '本机智能体（↑↓ 选择，自动进入协同模式）',
+          file: '项目文件',
+        };
+        let lastKind = '';
+        const rows = [];
+        menu.items.forEach((item, index) => {
+          if (item.entryKind !== lastKind) {
+            lastKind = item.entryKind;
+            if (canMentionAgents) {
+              rows.push(
+                h('div', { key: `sec-${lastKind}`, className: 'am-pop-section' }, sectionLabel[lastKind] || ''),
+              );
+            }
+          }
+          rows.push(
+            h(
+              'button',
+              {
+                key: item.key,
+                type: 'button',
+                role: 'option',
+                className: 'am-pop-item',
+                'data-active': String(index === menu.index),
+                'aria-selected': String(index === menu.index),
+                onMouseDown: (e) => e.preventDefault(),
+                onMouseEnter: () => setMenu((prev) => (prev ? { ...prev, index } : prev)),
+                onClick: () => applyMention(item),
+              },
+              item.entryKind === 'adapter'
+                ? h(AgentLogo, { adapterId: item.adapter.id, size: 16 })
+                : item.entryKind === 'member'
+                  ? h(AgentLogo, { adapterId: item.adapterId, size: 16 })
+                  : null,
+              h('span', null, item.label),
+              item.hint ? h('span', { className: 'am-menu-hint' }, item.hint) : null,
+            ),
+          );
+        });
+        if (menu.loading) {
+          rows.push(h('div', { key: 'loading', className: 'am-pop-empty' }, '搜索项目文件…'));
+        } else if (rows.length === 0) {
+          rows.push(
+            h(
+              'div',
+              { key: 'empty', className: 'am-pop-empty' },
+              cwd ? '没有匹配的智能体、成员或项目文件' : '当前会话没有工作目录',
+            ),
+          );
+        }
+        return h('div', { className: 'am-pop', ref: popRef, role: 'listbox', 'aria-label': '选择智能体或文件' }, ...rows);
+      };
+
+      const placeholderText = swarmMode
+        ? activeSwarm
+          ? '输入协同指令，@成员 或 @智能体 派发任务（↑↓ 回车选择）…'
+          : '输入协同目标，@ 选择智能体（↑↓ 回车确认），Enter 启动 Swarm'
+        : busy
+          ? 'Agent 处理中：Enter 入队，Shift+Enter 换行'
+          : `向 ${displayAdapterName(adapterId, props.adapterTitle)} 发送消息（@ 智能体或文件，/swarm 协同）`;
 
       return h(
         React.Fragment,
@@ -2701,6 +5436,7 @@ window.__ModuleLoader__.load({
         h(
           'div',
           {
+            ref: composerRef,
             className: `am-composer${dragging ? ' am-drop' : ''}`,
             onDragOver: (event) => {
               event.preventDefault();
@@ -2713,14 +5449,42 @@ window.__ModuleLoader__.load({
               void addFiles(event.dataTransfer?.files);
             },
           },
-        h(
-          'div',
-          { className: 'am-composer-top' },
-          h(AgentFace, { adapterId, size: 20 }),
-          h('span', null, displayAdapterName(adapterId, props.adapterTitle)),
-          cwd ? h('span', { className: 'am-dim', title: cwd }, `· ${shortPath(cwd)}`) : null,
-        ),
         menu ? renderMenu() : null,
+        editingSlot
+          ? (() => {
+              const resolvedDraft = resolveSwarmSlots(swarmDraft.slots || []);
+              const slotIndex = (swarmDraft.slots || []).findIndex((item) => item.id === editingSlot.id);
+              const suggestedName =
+                (slotIndex >= 0 && resolvedDraft.slotsPayload[slotIndex]?.name) ||
+                `${editingSlot.adapterId}-1`;
+              return h(AgentSlotPopover, {
+                slot: editingSlot,
+                slotLabel: resolvedDraft.labelById.get(editingSlot.id) || '',
+                suggestedName,
+                onUpdate: (patch) => s.updateSwarmSlot(sessionId, editingSlot.id, patch),
+                onRemove: () => {
+                  setEditingSlotId(null);
+                  s.removeSwarmSlot(sessionId, editingSlot.id);
+                },
+                onClose: () => setEditingSlotId(null),
+              });
+            })()
+          : null,
+        swarmMode
+          ? h(SwarmComposerBar, {
+              sessionId,
+              activeSwarm,
+              draftState: swarmDraft,
+              editingSlotId,
+              onEditSlot: (nextId) => {
+                if (nextId) setMenu(null);
+                setEditingSlotId(nextId);
+              },
+              onOpenDock: props.onOpenSwarmDock,
+              onAddAgent: (adapter) => addAdapterMention(adapter, null),
+              onExitSwarm: props.onExitSwarm,
+            })
+          : null,
         attachments.length > 0
           ? h(
               'div',
@@ -2774,23 +5538,30 @@ window.__ModuleLoader__.load({
               ),
             )
           : null,
-        h('textarea', {
-          ref: textareaRef,
-          className: 'am-textarea',
-          rows: 1,
-          value: draft,
-          placeholder: busy
-            ? 'Agent 正在处理：Enter 加入队列，Shift+Enter 换行'
-            : `向 ${displayAdapterName(adapterId, props.adapterTitle)} 发送消息（@ 引用文件，/ 触发命令）`,
-          onChange: handleChange,
+        h('div', {
+          ref: editorRef,
+          className: 'am-textarea am-editor',
+          contentEditable: true,
+          suppressContentEditableWarning: true,
+          role: 'textbox',
+          'aria-multiline': 'true',
+          'aria-label': placeholderText,
+          'data-placeholder': placeholderText,
+          'data-empty': String(!draft),
+          onInput: handleEditorInput,
           onKeyDown,
-          onPaste: (event) => {
-            const files = Array.from(event.clipboardData?.files || []);
-            if (files.length > 0) {
-              event.preventDefault();
-              void addFiles(files);
-            }
+          onKeyUp,
+          onClick: onEditorClick,
+          onMouseUp: saveCurrentSelection,
+          onBlur: saveCurrentSelection,
+          onCompositionStart: () => {
+            composingRef.current = true;
           },
+          onCompositionEnd: () => {
+            composingRef.current = false;
+            handleEditorInput();
+          },
+          onPaste: onEditorPaste,
         }),
         error ? h('div', { className: 'am-error-inline' }, error) : null,
         h(
@@ -2803,7 +5574,7 @@ window.__ModuleLoader__.load({
               'button',
               {
                 type: 'button',
-                className: 'am-btn tiny',
+                className: 'am-tool-btn icon-only',
                 title: '附加图片或文件',
                 onClick: () => fileInputRef.current?.click(),
               },
@@ -2979,6 +5750,12 @@ window.__ModuleLoader__.load({
       const liveView = boundSessionId
         ? s.sessions.find((v) => v.session?.id === boundSessionId)
         : null;
+      const liveBoundSessionId =
+        boundSessionId && liveView && liveView.session?.status !== 'closed' ? boundSessionId : '';
+      const activeSwarm = s.findSwarmForSession(sessionId);
+      const swarmDraft = s.getSwarmDraft(sessionId);
+      const swarmMode = Boolean(activeSwarm || swarmDraft.active);
+      const [swarmBusy, setSwarmBusy] = React.useState(false);
       const caps = extractCaps(adapter, liveView?.session);
       const isProbing = s.probingIds.has(active);
       const wsMode = s.getWorkspaceMode(sessionId);
@@ -2996,6 +5773,12 @@ window.__ModuleLoader__.load({
         s.ensureProbed(active);
       }, [active]);
 
+      React.useEffect(() => {
+        if (!liveBoundSessionId && wsMode === 'inherit' && cwd) {
+          s.prewarmAgent(active, cwd);
+        }
+      }, [active, liveBoundSessionId, wsMode, cwd]);
+
       const currentModelId =
         s.selectedModelByPair.get(pair) || adapter?.defaultModelId || caps.models?.currentId || '';
       const currentEffortId =
@@ -3005,56 +5788,92 @@ window.__ModuleLoader__.load({
         '';
       const currentModeId =
         s.selectedModeByPair.get(pair) || adapter?.defaultModeId || caps.modes?.currentId || '';
+      const currentPermissionPolicy =
+        s.selectedPermissionByPair.get(pair) ||
+        liveView?.session?.metadata?.permissionPolicy ||
+        adapter?.permissionPolicy ||
+        s.settings?.defaultPermissionPolicy ||
+        'ask_user';
 
       const handleModelChange = async (nextModel) => {
         s.selectedModelByPair.set(pair, nextModel);
         s.notify();
-        if (!boundSessionId) return;
+        if (!liveBoundSessionId) return;
         try {
-          await setSessionModel(boundSessionId, nextModel);
+          const res = await setSessionModel(liveBoundSessionId, nextModel);
+          if (res?.session) {
+            s.mergeSessionView(res.session);
+            s.notify();
+          }
         } catch (error) {
           s.reportError(error, '切换模型失败');
         }
-        await s.refreshState();
+        if (s.sseState !== 'open') await s.refreshState();
       };
 
       const handleEffortChange = async (nextEffort) => {
         s.selectedEffortByPair.set(pair, nextEffort);
         s.notify();
-        if (!boundSessionId || !caps.efforts?.configId) return;
+        if (!liveBoundSessionId || !caps.efforts?.configId) return;
         try {
-          await setSessionConfigOption(boundSessionId, caps.efforts.configId, nextEffort);
+          const res = await setSessionConfigOption(liveBoundSessionId, caps.efforts.configId, nextEffort);
+          if (res?.session) {
+            s.mergeSessionView(res.session);
+            s.notify();
+          }
         } catch (error) {
           s.reportError(error, '切换思考强度失败');
         }
-        await s.refreshState();
+        if (s.sseState !== 'open') await s.refreshState();
       };
 
       const handleModeChange = async (nextMode) => {
         s.selectedModeByPair.set(pair, nextMode);
         s.notify();
-        if (!boundSessionId) return;
+        if (!liveBoundSessionId) return;
         try {
-          await setSessionMode(boundSessionId, nextMode);
+          const res = await setSessionMode(liveBoundSessionId, nextMode);
+          if (res?.session) {
+            s.mergeSessionView(res.session);
+            s.notify();
+          }
         } catch (error) {
           s.reportError(error, '切换运行模式失败');
         }
-        await s.refreshState();
+        if (s.sseState !== 'open') await s.refreshState();
+      };
+
+      const handlePermissionChange = async (nextPolicy) => {
+        s.selectedPermissionByPair.set(pair, nextPolicy);
+        s.notify();
+        if (liveBoundSessionId) {
+          try {
+            const res = await setSessionPermissionPolicy(liveBoundSessionId, nextPolicy);
+            if (res?.session) {
+              s.mergeSessionView(res.session);
+              s.notify();
+            }
+          } catch (error) {
+            s.reportError(error, '切换权限策略失败');
+          }
+        }
+        await persistBinding(sessionId, active, { permissionPolicy: nextPolicy });
+        if (s.sseState !== 'open') await s.refreshState();
       };
 
       const cancelTurn = async () => {
-        if (!boundSessionId) return;
+        if (!liveBoundSessionId) return;
         try {
-          await cancelSession(boundSessionId);
+          await cancelSession(liveBoundSessionId);
         } catch (error) {
           s.reportError(error, '中断失败');
         }
       };
 
       const closeConversation = async () => {
-        if (boundSessionId) {
+        if (liveBoundSessionId) {
           try {
-            await closeAcpSession(boundSessionId, { worktree: Boolean(liveView?.worktree) });
+            await closeAcpSessionSafe(liveBoundSessionId, { worktree: Boolean(liveView?.worktree) });
           } catch (error) {
             s.reportError(error, '关闭会话失败');
           }
@@ -3063,37 +5882,148 @@ window.__ModuleLoader__.load({
       };
 
       const relatedApprovals = s.pendingApprovals.filter(
-        (a) => a.sessionId === boundSessionId || a.adapterId === active,
+        (a) => (liveBoundSessionId && a.sessionId === liveBoundSessionId) || a.adapterId === active,
       );
 
       const pickAgent = (adapterId) => {
         if (adapterId === active) return;
+        const keepSwarmTakeover = Boolean(swarmMode);
         if (s.messageCount(sessionId) === 0) {
-          void s.setTarget(sessionId, adapterId);
+          void s.setTarget(sessionId, adapterId, { takeover: keepSwarmTakeover });
           return;
         }
         void startConversation({ adapterId, baseSessionId: sessionId, workspaceMode: wsMode });
       };
 
-      const openSplit = () => {
-        if (!sessionId || sessionId === '__hero__') return;
-        store.splitSessionId = sessionId;
-        const right = appCtx?.get?.('sidebarRight');
-        const params = { dshSessionId: sessionId };
+      const exitSwarmMode = () => {
+        if (active === 'dsh' && !liveBoundSessionId && s.messageCount(sessionId) === 0) {
+          void s.setTarget(sessionId, 'dsh');
+        }
+      };
+
+      const openSwarmDock = (tab = 'graph', memberName = null) => {
+        const targetSwarmId = activeSwarm?.swarm?.id || s.swarms[0]?.swarm?.id || null;
+        setSplitError(
+          openRightPane({
+            mode: 'swarm',
+            dshSessionId: sessionId,
+            swarmId: targetSwarmId,
+            tab,
+            memberName,
+          }),
+        );
+      };
+
+      const handleSwarmSend = async (text, segments = []) => {
+        const cleanText = String(text || '').trim();
+        if (!cleanText || swarmBusy) return;
+        setSwarmBusy(true);
+        const { slotsPayload } = resolveSwarmSlots(swarmDraft.slots || []);
+        const userMessagePayload = {
+          role: 'user',
+          text: cleanText,
+          ...(Array.isArray(segments) && segments.length > 0 ? { segments } : {}),
+        };
+        const explicitModelId = s.selectedModelByPair.get(pair) || adapter?.defaultModelId || '';
+        const explicitEffortId =
+          s.selectedEffortByPair.get(pair) || adapter?.defaultReasoningEffort || '';
+        const explicitModeId = s.selectedModeByPair.get(pair) || adapter?.defaultModeId || '';
         try {
-          if (typeof right?.openTab === 'function') {
-            right.openTab(RIGHT_TAB_ID, { params });
-            setSplitError('');
+          if (!activeSwarm) {
+            const readyAdapterIds = s.adapters
+              .filter((a) => a.found && a.enabled)
+              .map((a) => a.id);
+            const payload = {
+              goal: cleanText,
+              permissionCeiling: swarmDraft.permissionCeiling || 'workspace_full',
+              allowedAdapters: readyAdapterIds,
+              ...(slotsPayload.length > 0 ? { slots: slotsPayload } : {}),
+              ...(liveBoundSessionId
+                ? { coordinatorSessionId: liveBoundSessionId }
+                : {
+                    coordinatorAdapterId: active,
+                    cwd: cwd || undefined,
+                    ...(explicitModelId ? { coordinatorModelId: explicitModelId } : {}),
+                    ...(explicitEffortId ? { coordinatorReasoningEffort: explicitEffortId } : {}),
+                    ...(explicitModeId ? { coordinatorModeId: explicitModeId } : {}),
+                    coordinatorPermissionPolicy: currentPermissionPolicy || undefined,
+                  }),
+            };
+            s.appendMessage(pair, userMessagePayload);
+            const detail = await s.startSwarm(payload);
+            if (detail?.coordinatorSessionId) {
+              s.boundSessionByPair.set(pair, detail.coordinatorSessionId);
+              await persistBinding(sessionId, active, {
+                acpSessionId: detail.coordinatorSessionId,
+                title: cleanText.slice(0, 28) || displayAdapterName(active),
+                cwd: detail.swarm?.projectId || cwd || '',
+                workspaceMode: wsMode,
+                modelId: currentModelId,
+                reasoningEffort: currentEffortId,
+                modeId: currentModeId,
+                permissionPolicy: currentPermissionPolicy,
+              });
+            }
+            s.appendMessage(pair, {
+              role: 'tool',
+              text: `已启动 Swarm 协同（${(detail.members || []).length} 成员），可在右侧看板实时查看协作图、留言板与子 Agent 过程。`,
+              status: 'completed',
+            });
+            s.setSwarmDraft(sessionId, { active: false, slots: [] });
+            openRightPane({
+              mode: 'swarm',
+              dshSessionId: sessionId,
+              swarmId: detail.swarm.id,
+              tab: 'graph',
+            });
+            if (s.sseState !== 'open') await s.refreshState();
             return;
           }
-          if (typeof right?.openTabIn === 'function') {
-            right.openTabIn(sessionId, RIGHT_TAB_ID, { params });
-            setSplitError('');
+
+          const mentionedMembers = parseMentionedMembers(cleanText, activeSwarm.members || []);
+          s.appendMessage(pair, userMessagePayload);
+
+          if (slotsPayload.length === 1 && mentionedMembers.length === 0) {
+            const single = slotsPayload[0];
+            const spawned = await s.spawnSwarmMember(activeSwarm.swarm.id, {
+              adapterId: single.adapterId,
+              brief: cleanText,
+              ...(single.name ? { name: single.name } : {}),
+              ...(single.model ? { model: single.model } : {}),
+              ...(single.reasoningEffort ? { reasoningEffort: single.reasoningEffort } : {}),
+              ...(single.permission ? { permission: single.permission } : {}),
+              ...(single.workspaceMode ? { workspaceMode: single.workspaceMode } : {}),
+            });
+            s.appendMessage(pair, {
+              role: 'tool',
+              text: `已向 @${spawned?.name || displayAdapterName(single.adapterId)}（${displayAdapterName(single.adapterId)}${single.model ? ` · ${single.model}` : ''}${single.reasoningEffort ? ` · ${localizeOption(EFFORT_LABELS, single.reasoningEffort, single.reasoningEffort)}` : ''}）直接派发任务`,
+              status: 'completed',
+            });
+            s.setSwarmDraft(sessionId, { slots: [] });
+            openSwarmDock('activity', spawned?.name || null);
             return;
           }
-          setSplitError('当前界面没有可用的右侧面板。');
+
+          await s.swarmAction(activeSwarm.swarm.id, '/send', {
+            body: cleanText,
+            mentions: mentionedMembers.length > 0 ? mentionedMembers : [SWARM_COORDINATOR],
+            ...(slotsPayload.length > 0 ? { slots: slotsPayload } : {}),
+          });
+          s.appendMessage(pair, {
+            role: 'tool',
+            text: `已发送协同指令至 ${
+              mentionedMembers.length > 0
+                ? mentionedMembers.map((m) => `@${m}`).join('、')
+                : '@coordinator'
+            }`,
+            status: 'completed',
+          });
+          s.setSwarmDraft(sessionId, { slots: [] });
+          if (s.sseState !== 'open') await s.refreshSwarms();
         } catch (error) {
-          setSplitError(describeError(error, '打开右侧面板失败'));
+          s.reportServerError(error, activeSwarm ? '发送协同指令失败' : '启动 Swarm 失败');
+        } finally {
+          setSwarmBusy(false);
         }
       };
 
@@ -3105,57 +6035,42 @@ window.__ModuleLoader__.load({
           onPick: pickAgent,
           onEnd: () => void closeConversation(),
         }),
-        caps.models && caps.models.options.length > 0
-          ? h(
-              'select',
-              {
-                className: 'am-ghost-select',
-                value: currentModelId,
-                title: '模型选择',
-                onChange: (e) => void handleModelChange(e.target.value),
-              },
-              ...caps.models.options.map((m) => h('option', { key: m.id, value: m.id }, m.label)),
-            )
-          : isProbing
-            ? h('span', { className: 'am-notice' }, '读取模型中…')
-            : null,
-        caps.efforts && caps.efforts.options.length > 0
-          ? h(
-              'select',
-              {
-                className: 'am-ghost-select',
-                value: currentEffortId,
-                title: caps.efforts.label,
-                onChange: (e) => void handleEffortChange(e.target.value),
-              },
-              ...caps.efforts.options.map((o) =>
-                h(
-                  'option',
-                  { key: o.id, value: o.id },
-                  `思考: ${localizeOption(EFFORT_LABELS, o.id, o.label)}`,
-                ),
-              ),
-            )
-          : null,
-        caps.modes && caps.modes.options.length > 0
-          ? h(
-              'select',
-              {
-                className: 'am-ghost-select',
-                value: currentModeId,
-                title: '运行模式',
-                onChange: (e) => void handleModeChange(e.target.value),
-              },
-              ...caps.modes.options.map((m) =>
-                h(
-                  'option',
-                  { key: m.id, value: m.id },
-                  `模式: ${localizeOption(MODE_LABELS, m.id, m.label)}`,
-                ),
-              ),
-            )
-          : null,
-        !boundSessionId
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'am-tool-btn',
+            'data-on': String(swarmMode),
+            title: activeSwarm
+              ? '当前会话正在进行 Swarm 协同，点击打开右侧协同看板'
+              : '开启 / 关闭 Swarm 多 Agent 协同模式',
+            onClick: () => {
+              if (activeSwarm) {
+                openSwarmDock('graph');
+                return;
+              }
+              const nextActive = !swarmDraft.active;
+              s.setSwarmDraft(sessionId, { active: nextActive });
+              if (!nextActive) exitSwarmMode();
+            },
+          },
+          activeSwarm ? '⚡ 协同中' : '⚡ 协同',
+        ),
+        h(ModelConfigSwitch, {
+          caps,
+          isProbing,
+          currentModelId,
+          currentEffortId,
+          currentModeId,
+          onModelChange: (nextModel) => void handleModelChange(nextModel),
+          onEffortChange: (nextEffort) => void handleEffortChange(nextEffort),
+          onModeChange: (nextMode) => void handleModeChange(nextMode),
+        }),
+        h(PermissionSwitch, {
+          value: currentPermissionPolicy,
+          onChange: (nextPolicy) => void handlePermissionChange(nextPolicy),
+        }),
+        !liveBoundSessionId
           ? h(WorktreeToggle, {
               mode: wsMode,
               onChange: (mode) => s.setWorkspaceMode(sessionId, mode),
@@ -3166,30 +6081,21 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { className: `am-mesh am-root${props.inPane ? ' am-mesh-pane' : ''}` },
-        h(
-          'div',
-          { className: 'am-mesh-head' },
-          h(
-            'span',
-            { className: 'am-mesh-id' },
-            h(AgentFace, { adapterId: active, size: 18 }),
-            h('span', null, displayAdapterName(active, adapter?.title)),
-            h(
-              'span',
-              { className: 'am-dim', title: cwd },
-              liveView?.worktree
-                ? `· ${liveView.worktree.branch}`
-                : cwd
-                  ? `· ${shortPath(cwd)}`
-                  : '',
-            ),
-          ),
-          h(
-            'div',
-            { className: 'am-ctrl-group' },
-            liveView?.worktree && boundSessionId
-              ? h(WorktreeActions, {
-                  sessionId: boundSessionId,
+        liveView?.worktree && liveBoundSessionId
+          ? h(
+              'div',
+              { className: 'am-mesh-head' },
+              h(
+                'span',
+                { className: 'am-mesh-id' },
+                h(BranchIcon, { size: 14 }),
+                h('span', null, liveView.worktree.branch),
+              ),
+              h(
+                'div',
+                { className: 'am-ctrl-group' },
+                h(WorktreeActions, {
+                  sessionId: liveBoundSessionId,
                   worktree: true,
                   onDiff: (text) => {
                     s.diffByPair.set(pair, text);
@@ -3201,27 +6107,55 @@ window.__ModuleLoader__.load({
                       role: 'tool',
                       text: describeMerge(result, dryRun),
                     }),
-                })
-              : null,
-            props.inPane
-              ? null
-              : h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'am-btn tiny',
-                    title: '在右侧面板并排打开这个会话',
-                    onClick: openSplit,
-                  },
-                  '右侧并排',
+                }),
+              ),
+            )
+          : null,
+        activeSwarm && !props.inPane
+          ? h(
+              'div',
+              { className: 'am-swarm-strip' },
+              h(
+                'div',
+                { className: 'am-swarm-strip-main' },
+                h(StatusPill, { status: activeSwarm.swarm.status }),
+                h('strong', null, shorten(activeSwarm.swarm.title || activeSwarm.swarm.goal || 'Swarm 协同', 36)),
+                h(
+                  'span',
+                  { className: 'am-dim' },
+                  `${(activeSwarm.members || []).length} 成员${
+                    (activeSwarm.members || []).some((m) => m.depth >= 2)
+                      ? `（含 ${(activeSwarm.members || []).filter((m) => m.depth >= 2).length} 子 Agent）`
+                      : ''
+                  } · 预算 ${activeSwarm.budget?.used ?? 0}/${activeSwarm.budget?.limit ?? 0}`,
                 ),
-          ),
-        ),
+              ),
+              h(
+                'div',
+                { className: 'am-ctrl-group' },
+                h(
+                  'button',
+                  { type: 'button', className: 'am-btn tiny', onClick: () => openSwarmDock('graph') },
+                  '协作图',
+                ),
+                h(
+                  'button',
+                  { type: 'button', className: 'am-btn tiny', onClick: () => openSwarmDock('board') },
+                  `看板 (${(activeSwarm.board || []).length})`,
+                ),
+                h(
+                  'button',
+                  { type: 'button', className: 'am-btn tiny', onClick: () => openSwarmDock('activity') },
+                  '子 Agent 过程',
+                ),
+              ),
+            )
+          : null,
         plan.length > 0 ? h(PlanBlock, { entries: plan }) : null,
         splitError ? h('div', { className: 'am-error-inline' }, splitError) : null,
         h(NoticeRows, { notices, onDismiss: (id) => s.dismissNotice(pair, id) }),
         messages.length > 0
-          ? h(TranscriptView, { messages, adapterId: active })
+          ? h(TranscriptView, { messages, adapterId: active, busy: busy || swarmBusy })
           : h(
               'div',
               { className: 'am-empty' },
@@ -3234,11 +6168,17 @@ window.__ModuleLoader__.load({
           adapterId: active,
           adapterTitle: adapter?.title,
           pair,
-          busy,
+          busy: busy || swarmBusy,
           cwd,
           promptCaps,
           commands,
           queue,
+          swarmMode,
+          activeSwarm,
+          swarmDraft,
+          onOpenSwarmDock: () => openSwarmDock('graph'),
+          onExitSwarm: exitSwarmMode,
+          onSwarmSend: (text, segments) => void handleSwarmSend(text, segments),
           controls: composerControls,
           meter: h(UsageMeter, {
             usage: s.usageByPair.get(pair),
@@ -3263,125 +6203,1359 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function RightPaneTabTitle(props) {
-      const s = useMeshStore();
-      const sessionId = store.splitSessionId || props.sessionId || Object.keys(s.bindings)[0];
-      const adapterId = sessionId ? s.targetFor(sessionId) : 'dsh';
+    function RightPaneTabTitle() {
+      const swarmCount = useMeshStore((s) => s.swarms.length);
       return h(
         'span',
         { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
-        h(AgentFace, { adapterId, size: 16 }),
-        h('span', null, s.bindings[sessionId]?.title || displayAdapterName(adapterId)),
+        h(AgentMeshNavIcon, { size: 15 }),
+        h('span', null, swarmCount > 0 ? `协同看板 (${swarmCount})` : '协同看板'),
+      );
+    }
+
+    function RightPaneSwarm(props) {
+      const s = useMeshStore();
+      const [boardFilter, setBoardFilter] = React.useState('all');
+      const [boardMember, setBoardMember] = React.useState('');
+      const [boardQuery, setBoardQuery] = React.useState('');
+      const [postText, setPostText] = React.useState('');
+      const [postTarget, setPostTarget] = React.useState(SWARM_COORDINATOR);
+      const [pending, setPending] = React.useState('');
+      const [diffState, setDiffState] = React.useState({ member: '', text: '' });
+      const [addOpen, setAddOpen] = React.useState(false);
+      const [newAdapterId, setNewAdapterId] = React.useState('');
+      const [newName, setNewName] = React.useState('');
+      const [newModel, setNewModel] = React.useState('');
+      const [newEffort, setNewEffort] = React.useState('');
+      const [newPerm, setNewPerm] = React.useState('workspace_full');
+      const [newWs, setNewWs] = React.useState('worktree');
+      const [newBrief, setNewBrief] = React.useState('');
+      const [goalExpanded, setGoalExpanded] = React.useState(false);
+
+      React.useEffect(() => {
+        void s.refreshSwarms();
+      }, []);
+
+      const detail =
+        s.swarms.find((entry) => entry.swarm.id === s.rightSwarmId) || s.swarms[0] || null;
+      const tab = s.rightSwarmTab || 'graph';
+      const setTab = (nextTab) => s.setRightPaneState({ tab: nextTab });
+
+      const orderedMembers = detail ? sortMembersTree(detail.members || []) : [];
+      const inspectedMember =
+        orderedMembers.find((m) => m.name === s.rightInspectMember) ||
+        orderedMembers.find((m) => m.state === 'working') ||
+        orderedMembers[0] ||
+        null;
+
+      React.useEffect(() => {
+        if (tab === 'activity' && inspectedMember?.sessionId) {
+          void s.loadSessionHistory(inspectedMember.sessionId);
+        }
+      }, [tab, inspectedMember?.sessionId]);
+
+      const readyAdapters = s.adapters.filter((a) => a.found && a.enabled);
+      const effectiveAddAdapterId = newAdapterId || readyAdapters[0]?.id || '';
+      const addAdapter = readyAdapters.find((a) => a.id === effectiveAddAdapterId) || null;
+      const addCaps = extractCaps(addAdapter, null);
+
+      React.useEffect(() => {
+        if (addOpen && effectiveAddAdapterId) s.ensureProbed(effectiveAddAdapterId);
+      }, [addOpen, effectiveAddAdapterId]);
+
+      const run = async (label, action) => {
+        if (pending) return;
+        setPending(label);
+        try {
+          await action();
+        } catch (error) {
+          s.reportServerError(error, `${label}失败`);
+        } finally {
+          setPending('');
+        }
+      };
+
+      const inspectMember = (memberName, nextTab = 'activity') => {
+        s.setRightPaneState({ tab: nextTab, memberName });
+        const target = orderedMembers.find((m) => m.name === memberName);
+        if (target?.sessionId) void s.loadSessionHistory(target.sessionId);
+      };
+
+      const openMemberBoard = (memberName) => {
+        setBoardMember(memberName);
+        setTab('board');
+      };
+
+      const openMemberDiff = (member) => {
+        if (!member?.sessionId) return;
+        void run('读取 Diff', async () => {
+          const text = await loadSessionDiff(member.sessionId);
+          setDiffState({ member: member.name, text });
+        });
+      };
+
+      if (!detail) {
+        const runningSessions = s.sessions.filter((v) => v.session?.status !== 'closed');
+        const listSnap = getSessionsService()?.list?.getSnapshot?.();
+        const archivedIds = getArchivedDshSessionIds();
+        const closeRunningSession = (view, linkedDshId) =>
+          void run('关闭会话', async () => {
+            await closeAcpSessionSafe(view.session.id, { worktree: Boolean(view.worktree) });
+            if (linkedDshId && s.bindings[linkedDshId]?.acpSessionId === view.session.id) {
+              await clearBindingAcpSession(linkedDshId, s.bindings[linkedDshId]);
+            }
+            if (s.sseState !== 'open') await s.refreshState();
+          });
+
+        return h(
+          'div',
+          { className: 'am-dock-body' },
+          h(
+            'div',
+            { className: 'am-empty-card' },
+            '当前没有进行中的 Swarm 协同。在左侧聊天框点击「⚡ 协同」或输入 /swarm 任务目标 即可一键启动。',
+          ),
+          runningSessions.length > 0
+            ? h(
+                'div',
+                { style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
+                h('div', { className: 'am-group-title' }, `运行中的 Agent 会话 (${runningSessions.length})`),
+                ...runningSessions.map((view) => {
+                  const linkedDshId = s.findDshSessionByAcpSession(view.session.id);
+                  const canOpen = Boolean(
+                    linkedDshId && isDshSessionOpenable(linkedDshId, listSnap, archivedIds),
+                  );
+                  const adapterTitle = displayAdapterName(view.session.adapterId);
+                  const linkedTitle = canOpen
+                    ? listSnap?.byId?.[linkedDshId]?.displayTitle ||
+                      listSnap?.byId?.[linkedDshId]?.title ||
+                      s.bindings[linkedDshId]?.title ||
+                      ''
+                    : '';
+                  const locationText = view.worktree
+                    ? `工作树 ${view.worktree.branch}`
+                    : view.session.cwd;
+                  const hintParts = [];
+                  if (linkedTitle && linkedTitle !== adapterTitle) hintParts.push(linkedTitle);
+                  if (locationText) hintParts.push(locationText);
+                  if (!canOpen) hintParts.push('独立后台会话');
+
+                  return h(
+                    'div',
+                    {
+                      key: view.session.id,
+                      className: 'am-tree-row',
+                      'data-clickable': canOpen ? 'true' : undefined,
+                      title: canOpen ? '点击跳转到关联对话' : '未关联到活跃对话窗口，可直接关闭',
+                      onClick: canOpen
+                        ? () =>
+                            openDshSession(linkedDshId, {
+                              adapterId: view.session.adapterId,
+                              acpSessionId: view.session.id,
+                            })
+                        : undefined,
+                    },
+                    h(
+                      'div',
+                      { className: 'am-tree-row-head' },
+                      h(
+                        'div',
+                        { className: 'am-row-title' },
+                        h(AgentFace, { adapterId: view.session.adapterId, size: 16 }),
+                        adapterTitle,
+                        h(StatusPill, { status: view.session.status }),
+                      ),
+                      h(
+                        'div',
+                        { className: 'am-tree-row-actions' },
+                        canOpen
+                          ? h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'am-btn tiny',
+                                onClick: (e) => {
+                                  e.stopPropagation();
+                                  openDshSession(linkedDshId, {
+                                    adapterId: view.session.adapterId,
+                                    acpSessionId: view.session.id,
+                                  });
+                                },
+                              },
+                              '打开',
+                            )
+                          : null,
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'am-btn tiny danger',
+                            disabled: Boolean(pending),
+                            onClick: (e) => {
+                              e.stopPropagation();
+                              closeRunningSession(view, linkedDshId);
+                            },
+                          },
+                          '关闭',
+                        ),
+                      ),
+                    ),
+                    h('div', { className: 'am-row-hint' }, hintParts.join(' · ')),
+                  );
+                }),
+              )
+            : null,
+        );
+      }
+
+      const swarm = detail.swarm;
+      const budget = detail.budget || { used: 0, limit: 0, remaining: 0 };
+      const percent = budget.limit > 0 ? Math.min(100, Math.round((budget.used / budget.limit) * 100)) : 0;
+      const warnings = s.swarmWarnings.get(swarm.id) || [];
+      const restores = detail.pendingRestores || [];
+      const memberByName = new Map(orderedMembers.map((m) => [m.name, m]));
+      const depthLabel = (depth) => (depth === 0 ? '协调者' : depth === 1 ? '成员' : '子 Agent');
+
+      const sendPost = (targetOverride) =>
+        run('发送留言', async () => {
+          const body = postText.trim();
+          if (!body) return;
+          const parsed = parseMentionedMembers(body, detail.members || []);
+          const mentions =
+            parsed.length > 0
+              ? parsed
+              : [targetOverride || postTarget || SWARM_COORDINATOR];
+          await s.swarmAction(swarm.id, '/send', { body, mentions });
+          setPostText('');
+        });
+
+      const spawnNewMember = () =>
+        run('派发成员', async () => {
+          if (!effectiveAddAdapterId || !newBrief.trim()) return;
+          const res = await s.spawnSwarmMember(swarm.id, {
+            adapterId: effectiveAddAdapterId,
+            brief: newBrief.trim(),
+            ...(newName.trim() ? { name: newName.trim() } : {}),
+            ...(newModel ? { model: newModel } : {}),
+            ...(newEffort ? { reasoningEffort: newEffort } : {}),
+            permission: newPerm,
+            workspaceMode: newWs,
+          });
+          setNewName('');
+          setNewBrief('');
+          setAddOpen(false);
+          if (res?.name) inspectMember(res.name, 'activity');
+        });
+
+      const filteredPosts = (detail.board || []).filter((post) => {
+        if (boardFilter === 'attention') {
+          const important =
+            post.priority === 'urgent' ||
+            post.kind === 'blocker' ||
+            post.kind === 'question' ||
+            post.kind === 'review_request';
+          if (!important) return false;
+        }
+        if (boardMember) {
+          const hit =
+            post.sender === boardMember ||
+            (post.mentions || []).includes(boardMember) ||
+            (post.mentions || []).includes('all');
+          if (!hit) return false;
+        }
+        if (boardQuery.trim()) {
+          const q = boardQuery.trim().toLowerCase();
+          const hay = `#${post.seq} ${post.sender || ''} ${(post.mentions || []).join(' ')} ${post.kind} ${post.body}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      const renderMemberCard = (member, compact) => {
+        const signals = memberSignals(member, detail, s);
+        const lines = [];
+        if (signals.doing) lines.push(['doing', `在做：${signals.doing}`]);
+        if (signals.plan) lines.push(['plan', `计划：${signals.plan}`]);
+        if (signals.blocked) lines.push(['blocked', signals.blocked]);
+        if (signals.waitingFor) lines.push(['waiting', `等 @${signals.waitingFor}`]);
+        if (member.lastError) lines.push(['blocked', `错误：${member.lastError}`]);
+
+        return h(
+          'div',
+          {
+            key: member.name,
+            className: 'am-tree-row',
+            'data-depth': String(Math.min(2, Number(member.depth) || 0)),
+            'data-selected': String(inspectedMember?.name === member.name && tab === 'activity'),
+          },
+          h(
+            'div',
+            { className: 'am-row-main', style: { gap: '8px' } },
+            h(AgentFace, { adapterId: member.adapterId, size: 18 }),
+            h(
+              'div',
+              { className: 'am-row-text' },
+              h(
+                'div',
+                { className: 'am-row-title', style: { flexWrap: 'wrap' } },
+                `@${member.name}`,
+                h('span', { className: 'am-tag' }, depthLabel(member.depth)),
+                h(StatusPill, { status: member.state }),
+              ),
+              h(
+                'div',
+                { className: 'am-row-hint' },
+                [
+                  displayAdapterName(member.adapterId),
+                  member.model || null,
+                  member.reasoningEffort
+                    ? `推理:${localizeOption(EFFORT_LABELS, member.reasoningEffort, member.reasoningEffort)}`
+                    : null,
+                  member.spawnedBy ? `由 @${member.spawnedBy} 分发` : null,
+                  member.branch ? `工作树 ${member.branch}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · '),
+              ),
+            ),
+          ),
+          ...lines.map(([kind, text], idx) =>
+            h('div', { key: idx, className: 'am-line', 'data-kind': kind, title: text }, text),
+          ),
+          h(
+            'div',
+            { className: 'am-ctrl-group', style: { marginTop: '2px' } },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'am-btn tiny',
+                onClick: () => inspectMember(member.name, 'activity'),
+              },
+              '实时过程',
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'am-btn tiny',
+                onClick: () => openMemberBoard(member.name),
+              },
+              '看板',
+            ),
+            member.branch && member.sessionId
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'am-btn tiny',
+                    disabled: Boolean(pending),
+                    onClick: () => openMemberDiff(member),
+                  },
+                  'Diff',
+                )
+              : null,
+            !compact && member.role !== 'coordinator' && member.state !== 'killed'
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'am-btn tiny',
+                    disabled: Boolean(pending),
+                    title: '保留工作树并轮换到全新上下文会话',
+                    onClick: () =>
+                      void run('轮换会话', async () => {
+                        await s.swarmAction(
+                          swarm.id,
+                          `/members/${encodeURIComponent(member.name)}/rollover`,
+                          {},
+                        );
+                        await s.refreshSwarms();
+                      }),
+                  },
+                  '轮换',
+                )
+              : null,
+            !compact && member.role !== 'coordinator' && member.state !== 'killed'
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'am-btn tiny danger',
+                    disabled: Boolean(pending),
+                    title: '停止该成员及其分发的子 Agent（保留工作树）',
+                    onClick: () =>
+                      void run('移除成员', async () => {
+                        await s.swarmAction(
+                          swarm.id,
+                          `/members/${encodeURIComponent(member.name)}/retire`,
+                          {},
+                        );
+                        await s.refreshSwarms();
+                      }),
+                  },
+                  '移除',
+                )
+              : null,
+          ),
+        );
+      };
+
+      const inspectedFeed = inspectedMember?.sessionId
+        ? s.sessionFeedBySessionId.get(inspectedMember.sessionId) || []
+        : [];
+      const inspectedActivity = inspectedMember?.sessionId
+        ? s.activityBySession.get(inspectedMember.sessionId) || null
+        : null;
+
+      return h(
+        React.Fragment,
+        null,
+        h(
+          'div',
+          { className: 'am-dock-head' },
+          h(
+            'div',
+            { className: 'am-row-text' },
+            s.swarms.length > 1
+              ? h(
+                  'select',
+                  {
+                    className: 'am-select',
+                    value: swarm.id,
+                    style: { maxWidth: '100%' },
+                    onChange: (e) => s.setRightPaneState({ swarmId: e.target.value, memberName: null }),
+                  },
+                  ...s.swarms.map((entry) =>
+                    h(
+                      'option',
+                      { key: entry.swarm.id, value: entry.swarm.id },
+                      shorten(entry.swarm.title || entry.swarm.goal || entry.swarm.id, 30),
+                    ),
+                  ),
+                )
+              : h(
+                  'div',
+                  { className: 'am-row-title' },
+                  shorten(swarm.title || swarm.goal || swarm.id, 26),
+                  h(StatusPill, {
+                    status: swarm.status,
+                    title: swarm.attentionReason || STATUS_LABELS[swarm.status] || swarm.status,
+                  }),
+                ),
+          ),
+          h(
+            'div',
+            { className: 'am-ctrl-group' },
+            h(
+              'span',
+              { className: 'am-meter', title: `唤醒预算 ${budget.used}/${budget.limit}` },
+              h('span', { className: 'am-meter-bar' }, h('span', { className: 'am-meter-fill', style: { width: `${percent}%` } })),
+              h('span', null, `${budget.used}/${budget.limit}`),
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'am-btn tiny',
+                disabled: Boolean(pending),
+                onClick: () =>
+                  void run('补充预算', async () => {
+                    const res = await s.swarmAction(swarm.id, '/refill', {});
+                    s.patchSwarm(swarm.id, { budget: res.budget, swarm: res.swarm || swarm });
+                    s.notify();
+                  }),
+              },
+              '+20',
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'am-btn tiny danger',
+                disabled: Boolean(pending),
+                onClick: () =>
+                  void run('关闭协同', async () => {
+                    await s.swarmAction(swarm.id, '/shutdown', {});
+                    s.swarms = s.swarms.filter((entry) => entry.swarm.id !== swarm.id);
+                    const coordId = detail.coordinatorSessionId;
+                    if (coordId) {
+                      const linkedDshId = s.findDshSessionByAcpSession(coordId);
+                      if (!linkedDshId || !isDshSessionOpenable(linkedDshId)) {
+                        await closeAcpSessionSafe(coordId, { worktree: false });
+                      }
+                    }
+                    s.notify();
+                  }),
+              },
+              '关闭',
+            ),
+          ),
+        ),
+        ...warnings.map((msg, i) =>
+          h('div', { key: i, className: 'am-notice-row', 'data-severity': 'warning' }, msg),
+        ),
+        restores.length > 0
+          ? h(
+              'div',
+              { className: 'am-restores', title: '关闭协同后自动恢复原默认模型/推理强度' },
+              `关闭时将自动恢复 ${restores.length} 项 CLI 持久化偏好`,
+            )
+          : null,
+        h(
+          'div',
+          { className: 'am-dock-tabs' },
+          h(
+            'button',
+            { type: 'button', className: 'am-tab', 'data-active': String(tab === 'graph'), onClick: () => setTab('graph') },
+            '协作图',
+          ),
+          h(
+            'button',
+            { type: 'button', className: 'am-tab', 'data-active': String(tab === 'board'), onClick: () => setTab('board') },
+            `看板 (${(detail.board || []).length})`,
+          ),
+          h(
+            'button',
+            { type: 'button', className: 'am-tab', 'data-active': String(tab === 'members'), onClick: () => setTab('members') },
+            `成员 (${orderedMembers.length})`,
+          ),
+          h(
+            'button',
+            { type: 'button', className: 'am-tab', 'data-active': String(tab === 'activity'), onClick: () => setTab('activity') },
+            '实时过程',
+          ),
+        ),
+        tab === 'graph'
+          ? (() => {
+              const goalText = String(swarm.goal || '').trim();
+              const charterText = String(swarm.charter || '').trim();
+              const goalLong = goalText.length > 160 || goalText.split('\n').length > 3;
+              const joinGroups = detail.joinGroups || [];
+              const pausedEdges = (detail.edges || []).filter((e) => e.paused).length;
+              const workingCount = orderedMembers.filter((m) => m.state === 'working').length;
+              const waitingCount = orderedMembers.filter((m) => m.state === 'waiting').length;
+              const activeCount = orderedMembers.filter((m) => m.state !== 'killed').length;
+              const boardCount = (detail.board || []).length;
+              const headSeq = swarm.boardHeadSeq || boardCount;
+              return h(
+                'div',
+                { className: 'am-dock-body' },
+                h(
+                  'div',
+                  { className: 'am-topo-overview' },
+                  goalText
+                    ? h(
+                        'div',
+                        { className: 'am-topo-section' },
+                        h(
+                          'div',
+                          { className: 'am-topo-section-head' },
+                          h('span', { className: 'am-topo-label' }, '协同目标 · Goal'),
+                          goalLong
+                            ? h(
+                                'button',
+                                {
+                                  type: 'button',
+                                  className: 'am-btn tiny',
+                                  onClick: () => setGoalExpanded((v) => !v),
+                                },
+                                goalExpanded ? '收起' : '展开',
+                              )
+                            : null,
+                        ),
+                        h(
+                          'div',
+                          {
+                            className: 'am-topo-goal-text',
+                            'data-clamped': String(goalLong && !goalExpanded),
+                            title: goalText,
+                          },
+                          goalText,
+                        ),
+                      )
+                    : null,
+                  charterText
+                    ? h(
+                        'div',
+                        { className: 'am-topo-section' },
+                        h('span', { className: 'am-topo-label' }, '共享契约 · Charter'),
+                        h('div', { className: 'am-topo-charter-text' }, charterText),
+                      )
+                    : null,
+                  h(
+                    'div',
+                    { className: 'am-topo-chips' },
+                    h(
+                      'span',
+                      {
+                        className: 'am-topo-chip',
+                        'data-tone': workingCount > 0 ? 'warn' : 'ok',
+                      },
+                      workingCount > 0
+                        ? `工作中 ${workingCount} · 待命 ${waitingCount}`
+                        : `活跃成员 ${activeCount}/${orderedMembers.length}`,
+                    ),
+                    h('span', { className: 'am-topo-chip' }, `留言 #${headSeq}`),
+                    ...joinGroups.map((group) =>
+                      h(
+                        'span',
+                        {
+                          key: group.id,
+                          className: 'am-topo-chip',
+                          'data-tone': 'warn',
+                          title: `Fork-Join 汇合中：等待 ${(group.pendingMembers || []).join(', ') || '无'}`,
+                        },
+                        `汇合 ${shorten(group.id, 16)} · 剩 ${(group.pendingMembers || []).length}`,
+                      ),
+                    ),
+                    pausedEdges > 0
+                      ? h(
+                          'span',
+                          { className: 'am-topo-chip', 'data-tone': 'danger' },
+                          `熔断边 ${pausedEdges}`,
+                        )
+                      : null,
+                    swarm.attentionReason
+                      ? h(
+                          'span',
+                          { className: 'am-topo-chip', 'data-tone': 'danger' },
+                          `需关注：${swarm.attentionReason}`,
+                        )
+                      : null,
+                  ),
+                ),
+                h(
+                  'div',
+                  { className: 'am-swarm-card', style: { padding: '14px 10px' } },
+                  h(SwarmTopology, {
+                    id: `dock-${swarm.id}`,
+                    members: detail.members || [],
+                    edges: directedEdges(detail),
+                    selectedName: inspectedMember?.name || '',
+                    onSelectMember: (name) => inspectMember(name, 'activity'),
+                  }),
+                  h(
+                    'div',
+                    { className: 'am-notice', style: { textAlign: 'center' } },
+                    '点击头像节点或下方分工条目可查看该成员实时过程',
+                  ),
+                  orderedMembers.length > 0
+                    ? h(
+                        'div',
+                        { className: 'am-topo-roster' },
+                        h('span', { className: 'am-topo-label' }, '成员分工与状态'),
+                        ...orderedMembers.map((member) => {
+                          const st = TOPO_STATUS_META[member.state] || {
+                            label: STATUS_LABELS[member.state] || String(member.state || ''),
+                            color: '#9ca3af',
+                          };
+                          const turns = Number(member.sessionTurnCount) || 0;
+                          const scopeText =
+                            member.role === 'coordinator'
+                              ? '统筹目标拆解、派发与结果合流'
+                              : member.scopeSummary || '已分配任务（见留言板 brief）';
+                          return h(
+                            'button',
+                            {
+                              key: member.name,
+                              type: 'button',
+                              className: 'am-topo-roster-item',
+                              'data-selected': String(inspectedMember?.name === member.name),
+                              title: scopeText,
+                              onClick: () => inspectMember(member.name, 'activity'),
+                            },
+                            h('span', {
+                              className: 'am-topo-roster-dot',
+                              style: { background: st.color },
+                            }),
+                            h(
+                              'span',
+                              { className: 'am-topo-roster-main' },
+                              h(
+                                'span',
+                                { className: 'am-topo-roster-top' },
+                                h('span', { className: 'am-topo-roster-name' }, `@${member.name}`),
+                                h(
+                                  'span',
+                                  { className: 'am-topo-roster-meta' },
+                                  `${st.label} · ${displayAdapterName(member.adapterId)}${
+                                    member.model ? ` · ${member.model}` : ''
+                                  }${member.permission === 'read_only' ? ' · 只读' : ''}`,
+                                ),
+                                turns > 0
+                                  ? h(
+                                      'span',
+                                      {
+                                        className: 'am-topo-chip',
+                                        'data-tone': turns >= 8 ? 'warn' : undefined,
+                                      },
+                                      turns >= 8 ? `${turns} 轮·建议轮换` : `${turns} 轮`,
+                                    )
+                                  : null,
+                                member.branch
+                                  ? h(
+                                      'span',
+                                      { className: 'am-topo-roster-meta' },
+                                      member.branch,
+                                    )
+                                  : null,
+                              ),
+                              h('span', { className: 'am-topo-roster-scope' }, scopeText),
+                            ),
+                          );
+                        }),
+                      )
+                    : null,
+                ),
+                diffState.text
+                  ? h(
+                      'div',
+                      { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+                      h(
+                        'div',
+                        { className: 'am-head-row' },
+                        h('span', { className: 'am-notice' }, `@${diffState.member} 工作树 Diff`),
+                        h(
+                          'button',
+                          { type: 'button', className: 'am-btn tiny', onClick: () => setDiffState({ member: '', text: '' }) },
+                          '收起',
+                        ),
+                      ),
+                      h('pre', { className: 'am-diff-box' }, diffState.text),
+                    )
+                  : null,
+              );
+            })()
+          : null,
+        tab === 'board'
+          ? h(
+              'div',
+              { className: 'am-dock-body' },
+              h(
+                'div',
+                { className: 'am-board-toolbar' },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'am-btn tiny',
+                    'data-on': String(boardFilter === 'all'),
+                    onClick: () => setBoardFilter('all'),
+                  },
+                  '全部',
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'am-btn tiny',
+                    'data-on': String(boardFilter === 'attention'),
+                    onClick: () => setBoardFilter('attention'),
+                  },
+                  '需关注',
+                ),
+                boardMember
+                  ? (() => {
+                      const filterMember = memberByName.get(boardMember);
+                      return h(
+                        'span',
+                        {
+                          className: 'am-board-pill',
+                          'data-adapter': filterMember?.adapterId || '',
+                        },
+                        filterMember?.adapterId
+                          ? h(AgentFace, { adapterId: filterMember.adapterId, size: 14 })
+                          : null,
+                        h('span', null, `@${boardMember}`),
+                        h(
+                          'button',
+                          { type: 'button', className: 'am-chip-x', onClick: () => setBoardMember('') },
+                          '×',
+                        ),
+                      );
+                    })()
+                  : null,
+                h('input', {
+                  className: 'am-input',
+                  style: { flex: '1', minWidth: '110px', height: '24px' },
+                  value: boardQuery,
+                  placeholder: '搜索留言…',
+                  onChange: (e) => setBoardQuery(e.target.value),
+                }),
+              ),
+              filteredPosts.length === 0
+                ? h('div', { className: 'am-empty-card' }, '没有匹配的留言。')
+                : h(
+                    'div',
+                    { className: 'am-swarm-board' },
+                    ...filteredPosts.map((post) => {
+                      const senderMember = post.sender ? memberByName.get(post.sender) : null;
+                      return h(
+                        'div',
+                        {
+                          key: post.seq,
+                          className: 'am-post',
+                          'data-kind': post.kind || '',
+                          'data-urgent': String(post.priority === 'urgent'),
+                        },
+                        h(
+                          'div',
+                          { className: 'am-post-head' },
+                          h('span', { className: 'am-post-seq' }, `#${post.seq}`),
+                          h(BoardAgentCapsule, {
+                            name: post.sender,
+                            adapterId: senderMember?.adapterId || '',
+                            onClick: post.sender ? () => setBoardMember(post.sender) : undefined,
+                          }),
+                          h('span', { className: 'am-arrow' }, '→'),
+                          ...(post.mentions || []).map((target) => {
+                            const targetMember = target !== 'all' ? memberByName.get(target) : null;
+                            return h(BoardAgentCapsule, {
+                              key: target,
+                              name: target,
+                              adapterId: targetMember?.adapterId || '',
+                              onClick: target !== 'all' ? () => setBoardMember(target) : undefined,
+                            });
+                          }),
+                          h(
+                            'span',
+                            { className: 'am-post-meta-right' },
+                            h(
+                              'span',
+                              { className: 'am-post-kind', 'data-kind': post.kind || '' },
+                              POST_KIND_LABELS[post.kind] || post.kind,
+                            ),
+                            post.priority === 'urgent' ? h(StatusPill, { tone: 'err', label: '紧急' }) : null,
+                          ),
+                        ),
+                        h('div', { className: 'am-post-body' }, h(Markdown, { text: post.body })),
+                      );
+                    }),
+                  ),
+              h(
+                'div',
+                { className: 'am-ctrl-group', style: { flexWrap: 'nowrap', marginTop: 'auto', paddingTop: '6px' } },
+                h(
+                  'select',
+                  {
+                    className: 'am-select',
+                    style: { width: '104px', flex: 'none', height: '28px' },
+                    value: postTarget,
+                    onChange: (e) => setPostTarget(e.target.value),
+                  },
+                  h('option', { value: SWARM_COORDINATOR }, '@coordinator'),
+                  h('option', { value: 'all' }, '@all'),
+                  ...orderedMembers
+                    .filter((m) => m.name !== SWARM_COORDINATOR && m.state !== 'killed')
+                    .map((m) => h('option', { key: m.name, value: m.name }, `@${m.name}`)),
+                ),
+                h('input', {
+                  className: 'am-input',
+                  style: { flex: '1', minWidth: '80px', height: '28px' },
+                  value: postText,
+                  placeholder: '发消息到看板（支持 @成员名）…',
+                  onChange: (e) => setPostText(e.target.value),
+                  onKeyDown: (e) => {
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent?.isComposing) {
+                      e.preventDefault();
+                      if (postText.trim()) void sendPost();
+                    }
+                  },
+                }),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'am-btn tiny primary',
+                    disabled: Boolean(pending) || !postText.trim(),
+                    onClick: () => void sendPost(),
+                  },
+                  '发送',
+                ),
+              ),
+            )
+          : null,
+        tab === 'members'
+          ? h(
+              'div',
+              { className: 'am-dock-body' },
+              h(
+                'div',
+                { className: 'am-head-row' },
+                h('span', { className: 'am-notice' }, `共 ${orderedMembers.length} 个成员（含分发的子 Agent）`),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'am-btn tiny primary',
+                    onClick: () => setAddOpen((v) => !v),
+                  },
+                  addOpen ? '收起表单' : '＋ 派发新成员',
+                ),
+              ),
+              addOpen
+                ? h(
+                    'div',
+                    { className: 'am-swarm-start', style: { padding: '10px', gap: '8px' } },
+                    h(
+                      'div',
+                      { className: 'am-slot-grid' },
+                      h(
+                        'label',
+                        { className: 'am-field' },
+                        'Agent',
+                        h(
+                          'select',
+                          {
+                            className: 'am-select',
+                            value: effectiveAddAdapterId,
+                            onChange: (e) => {
+                              setNewAdapterId(e.target.value);
+                              setNewModel('');
+                              setNewEffort('');
+                            },
+                          },
+                          ...readyAdapters.map((a) =>
+                            h('option', { key: a.id, value: a.id }, displayAdapterName(a.id, a.title)),
+                          ),
+                        ),
+                      ),
+                      h(
+                        'label',
+                        { className: 'am-field' },
+                        '成员名（可选）',
+                        h('input', {
+                          className: 'am-input',
+                          value: newName,
+                          placeholder: '如 frontend / reviewer',
+                          onChange: (e) => setNewName(e.target.value),
+                        }),
+                      ),
+                      h(
+                        'label',
+                        { className: 'am-field' },
+                        '模型',
+                        addCaps.models && addCaps.models.options.length > 0
+                          ? h(
+                              'select',
+                              {
+                                className: 'am-select',
+                                value: newModel,
+                                onChange: (e) => setNewModel(e.target.value),
+                              },
+                              h('option', { value: '' }, '跟随默认模型'),
+                              ...renderSelectOptions(addCaps.models.options),
+                            )
+                          : h('input', {
+                              className: 'am-input',
+                              value: newModel,
+                              placeholder: '留空用默认',
+                              onChange: (e) => setNewModel(e.target.value),
+                            }),
+                      ),
+                      h(
+                        'label',
+                        { className: 'am-field' },
+                        '推理强度',
+                        addCaps.efforts && addCaps.efforts.options.length > 0
+                          ? h(
+                              'select',
+                              {
+                                className: 'am-select',
+                                value: newEffort,
+                                onChange: (e) => setNewEffort(e.target.value),
+                              },
+                              h('option', { value: '' }, '跟随默认'),
+                              ...addCaps.efforts.options.map((o) =>
+                                h('option', { key: o.id, value: o.id }, localizeOption(EFFORT_LABELS, o.id, o.label)),
+                              ),
+                            )
+                          : h('input', {
+                              className: 'am-input',
+                              value: newEffort,
+                              disabled: true,
+                              placeholder: '该 CLI 未提供',
+                            }),
+                      ),
+                      h(
+                        'label',
+                        { className: 'am-field' },
+                        '权限',
+                        h(
+                          'select',
+                          {
+                            className: 'am-select',
+                            value: newPerm,
+                            onChange: (e) => setNewPerm(e.target.value),
+                          },
+                          h('option', { value: 'workspace_full' }, '完全访问权限'),
+                          h('option', { value: 'read_only' }, '仅只读'),
+                        ),
+                      ),
+                      h(
+                        'label',
+                        { className: 'am-field' },
+                        '工作区',
+                        h(
+                          'select',
+                          {
+                            className: 'am-select',
+                            value: newWs,
+                            onChange: (e) => setNewWs(e.target.value),
+                          },
+                          h('option', { value: 'worktree' }, '独立工作树'),
+                          h('option', { value: 'inherit' }, '当前目录'),
+                        ),
+                      ),
+                    ),
+                    h(
+                      'label',
+                      { className: 'am-field' },
+                      '任务说明',
+                      h('textarea', {
+                        className: 'am-input am-swarm-goal',
+                        rows: 2,
+                        value: newBrief,
+                        placeholder: '交代该成员负责的具体任务与完成标准…',
+                        onChange: (e) => setNewBrief(e.target.value),
+                      }),
+                    ),
+                    h(
+                      'div',
+                      { className: 'am-footer-bar' },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'am-btn tiny primary',
+                          disabled: Boolean(pending) || !effectiveAddAdapterId || !newBrief.trim(),
+                          onClick: () => void spawnNewMember(),
+                        },
+                        pending === '派发成员' ? '派发中…' : '立即派发',
+                      ),
+                    ),
+                  )
+                : null,
+              ...orderedMembers.map((member) => renderMemberCard(member, false)),
+              diffState.text
+                ? h(
+                    'div',
+                    { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+                    h(
+                      'div',
+                      { className: 'am-head-row' },
+                      h('span', { className: 'am-notice' }, `@${diffState.member} 工作树 Diff`),
+                      h(
+                        'button',
+                        { type: 'button', className: 'am-btn tiny', onClick: () => setDiffState({ member: '', text: '' }) },
+                        '收起',
+                      ),
+                    ),
+                    h('pre', { className: 'am-diff-box' }, diffState.text),
+                  )
+                : null,
+            )
+          : null,
+        tab === 'activity'
+          ? h(
+              'div',
+              { className: 'am-dock-body' },
+              h(
+                'div',
+                { className: 'am-member-strip' },
+                ...orderedMembers.map((member) =>
+                  h(
+                    'button',
+                    {
+                      key: member.name,
+                      type: 'button',
+                      className: 'am-member-pill',
+                      'data-active': String(inspectedMember?.name === member.name),
+                      onClick: () => inspectMember(member.name, 'activity'),
+                    },
+                    h(AgentFace, { adapterId: member.adapterId, size: 14 }),
+                    h('span', null, `@${member.name}`),
+                    member.depth >= 2 ? h('span', { className: 'am-tag' }, '子') : null,
+                    h(StatusPill, { status: member.state, dotOnly: true }),
+                  ),
+                ),
+              ),
+              inspectedMember
+                ? h(
+                    React.Fragment,
+                    null,
+                    h(
+                      'div',
+                      { className: 'am-tree-row', style: { flex: 'none' } },
+                      h(
+                        'div',
+                        { className: 'am-head-row' },
+                        h(
+                          'div',
+                          { className: 'am-row-title' },
+                          h(AgentFace, { adapterId: inspectedMember.adapterId, size: 18 }),
+                          `@${inspectedMember.name}`,
+                          h('span', { className: 'am-tag' }, depthLabel(inspectedMember.depth)),
+                          h(StatusPill, { status: inspectedMember.state }),
+                        ),
+                        inspectedMember.branch && inspectedMember.sessionId
+                          ? h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'am-btn tiny',
+                                onClick: () => openMemberDiff(inspectedMember),
+                              },
+                              'Diff',
+                            )
+                          : null,
+                      ),
+                      h(
+                        'div',
+                        { className: 'am-row-hint' },
+                        [
+                          displayAdapterName(inspectedMember.adapterId),
+                          inspectedMember.model || null,
+                          inspectedMember.reasoningEffort
+                            ? `推理:${localizeOption(EFFORT_LABELS, inspectedMember.reasoningEffort, inspectedMember.reasoningEffort)}`
+                            : null,
+                          inspectedMember.spawnedBy ? `由 @${inspectedMember.spawnedBy} 分发` : null,
+                          inspectedMember.branch ? `工作树 ${inspectedMember.branch}` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · '),
+                      ),
+                    ),
+                    inspectedActivity?.plan?.length > 0
+                      ? h(PlanBlock, { entries: inspectedActivity.plan })
+                      : null,
+                    diffState.member === inspectedMember.name && diffState.text
+                      ? h('pre', { className: 'am-diff-box' }, diffState.text)
+                      : null,
+                    inspectedFeed.length > 0
+                      ? h(TranscriptView, {
+                          messages: inspectedFeed,
+                          adapterId: inspectedMember.adapterId,
+                          className: 'am-mesh-body',
+                        })
+                      : h(
+                          'div',
+                          { className: 'am-empty-card' },
+                          inspectedMember.sessionId
+                            ? '暂无实时输出记录，成员开始工作后会在这里实时流式展示工具调用与回复。'
+                            : '该成员尚未建立活动会话。',
+                        ),
+                    h(
+                      'div',
+                      { className: 'am-ctrl-group', style: { flexWrap: 'nowrap', flex: 'none' } },
+                      h('input', {
+                        className: 'am-input',
+                        style: { flex: '1', minWidth: '100px', height: '28px' },
+                        value: postText,
+                        placeholder: `直接 @${inspectedMember.name} 追加指令…`,
+                        onChange: (e) => setPostText(e.target.value),
+                        onKeyDown: (e) => {
+                          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent?.isComposing) {
+                            e.preventDefault();
+                            if (postText.trim()) void sendPost(inspectedMember.name);
+                          }
+                        },
+                      }),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'am-btn tiny primary',
+                          disabled: Boolean(pending) || !postText.trim(),
+                          onClick: () => void sendPost(inspectedMember.name),
+                        },
+                        '发送',
+                      ),
+                    ),
+                  )
+                : null,
+            )
+          : null,
       );
     }
 
     function RightPaneConversation(props) {
-      const s = useMeshStore();
-      const sessionId = store.splitSessionId || props.sessionId;
-      if (!sessionId) {
-        return h('div', { className: 'am-empty am-root' }, '在对话里点「右侧并排」打开一个会话。');
-      }
-      if (!s.isExternal(sessionId)) {
-        return h(
-          'div',
-          { className: 'am-empty am-root' },
-          '这个会话由 DeepSeek Harness 主持，没有外部 Agent 可并排显示。',
-        );
-      }
-      return h(MeshConversation, { sessionId, inPane: true });
+      const sessionId = props.sessionId || store.splitSessionId;
+      return h(
+        'div',
+        { className: 'am-dock am-root' },
+        h(ErrorRow),
+        h(RightPaneSwarm, { sessionId }),
+      );
     }
 
     /** Native composer tool row: the only agent switcher while DSH owns the conversation. */
     function ComposerAgentSwitch(props) {
-      const s = useMeshStore();
       const sessionId = props.sessionId;
+      const [adapters, currentTarget, wsMode] = useMeshStore((s) => [
+        s.adapters,
+        sessionId ? s.targetFor(sessionId) : 'dsh',
+        sessionId ? s.getWorkspaceMode(sessionId) : 'inherit',
+      ]);
       const blank = props.useSession ? props.useSession((snapshot) => snapshot.blank) : true;
       if (!sessionId) return null;
 
       const pickAgent = (adapterId) => {
         if (adapterId === 'dsh') {
-          void s.setTarget(sessionId, 'dsh');
+          void store.setTarget(sessionId, 'dsh');
           return;
         }
-        if (blank && s.messageCount(sessionId) === 0) {
-          void s.setTarget(sessionId, adapterId);
+        if (blank && store.messageCount(sessionId) === 0) {
+          void store.setTarget(sessionId, adapterId);
           return;
         }
         void startConversation({
           adapterId,
           baseSessionId: sessionId,
-          workspaceMode: s.getWorkspaceMode(sessionId),
+          workspaceMode: wsMode,
         });
       };
 
+      const startQuickSwarm = async () => {
+        const ready = adapters.filter((a) => a.found && a.enabled);
+        const preferred =
+          ready.find((a) => a.id === currentTarget) ||
+          ready.find((a) => a.id === 'dsh') ||
+          ready[0];
+        if (!preferred) {
+          store.setError('未检测到可用的 Agent CLI，请先在设置中检查「智能体」配置。');
+          return;
+        }
+        if (blank && store.messageCount(sessionId) === 0) {
+          store.setSwarmDraft(sessionId, { active: true });
+          await store.setTarget(sessionId, preferred.id, { takeover: true });
+          return;
+        }
+        const createdId = await startConversation({
+          adapterId: preferred.id,
+          baseSessionId: sessionId,
+          workspaceMode: 'inherit',
+        });
+        if (createdId) {
+          store.setSwarmDraft(createdId, { active: true });
+        }
+      };
+
       return h(
-        React.Fragment,
-        null,
+        'span',
+        { className: 'am-inline-tools' },
         h(AgentSwitch, {
-          current: s.targetFor(sessionId),
+          current: currentTarget,
           onPick: pickAgent,
           openDirection: 'up',
         }),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'am-tool-btn',
+            title: '一键进入 Swarm 多 Agent 协同模式，可 @ 不同 Agent 并指定模型与推理强度',
+            onClick: () => void startQuickSwarm(),
+          },
+          '⚡ 协同',
+        ),
         h(WorktreeToggle, {
-          mode: s.getWorkspaceMode(sessionId),
-          onChange: (mode) => s.setWorkspaceMode(sessionId, mode),
+          mode: wsMode,
+          onChange: (mode) => store.setWorkspaceMode(sessionId, mode),
         }),
       );
     }
 
     function WorkspaceRowLeading(props) {
-      const s = useMeshStore();
-      const adapterId = props.sessionId ? s.targetFor(props.sessionId) : 'dsh';
-      if (!props.sessionId || adapterId === 'dsh') return null;
+      const [external, adapterId] = useMeshStore((s) =>
+        props.sessionId ? [s.isExternal(props.sessionId), s.targetFor(props.sessionId)] : [false, 'dsh'],
+      );
+      if (!props.sessionId || !external || adapterId === 'dsh') return null;
       return h(
         'span',
-        { className: 'am-row-logo', title: `${displayAdapterName(adapterId)} (ACP v1)` },
+        { className: 'am-row-logo', title: displayAdapterName(adapterId) },
         h(AgentLogo, { adapterId, size: 14 }),
       );
+    }
+
+    function summarizeAdapterDefaults(adapter, settings) {
+      const cfg = settings?.adapters?.[adapter.id] || {};
+      const caps = extractCaps(adapter, null);
+      const parts = [];
+      if (cfg.defaultModelId) {
+        const hit = caps.models?.options?.find((m) => m.id === cfg.defaultModelId);
+        parts.push(hit?.label || cfg.defaultModelId);
+      } else {
+        parts.push('默认模型');
+      }
+      if (cfg.defaultReasoningEffort) {
+        parts.push(localizeOption(EFFORT_LABELS, cfg.defaultReasoningEffort, cfg.defaultReasoningEffort));
+      }
+      if (cfg.permissionPolicy) {
+        const perm = PERMISSION_POLICY_OPTIONS.find((p) => p.id === cfg.permissionPolicy);
+        parts.push(perm?.label || cfg.permissionPolicy);
+      }
+      if (cfg.workspaceMode === 'worktree') parts.push('独立工作树');
+      else if (cfg.workspaceMode === 'inherit') parts.push('当前目录');
+      return parts.join(' · ');
     }
 
     function AgentProfileCard(props) {
       const s = useMeshStore();
       const adapter = props.adapter;
-      const [draft, setDraft] = React.useState({});
+      const [localOverride, setLocalOverride] = React.useState({});
+      const [commandDraft, setCommandDraft] = React.useState(null);
+      const [advancedOpen, setAdvancedOpen] = React.useState(false);
       const [saveMsg, setSaveMsg] = React.useState('');
       const caps = extractCaps(adapter, null);
       const isProbing = s.probingIds.has(adapter.id);
-      const current = { ...(s.settings?.adapters?.[adapter.id] || {}), ...draft };
+      const stored = s.settings?.adapters?.[adapter.id] || {};
+      const current = { ...stored, ...localOverride };
 
-      const patch = (key, value) => setDraft((prev) => ({ ...prev, [key]: value }));
-
-      const save = async () => {
+      const persistPatch = async (patchObj) => {
+        setLocalOverride((prev) => ({ ...prev, ...patchObj }));
         setSaveMsg('保存中…');
         try {
-          await saveSettings({
+          const data = await saveSettings({
             adapters: {
               ...(s.settings?.adapters || {}),
               [adapter.id]: {
                 ...(s.settings?.adapters?.[adapter.id] || {}),
-                ...draft,
+                ...localOverride,
+                ...patchObj,
               },
             },
           });
-          setDraft({});
-          setSaveMsg('已保存');
-          await s.refreshState();
-          setTimeout(() => setSaveMsg(''), 2000);
+          setLocalOverride({});
+          setSaveMsg('已自动保存');
+          if (data?.settings || data?.adapters) {
+            s.applySnapshot({
+              ...(data.settings ? { settings: data.settings } : {}),
+              ...(data.adapters ? { adapters: data.adapters } : {}),
+            });
+          } else {
+            await s.refreshState();
+          }
+          setTimeout(() => setSaveMsg(''), 1800);
         } catch (error) {
           setSaveMsg(describeError(error, '保存失败'));
         }
       };
 
+      const isEnabled = current.enabled !== undefined ? Boolean(current.enabled) : adapter.enabled !== false;
+      const probed = Boolean(adapter.capabilities);
       const status = !adapter.found
         ? 'missing'
-        : adapter.enabled === false
+        : !isEnabled
           ? 'disabled'
           : 'ready';
+      const effectiveCommand = commandDraft !== null ? commandDraft : current.command || '';
 
-      const parts = ['ACP v1'];
-      if (caps.models) parts.push(`${caps.models.options.length} 模型`);
-      if (caps.modes) parts.push(`${caps.modes.options.length} 模式`);
-      if (caps.efforts) parts.push('支持思考强度');
+      const capBadges = [];
+      if (caps.models) capBadges.push(`${caps.models.options.length} 模型`);
+      if (caps.efforts) capBadges.push('支持思考强度');
+      if (caps.modes) capBadges.push(`${caps.modes.options.length} 运行模式`);
 
       return h(
         'div',
@@ -3392,7 +7566,11 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { className: 'am-profile-id' },
-            h(AgentLogo, { adapterId: adapter.id, size: 34 }),
+            h(
+              'span',
+              { className: 'am-agent-avatar' },
+              h(AgentFace, { adapterId: adapter.id, size: 28 }),
+            ),
             h(
               'div',
               null,
@@ -3400,8 +7578,14 @@ window.__ModuleLoader__.load({
               h(
                 'div',
                 { className: 'am-profile-meta' },
-                h(StatusPill, { status }),
-                h('span', null, parts.join(' · ')),
+                h(StatusPill, {
+                  status,
+                  ...(status === 'missing' && adapter.tier === 'official-acp-adapter'
+                    ? { label: '未安装 ACP 适配器' }
+                    : {}),
+                }),
+                ...capBadges.map((tag) => h('span', { key: tag, className: 'am-tag' }, tag)),
+                saveMsg ? h('span', { className: 'am-save-badge' }, saveMsg) : null,
               ),
             ),
           ),
@@ -3413,85 +7597,56 @@ window.__ModuleLoader__.load({
               {
                 type: 'button',
                 className: 'am-btn tiny',
-                disabled: !adapter.found || adapter.enabled === false || isProbing,
+                disabled: !adapter.found || !isEnabled || isProbing,
                 onClick: () => void s.probeAdapter(adapter.id),
               },
               isProbing ? '探测中…' : '重新探测',
             ),
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'am-switch-toggle',
-                'data-on': String(adapter.enabled !== false),
-                title: adapter.enabled !== false ? '已启用' : '已停用',
-                onClick: () => patch('enabled', adapter.enabled === false),
-              },
-              h('span', { className: 'am-switch-knob' }),
-            ),
+            props.onClose
+              ? h(
+                  'button',
+                  { type: 'button', className: 'am-btn tiny', onClick: props.onClose },
+                  '收起',
+                )
+              : null,
           ),
         ),
-        h('div', { className: 'am-mono' }, `${adapter.command} ${(adapter.args || []).join(' ')}`.trim()),
         h(
           'div',
-          null,
-          h('p', { className: 'am-group-title' }, '新会话默认值'),
+          { className: 'am-profile-section' },
           h(
             'div',
             { className: 'am-defaults' },
             h(
               'label',
               { className: 'am-field' },
-              '模型',
+              '默认模型',
               caps.models
                 ? h(
                     'select',
                     {
                       className: 'am-select',
                       value: current.defaultModelId || '',
-                      onChange: (e) => patch('defaultModelId', e.target.value),
+                      onChange: (e) => void persistPatch({ defaultModelId: e.target.value }),
                     },
                     h('option', { value: '' }, '跟随 CLI 默认'),
-                    ...caps.models.options.map((m) => h('option', { key: m.id, value: m.id }, m.label)),
+                    ...renderSelectOptions(caps.models.options),
                   )
                 : h('input', {
                     className: 'am-input',
                     value: current.defaultModelId || '',
-                    placeholder: '探测后可选',
-                    onChange: (e) => patch('defaultModelId', e.target.value),
+                    disabled: probed && !current.defaultModelId,
+                    placeholder: probed ? '该 CLI 未提供模型列表' : '探测后可选',
+                    onChange: (e) => setLocalOverride((prev) => ({ ...prev, defaultModelId: e.target.value })),
+                    onBlur: (e) => void persistPatch({ defaultModelId: e.target.value }),
                   }),
             ),
             h(
               'label',
-              { className: 'am-field' },
-              '思考强度',
-              caps.efforts
-                ? h(
-                    'select',
-                    {
-                      className: 'am-select',
-                      value: current.defaultReasoningEffort || '',
-                      onChange: (e) => patch('defaultReasoningEffort', e.target.value),
-                    },
-                    h('option', { value: '' }, '跟随 CLI 默认'),
-                    ...caps.efforts.options.map((o) =>
-                      h(
-                        'option',
-                        { key: o.id, value: o.id },
-                        localizeOption(EFFORT_LABELS, o.id, o.label),
-                      ),
-                    ),
-                  )
-                : h('input', {
-                    className: 'am-input',
-                    value: current.defaultReasoningEffort || '',
-                    placeholder: '探测后可选',
-                    onChange: (e) => patch('defaultReasoningEffort', e.target.value),
-                  }),
-            ),
-            h(
-              'label',
-              { className: 'am-field' },
+              {
+                className: 'am-field',
+                title: '各 CLI 原生声明的运行模式；如需自动放行工具调用请配置下方「权限策略」',
+              },
               '运行模式',
               caps.modes
                 ? h(
@@ -3499,13 +7654,13 @@ window.__ModuleLoader__.load({
                     {
                       className: 'am-select',
                       value: current.defaultModeId || '',
-                      onChange: (e) => patch('defaultModeId', e.target.value),
+                      onChange: (e) => void persistPatch({ defaultModeId: e.target.value }),
                     },
                     h('option', { value: '' }, '跟随 CLI 默认'),
                     ...caps.modes.options.map((m) =>
                       h(
                         'option',
-                        { key: m.id, value: m.id },
+                        { key: m.id, value: m.id, title: m.description || undefined },
                         localizeOption(MODE_LABELS, m.id, m.label),
                       ),
                     ),
@@ -3513,170 +7668,354 @@ window.__ModuleLoader__.load({
                 : h('input', {
                     className: 'am-input',
                     value: current.defaultModeId || '',
-                    placeholder: '探测后可选',
-                    onChange: (e) => patch('defaultModeId', e.target.value),
+                    disabled: probed && !current.defaultModeId,
+                    placeholder: probed ? '该 CLI 未提供模式切换' : '探测后可选',
+                    onChange: (e) => setLocalOverride((prev) => ({ ...prev, defaultModeId: e.target.value })),
+                    onBlur: (e) => void persistPatch({ defaultModeId: e.target.value }),
                   }),
             ),
+          ),
+          caps.efforts && caps.efforts.options.length > 0
+            ? h(
+                'div',
+                { className: 'am-field' },
+                '默认思考 / 推理强度',
+                h(
+                  'div',
+                  { className: 'am-effort-pills' },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'am-chip-toggle',
+                      'data-on': String(!current.defaultReasoningEffort),
+                      onClick: () => void persistPatch({ defaultReasoningEffort: '' }),
+                    },
+                    '跟随默认',
+                  ),
+                  ...caps.efforts.options.map((o) =>
+                    h(
+                      'button',
+                      {
+                        key: o.id,
+                        type: 'button',
+                        className: 'am-chip-toggle',
+                        'data-on': String(current.defaultReasoningEffort === o.id),
+                        onClick: () => void persistPatch({ defaultReasoningEffort: o.id }),
+                      },
+                      localizeOption(EFFORT_LABELS, o.id, o.label),
+                    ),
+                  ),
+                ),
+              )
+            : null,
+          h(
+            'div',
+            { className: 'am-field' },
+            '权限策略',
             h(
-              'label',
-              { className: 'am-field' },
-              '权限策略',
+              'div',
+              { className: 'am-effort-pills' },
               h(
-                'select',
+                'button',
                 {
-                  className: 'am-select',
-                  value: current.permissionPolicy || '',
-                  onChange: (e) => patch('permissionPolicy', e.target.value),
+                  type: 'button',
+                  className: 'am-chip-toggle',
+                  'data-on': String(!current.permissionPolicy),
+                  onClick: () => void persistPatch({ permissionPolicy: '' }),
                 },
-                h('option', { value: '' }, '跟随全局默认'),
-                h('option', { value: 'ask_user' }, '人工审批'),
-                h('option', { value: 'auto_allow' }, '自动允许'),
-                h('option', { value: 'read_only' }, '仅允许只读'),
-                h('option', { value: 'deny_all' }, '全部拒绝'),
+                '跟随全局',
+              ),
+              ...PERMISSION_POLICY_OPTIONS.map((p) =>
+                h(
+                  'button',
+                  {
+                    key: p.id,
+                    type: 'button',
+                    className: 'am-chip-toggle',
+                    'data-on': String(current.permissionPolicy === p.id),
+                    onClick: () => void persistPatch({ permissionPolicy: p.id }),
+                  },
+                  p.label,
+                ),
               ),
             ),
+          ),
+          h(
+            'div',
+            { className: 'am-field' },
+            '工作区模式',
             h(
-              'label',
-              { className: 'am-field' },
-              '工作区模式',
-              h(
-                'select',
-                {
-                  className: 'am-select',
-                  value: current.workspaceMode || '',
-                  onChange: (e) => patch('workspaceMode', e.target.value),
-                },
-                h('option', { value: '' }, '跟随全局默认'),
-                h('option', { value: 'worktree' }, '独立工作树'),
-                h('option', { value: 'inherit' }, '当前目录'),
+              'div',
+              { className: 'am-effort-pills' },
+              ...[
+                { id: '', label: '跟随全局' },
+                { id: 'worktree', label: '独立工作树' },
+                { id: 'inherit', label: '当前目录' },
+              ].map((opt) =>
+                h(
+                  'button',
+                  {
+                    key: opt.id || 'default',
+                    type: 'button',
+                    className: 'am-chip-toggle',
+                    'data-on': String((current.workspaceMode || '') === opt.id),
+                    onClick: () => void persistPatch({ workspaceMode: opt.id }),
+                  },
+                  opt.label,
+                ),
               ),
-            ),
-            h(
-              'label',
-              { className: 'am-field' },
-              '可执行文件覆盖',
-              h('input', {
-                className: 'am-input',
-                value: current.command || '',
-                placeholder: '留空自动发现',
-                onChange: (e) => patch('command', e.target.value),
-              }),
             ),
           ),
         ),
         h(
           'div',
-          { className: 'am-footer-bar' },
-          props.startControl || null,
-          saveMsg ? h('span', { className: 'am-notice' }, saveMsg) : null,
-          adapter.found && adapter.enabled !== false && props.onStart
-            ? h(
-                'button',
-                { type: 'button', className: 'am-btn', onClick: () => props.onStart(adapter.id) },
-                '新建会话',
-              )
-            : null,
+          { className: 'am-adv-box' },
           h(
             'button',
             {
               type: 'button',
-              className: 'am-btn primary',
-              disabled: Object.keys(draft).length === 0,
-              onClick: () => void save(),
+              className: 'am-adv-toggle',
+              'aria-expanded': String(advancedOpen),
+              onClick: () => setAdvancedOpen((v) => !v),
             },
-            '保存档案',
+            advancedOpen ? '▾ 高级设置与启动路径' : '▸ 高级设置与启动路径',
           ),
+          advancedOpen
+            ? h(
+                'div',
+                { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
+                h(
+                  'div',
+                  { className: 'am-field' },
+                  '自动发现的 CLI 启动命令',
+                  h(
+                    'div',
+                    { className: 'am-mono' },
+                    adapter.found
+                      ? `${adapter.command} ${(adapter.args || []).join(' ')}`.trim()
+                      : adapter.notes || '未在系统 PATH 或标准安装目录检测到该 CLI',
+                  ),
+                ),
+                h(
+                  'div',
+                  { className: 'am-field' },
+                  '可执行文件覆盖路径（留空自动发现）',
+                  h(
+                    'div',
+                    { className: 'am-adv-row' },
+                    h('input', {
+                      className: 'am-input',
+                      value: effectiveCommand,
+                      placeholder: '留空自动发现',
+                      onChange: (e) => setCommandDraft(e.target.value),
+                      onKeyDown: (e) => {
+                        if (e.key === 'Enter' && !e.nativeEvent?.isComposing) {
+                          e.preventDefault();
+                          void persistPatch({ command: effectiveCommand.trim() });
+                          setCommandDraft(null);
+                        }
+                      },
+                    }),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'am-btn tiny primary',
+                        disabled: commandDraft === null || commandDraft === (current.command || ''),
+                        onClick: () => {
+                          void persistPatch({ command: effectiveCommand.trim() });
+                          setCommandDraft(null);
+                        },
+                      },
+                      '应用路径',
+                    ),
+                  ),
+                ),
+              )
+            : null,
         ),
       );
     }
 
-    function AgentRoster(props) {
+    function AgentRoster() {
       const s = useMeshStore();
       const adapters = s.adapters;
-      const [selectedId, setSelectedId] = React.useState(null);
-      const [workspaceId, setWorkspaceId] = React.useState('');
-      const selected = adapters.find((a) => a.id === selectedId) || adapters[0];
-      const workspaces = appCtx?.get?.('workspaces')?.list?.getSnapshot?.()?.items || [];
-      const listSnap = appCtx?.get?.('sessions')?.list?.getSnapshot?.();
-      const currentSessionId = listSnap?.current;
-      const currentWorkspaceId = workspaces.find(
-        (w) => Array.isArray(w.sessionIds) && w.sessionIds.includes(currentSessionId),
-      )?.workspaceId;
-      let recentSessionId;
-      let recentAt = -1;
-      for (const [id, row] of Object.entries(listSnap?.byId || {})) {
-        const at = row?.updatedAt ?? 0;
-        if (at > recentAt) {
-          recentAt = at;
-          recentSessionId = id;
-        }
-      }
-      const recentWorkspaceId = workspaces.find(
-        (w) => Array.isArray(w.sessionIds) && w.sessionIds.includes(recentSessionId),
-      )?.workspaceId;
-      const effectiveWorkspaceId =
-        workspaceId || currentWorkspaceId || recentWorkspaceId || workspaces[0]?.workspaceId || '';
+      const [expandedId, setExpandedId] = React.useState(() => adapters[0]?.id || null);
+      const [showMissing, setShowMissing] = React.useState(false);
+      const selected =
+        expandedId === ''
+          ? null
+          : adapters.find((a) => a.id === expandedId) || (expandedId === null ? adapters[0] : null);
 
       if (adapters.length === 0) {
-        return h('div', { className: 'am-notice' }, '尚未发现任何本机 ACP CLI。');
+        return h('div', { className: 'am-empty-card' }, '尚未发现任何本机 Agent CLI。');
       }
 
-      const startControl = props.onStart
-        ? h(
-            'select',
-            {
-              className: 'am-select',
-              style: { maxWidth: '220px' },
-              title: '新会话所在工作区',
-              value: effectiveWorkspaceId,
-              onChange: (e) => setWorkspaceId(e.target.value),
+      const installedAdapters = adapters.filter((a) => a.found);
+      const missingAdapters = adapters.filter((a) => !a.found);
+      const visiblePrimary = installedAdapters.length > 0 ? installedAdapters : adapters;
+
+      const toggleAdapterEnabled = async (adapter, nextEnabled) => {
+        try {
+          const data = await saveSettings({
+            adapters: {
+              ...(s.settings?.adapters || {}),
+              [adapter.id]: {
+                ...(s.settings?.adapters?.[adapter.id] || {}),
+                enabled: nextEnabled,
+              },
             },
-            ...workspaces.map((w) =>
-              h('option', { key: w.workspaceId, value: w.workspaceId }, w.title || w.path),
+          });
+          if (data?.settings || data?.adapters) {
+            s.applySnapshot({
+              ...(data.settings ? { settings: data.settings } : {}),
+              ...(data.adapters ? { adapters: data.adapters } : {}),
+            });
+          } else {
+            await s.refreshState();
+          }
+        } catch (error) {
+          s.reportError(error, '切换智能体启用状态失败');
+        }
+      };
+
+      const renderCard = (a) => {
+        const cfg = s.settings?.adapters?.[a.id] || {};
+        const isEnabled = cfg.enabled !== undefined ? Boolean(cfg.enabled) : a.enabled !== false;
+        const status = !a.found ? 'missing' : !isEnabled ? 'disabled' : 'ready';
+        const isSelected = selected?.id === a.id;
+        const caps = extractCaps(a, null);
+        const capTags = [];
+        if (caps.models) capTags.push(`${caps.models.options.length} 模型`);
+        if (caps.efforts) capTags.push('思考强度');
+        if (caps.modes) capTags.push(`${caps.modes.options.length} 模式`);
+
+        return h(
+          'div',
+          {
+            key: a.id,
+            className: 'am-agent-card',
+            'data-selected': String(isSelected),
+            'data-disabled': String(!a.found || !isEnabled),
+            onClick: () => setExpandedId((prev) => (prev === a.id ? '' : a.id)),
+          },
+          h(
+            'div',
+            { className: 'am-agent-card-top' },
+            h(
+              'div',
+              { className: 'am-agent-card-id' },
+              h(
+                'span',
+                { className: 'am-agent-avatar' },
+                h(AgentFace, { adapterId: a.id, size: 28 }),
+              ),
+              h(
+                'div',
+                { className: 'am-row-text' },
+                h('div', { className: 'am-agent-card-title' }, displayAdapterName(a.id, a.title)),
+                h(
+                  'div',
+                  { className: 'am-agent-card-sub' },
+                  h(StatusPill, {
+                    status,
+                    ...(status === 'missing' && a.tier === 'official-acp-adapter'
+                      ? { label: '未安装 ACP 适配器' }
+                      : {}),
+                  }),
+                ),
+              ),
             ),
-          )
-        : null;
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'am-switch-toggle',
+                'data-on': String(isEnabled),
+                title: isEnabled ? '已启用（点击停用）' : '已停用（点击启用）',
+                onClick: (e) => {
+                  e.stopPropagation();
+                  void toggleAdapterEnabled(a, !isEnabled);
+                },
+              },
+              h('span', { className: 'am-switch-knob' }),
+            ),
+          ),
+          h(
+            'div',
+            { className: 'am-agent-summary', title: summarizeAdapterDefaults(a, s.settings) },
+            a.found
+              ? summarizeAdapterDefaults(a, s.settings)
+              : a.notes || '尚未在本机检测到该 CLI',
+          ),
+          capTags.length > 0
+            ? h(
+                'div',
+                { className: 'am-agent-caps' },
+                ...capTags.map((tag) => h('span', { key: tag, className: 'am-tag' }, tag)),
+              )
+            : null,
+          h(
+            'div',
+            { className: 'am-agent-card-foot' },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'am-btn tiny',
+                'data-on': String(isSelected),
+                onClick: (e) => {
+                  e.stopPropagation();
+                  setExpandedId((prev) => (prev === a.id ? '' : a.id));
+                },
+              },
+              isSelected ? '收起配置' : '配置',
+            ),
+          ),
+        );
+      };
 
       return h(
         'div',
         { className: 'am-roster' },
         h(
           'div',
-          { className: 'am-roster-list' },
-          ...adapters.map((a) =>
-            h(
-              'button',
-              {
-                key: a.id,
-                type: 'button',
-                className: 'am-roster-item',
-                'data-selected': String(selected?.id === a.id),
-                onClick: () => setSelectedId(a.id),
-              },
-              h(AgentLogo, { adapterId: a.id, size: 20 }),
-              h(
-                'div',
-                { className: 'am-row-text' },
-                h('div', { className: 'am-row-title' }, displayAdapterName(a.id, a.title)),
-                h(
-                  'div',
-                  { className: 'am-row-hint' },
-                  a.found ? (a.enabled === false ? '已停用' : a.command) : '未检测到',
-                ),
-              ),
-              h(StatusPill, {
-                status: !a.found ? 'missing' : a.enabled === false ? 'disabled' : 'ready',
-                dotOnly: true,
-              }),
-            ),
+          { className: 'am-agent-toolbar' },
+          h(
+            'span',
+            { className: 'am-notice' },
+            `本机已就绪 ${installedAdapters.length} 个智能体 · 点击卡片调整默认模型与权限（自动保存）`,
           ),
         ),
+        h('div', { className: 'am-agent-grid' }, ...visiblePrimary.map(renderCard)),
         selected
           ? h(AgentProfileCard, {
+              key: selected.id,
               adapter: selected,
-              startControl,
-              onStart: (adapterId) => props.onStart(adapterId, effectiveWorkspaceId),
+              onClose: () => setExpandedId(''),
             })
+          : null,
+        installedAdapters.length > 0 && missingAdapters.length > 0
+          ? h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'am-agent-more-btn',
+                  'aria-expanded': String(showMissing),
+                  onClick: () => setShowMissing((v) => !v),
+                },
+                showMissing
+                  ? `▾ 收起未安装的扩展 CLI（${missingAdapters.length}）`
+                  : `▸ 更多可扩展 CLI（${missingAdapters.length} 个未安装）`,
+              ),
+              showMissing
+                ? h('div', { className: 'am-agent-grid' }, ...missingAdapters.map(renderCard))
+                : null,
+            )
           : null,
       );
     }
@@ -3685,9 +8024,11 @@ window.__ModuleLoader__.load({
       const s = useMeshStore();
       const [diffText, setDiffText] = React.useState('');
       const activeSessions = s.sessions.filter((v) => v.session?.status !== 'closed');
+      const listSnap = getSessionsService()?.list?.getSnapshot?.();
+      const archivedIds = getArchivedDshSessionIds();
 
       if (activeSessions.length === 0) {
-        return h('div', { className: 'am-notice' }, '当前没有运行中的外部 Agent 会话。');
+        return h('div', { className: 'am-empty-card' }, '当前没有运行中的外部 Agent 会话。');
       }
 
       return h(
@@ -3696,8 +8037,12 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'am-list' },
-          ...activeSessions.map((v) =>
-            h(
+          ...activeSessions.map((v) => {
+            const linkedDshId = s.findDshSessionByAcpSession(v.session.id);
+            const canOpen = Boolean(
+              linkedDshId && isDshSessionOpenable(linkedDshId, listSnap, archivedIds),
+            );
+            return h(
               'div',
               { key: v.session.id, className: 'am-row' },
               h(
@@ -3723,6 +8068,21 @@ window.__ModuleLoader__.load({
               h(
                 'div',
                 { className: 'am-row-actions' },
+                canOpen
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'am-btn tiny',
+                        onClick: () =>
+                          openDshSession(linkedDshId, {
+                            adapterId: v.session.adapterId,
+                            acpSessionId: v.session.id,
+                          }),
+                      },
+                      '打开',
+                    )
+                  : null,
                 h(WorktreeActions, {
                   sessionId: v.session.id,
                   worktree: Boolean(v.worktree),
@@ -3731,11 +8091,18 @@ window.__ModuleLoader__.load({
                     setDiffText(describeMerge(result, dryRun));
                     void s.refreshState();
                   },
-                  onClosed: () => void s.refreshState(),
+                  onClosed: () => {
+                    s.clearBoundSession(v.session.id);
+                    s.patchSession(v.session.id, { status: 'closed' });
+                    if (linkedDshId && s.bindings[linkedDshId]?.acpSessionId === v.session.id) {
+                      void clearBindingAcpSession(linkedDshId, s.bindings[linkedDshId]);
+                    }
+                    void s.refreshState();
+                  },
                 }),
               ),
-            ),
-          ),
+            );
+          }),
         ),
         diffText ? h('pre', { className: 'am-diff-box' }, diffText) : null,
       );
@@ -3804,8 +8171,8 @@ window.__ModuleLoader__.load({
                 title: '同步范围',
                 onChange: (event) => setScope(event.target.value),
               },
-              h('option', { value: 'global' }, 'global'),
-              h('option', { value: 'project' }, 'project'),
+              h('option', { value: 'global' }, '全局'),
+              h('option', { value: 'project' }, '项目'),
             ),
             scope === 'project'
               ? h('input', {
@@ -3852,7 +8219,7 @@ window.__ModuleLoader__.load({
                   ),
                   h(
                     'span',
-                    { className: 'am-notice' },
+                    { className: 'am-notice', style: { whiteSpace: 'nowrap', flex: 'none' } },
                     `已链 ${t.counts.linked} · 缺失 ${t.counts.missing} · 冲突 ${t.counts.conflict}`,
                   ),
                 ),
@@ -3880,7 +8247,14 @@ window.__ModuleLoader__.load({
           const data = await saveSettings(settings);
           setDraft(structuredClone(data.settings));
           setSaveMsg('已保存');
-          await s.refreshState();
+          if (data?.settings || data?.adapters) {
+            s.applySnapshot({
+              ...(data.settings ? { settings: data.settings } : {}),
+              ...(data.adapters ? { adapters: data.adapters } : {}),
+            });
+          } else {
+            await s.refreshState();
+          }
           setTimeout(() => setSaveMsg(''), 2000);
         } catch (error) {
           setSaveMsg(describeError(error, '保存失败'));
@@ -3900,11 +8274,8 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'am-row-text' },
-              h(
-                'div',
-                { className: 'am-row-title', title: '外部 Agent 请求改文件或执行命令时的处理方式' },
-                '工具执行审批策略',
-              ),
+              h('div', { className: 'am-row-title' }, '工具执行审批策略'),
+              h('div', { className: 'am-row-hint' }, '外部 Agent 请求改文件或执行命令时的默认权限处理方式'),
             ),
             h(
               'select',
@@ -3913,10 +8284,9 @@ window.__ModuleLoader__.load({
                 value: settings.defaultPermissionPolicy,
                 onChange: (e) => setDraft({ ...settings, defaultPermissionPolicy: e.target.value }),
               },
-              h('option', { value: 'ask_user' }, '人工审批'),
-              h('option', { value: 'auto_allow' }, '自动允许'),
-              h('option', { value: 'read_only' }, '仅允许只读'),
-              h('option', { value: 'deny_all' }, '全部拒绝'),
+              ...PERMISSION_POLICY_OPTIONS.map((p) =>
+                h('option', { key: p.id, value: p.id }, p.label),
+              ),
             ),
           ),
           h(
@@ -3925,11 +8295,8 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'am-row-text' },
-              h(
-                'div',
-                { className: 'am-row-title', title: '并行任务推荐独立 Git Worktree' },
-                '默认工作区模式',
-              ),
+              h('div', { className: 'am-row-title' }, '默认工作区模式'),
+              h('div', { className: 'am-row-hint' }, '单任务可直接在当前目录执行，并行开发推荐独立工作树'),
             ),
             h(
               'select',
@@ -3948,15 +8315,11 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'am-row-text' },
-              h(
-                'div',
-                { className: 'am-row-title', title: '留空则跟随当前会话所在项目' },
-                '默认工作目录',
-              ),
+              h('div', { className: 'am-row-title' }, '默认工作目录'),
+              h('div', { className: 'am-row-hint' }, '留空则自动跟随当前会话所在项目目录'),
             ),
             h('input', {
               className: 'am-input',
-              style: { width: '240px' },
               placeholder: '自动跟随当前项目',
               value: settings.defaultCwd,
               onChange: (e) => setDraft({ ...settings, defaultCwd: e.target.value }),
@@ -3968,11 +8331,8 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'am-row-text' },
-              h(
-                'div',
-                { className: 'am-row-title', title: '多 Agent 并行时共享状态与接口契约' },
-                '默认挂载协作看板',
-              ),
+              h('div', { className: 'am-row-title' }, '默认挂载协作看板'),
+              h('div', { className: 'am-row-hint' }, '多 Agent 并行时共享任务状态与接口契约'),
             ),
             h(
               'button',
@@ -4081,17 +8441,28 @@ window.__ModuleLoader__.load({
         .filter(Boolean);
     }
 
-    const TOPO_NODE_W = 108;
-    const TOPO_NODE_H = 26;
-    const TOPO_GAP_X = 18;
-    const TOPO_GAP_Y = 46;
+    const TOPO_NODE_W = 124;
+    const TOPO_NODE_H = 104;
+    const TOPO_AVATAR_R = 25;
+    const TOPO_GAP_X = 24;
+    const TOPO_GAP_Y = 48;
+    const TOPO_PAD_X = 16;
+    const TOPO_PAD_Y = 12;
+    const TOPO_STATUS_META = {
+      working: { label: '工作中', color: '#f59e0b' },
+      waiting: { label: '待命中', color: '#22c55e' },
+      queued: { label: '等待中', color: '#6b7280' },
+      spawning: { label: '启动中', color: '#f59e0b' },
+      failed: { label: '失败', color: '#dc2626' },
+      killed: { label: '已终止', color: '#9ca3af' },
+    };
     const shorten = (value, max) => {
       const text = String(value ?? '');
       return text.length > max ? `${text.slice(0, max - 1)}…` : text;
     };
 
-    /** Layered by depth, arrows pointing the way the last message between a pair travelled. */
-    function SwarmTopology(props) {
+    /** Layered by depth, circular pixel-mascot avatars with live status indicators and directed links. */
+    const SwarmTopology = memoComponent(function SwarmTopology(props) {
       const members = props.members || [];
       const edges = props.edges || [];
       if (members.length === 0) return null;
@@ -4105,26 +8476,84 @@ window.__ModuleLoader__.load({
       const levels = rows
         .filter(Boolean)
         .map((row) => row.slice().sort((a, b) => a.name.localeCompare(b.name)));
-      const width = Math.max(
+      const innerWidth = Math.max(
         TOPO_NODE_W,
         ...levels.map((row) => row.length * TOPO_NODE_W + (row.length - 1) * TOPO_GAP_X),
       );
-      const height = levels.length * TOPO_NODE_H + (levels.length - 1) * TOPO_GAP_Y;
+      const width = innerWidth + TOPO_PAD_X * 2;
+      const height =
+        levels.length * TOPO_NODE_H + (levels.length - 1) * TOPO_GAP_Y + TOPO_PAD_Y * 2;
       const boxes = new Map();
       levels.forEach((row, rowIndex) => {
         const rowWidth = row.length * TOPO_NODE_W + (row.length - 1) * TOPO_GAP_X;
-        const left = (width - rowWidth) / 2;
+        const left = TOPO_PAD_X + (innerWidth - rowWidth) / 2;
         row.forEach((member, index) => {
           boxes.set(member.name, {
             x: left + index * (TOPO_NODE_W + TOPO_GAP_X),
-            y: rowIndex * (TOPO_NODE_H + TOPO_GAP_Y),
+            y: TOPO_PAD_Y + rowIndex * (TOPO_NODE_H + TOPO_GAP_Y),
             member,
           });
         });
       });
 
       const markerId = `am-arrow-${props.id || 'swarm'}`;
+      const shadowId = `am-topo-shadow-${props.id || 'swarm'}`;
       const lines = edges.filter((edge) => boxes.has(edge.from) && boxes.has(edge.to));
+      const existingPairs = new Set(lines.map((edge) => edge.pairKey));
+      const spawnLinks = members
+        .filter((member) => {
+          if (!member.spawnedBy || !boxes.has(member.spawnedBy) || !boxes.has(member.name)) {
+            return false;
+          }
+          const pairKey = [member.spawnedBy, member.name].sort().join('|');
+          return !existingPairs.has(pairKey);
+        })
+        .map((member) => ({ from: member.spawnedBy, to: member.name }));
+
+      const renderNodeAvatarArt = (adapterId, cx, cy) => {
+        const mascotUrl = pixelMascotUrl(adapterId);
+        if (mascotUrl) {
+          return h('image', {
+            href: mascotUrl,
+            x: cx - 17,
+            y: cy - 17,
+            width: 34,
+            height: 34,
+            className: 'am-topo-mascot',
+            preserveAspectRatio: 'xMidYMid meet',
+          });
+        }
+        const id = adapterId === 'dsh-native' ? 'dsh' : adapterId;
+        const mark = MARKS[id];
+        if (mark?.image) {
+          return h('image', {
+            href: mark.image,
+            x: cx - 14,
+            y: cy - 14,
+            width: 28,
+            height: 28,
+          });
+        }
+        if (mark?.paths) {
+          return h(
+            'g',
+            { transform: `translate(${cx - 12}, ${cy - 12})` },
+            ...mark.paths.map((part, idx) => h('path', { key: idx, d: part.d, fill: part.fill })),
+          );
+        }
+        if (mark?.d) {
+          return h(
+            'g',
+            { transform: `translate(${cx - 12}, ${cy - 12})` },
+            h('path', { d: mark.d, fill: mark.fill }),
+          );
+        }
+        return h(
+          'text',
+          { x: cx, y: cy + 5, textAnchor: 'middle', className: 'am-topo-name' },
+          String(adapterId || '?').slice(0, 1).toUpperCase(),
+        );
+      };
 
       return h(
         'svg',
@@ -4142,7 +8571,7 @@ window.__ModuleLoader__.load({
             {
               id: markerId,
               viewBox: '0 0 10 10',
-              refX: 9,
+              refX: 8,
               refY: 5,
               markerWidth: 6,
               markerHeight: 6,
@@ -4150,84 +8579,178 @@ window.__ModuleLoader__.load({
             },
             h('path', { d: 'M0 0L10 5L0 10z', fill: 'currentColor' }),
           ),
-        ),
-        ...lines.map((edge) => {
-          const from = boxes.get(edge.from);
-          const to = boxes.get(edge.to);
-          const sameRow = from.y === to.y;
-          const down = to.y >= from.y;
-          const x1 = sameRow
-            ? from.x < to.x
-              ? from.x + TOPO_NODE_W
-              : from.x
-            : from.x + TOPO_NODE_W / 2;
-          const y1 = sameRow ? from.y + TOPO_NODE_H / 2 : down ? from.y + TOPO_NODE_H : from.y;
-          const x2 = sameRow
-            ? from.x < to.x
-              ? to.x
-              : to.x + TOPO_NODE_W
-            : to.x + TOPO_NODE_W / 2;
-          const y2 = sameRow ? to.y + TOPO_NODE_H / 2 : down ? to.y : to.y + TOPO_NODE_H;
-          return h(
-            'line',
-            {
-              key: edge.pairKey,
-              className: `am-topo-edge${edge.paused ? ' paused' : ''}`,
-              x1,
-              y1,
-              x2,
-              y2,
-              'data-pair': edge.pairKey,
-              'marker-end': edge.directed ? `url(#${markerId})` : undefined,
-            },
-            h(
-              'title',
-              null,
-              `${edge.from} ${edge.directed ? '→' : '↔'} ${edge.to} · ${edge.hops} 次往返${
-                edge.paused ? ` · 已暂停：${edge.pauseReason || '未知原因'}` : ''
-              }`,
-            ),
-          );
-        }),
-        ...[...boxes.values()].map((box) =>
           h(
+            'filter',
+            { id: shadowId, x: '-30%', y: '-30%', width: '160%', height: '170%' },
+            h('feDropShadow', {
+              dx: 0,
+              dy: 2,
+              stdDeviation: 3.5,
+              floodColor: '#000000',
+              floodOpacity: 0.11,
+            }),
+          ),
+        ),
+        ...(() => {
+          const buildConnectorPath = (from, to) => {
+            const sameRow = from.y === to.y;
+            if (sameRow) {
+              const cy = from.y + TOPO_AVATAR_R + 4;
+              const leftToRight = from.x < to.x;
+              const x1 = from.x + TOPO_NODE_W / 2 + (leftToRight ? TOPO_AVATAR_R + 6 : -(TOPO_AVATAR_R + 6));
+              const x2 = to.x + TOPO_NODE_W / 2 + (leftToRight ? -(TOPO_AVATAR_R + 6) : TOPO_AVATAR_R + 6);
+              const midX = (x1 + x2) / 2;
+              return { d: `M ${x1} ${cy} Q ${midX} ${cy - 14}, ${x2} ${cy}`, sameRow: true };
+            }
+            const down = to.y >= from.y;
+            const x1 = from.x + TOPO_NODE_W / 2;
+            const y1 = down ? from.y + TOPO_NODE_H - 2 : from.y + 2;
+            const x2 = to.x + TOPO_NODE_W / 2;
+            const y2 = down ? to.y + 2 : to.y + TOPO_NODE_H - 2;
+            const midY = (y1 + y2) / 2;
+            return { d: `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`, sameRow: false };
+          };
+          return [
+            ...spawnLinks.map((link) => {
+              const from = boxes.get(link.from);
+              const to = boxes.get(link.to);
+              const { d } = buildConnectorPath(from, to);
+              return h(
+                'path',
+                {
+                  key: `spawn:${link.from}->${link.to}`,
+                  className: 'am-topo-spawn',
+                  d,
+                },
+                h('title', null, `${link.from} 分发了 ${link.to}`),
+              );
+            }),
+            ...lines.map((edge) => {
+              const from = boxes.get(edge.from);
+              const to = boxes.get(edge.to);
+              const { d, sameRow } = buildConnectorPath(from, to);
+              return h(
+                'path',
+                {
+                  key: edge.pairKey,
+                  className: `am-topo-edge${sameRow ? ' peer' : ''}${edge.paused ? ' paused' : ''}`,
+                  d,
+                  'data-pair': edge.pairKey,
+                  markerEnd: edge.directed ? `url(#${markerId})` : undefined,
+                },
+                h(
+                  'title',
+                  null,
+                  `${edge.from} ${edge.directed ? '→' : '↔'} ${edge.to} · ${edge.hops} 次往返${
+                    edge.paused ? ` · 已暂停：${edge.pauseReason || '未知原因'}` : ''
+                  }`,
+                ),
+              );
+            }),
+          ];
+        })(),
+        ...[...boxes.values()].map((box) => {
+          const cx = box.x + TOPO_NODE_W / 2;
+          const cy = box.y + TOPO_AVATAR_R + 4;
+          const st = TOPO_STATUS_META[box.member.state] || {
+            label: STATUS_LABELS[box.member.state] || String(box.member.state || ''),
+            color: '#9ca3af',
+          };
+          const statusApproxHalf = (st.label.length * 11.5 + 14) / 2;
+          return h(
             'g',
             {
               key: box.member.name,
               className: 'am-topo-node',
               'data-role': box.member.role,
+              'data-depth': String(box.member.depth ?? 0),
               'data-state': box.member.state,
+              'data-adapter': box.member.adapterId,
+              'data-clickable': String(Boolean(props.onSelectMember)),
+              'data-selected': String(props.selectedName === box.member.name),
+              onClick: props.onSelectMember
+                ? () => props.onSelectMember(box.member.name)
+                : undefined,
             },
             h(
               'title',
               null,
-              `${box.member.name} · ${displayAdapterName(box.member.adapterId)} · ${
-                STATUS_LABELS[box.member.state] || box.member.state
+              `@${box.member.name} · d${box.member.depth} · ${displayAdapterName(box.member.adapterId)}${
+                box.member.model ? ` · ${box.member.model}` : ''
+              } · ${st.label}${
+                box.member.sessionTurnCount ? ` · ${box.member.sessionTurnCount} 轮` : ''
+              }${box.member.scopeSummary ? `\n分工：${box.member.scopeSummary}` : ''}${
+                box.member.branch ? `\n分支：${box.member.branch}` : ''
               }`,
             ),
-            h('rect', {
-              x: box.x,
-              y: box.y,
-              width: TOPO_NODE_W,
-              height: TOPO_NODE_H,
-              rx: 8,
+            h('circle', {
+              className: 'am-topo-avatar-bg',
+              cx,
+              cy,
+              r: TOPO_AVATAR_R,
+              filter: `url(#${shadowId})`,
+            }),
+            renderNodeAvatarArt(box.member.adapterId, cx, cy),
+            h(
+              'text',
+              {
+                className: 'am-topo-name',
+                x: cx,
+                y: box.y + 72,
+                textAnchor: 'middle',
+              },
+              `@${shorten(box.member.name, 14)}`,
+            ),
+            h('circle', {
+              className: 'am-topo-status-dot',
+              cx: cx - statusApproxHalf + 4,
+              cy: box.y + 86.5,
+              r: 3.5,
+              fill: st.color,
             }),
             h(
               'text',
               {
-                x: box.x + TOPO_NODE_W / 2,
-                y: box.y + TOPO_NODE_H / 2 + 4,
+                className: 'am-topo-status',
+                x: cx + 6,
+                y: box.y + 90,
                 textAnchor: 'middle',
               },
-              shorten(box.member.name, 14),
+              st.label,
             ),
-          ),
-        ),
+          );
+        }),
+      );
+    });
+
+    /** Pixel-mascot agent capsule shared across the Swarm board and card views. */
+    function BoardAgentCapsule(props) {
+      const { name, adapterId, onClick } = props;
+      const isHost = !name;
+      const isAll = name === 'all';
+      const label = isHost ? '你' : `@${name}`;
+      const tag = onClick ? 'button' : 'span';
+      return h(
+        tag,
+        {
+          ...(onClick ? { type: 'button', onClick } : {}),
+          className: 'am-board-pill',
+          'data-adapter': !isHost && !isAll ? adapterId || '' : '',
+          'data-role': isHost ? 'host' : isAll ? 'all' : 'member',
+          title: onClick
+            ? `点击筛选 ${label} 的相关留言`
+            : adapterId
+              ? `${label} · ${displayAdapterName(adapterId)}`
+              : label,
+        },
+        !isHost && !isAll && adapterId ? h(AgentFace, { adapterId, size: 14 }) : null,
+        h('span', null, label),
       );
     }
 
     function SwarmBoard(props) {
       const posts = props.posts || [];
+      const memberByName = new Map((props.members || []).map((m) => [m.name, m]));
       const [expanded, setExpanded] = React.useState(false);
       if (posts.length === 0) return h('div', { className: 'am-notice' }, '留言板暂无内容。');
       const visible = expanded ? posts : posts.slice(-BOARD_PREVIEW);
@@ -4244,33 +8767,52 @@ window.__ModuleLoader__.load({
           h('span', null, `留言板 ${posts.length} 条 · 最新 #${posts[posts.length - 1].seq}`),
           h('span', null, expanded ? '▾' : '▸'),
         ),
-        ...visible.map((post) =>
-          h(
+        ...visible.map((post) => {
+          const senderMember = post.sender ? memberByName.get(post.sender) : null;
+          const mentions = post.mentions || [];
+          return h(
             'div',
             {
               key: post.seq,
               className: 'am-post',
+              'data-kind': post.kind || '',
               'data-urgent': String(post.priority === 'urgent'),
             },
             h(
               'div',
               { className: 'am-post-head' },
-              h('span', null, `#${post.seq}`),
-              h('span', { className: 'am-post-from' }, post.sender || '你'),
+              h('span', { className: 'am-post-seq' }, `#${post.seq}`),
+              h(BoardAgentCapsule, {
+                name: post.sender,
+                adapterId: senderMember?.adapterId || '',
+              }),
               h('span', { className: 'am-arrow' }, '→'),
+              ...(mentions.length > 0
+                ? mentions.map((target) => {
+                    const targetMember = target !== 'all' ? memberByName.get(target) : null;
+                    return h(BoardAgentCapsule, {
+                      key: target,
+                      name: target,
+                      adapterId: targetMember?.adapterId || '',
+                    });
+                  })
+                : [h('span', { key: 'none', className: 'am-dim' }, '无')]),
               h(
                 'span',
-                { className: 'am-post-to' },
-                (post.mentions || []).length > 0 ? post.mentions.join('、') : '无',
+                { className: 'am-post-meta-right' },
+                h(
+                  'span',
+                  { className: 'am-post-kind', 'data-kind': post.kind || '' },
+                  POST_KIND_LABELS[post.kind] || post.kind,
+                ),
+                post.priority === 'urgent'
+                  ? h(StatusPill, { tone: 'err', label: '紧急' })
+                  : null,
               ),
-              h('span', null, POST_KIND_LABELS[post.kind] || post.kind),
-              post.priority === 'urgent'
-                ? h(StatusPill, { tone: 'err', label: '紧急' })
-                : null,
             ),
             h('div', { className: 'am-post-body' }, post.body),
-          ),
-        ),
+          );
+        }),
       );
     }
 
@@ -4360,6 +8902,13 @@ window.__ModuleLoader__.load({
         run('关闭协同', async () => {
           await s.swarmAction(swarm.id, '/shutdown', {});
           s.swarms = s.swarms.filter((entry) => entry.swarm.id !== swarm.id);
+          const coordId = detail.coordinatorSessionId;
+          if (coordId) {
+            const linkedDshId = s.findDshSessionByAcpSession(coordId);
+            if (!linkedDshId || !isDshSessionOpenable(linkedDshId)) {
+              await closeAcpSessionSafe(coordId, { worktree: false });
+            }
+          }
           s.notify();
         });
 
@@ -4382,6 +8931,13 @@ window.__ModuleLoader__.load({
               }),
             ),
             h('div', { className: 'am-row-hint', title: swarm.goal || '' }, swarm.goal || ''),
+            swarm.charter
+              ? h(
+                  'div',
+                  { className: 'am-row-hint', title: swarm.charter },
+                  `共享契约：${shorten(swarm.charter, 100)}`,
+                )
+              : null,
           ),
           h(
             'div',
@@ -4398,6 +8954,20 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'am-meter-fill', style: { width: `${percent}%` } }),
               ),
               h('span', null, `${budget.used}/${budget.limit}`),
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'am-btn tiny',
+                onClick: () =>
+                  openRightPane({
+                    mode: 'swarm',
+                    swarmId: swarm.id,
+                    tab: 'graph',
+                  }),
+              },
+              '右侧看板',
             ),
             h(
               'button',
@@ -4440,7 +9010,7 @@ window.__ModuleLoader__.load({
           members: detail.members || [],
           edges: directedEdges(detail),
         }),
-        h(SwarmBoard, { posts: detail.board || [] }),
+        h(SwarmBoard, { posts: detail.board || [], members: detail.members || [] }),
         restores.length > 0
           ? h(
               'div',
@@ -4458,13 +9028,19 @@ window.__ModuleLoader__.load({
           : null,
         h(
           'div',
-          { className: 'am-ctrl-group' },
+          { className: 'am-ctrl-group', style: { flexWrap: 'nowrap', width: '100%' } },
           h('input', {
             className: 'am-input',
-            style: { flex: '1', minWidth: '160px' },
+            style: { flex: '1', minWidth: '120px' },
             value: post,
             placeholder: '向协调者追加一条留言…',
             onChange: (event) => setPost(event.target.value),
+            onKeyDown: (event) => {
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent?.isComposing) {
+                event.preventDefault();
+                if (!pending && post.trim()) void send();
+              }
+            },
           }),
           h(
             'button',
@@ -4489,22 +9065,35 @@ window.__ModuleLoader__.load({
       const [excluded, setExcluded] = React.useState([]);
       const [draftGoal, setDraftGoal] = React.useState(null);
       const [pending, setPending] = React.useState(false);
-      const coordinatorId = picked || preferred || sessions[0]?.session?.id || '';
       const adapters = s.adapters.filter((adapter) => adapter.found && adapter.enabled);
+      const defaultAdapterOption = adapters[0] ? `adapter:${adapters[0].id}` : '';
+      const coordinatorChoice =
+        picked || preferred || sessions[0]?.session?.id || defaultAdapterOption;
       const allowed = adapters
         .map((adapter) => adapter.id)
         .filter((id) => !excluded.includes(id));
       const goal = draftGoal ?? s.lastUserPrompt(current);
 
       const submit = async () => {
-        if (!coordinatorId || !goal.trim() || allowed.length === 0 || pending) return;
+        if (!coordinatorChoice || !goal.trim() || allowed.length === 0 || pending) return;
         setPending(true);
         try {
-          await s.startSwarm({
-            coordinatorSessionId: coordinatorId,
-            goal: goal.trim(),
-            allowedAdapters: allowed,
-          });
+          const isNewAdapter = coordinatorChoice.startsWith('adapter:');
+          const payload = isNewAdapter
+            ? {
+                coordinatorAdapterId: coordinatorChoice.slice('adapter:'.length),
+                ...(resolveSessionCwd(appCtx, current)
+                  ? { cwd: resolveSessionCwd(appCtx, current) }
+                  : {}),
+                goal: goal.trim(),
+                allowedAdapters: allowed,
+              }
+            : {
+                coordinatorSessionId: coordinatorChoice,
+                goal: goal.trim(),
+                allowedAdapters: allowed,
+              };
+          await s.startSwarm(payload);
           setDraftGoal('');
         } catch (error) {
           s.reportServerError(error, '发起协同失败');
@@ -4513,11 +9102,11 @@ window.__ModuleLoader__.load({
         }
       };
 
-      if (sessions.length === 0) {
+      if (sessions.length === 0 && adapters.length === 0) {
         return h(
           'div',
-          { className: 'am-notice' },
-          '还没有可用的 Agent Mesh 会话；先在「成员档案」里启动一个，再回来发起协同。',
+          { className: 'am-empty-card' },
+          '尚未检测到可用的 Agent CLI，请先在「智能体」中检查配置。',
         );
       }
 
@@ -4532,8 +9121,8 @@ window.__ModuleLoader__.load({
             'select',
             {
               className: 'am-select',
-              value: coordinatorId,
-              title: '统筹这次协同的会话',
+              value: coordinatorChoice,
+              title: '统筹这次协同的会话或新建 Agent',
               onChange: (event) => setPicked(event.target.value),
             },
             ...sessions.map((view) =>
@@ -4543,6 +9132,13 @@ window.__ModuleLoader__.load({
                 `${displayAdapterName(view.session.adapterId)} · ${view.session.id.slice(0, 8)}${
                   view.session.id === preferred ? ' · 当前会话' : ''
                 }`,
+              ),
+            ),
+            ...adapters.map((adapter) =>
+              h(
+                'option',
+                { key: `adapter:${adapter.id}`, value: `adapter:${adapter.id}` },
+                `新建 · ${displayAdapterName(adapter.id, adapter.title)}`,
               ),
             ),
           ),
@@ -4595,8 +9191,8 @@ window.__ModuleLoader__.load({
             {
               type: 'button',
               className: 'am-btn primary',
-              disabled: !coordinatorId || !goal.trim() || allowed.length === 0 || Boolean(pending),
-              title: '权限上限沿用默认值 workspace_full',
+              disabled: !coordinatorChoice || !goal.trim() || allowed.length === 0 || Boolean(pending),
+              title: '默认允许成员在各自工作区内读写文件与执行命令',
               onClick: () => void submit(),
             },
             pending ? '发起中…' : '发起协同',
@@ -4647,7 +9243,7 @@ window.__ModuleLoader__.load({
           'div',
           null,
           h('h2', { className: 'am-h1' }, 'Agent Mesh'),
-          h('p', { className: 'am-sub' }, '通过标准 ACP v1 连接本机官方 CLI。'),
+          h('p', { className: 'am-sub' }, '管理本机已安装的官方 Agent CLI、默认配置与 Skill 同步。'),
         ),
         h(ErrorRow),
         h(
@@ -4656,7 +9252,7 @@ window.__ModuleLoader__.load({
           h(
             'button',
             { type: 'button', className: 'am-tab', 'data-active': String(tab === 'config'), onClick: () => setTab('config') },
-            '成员档案',
+            '智能体',
           ),
           h(
             'button',
@@ -4680,16 +9276,6 @@ window.__ModuleLoader__.load({
       const [tab, setTab] = React.useState('agents');
       const activeSessions = s.sessions.filter((v) => v.session?.status !== 'closed');
 
-      const startFromBoard = (adapterId, workspaceId) => {
-        const current = appCtx?.get?.('sessions')?.list?.getSnapshot?.()?.current;
-        void startConversation({
-          adapterId,
-          baseSessionId: current,
-          workspaceId,
-          workspaceMode: s.settings?.defaultWorkspaceMode || 'inherit',
-        });
-      };
-
       return h(
         'div',
         { className: 'am-board am-root' },
@@ -4711,7 +9297,7 @@ window.__ModuleLoader__.load({
           h(
             'button',
             { type: 'button', className: 'am-tab', 'data-active': String(tab === 'agents'), onClick: () => setTab('agents') },
-            '成员档案',
+            '智能体',
           ),
           h(
             'button',
@@ -4734,7 +9320,7 @@ window.__ModuleLoader__.load({
             'Skill 软链同步',
           ),
         ),
-        tab === 'agents' ? h(AgentRoster, { onStart: startFromBoard }) : null,
+        tab === 'agents' ? h(AgentRoster, {}) : null,
         tab === 'sessions' ? h(ActiveSessionsSection) : null,
         tab === 'swarm' ? h(SwarmSection) : null,
         tab === 'defaults' ? h(GlobalDefaultsSection) : null,
@@ -4767,6 +9353,76 @@ window.__ModuleLoader__.load({
           takeoverSignature = '';
         };
       }, 'agent-mesh: composer takeover');
+
+      // Watch DSH session list & workspace archive state so archived/deleted chats immediately release ACP sessions.
+      const watchedLists = new Set();
+      const bindHostList = (listStore) => {
+        if (!listStore?.subscribe || watchedLists.has(listStore)) return undefined;
+        watchedLists.add(listStore);
+        const onHostChange = () => {
+          keepRowsVisible();
+          pruneDeadBindings();
+          store.scheduleNotify();
+        };
+        const unsub = listStore.subscribe(onHostChange);
+        onHostChange();
+        return () => {
+          watchedLists.delete(listStore);
+          if (typeof unsub === 'function') unsub();
+        };
+      };
+      ctx.effect(
+        () => bindHostList(ctx.get?.('sessions')?.list),
+        'agent-mesh: direct sessions list watcher',
+      );
+      ctx.effect(
+        () => bindHostList(ctx.get?.('workspaces')?.list),
+        'agent-mesh: direct workspaces list watcher',
+      );
+      try {
+        ctx.inject?.(['sessions'], (scope) => {
+          const sessionsSvc = scope.get?.('sessions') || scope.sessions;
+          scope.effect?.(() => {
+            injectedSessionsSvc = sessionsSvc || null;
+            const unbind = bindHostList(sessionsSvc?.list);
+            return () => {
+              if (injectedSessionsSvc === sessionsSvc) injectedSessionsSvc = null;
+              unbind?.();
+            };
+          }, 'agent-mesh: sessions list watcher');
+        });
+        ctx.inject?.(['workspaces'], (scope) => {
+          const wsSvc = scope.get?.('workspaces') || scope.workspaces;
+          scope.effect?.(() => {
+            injectedWorkspacesSvc = wsSvc || null;
+            const unbind = bindHostList(wsSvc?.list);
+            return () => {
+              if (injectedWorkspacesSvc === wsSvc) injectedWorkspacesSvc = null;
+              unbind?.();
+            };
+          }, 'agent-mesh: workspaces list watcher');
+        });
+        ctx.inject?.(['uiWorkspace'], (scope) => {
+          const uiWsSvc = scope.get?.('uiWorkspace') || scope.uiWorkspace;
+          scope.effect?.(() => {
+            injectedUiWorkspaceSvc = uiWsSvc || null;
+            return () => {
+              if (injectedUiWorkspaceSvc === uiWsSvc) injectedUiWorkspaceSvc = null;
+            };
+          }, 'agent-mesh: uiWorkspace binding');
+        });
+        ctx.inject?.(['layout'], (scope) => {
+          const layoutSvc = scope.get?.('layout') || scope.layout;
+          scope.effect?.(() => {
+            injectedLayoutSvc = layoutSvc || null;
+            return () => {
+              if (injectedLayoutSvc === layoutSvc) injectedLayoutSvc = null;
+            };
+          }, 'agent-mesh: layout binding');
+        });
+      } catch (error) {
+        console.warn('[agent-mesh] host session watcher failed:', error);
+      }
 
       // 1. Left sidebar menu + full-canvas board
       try {
@@ -4849,7 +9505,7 @@ window.__ModuleLoader__.load({
         console.warn('[agent-mesh] slot registration failed:', error);
       }
 
-      // 5. Right sidebar tab: side-by-side conversation, opened only from the takeover header
+      // 5. Right sidebar tab: dedicated Swarm dock
       try {
         ctx.inject?.(['sidebarRightTabs'], (scope) => {
           const tabs = scope.get?.('sidebarRightTabs');
@@ -4862,7 +9518,7 @@ window.__ModuleLoader__.load({
                 patterns: ['agent-mesh://**'],
                 priority: 'plugin',
                 canOpen: () => true,
-                title: () => 'Agent 对话',
+                title: () => '协同看板',
               }),
             'agent-mesh: right sidebar tab type',
           );
@@ -4893,7 +9549,7 @@ window.__ModuleLoader__.load({
         console.warn('[agent-mesh] slot registration failed:', error);
       }
 
-      // 6. Optional Better Sidebar tab
+      // 6. Optional Better Sidebar tab: Swarm dock in DSH right sidebar launcher
       try {
         ctx.inject?.(['betterSidebar'], (scope) => {
           const sidebar = scope.get?.('betterSidebar');
@@ -4902,10 +9558,16 @@ window.__ModuleLoader__.load({
             () =>
               sidebar.registerTab({
                 id: 'agent-mesh',
-                title: () => t('panel'),
+                title: () => '协同看板',
+                description: () => '查看 Swarm 协作图、留言板与成员实时过程',
+                icon: (size) => h(AgentMeshNavIcon, { size }),
                 order: 35,
                 single: true,
-                component: () => h(AgentMeshBoardPage, { ctx }),
+                component: (tabProps) =>
+                  h(RightPaneConversation, {
+                    ctx,
+                    sessionId: tabProps?.scope?.sessionId || tabProps?.sessionId,
+                  }),
               }),
             'agent-mesh: betterSidebar tab',
           );
@@ -4939,6 +9601,31 @@ window.__ModuleLoader__.load({
       SwarmMemberRow,
       memberSignals,
       directedEdges,
+      AgentSwitch,
+      ComposerAgentSwitch,
+      WorktreeToggle,
+      ModelConfigSwitch,
+      PermissionSwitch,
+      AgentProfileCard,
+      AgentRoster,
+      MeshConversation,
+      MeshComposer,
+      RightPaneSwarm,
+      RightPaneConversation,
+      SwarmComposerBar,
+      AgentSlotPopover,
+      matchMentionTrigger,
+      resolveSwarmSlots,
+      parseMentionedMembers,
+      sortMembersTree,
+      extractCaps,
+      MODE_LABELS,
+      PERMISSION_POLICY_OPTIONS,
+      setSessionPermissionPolicy,
+      pruneDeadBindings,
+      isDshSessionArchived,
+      isDshSessionOpenable,
+      ActiveSessionsSection,
     };
 
     return module.exports;

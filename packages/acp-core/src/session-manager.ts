@@ -146,10 +146,10 @@ export class AcpSessionManager {
     }
   }
 
-  private snapshot(entry: SessionEntry): ManagedAcpSession {
+  private snapshot(entry: SessionEntry, includeEvents = true): ManagedAcpSession {
     return {
       ...entry.info,
-      recentEvents: entry.events.toArray(),
+      recentEvents: includeEvents ? entry.events.toArray() : [],
       ...(entry.info.metadata ? { metadata: { ...entry.info.metadata } } : {}),
     };
   }
@@ -483,20 +483,41 @@ export class AcpSessionManager {
     return result;
   }
 
-  get(id: string): ManagedAcpSession | undefined {
+  setPermissionPolicy(
+    id: string,
+    policy: AcpPermissionPolicy,
+    onPermissionRequest?: AcpPermissionDecisionHandler,
+  ): void {
+    const entry = this.requireOpenEntry(id);
+    entry.conn.setPermissionPolicy(policy, onPermissionRequest);
+    entry.info.metadata = {
+      ...(entry.info.metadata ?? {}),
+      permissionPolicy: policy,
+    };
+    entry.info.updatedAt = new Date().toISOString();
+    this.emit({
+      type: 'session_status',
+      sessionId: id,
+      status: entry.info.status,
+      timestamp: entry.info.updatedAt,
+    });
+  }
+
+  get(id: string, options?: { includeEvents?: boolean }): ManagedAcpSession | undefined {
     const entry = this.sessions.get(id) ?? this.closed.get(id);
-    return entry ? this.snapshot(entry) : undefined;
+    return entry ? this.snapshot(entry, options?.includeEvents ?? true) : undefined;
   }
 
   /** Open sessions by default; closed sessions only with `includeClosed: true`. */
-  list(options?: { includeClosed?: boolean }): ManagedAcpSession[] {
+  list(options?: { includeClosed?: boolean; includeEvents?: boolean }): ManagedAcpSession[] {
+    const includeEvents = options?.includeEvents ?? true;
     const out: ManagedAcpSession[] = [];
     for (const entry of this.sessions.values()) {
-      out.push(this.snapshot(entry));
+      out.push(this.snapshot(entry, includeEvents));
     }
     if (options?.includeClosed) {
       for (const entry of this.closed.values()) {
-        out.push(this.snapshot(entry));
+        out.push(this.snapshot(entry, includeEvents));
       }
     }
     return out;

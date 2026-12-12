@@ -145,6 +145,7 @@ async function callTool(
       if (mentions !== undefined && !Array.isArray(mentions)) {
         throw new Error('"mentions" must be an array of member names.');
       }
+      const joinGroup = optionalString(args, 'join_group');
       return backend.post(ctx, {
         idempotency_key: requireString(args, 'idempotency_key'),
         kind: requireString(args, 'kind'),
@@ -155,6 +156,7 @@ async function callTool(
         }),
         priority: optionalString(args, 'priority'),
         reply_to_seq: optionalNumber(args, 'reply_to_seq'),
+        ...(joinGroup !== undefined ? { join_group: joinGroup } : {}),
       });
     }
     case 'swarm_read_board':
@@ -165,7 +167,8 @@ async function callTool(
         sender: optionalString(args, 'sender'),
         mentions_me: typeof args.mentions_me === 'boolean' ? args.mentions_me : undefined,
       });
-    case 'swarm_spawn':
+    case 'swarm_spawn': {
+      const joinGroup = optionalString(args, 'join_group');
       return backend.spawn(ctx, {
         idempotency_key: requireString(args, 'idempotency_key'),
         name: requireString(args, 'name'),
@@ -175,7 +178,9 @@ async function callTool(
         workspace_mode: optionalString(args, 'workspace_mode'),
         model: optionalString(args, 'model'),
         reasoning_effort: optionalString(args, 'reasoning_effort'),
+        ...(joinGroup !== undefined ? { join_group: joinGroup } : {}),
       });
+    }
     default:
       throw new Error(`Unhandled tool "${name}".`);
   }
