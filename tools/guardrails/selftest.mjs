@@ -28,6 +28,9 @@ function ctxFor(options) {
     uiFiles: (opts.ui || []).map(function (item) {
       return syntheticFile(item.rel, item.text, 'ui');
     }),
+    uiSrcFiles: (opts.uiSrc || []).map(function (item) {
+      return syntheticFile(item.rel, item.text, 'ui');
+    }),
   };
 }
 
@@ -269,6 +272,17 @@ expectClean(
   ctxFor({
     ui: [{ rel: 'packages/demo/ui/client.ts', text: 'const x: unknown = 1;\nconst y: string = String(x);\n' }],
   }),
+);
+
+// 5b3. ui modules: a module over the ceiling must be rejected, a normal module must pass
+expectViolation(
+  'structure/max-ui-module-lines',
+  ctxFor({ uiSrc: [{ rel: 'packages/demo/ui/src/giant.ts', text: 'export const x = 1;\n'.repeat(1600) }] }),
+  'a UI module above the line ceiling must be rejected',
+);
+expectClean(
+  'structure/max-ui-module-lines',
+  ctxFor({ uiSrc: [{ rel: 'packages/demo/ui/src/small.ts', text: 'export const x = 1;\n'.repeat(80) }] }),
 );
 
 // 5c. structure: a file over the ceiling must be rejected, a normal file must pass

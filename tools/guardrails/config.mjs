@@ -68,6 +68,9 @@ export const PROCESS_EXIT_ALLOWLIST = {
 /** Source files above this line count must be split by responsibility (ratchet: lower it over time). */
 export const MAX_SOURCE_FILE_LINES = 1200;
 
+/** UI modules above this line count must be split (the panel is bundled into one artifact, not one file). */
+export const MAX_UI_MODULE_LINES = 1500;
+
 /** Root-level markdown that may exist. New root docs are rejected: instructions live in AGENTS.md. */
 export const ROOT_MARKDOWN_ALLOWLIST = ['AGENTS.md', 'CLAUDE.md', 'README.md', 'ROADMAP.md'];
 

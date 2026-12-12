@@ -22,6 +22,7 @@ import {
   PROCESS_EXIT_ALLOWLIST,
   AI_RULE_SURFACE,
   MAX_SOURCE_FILE_LINES,
+  MAX_UI_MODULE_LINES,
   ROOT_MARKDOWN_ALLOWLIST,
   UNIFIED_CHECK_COMMAND,
 } from './config.mjs';
@@ -731,6 +732,28 @@ export const RULES = [
     },
   },
   {
+    id: 'structure/max-ui-module-lines',
+    title: '界面模块行数上限（防止模块化回潮为单文件）',
+    why: '界面已被拆成可独立理解的模块；单个模块重新变长会重现"改一处要读全局"的问题，评审和 AI 都只能局部推理。',
+    fix: '按渲染区域/职责继续拆出子模块（组件、纯函数、类型分开放），先原样搬家再收敛接口。',
+    check(ctx) {
+      const ruleId = this.id;
+      const out = [];
+      for (const file of ctx.uiSrcFiles || []) {
+        const lines = file.text.split('\n').length - (file.text.endsWith('\n') ? 1 : 0);
+        if (lines <= MAX_UI_MODULE_LINES) continue;
+        out.push(
+          violation(file, ruleId, null, {
+            snippet: file.rel + ' has ' + lines + ' lines (limit ' + MAX_UI_MODULE_LINES + ')',
+            detail: 'UI module exceeds the size ceiling',
+            fix: 'Split the render region or the pure helpers into their own module; keep the bundle entry unchanged.',
+          }),
+        );
+      }
+      return out;
+    },
+  },
+  {
     id: 'structure/max-file-lines',
     title: '单文件行数上限（防止上帝文件回潮）',
     why: '超长文件让一次改动容易误伤无关逻辑，评审只能局部理解，AI 也会照着最近的写法继续堆代码。',
@@ -843,6 +866,15 @@ export function loadRepo(root) {
     }
   }
 
+  const uiSrcFiles = [];
+  for (const pkg of packages.values()) {
+    for (const abs of walk(path.join(root, 'packages', pkg.dirName, 'ui', 'src'), function (name) {
+      return name.endsWith('.ts');
+    })) {
+      uiSrcFiles.push(makeFileInfo(root, abs, 'ui', pkg.dirName));
+    }
+  }
+
   const ruleFiles = [];
   const candidates = walk(root, function (name) {
     return (
@@ -857,7 +889,7 @@ export function loadRepo(root) {
     ruleFiles.push(makeFileInfo(root, abs, 'doc', null));
   }
 
-  return { root, packages, srcFiles, testFiles, ruleFiles, rootDocs, uiFiles };
+  return { root, packages, srcFiles, testFiles, ruleFiles, rootDocs, uiFiles, uiSrcFiles };
 }
 
 export function analyze(options) {

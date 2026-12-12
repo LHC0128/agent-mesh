@@ -500,7 +500,7 @@ test('every client request goes through the single apiJson wrapper', async () =>
 test('merge keeps the strategy and commitMessage the console already sends', async () => {
   const source = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
   assert.equal(
-    (source.match(/'\/merge'/g) || []).length,
+    (source.match(/['"]\/merge['"]/g) || []).length,
     1,
     'Diff/Merge/Close must have one implementation; a second /merge call is a copy that can drop parameters again',
   );
@@ -1853,12 +1853,12 @@ test('popup highlight uses explicit RGBA contrast, topology renders pixel avatar
   assert.match(ruleBody(css, '.am-mascot'), /image-rendering:pixelated/);
   assert.match(
     source,
-    /entryKind === 'adapter'\s*\n\s*\?\s*h\(AgentFace, \{ adapterId: item\.adapter\.id, size: 18 \}\)/,
+    /entryKind === ["']adapter["']\s*\?\s*h\(AgentFace, \{ adapterId: item\.adapter\.id, size: 18 \}\)/,
     '@ popup adapter rows must render the pixel AgentFace mascot',
   );
   assert.match(
     source,
-    /entryKind === 'member'\s*\n\s*\?\s*h\(AgentFace, \{ adapterId: item\.adapterId, size: 18 \}\)/,
+    /entryKind === ["']member["']\s*\?\s*h\(AgentFace, \{ adapterId: item\.adapterId, size: 18 \}\)/,
     '@ popup member rows must render the pixel AgentFace mascot',
   );
   assert.match(

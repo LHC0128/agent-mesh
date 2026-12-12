@@ -1,0 +1,184 @@
+/**
+ * the single request path plus session command, diff and merge helpers.
+ * Moved verbatim from the former single-file panel client; behaviour is unchanged.
+ */
+import type { AmDict, AmHttpOptions, AmSettingsPayload } from './ui-types.js';
+import type { AmConfigUpdateResponse, AmMergeResult, AmPermissionResolution, AmSessionDiff, AmSkillSyncOptions, AmSkillSyncResult } from './ui-models.js';
+import type { AmSessionCommandResponse } from './ui-composer-types.js';
+import type { AcpPermissionPolicy } from './contracts.js';
+
+/** The single request path: JSON in, JSON out, failures thrown. */
+export async function apiJson<T = unknown>(url: string, options: AmHttpOptions = {}): Promise<T> {
+  const res = await fetch(url, {
+    ...options,
+    headers: {
+      'content-type': 'application/json',
+      ...(options.headers || {}),
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  return data;
+}
+
+
+const SERVER_ERROR_HINTS: Array<[RegExp, string]> = [
+  [/failed to fetch|networkerror|load failed/i, '连不上本地服务'],
+  [/missing required/i, '请求缺少必填内容'],
+  [/not found/i, '目标不存在或已关闭'],
+  [/unknown agent mesh endpoint/i, '接口不存在'],
+  [/request body must be/i, '请求格式不正确'],
+  [/too large/i, '内容超过大小上限'],
+  [/untrusted host/i, '来源不被信任'],
+];
+
+
+/** Server messages name protocol fields, so the UI only ever shows plain language. */
+export function describeError(error: unknown, fallback: string): string {
+  const raw = error instanceof Error ? error.message : String(error ?? '');
+  const http = /^HTTP (\d+)$/.exec(raw);
+  if (http) return `${fallback}（HTTP ${http[1]}）`;
+  for (const [pattern, text] of SERVER_ERROR_HINTS) {
+    if (pattern.test(raw)) return `${fallback}：${text}`;
+  }
+  console.warn('[agent-mesh] request failed:', raw);
+  return fallback;
+}
+
+
+export const sessionUrl = (sessionId: string, suffix: string) =>
+  `/agent-mesh/api/sessions/${encodeURIComponent(sessionId)}${suffix}`;
+
+
+export async function loadSessionDiff(sessionId: string): Promise<string> {
+  const data = await apiJson<AmSessionDiff>(sessionUrl(sessionId, '/diff'));
+  return `branch: ${data.branch || '(detached)'}\n${data.diffText || '(暂无代码变更)'}`;
+}
+
+
+export async function mergeSession(
+  sessionId: string,
+  options: { dryRun?: boolean; strategy?: string; commitMessage?: string } = {},
+): Promise<AmMergeResult> {
+  const { dryRun = false, strategy = 'merge', commitMessage } = options;
+  return apiJson(sessionUrl(sessionId, '/merge'), {
+    method: 'POST',
+    body: JSON.stringify({
+      strategy,
+      dryRun,
+      ...(commitMessage ? { commitMessage } : {}),
+    }),
+  });
+}
+
+
+export async function closeAcpSession(
+  sessionId: string,
+  options: { worktree?: boolean } = {},
+): Promise<unknown> {
+  const removeWorktree = Boolean(options.worktree);
+  return apiJson(sessionUrl(sessionId, '/close'), {
+    method: 'POST',
+    body: JSON.stringify({ removeWorktree, deleteBranch: removeWorktree, force: true }),
+  });
+}
+
+
+export function describeMerge(result: AmMergeResult | null | undefined, dryRun: boolean): string {
+  if (result?.ok) {
+    return dryRun ? '预检通过：可以合并' : `已合并到 ${result.targetBranch || '目标分支'}`;
+  }
+  const conflicts = (result?.conflictedFiles || []).length;
+  return `${dryRun ? '预检未通过' : '合并失败'}${
+    conflicts ? `：${conflicts} 个文件冲突` : ''
+  }${result?.message ? `（${result.message}）` : ''}`;
+}
+
+
+export async function cancelSession(sessionId: string): Promise<unknown> {
+  return apiJson(sessionUrl(sessionId, '/cancel'), {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+
+export async function setSessionModel(
+  sessionId: string,
+  modelId: string,
+): Promise<AmSessionCommandResponse> {
+  return apiJson<AmSessionCommandResponse>(sessionUrl(sessionId, '/model'), {
+    method: 'POST',
+    body: JSON.stringify({ modelId }),
+  });
+}
+
+
+export async function setSessionMode(
+  sessionId: string,
+  modeId: string,
+): Promise<AmSessionCommandResponse> {
+  return apiJson<AmSessionCommandResponse>(sessionUrl(sessionId, '/mode'), {
+    method: 'POST',
+    body: JSON.stringify({ modeId }),
+  });
+}
+
+
+export async function setSessionConfigOption(
+  sessionId: string,
+  configId: string,
+  value: unknown,
+): Promise<AmSessionCommandResponse> {
+  return apiJson<AmSessionCommandResponse>(sessionUrl(sessionId, '/config-option'), {
+    method: 'POST',
+    body: JSON.stringify({ configId, value }),
+  });
+}
+
+
+export async function setSessionPermissionPolicy(
+  sessionId: string,
+  permissionPolicy: AcpPermissionPolicy,
+): Promise<AmSessionCommandResponse> {
+  return apiJson<AmSessionCommandResponse>(sessionUrl(sessionId, '/permission-policy'), {
+    method: 'POST',
+    body: JSON.stringify({ permissionPolicy }),
+  });
+}
+
+
+export async function decideApproval(
+  approvalId: string,
+  payload: AmPermissionResolution | AmDict,
+): Promise<unknown> {
+  return apiJson(`/agent-mesh/api/approvals/${encodeURIComponent(approvalId)}`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+
+export async function saveSettings(settings: AmSettingsPayload): Promise<AmConfigUpdateResponse> {
+  return apiJson('/agent-mesh/api/config', {
+    method: 'POST',
+    body: JSON.stringify(settings),
+  });
+}
+
+
+export async function runSkillSync(options: AmSkillSyncOptions): Promise<AmSkillSyncResult> {
+  return apiJson('/agent-mesh/api/skills/sync', {
+    method: 'POST',
+    body: JSON.stringify(options),
+  });
+}
+
+
+export async function deleteBinding(dshSessionId: string): Promise<unknown> {
+  return apiJson(`/agent-mesh/api/bindings/${encodeURIComponent(dshSessionId)}`, {
+    method: 'DELETE',
+  });
+}

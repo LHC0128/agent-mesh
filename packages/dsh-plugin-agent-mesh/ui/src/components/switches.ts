@@ -1,0 +1,575 @@
+/**
+ * worktree toggle and the model/permission/agent switches.
+ * Moved verbatim from the former single-file panel client; behaviour is unchanged.
+ */
+import { h, React } from '../runtime.js';
+import { shorten, useDismissPopover } from './common.js';
+import { AgentFace, BranchIcon, displayAdapterName, FolderIcon, ShieldIcon } from '../marks.js';
+import type { AmCapOption, AmCaps } from '../ui-models.js';
+import { localizeOption } from '../config.js';
+import { EFFORT_LABELS, MODE_LABELS, PERMISSION_POLICY_OPTIONS } from '../theme.js';
+import type { AmNode } from '../ui-types.js';
+import { useMeshStore } from '../store.js';
+import type { AcpPermissionPolicy } from '../contracts.js';
+
+/** DSH-style workspace selector: inherit current directory vs isolated Git worktree. */
+export function WorktreeToggle(props: {
+  mode?: string;
+  onChange: (mode: string) => void;
+  openDirection?: string;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const wrapRef = React.useRef<HTMLElement | null>(null);
+  const on = props.mode === 'worktree';
+  useDismissPopover(open, setOpen, wrapRef);
+
+  const options = [
+    {
+      id: 'inherit',
+      title: '当前目录',
+      desc: '直接在当前工作区读写文件，不新建分支',
+      icon: h(FolderIcon, { size: 14 }),
+    },
+    {
+      id: 'worktree',
+      title: '独立工作树',
+      desc: '创建隔离 Git 分支与工作树，完成后可 Diff / 合并',
+      icon: h(BranchIcon, { size: 14 }),
+    },
+  ];
+
+  return h(
+    'div',
+    { className: 'am-switch-wrap', ref: wrapRef },
+    h(
+      'button',
+      {
+        type: 'button',
+        className: 'am-tool-btn',
+        'data-on': String(on),
+        title: on
+          ? '新会话使用独立 Git 工作树（仅作用于当前会话，不改变 Swarm 成员）'
+          : '新会话直接使用当前目录（仅作用于当前会话，不改变 Swarm 成员）',
+        onClick: () => setOpen((v) => !v),
+      },
+      on ? h(BranchIcon, { size: 14 }) : h(FolderIcon, { size: 14 }),
+      h('span', null, on ? '独立工作树' : '当前目录'),
+      h('span', { className: 'am-switch-caret' }, open ? '▴' : '▾'),
+    ),
+    open
+      ? h(
+          'div',
+          { className: 'am-cfg-card', 'data-open': props.openDirection || 'up', role: 'menu' },
+          ...options.map((opt) =>
+            h(
+              'button',
+              {
+                key: opt.id,
+                type: 'button',
+                role: 'menuitem',
+                className: 'am-cfg-opt',
+                'data-active': String((props.mode || 'inherit') === opt.id),
+                'data-value': opt.id,
+                onClick: () => {
+                  setOpen(false);
+                  props.onChange(opt.id);
+                },
+              },
+              h('span', { className: 'am-cfg-opt-icon' }, opt.icon),
+              h(
+                'span',
+                { className: 'am-cfg-opt-body' },
+                h('span', { className: 'am-cfg-opt-title' }, opt.title),
+                h('span', { className: 'am-cfg-opt-desc' }, opt.desc),
+              ),
+              (props.mode || 'inherit') === opt.id
+                ? h('span', { className: 'am-menu-check', 'aria-hidden': true }, '✓')
+                : null,
+            ),
+          ),
+        )
+      : null,
+  );
+}
+
+
+/** DSH-style unified Model + Reasoning Effort (+ optional Mode) floating card popover. */
+interface ModelConfigSwitchProps {
+  caps: AmCaps;
+  isProbing?: boolean;
+  currentModelId?: string;
+  currentEffortId?: string;
+  currentModeId?: string;
+  onModelChange: (modelId: string) => void;
+  onEffortChange: (effortId: string) => void;
+  onModeChange: (modeId: string) => void;
+}
+
+
+export function ModelConfigSwitch(props: ModelConfigSwitchProps) {
+  const {
+    caps,
+    isProbing,
+    currentModelId,
+    currentEffortId,
+    currentModeId,
+    onModelChange,
+    onEffortChange,
+    onModeChange,
+  } = props;
+  const [open, setOpen] = React.useState(false);
+  const [view, setView] = React.useState('root');
+  const wrapRef = React.useRef<HTMLElement | null>(null);
+  useDismissPopover(open, setOpen, wrapRef);
+
+  const hasModels = Boolean(caps?.models && caps.models.options.length > 0);
+  const hasEfforts = Boolean(caps?.efforts && caps.efforts.options.length > 0);
+  const hasModes = Boolean(caps?.modes && caps.modes.options.length > 0);
+
+  if (!hasModels && !hasEfforts && !hasModes) {
+    return isProbing ? h('span', { className: 'am-notice' }, '读取模型中…') : null;
+  }
+
+  const activeModelOpt = hasModels
+    ? caps.models!.options.find((o) => o.id === currentModelId) || caps.models!.options[0]
+    : null;
+  const activeEffortOpt = hasEfforts
+    ? caps.efforts!.options.find((o) => o.id === currentEffortId) || caps.efforts!.options[0]
+    : null;
+  const activeModeOpt = hasModes
+    ? caps.modes!.options.find((o) => o.id === currentModeId) || caps.modes!.options[0]
+    : null;
+
+  const modelLabel = activeModelOpt ? activeModelOpt.label || activeModelOpt.id : '默认模型';
+  const effortLabel = activeEffortOpt
+    ? localizeOption(EFFORT_LABELS, activeEffortOpt.id, activeEffortOpt.label)
+    : '';
+  const modeLabel = activeModeOpt
+    ? localizeOption(MODE_LABELS, activeModeOpt.id, activeModeOpt.label)
+    : '';
+
+  const toggleOpen = () => {
+    setOpen((prev) => {
+      if (!prev) setView('root');
+      return !prev;
+    });
+  };
+
+  const renderModelOptions = (): AmNode[] => {
+    const grouped = new Map<string, AmCapOption[]>();
+    const ungrouped: AmCapOption[] = [];
+    for (const opt of caps.models!.options) {
+      if (opt.group) {
+        if (!grouped.has(opt.group)) grouped.set(opt.group, []);
+        grouped.get(opt.group)!.push(opt);
+      } else {
+        ungrouped.push(opt);
+      }
+    }
+    const renderItem = (opt: AmCapOption): AmNode =>
+      h(
+        'button',
+        {
+          key: opt.id,
+          type: 'button',
+          role: 'menuitem',
+          className: 'am-cfg-opt',
+          'data-active': String(opt.id === (activeModelOpt?.id || '')),
+          'data-value': opt.id,
+          onClick: () => {
+            setOpen(false);
+            setView('root');
+            onModelChange(opt.id);
+          },
+        },
+        h(
+          'span',
+          { className: 'am-cfg-opt-body' },
+          h('span', { className: 'am-cfg-opt-title' }, opt.label || opt.id),
+          opt.description ? h('span', { className: 'am-cfg-opt-desc' }, opt.description) : null,
+        ),
+        opt.id === (activeModelOpt?.id || '')
+          ? h('span', { className: 'am-menu-check', 'aria-hidden': true }, '✓')
+          : null,
+      );
+    const rows = ungrouped.map(renderItem);
+    for (const [groupName, items] of grouped.entries()) {
+      rows.push(h('div', { key: `g:${groupName}`, className: 'am-cfg-group' }, groupName));
+      for (const item of items) rows.push(renderItem(item));
+    }
+    return rows;
+  };
+
+  return h(
+    'div',
+    { className: 'am-switch-wrap', ref: wrapRef },
+    h(
+      'button',
+      {
+        type: 'button',
+        className: 'am-tool-btn',
+        title: '模型与推理设置（仅作用于当前会话，不改变 Swarm 成员）',
+        onClick: toggleOpen,
+      },
+      h('span', null, hasModels ? shorten(modelLabel, 24) : hasModes ? modeLabel : '配置'),
+      hasEfforts && effortLabel
+        ? h('span', { className: 'am-cfg-trigger-effort' }, effortLabel)
+        : null,
+      h('span', { className: 'am-switch-caret' }, open ? '▾' : '⌃'),
+    ),
+    open
+      ? h(
+          'div',
+          { className: 'am-cfg-card', role: 'menu', 'aria-label': '模型与推理设置' },
+          view === 'root'
+            ? h(
+                React.Fragment,
+                null,
+                hasModels
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'am-cfg-row',
+                        onClick: () => setView('model'),
+                      },
+                      h('span', null, '模型'),
+                      h(
+                        'span',
+                        { className: 'am-cfg-val' },
+                        h('span', null, modelLabel),
+                        h('span', { 'aria-hidden': true }, '›'),
+                      ),
+                    )
+                  : null,
+                hasEfforts
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'am-cfg-row',
+                        onClick: () => setView('effort'),
+                      },
+                      h('span', null, '推理等级'),
+                      h(
+                        'span',
+                        { className: 'am-cfg-val' },
+                        h('span', null, effortLabel),
+                        h('span', { 'aria-hidden': true }, '›'),
+                      ),
+                    )
+                  : null,
+                hasModes
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'am-cfg-row',
+                        onClick: () => setView('mode'),
+                      },
+                      h('span', null, '运行模式'),
+                      h(
+                        'span',
+                        { className: 'am-cfg-val' },
+                        h('span', null, modeLabel),
+                        h('span', { 'aria-hidden': true }, '›'),
+                      ),
+                    )
+                  : null,
+              )
+            : null,
+          view === 'model' && hasModels
+            ? h(
+                React.Fragment,
+                null,
+                h(
+                  'div',
+                  { className: 'am-cfg-subhead' },
+                  h(
+                    'button',
+                    { type: 'button', className: 'am-cfg-back', onClick: () => setView('root') },
+                    '‹',
+                  ),
+                  h('span', null, '选择模型'),
+                ),
+                h('div', { className: 'am-cfg-list' }, ...renderModelOptions()),
+              )
+            : null,
+          view === 'effort' && hasEfforts
+            ? h(
+                React.Fragment,
+                null,
+                h(
+                  'div',
+                  { className: 'am-cfg-subhead' },
+                  h(
+                    'button',
+                    { type: 'button', className: 'am-cfg-back', onClick: () => setView('root') },
+                    '‹',
+                  ),
+                  h('span', null, '推理等级'),
+                ),
+                h(
+                  'div',
+                  { className: 'am-cfg-list' },
+                  ...caps.efforts!.options.map((opt) =>
+                    h(
+                      'button',
+                      {
+                        key: opt.id,
+                        type: 'button',
+                        role: 'menuitem',
+                        className: 'am-cfg-opt',
+                        'data-active': String(opt.id === (activeEffortOpt?.id || '')),
+                        'data-value': opt.id,
+                        onClick: () => {
+                          setOpen(false);
+                          setView('root');
+                          onEffortChange(opt.id);
+                        },
+                      },
+                      h(
+                        'span',
+                        { className: 'am-cfg-opt-body' },
+                        h(
+                          'span',
+                          { className: 'am-cfg-opt-title' },
+                          localizeOption(EFFORT_LABELS, opt.id, opt.label),
+                        ),
+                        opt.description
+                          ? h('span', { className: 'am-cfg-opt-desc' }, opt.description)
+                          : null,
+                      ),
+                      opt.id === (activeEffortOpt?.id || '')
+                        ? h('span', { className: 'am-menu-check', 'aria-hidden': true }, '✓')
+                        : null,
+                    ),
+                  ),
+                ),
+              )
+            : null,
+          view === 'mode' && hasModes
+            ? h(
+                React.Fragment,
+                null,
+                h(
+                  'div',
+                  { className: 'am-cfg-subhead' },
+                  h(
+                    'button',
+                    { type: 'button', className: 'am-cfg-back', onClick: () => setView('root') },
+                    '‹',
+                  ),
+                  h('span', null, '运行模式'),
+                ),
+                h(
+                  'div',
+                  { className: 'am-cfg-list' },
+                  ...caps.modes!.options.map((m) =>
+                    h(
+                      'button',
+                      {
+                        key: m.id,
+                        type: 'button',
+                        role: 'menuitem',
+                        className: 'am-cfg-opt',
+                        'data-active': String(m.id === (activeModeOpt?.id || '')),
+                        'data-value': m.id,
+                        onClick: () => {
+                          setOpen(false);
+                          setView('root');
+                          onModeChange(m.id);
+                        },
+                      },
+                      h(
+                        'span',
+                        { className: 'am-cfg-opt-body' },
+                        h(
+                          'span',
+                          { className: 'am-cfg-opt-title' },
+                          localizeOption(MODE_LABELS, m.id, m.label),
+                        ),
+                        m.description
+                          ? h('span', { className: 'am-cfg-opt-desc' }, m.description)
+                          : null,
+                      ),
+                      m.id === (activeModeOpt?.id || '')
+                        ? h('span', { className: 'am-menu-check', 'aria-hidden': true }, '✓')
+                        : null,
+                    ),
+                  ),
+                ),
+              )
+            : null,
+        )
+      : null,
+  );
+}
+
+
+/** DSH-style permission policy pill + floating card popover. */
+export function PermissionSwitch(props: {
+  value?: AcpPermissionPolicy;
+  onChange: (policy: AcpPermissionPolicy) => void;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const wrapRef = React.useRef<HTMLElement | null>(null);
+  useDismissPopover(open, setOpen, wrapRef);
+  const current =
+    PERMISSION_POLICY_OPTIONS.find((p) => p.id === props.value) ||
+    PERMISSION_POLICY_OPTIONS[1];
+
+  return h(
+    'div',
+    { className: 'am-switch-wrap', ref: wrapRef },
+    h(
+      'button',
+      {
+        type: 'button',
+        className: 'am-tool-btn',
+        'data-permission': current.id,
+        title: `工具执行权限：${current.label}（仅作用于当前会话，不改变 Swarm 成员）`,
+        onClick: () => setOpen((v) => !v),
+      },
+      h(ShieldIcon, { size: 14 }),
+      h('span', null, current.shortLabel),
+      h('span', { className: 'am-switch-caret' }, open ? '▴' : '▾'),
+    ),
+    open
+      ? h(
+          'div',
+          { className: 'am-cfg-card', role: 'menu', 'aria-label': '工具执行权限' },
+          ...PERMISSION_POLICY_OPTIONS.map((p) =>
+            h(
+              'button',
+              {
+                key: p.id,
+                type: 'button',
+                role: 'menuitem',
+                className: 'am-cfg-opt',
+                'data-active': String(p.id === current.id),
+                'data-value': p.id,
+                onClick: () => {
+                  setOpen(false);
+                  props.onChange(p.id);
+                },
+              },
+              h(
+                'span',
+                { className: 'am-cfg-opt-body' },
+                h('span', { className: 'am-cfg-opt-title' }, p.label),
+                p.desc ? h('span', { className: 'am-cfg-opt-desc' }, p.desc) : null,
+              ),
+              p.id === current.id
+                ? h('span', { className: 'am-menu-check', 'aria-hidden': true }, '✓')
+                : null,
+            ),
+          ),
+        )
+      : null,
+  );
+}
+
+
+/** The one agent switcher: same control in the native composer and in the takeover composer. */
+interface AgentSwitchProps {
+  current?: string;
+  onPick: (adapterId: string) => void;
+  onEnd?: () => void;
+  openDirection?: string;
+}
+
+
+export function AgentSwitch(props: AgentSwitchProps) {
+  const adapters = useMeshStore((s) => s.adapters);
+  const [open, setOpen] = React.useState(false);
+  const wrapRef = React.useRef<HTMLElement | null>(null);
+  const external = adapters.filter((a) => a.found && a.enabled && a.id !== 'dsh');
+  const current = props.current || 'dsh';
+
+  React.useEffect(() => {
+    if (!open) return undefined;
+    const onDoc = (event: MouseEvent): void => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDoc);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  if (external.length === 0) return null;
+
+  const options = [
+    { id: 'dsh', title: displayAdapterName('dsh') },
+    ...external.map((a) => ({ id: a.id, title: displayAdapterName(a.id, a.title) })),
+  ];
+
+  return h(
+    'div',
+    { className: 'am-switch-wrap', ref: wrapRef },
+    h(
+      'button',
+      {
+        type: 'button',
+        className: 'am-switch',
+        title: '切换对话的 Agent',
+        onClick: () => setOpen((v) => !v),
+      },
+      h(AgentFace, { adapterId: current, size: 16 }),
+      h('span', null, displayAdapterName(current)),
+      h('span', { className: 'am-switch-caret' }, '▾'),
+    ),
+    open
+      ? h(
+          'div',
+          { className: 'am-menu', 'data-open': props.openDirection || 'up', role: 'menu' },
+          ...options.map((opt) =>
+            h(
+              'button',
+              {
+                key: opt.id,
+                type: 'button',
+                role: 'menuitem',
+                className: 'am-menu-item',
+                'data-active': String(current === opt.id),
+                onClick: () => {
+                  setOpen(false);
+                  props.onPick(opt.id);
+                },
+              },
+              h(AgentFace, { adapterId: opt.id, size: 18 }),
+              h('span', { className: 'am-menu-label' }, opt.title),
+              current === opt.id ? h('span', { className: 'am-menu-check', 'aria-hidden': true }, '✓') : null,
+            ),
+          ),
+          props.onEnd
+            ? h(
+                React.Fragment,
+                null,
+                h('div', { className: 'am-menu-sep' }),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    role: 'menuitem',
+                    className: 'am-menu-item am-menu-danger',
+                    title: '关闭外部进程并清理工作树',
+                    onClick: () => {
+                      setOpen(false);
+                      props.onEnd!();
+                    },
+                  },
+                  h('span', { className: 'am-menu-label' }, '结束外部会话'),
+                ),
+              )
+            : null,
+        )
+      : null,
+  );
+}
