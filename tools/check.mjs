@@ -39,6 +39,13 @@ const steps = [
     fix: '按报错里的 WHY/FIX 修代码；历史欠债只能通过 baseline.json 逐条登记（含原因）。',
   },
   {
+    id: 'ui',
+    title: '界面 TS 构建（严格类型 + 生成物一致性）',
+    cmd: process.execPath,
+    args: ['tools/check-ui.mjs'],
+    fix: '按 tsc 报错补真实类型（禁止 any/@ts-ignore）；改完跑 pnpm run build:ui 并提交生成的 ui/client.js。',
+  },
+  {
     id: 'tests',
     title: '全量测试（每包 pretest 先构建，杜绝测旧 dist）',
     cmd: pnpm,

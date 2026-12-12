@@ -695,6 +695,42 @@ export const RULES = [
     },
   },
   {
+    id: 'ui/no-any-escape-hatch',
+    title: '界面代码禁止 any / ts-ignore 逃生舱',
+    why: '界面是唯一直接面向用户的数据边界；any 与忽略注释会让类型检查形同虚设，AI 会沿着最近的写法继续扩散。',
+    fix: '为数据补 interface/type（共享契约放 ui/contracts.d.ts 或就近声明），不确定输入用 unknown + 类型守卫收窄；不要用 any 或 @ts-* 忽略。',
+    check(ctx) {
+      const ruleId = this.id;
+      const out = [];
+      for (const file of ctx.uiFiles || []) {
+        const escape = file.text.match(/@ts-(?:ignore|expect-error|nocheck)\b/g);
+        if (escape) {
+          for (const token of new Set(escape)) {
+            out.push(
+              violation(file, ruleId, null, {
+                snippet: token,
+                detail: 'TypeScript escape hatch comment',
+                fix: 'Fix the type instead of silencing it; add/import a real contract type.',
+              }),
+            );
+          }
+        }
+        if (!file.sf) continue;
+        forEachNode(file.sf, function (node) {
+          if (node.kind !== ts.SyntaxKind.AnyKeyword) return;
+          out.push(
+            violation(file, ruleId, node, {
+              snippet: 'any',
+              detail: 'explicit any type',
+              fix: 'Use a named interface or unknown + type guard; never any.',
+            }),
+          );
+        });
+      }
+      return out;
+    },
+  },
+  {
     id: 'structure/max-file-lines',
     title: '单文件行数上限（防止上帝文件回潮）',
     why: '超长文件让一次改动容易误伤无关逻辑，评审只能局部理解，AI 也会照着最近的写法继续堆代码。',
@@ -798,6 +834,15 @@ export function loadRepo(root) {
       return makeFileInfo(root, path.join(root, name), 'doc', null);
     });
 
+  const uiFiles = [];
+  for (const pkg of packages.values()) {
+    for (const abs of walk(path.join(root, 'packages', pkg.dirName, 'ui'), function (name) {
+      return name.endsWith('.ts');
+    })) {
+      uiFiles.push(makeFileInfo(root, abs, 'ui', pkg.dirName));
+    }
+  }
+
   const ruleFiles = [];
   const candidates = walk(root, function (name) {
     return (
@@ -812,7 +857,7 @@ export function loadRepo(root) {
     ruleFiles.push(makeFileInfo(root, abs, 'doc', null));
   }
 
-  return { root, packages, srcFiles, testFiles, ruleFiles, rootDocs };
+  return { root, packages, srcFiles, testFiles, ruleFiles, rootDocs, uiFiles };
 }
 
 export function analyze(options) {

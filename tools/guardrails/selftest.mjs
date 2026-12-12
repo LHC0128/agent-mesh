@@ -25,6 +25,9 @@ function ctxFor(options) {
     rootDocs: (opts.rootDocs || []).map(function (item) {
       return syntheticFile(item.rel, item.text, 'doc');
     }),
+    uiFiles: (opts.ui || []).map(function (item) {
+      return syntheticFile(item.rel, item.text, 'ui');
+    }),
   };
 }
 
@@ -250,6 +253,22 @@ expectClean(
 expectClean(
   'hygiene/no-process-exit',
   ctxFor({ src: [{ rel: PACKAGE + 'exit2.ts', text: 'process.exitCode = 0;\n' }] }),
+);
+
+// 5b2. ui: any / ts-ignore are rejected, narrowed types pass
+expectViolation(
+  'ui/no-any-escape-hatch',
+  ctxFor({ ui: [{ rel: 'packages/demo/ui/client.ts', text: 'const x: any = 1;\n' }] }),
+);
+expectViolation(
+  'ui/no-any-escape-hatch',
+  ctxFor({ ui: [{ rel: 'packages/demo/ui/client.ts', text: '// @ts-ignore\nconst x = 1;\n' }] }),
+);
+expectClean(
+  'ui/no-any-escape-hatch',
+  ctxFor({
+    ui: [{ rel: 'packages/demo/ui/client.ts', text: 'const x: unknown = 1;\nconst y: string = String(x);\n' }],
+  }),
 );
 
 // 5c. structure: a file over the ceiling must be rejected, a normal file must pass
