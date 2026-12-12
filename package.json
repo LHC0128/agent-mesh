@@ -11,7 +11,9 @@
     "hooks:install": "git config core.hooksPath .githooks",
     "probe": "node packages/adapters/dist/cli-probe.js",
     "dsh:profile-install": "node packages/adapters/dist/cli-profile-install.js",
-    "skills:sync": "node packages/skill-sync/dist/cli.js"
+    "skills:sync": "node packages/skill-sync/dist/cli.js",
+    "build:ui": "tsc -p packages/dsh-plugin-agent-mesh/ui/tsconfig.json",
+    "typecheck:ui": "tsc -p packages/dsh-plugin-agent-mesh/ui/tsconfig.json --noEmit"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
