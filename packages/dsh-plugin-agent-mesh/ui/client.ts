@@ -1,10 +1,11 @@
-window.__ModuleLoader__.load({
+window.__ModuleLoader__!.load({
   id: '@agent-mesh/dsh-plugin-agent-mesh',
   factory: (require) => {
-    const module = { exports: {} };
-    const React = require('react');
+    const module: { exports: AmPluginExports } = { exports: {} };
+    const React = require('react') as ReactModule;
     const h = React.createElement;
-    const memoComponent = (fn) => (typeof React.memo === 'function' ? React.memo(fn) : fn);
+    const memoComponent: AmMemoComponent = (fn) =>
+      typeof React.memo === 'function' ? React.memo(fn) : fn;
 
     const NS = 'agentMesh';
 
@@ -20,7 +21,7 @@ window.__ModuleLoader__.load({
     };
 
     /** The single request path: JSON in, JSON out, failures thrown. */
-    async function apiJson(url, options = {}) {
+    async function apiJson<T = unknown>(url: string, options: AmHttpOptions = {}): Promise<T> {
       const res = await fetch(url, {
         ...options,
         headers: {
@@ -35,7 +36,7 @@ window.__ModuleLoader__.load({
       return data;
     }
 
-    const SERVER_ERROR_HINTS = [
+    const SERVER_ERROR_HINTS: Array<[RegExp, string]> = [
       [/failed to fetch|networkerror|load failed/i, '连不上本地服务'],
       [/missing required/i, '请求缺少必填内容'],
       [/not found/i, '目标不存在或已关闭'],
@@ -46,7 +47,7 @@ window.__ModuleLoader__.load({
     ];
 
     /** Server messages name protocol fields, so the UI only ever shows plain language. */
-    function describeError(error, fallback) {
+    function describeError(error: unknown, fallback: string): string {
       const raw = error instanceof Error ? error.message : String(error ?? '');
       const http = /^HTTP (\d+)$/.exec(raw);
       if (http) return `${fallback}（HTTP ${http[1]}）`;
@@ -57,7 +58,7 @@ window.__ModuleLoader__.load({
       return fallback;
     }
 
-    const STATUS_TONES = {
+    const STATUS_TONES: Record<string, string> = {
       idle: 'ok',
       running: 'warn',
       error: 'err',
@@ -76,7 +77,7 @@ window.__ModuleLoader__.load({
       failed: 'err',
       killed: 'muted',
     };
-    const STATUS_LABELS = {
+    const STATUS_LABELS: Record<string, string> = {
       idle: '空闲',
       running: '运行中',
       error: '出错',
@@ -97,9 +98,17 @@ window.__ModuleLoader__.load({
     };
 
     /** The only status badge in the client: one tone map, one label map. */
-    function StatusPill(props) {
-      const tone = props.tone || STATUS_TONES[props.status] || 'muted';
-      const label = props.label || STATUS_LABELS[props.status] || String(props.status || '');
+    interface StatusPillProps {
+      status?: string;
+      tone?: string;
+      label?: string;
+      title?: string;
+      dotOnly?: boolean;
+    }
+
+    function StatusPill(props: StatusPillProps) {
+      const tone = props.tone || STATUS_TONES[props.status || ''] || 'muted';
+      const label = props.label || STATUS_LABELS[props.status || ''] || String(props.status || '');
       return h(
         'span',
         { className: `am-pill ${tone}`, title: props.title || label },
@@ -126,15 +135,18 @@ window.__ModuleLoader__.load({
       );
     }
 
-    const sessionUrl = (sessionId, suffix) =>
+    const sessionUrl = (sessionId: string, suffix: string) =>
       `/agent-mesh/api/sessions/${encodeURIComponent(sessionId)}${suffix}`;
 
-    async function loadSessionDiff(sessionId) {
-      const data = await apiJson(sessionUrl(sessionId, '/diff'));
+    async function loadSessionDiff(sessionId: string): Promise<string> {
+      const data = await apiJson<AmSessionDiff>(sessionUrl(sessionId, '/diff'));
       return `branch: ${data.branch || '(detached)'}\n${data.diffText || '(暂无代码变更)'}`;
     }
 
-    async function mergeSession(sessionId, options = {}) {
+    async function mergeSession(
+      sessionId: string,
+      options: { dryRun?: boolean; strategy?: string; commitMessage?: string } = {},
+    ): Promise<AmMergeResult> {
       const { dryRun = false, strategy = 'merge', commitMessage } = options;
       return apiJson(sessionUrl(sessionId, '/merge'), {
         method: 'POST',
@@ -146,7 +158,10 @@ window.__ModuleLoader__.load({
       });
     }
 
-    async function closeAcpSession(sessionId, options = {}) {
+    async function closeAcpSession(
+      sessionId: string,
+      options: { worktree?: boolean } = {},
+    ): Promise<unknown> {
       const removeWorktree = Boolean(options.worktree);
       return apiJson(sessionUrl(sessionId, '/close'), {
         method: 'POST',
@@ -154,7 +169,7 @@ window.__ModuleLoader__.load({
       });
     }
 
-    function describeMerge(result, dryRun) {
+    function describeMerge(result: AmMergeResult | null | undefined, dryRun: boolean): string {
       if (result?.ok) {
         return dryRun ? '预检通过：可以合并' : `已合并到 ${result.targetBranch || '目标分支'}`;
       }
@@ -164,63 +179,79 @@ window.__ModuleLoader__.load({
       }${result?.message ? `（${result.message}）` : ''}`;
     }
 
-    async function cancelSession(sessionId) {
+    async function cancelSession(sessionId: string): Promise<unknown> {
       return apiJson(sessionUrl(sessionId, '/cancel'), {
         method: 'POST',
         body: JSON.stringify({}),
       });
     }
 
-    async function setSessionModel(sessionId, modelId) {
-      return apiJson(sessionUrl(sessionId, '/model'), {
+    async function setSessionModel(
+      sessionId: string,
+      modelId: string,
+    ): Promise<AmSessionCommandResponse> {
+      return apiJson<AmSessionCommandResponse>(sessionUrl(sessionId, '/model'), {
         method: 'POST',
         body: JSON.stringify({ modelId }),
       });
     }
 
-    async function setSessionMode(sessionId, modeId) {
-      return apiJson(sessionUrl(sessionId, '/mode'), {
+    async function setSessionMode(
+      sessionId: string,
+      modeId: string,
+    ): Promise<AmSessionCommandResponse> {
+      return apiJson<AmSessionCommandResponse>(sessionUrl(sessionId, '/mode'), {
         method: 'POST',
         body: JSON.stringify({ modeId }),
       });
     }
 
-    async function setSessionConfigOption(sessionId, configId, value) {
-      return apiJson(sessionUrl(sessionId, '/config-option'), {
+    async function setSessionConfigOption(
+      sessionId: string,
+      configId: string,
+      value: unknown,
+    ): Promise<AmSessionCommandResponse> {
+      return apiJson<AmSessionCommandResponse>(sessionUrl(sessionId, '/config-option'), {
         method: 'POST',
         body: JSON.stringify({ configId, value }),
       });
     }
 
-    async function setSessionPermissionPolicy(sessionId, permissionPolicy) {
-      return apiJson(sessionUrl(sessionId, '/permission-policy'), {
+    async function setSessionPermissionPolicy(
+      sessionId: string,
+      permissionPolicy: AcpPermissionPolicy,
+    ): Promise<AmSessionCommandResponse> {
+      return apiJson<AmSessionCommandResponse>(sessionUrl(sessionId, '/permission-policy'), {
         method: 'POST',
         body: JSON.stringify({ permissionPolicy }),
       });
     }
 
-    async function decideApproval(approvalId, payload) {
+    async function decideApproval(
+      approvalId: string,
+      payload: AmPermissionResolution | AmDict,
+    ): Promise<unknown> {
       return apiJson(`/agent-mesh/api/approvals/${encodeURIComponent(approvalId)}`, {
         method: 'POST',
         body: JSON.stringify(payload),
       });
     }
 
-    async function saveSettings(settings) {
+    async function saveSettings(settings: AmSettingsPayload): Promise<AmConfigUpdateResponse> {
       return apiJson('/agent-mesh/api/config', {
         method: 'POST',
         body: JSON.stringify(settings),
       });
     }
 
-    async function runSkillSync(options) {
+    async function runSkillSync(options: AmSkillSyncOptions): Promise<AmSkillSyncResult> {
       return apiJson('/agent-mesh/api/skills/sync', {
         method: 'POST',
         body: JSON.stringify(options),
       });
     }
 
-    async function deleteBinding(dshSessionId) {
+    async function deleteBinding(dshSessionId: string): Promise<unknown> {
       return apiJson(`/agent-mesh/api/bindings/${encodeURIComponent(dshSessionId)}`, {
         method: 'DELETE',
       });
@@ -235,7 +266,7 @@ window.__ModuleLoader__.load({
       'M23.376 14.458v-4.056c0-2.304-1.003-4.154-2.748-5.075L11.612.574l-.046.086-.045.086c1.68.886 2.644 2.673 2.644 4.902v4.056a7.928 7.928 0 01-.014.454l-.005.061c-.005.081-.01.164-.018.245a4.897 4.897 0 01-.011.1l-.01.076c-.008.068-.015.135-.025.203l-.018.113-.01.058a9.99 9.99 0 01-.098.513l-.007.03a7.209 7.209 0 01-.074.294l-.024.086c-.027.099-.056.197-.087.296l-.027.085a9.592 9.592 0 01-.111.323l-.033.085-.018.046c-.032.082-.064.166-.098.248-.019.048-.04.096-.061.145l-.007.017a6 6 0 01-.084.187c-.024.056-.05.11-.077.165-.03.061-.058.122-.089.182a9.423 9.423 0 01-.176.332c-.03.056-.062.111-.094.167-.031.053-.062.108-.095.16-.033.055-.066.11-.101.164-.033.053-.065.104-.1.155-.034.055-.07.107-.111.169l-.099.144a15.193 15.193 0 01-.34.457c-.04.05-.08.102-.121.151l-.107.128-.007.008a6.987 6.987 0 01-.262.298l-.149.16-.116.12a9.562 9.562 0 01-.204.198l-.03.03-.072.069a9.05 9.05 0 01-.263.235l-.025.022-.029.026-.042.035a11.7 11.7 0 01-.22.18l-.07.055-.018.013a8.904 8.904 0 01-.194.146c-.029.02-.057.042-.086.063a7.7 7.7 0 01-.22.152l-.057.04a8.865 8.865 0 01-.293.185l-.062.037a10.424 10.424 0 01-.307.173l-.037.02-.196.103-.108.052-.012.006a6.196 6.196 0 01-.315.143c-.065.028-.13.054-.196.08l-.035.014-.086.034c-.07.026-.143.05-.215.075l-.039.014-.064.023a8.056 8.056 0 01-.323.097l-.63.173a7.285 7.285 0 01-.33.08l-.07.015c-.053.012-.104.023-.157.032l-.065.011-.085.015a2.332 2.332 0 01-.194.027l-.085.01a4.715 4.715 0 01-.16.018l-.034.003a4.861 4.861 0 01-.246.016h-.033a2.714 2.714 0 01-.155.005h-.106a3.384 3.384 0 01-.225-.007H4.86l-.15-.012-.066-.006a5.586 5.586 0 01-.187-.02l-.04-.005a5.14 5.14 0 01-.219-.035l-.054-.01a6.943 6.943 0 01-.347-.082l-.03-.008-.038-.01a5.034 5.034 0 01-.269-.086l-.063-.023a4.216 4.216 0 01-.188-.073l-.071-.031-.016-.007a4.959 4.959 0 01-.16-.074l-.026-.013a.164.164 0 00-.014-.007l-.671-.351.486.486h.016l8.995 4.742.093.048.03.014.02.01c.056.026.111.052.169.076l.016.008.073.032.195.076.022.008a.718.718 0 01.03.012l.014.004a4.693 4.693 0 00.323.1l.027.007c.073.02.147.038.22.055l.018.004.027.006.066.013.088.016c.075.014.15.026.226.038l.042.004c.064.009.128.016.193.022l.126.012.06.003.05.002.098.005c.046.002.094.002.14.003h.12c.05 0 .1-.002.161-.005h.033l.07-.004a6.17 6.17 0 00.184-.014l.033-.003a.753.753 0 00.058-.005l.108-.012.081-.01.08-.01.129-.021.082-.014.071-.012c.054-.01.107-.021.16-.033l.066-.013.059-.013c.096-.022.192-.046.287-.073l.63-.172a7.354 7.354 0 00.397-.122l.04-.015c.075-.025.149-.051.222-.078.032-.011.062-.024.093-.037l.03-.012c.067-.027.135-.054.2-.082l.128-.056.195-.09.021-.01.102-.05c.068-.034.135-.069.202-.105l.037-.02.073-.038c.08-.044.16-.092.24-.139l.026-.015a8.086 8.086 0 00.322-.2l.065-.045 1.98.902a1.748 1.748 0 002.472-1.59v-7.33l.004.004z';
     const QODER_RING =
       'M11.617.576a3.904 3.904 0 00-.093-.047c-.016-.009-.033-.016-.05-.024a5.854 5.854 0 00-.166-.077l-.09-.04a4.094 4.094 0 00-.194-.074c-.017-.006-.035-.015-.053-.02l-.013-.005a5.18 5.18 0 00-.277-.088l-.07-.019a4.034 4.034 0 00-.219-.053c-.015-.003-.03-.008-.044-.012L10.253.1l-.057-.011a5.177 5.177 0 00-.225-.036L9.928.047a5.972 5.972 0 00-.191-.022L9.669.02a1.33 1.33 0 00-.058-.005L9.515.009a4.058 4.058 0 00-.111-.005C9.354 0 9.304 0 9.254 0h-.109c-.052 0-.106.004-.16.004L8.884.01A5.32 5.32 0 008.7.022l-.083.006h-.008c-.05.005-.1.013-.15.019l-.12.014c-.056.008-.112.018-.169.028-.037.006-.074.011-.11.018a7.054 7.054 0 00-.572.133l-.63.172c-.111.031-.22.064-.33.1-.037.011-.072.025-.108.037a12.91 12.91 0 00-.345.126c-.067.027-.133.054-.2.083l-.128.055a11.916 11.916 0 00-.318.15 7.376 7.376 0 00-.311.163c-.082.045-.16.092-.24.14a9.424 9.424 0 00-.35.218l-.016.01-.06.04a9.242 9.242 0 00-.51.37 12.54 12.54 0 00-.315.254l-.043.034-.01.007-.045.041c-.09.078-.18.158-.268.24l-.106.101c-.07.067-.139.135-.207.204l-.056.054-.063.067-.153.164-.12.133-.148.17c-.024.03-.049.057-.073.086l-.043.053a5.96 5.96 0 00-.123.155l-.118.151c-.04.053-.08.106-.118.16l-.075.101-.038.056-.107.155-.11.164a9.91 9.91 0 00-.168.265c-.012.02-.023.043-.037.063a12.43 12.43 0 00-.192.335l-.09.168c-.019.034-.04.07-.057.105-.011.022-.02.043-.032.065l-.092.188-.08.167a19.15 19.15 0 00-.083.192c-.017.038-.035.076-.05.115-.008.016-.014.034-.021.051-.035.083-.067.167-.1.253l-.051.134c-.04.11-.077.22-.113.33l-.02.057c0 .002 0 .005-.002.007l-.008.026c-.032.1-.06.2-.09.301l-.023.089c-.027.1-.052.2-.075.301l-.007.03a7.63 7.63 0 00-.057.267l-.008.048c-.015.074-.026.148-.038.223L.082 8.4c-.011.078-.02.156-.029.234-.006.051-.013.103-.017.154a6.57 6.57 0 00-.02.26c-.003.044-.007.086-.009.13-.004.128-.007.257-.007.386v4.056c0 1.478.42 2.741 1.138 3.692A4.75 4.75 0 002.73 18.67l9.015 4.753c-1.656-.874-2.728-2.685-2.73-5.051v-4.056c0-.13.004-.26.01-.39.002-.043.006-.085.01-.128.005-.088.01-.174.019-.261l.017-.155c.01-.077.018-.155.029-.234l.026-.164c.013-.074.025-.15.039-.223.02-.105.04-.21.064-.313l.008-.031c.023-.1.048-.201.075-.301l.023-.088c.028-.1.058-.202.09-.302l.008-.025.021-.063c.036-.11.073-.22.113-.33l.052-.134c.031-.085.065-.169.1-.253.022-.056.047-.111.07-.166a13.856 13.856 0 01.164-.358c.03-.063.06-.126.092-.188l.088-.172a9.22 9.22 0 01.187-.338l.096-.164c.034-.057.069-.112.104-.168l.1-.159a10.49 10.49 0 01.567-.786l.123-.155.116-.139c.05-.057.098-.115.148-.171a14.092 14.092 0 01.272-.297 9.706 9.706 0 01.432-.425c.088-.083.177-.163.268-.241l.054-.048a10.08 10.08 0 01.553-.435l.092-.068c.075-.053.15-.105.226-.156.019-.013.038-.028.06-.04a9.18 9.18 0 01.362-.227c.08-.047.16-.094.241-.139l.11-.058a7.643 7.643 0 01.521-.256l.126-.056a7.509 7.509 0 01.546-.208l.107-.037c.11-.036.22-.069.33-.1l.63-.172c.095-.026.191-.05.287-.072l.097-.02c.062-.014.125-.029.187-.04l.114-.018c.055-.01.11-.02.166-.028.04-.006.08-.01.12-.014.053-.007.105-.014.157-.019l.083-.006c.061-.005.123-.01.184-.013.034-.003.067-.003.101-.004l.16-.006h.11a3.187 3.187 0 01.261.008l.153.01.067.007c.064.006.128.013.192.022l.043.005a5.232 5.232 0 01.281.047l.141.03c.073.016.146.035.218.053l.07.019c.094.026.187.055.278.087l.067.025a4.326 4.326 0 01.449.19l.143.072L11.617.576z';
-    const blob = (d, fill, blur) =>
+    const blob = (d: string, fill: string, blur: number): string =>
       `<g filter="url(#b${blur})"><path d="${d}" fill="${fill}"/></g>`;
     // The Antigravity colours are blurred blobs clipped to the arch; as a standalone image their
     // filter and mask ids cannot collide with other marks on the page.
@@ -303,7 +334,7 @@ window.__ModuleLoader__.load({
           '</g></svg>',
       );
 
-    const MARKS = {
+    const MARKS: Record<string, AmProviderMark> = {
       dsh: { d: DEEPSEEK_MARK, fill: '#4D6BFE' },
       qoder: {
         paths: [
@@ -695,16 +726,16 @@ button.am-board-pill:hover{filter:brightness(.96)}
 
     const RIGHT_TAB_ID = 'agent-mesh-chat';
 
-    let appCtx = null;
-    let injectedSessionsSvc = null;
-    let injectedWorkspacesSvc = null;
-    let injectedUiWorkspaceSvc = null;
-    let injectedLayoutSvc = null;
-    let takeoverDispose = null;
+    let appCtx: AmHostContext | null = null;
+    let injectedSessionsSvc: AmSessionsService | null = null;
+    let injectedWorkspacesSvc: AmWorkspacesService | null = null;
+    let injectedUiWorkspaceSvc: AmUiWorkspaceService | null = null;
+    let injectedLayoutSvc: AmLayoutService | null = null;
+    let takeoverDispose: (() => void) | null | undefined = null;
     let takeoverSignature = '';
     let warnedMissingStatus = false;
 
-    function getSessionsService(ctx) {
+    function getSessionsService(ctx?: AmHostContext | null): AmSessionsService | null {
       return (
         ctx?.get?.('sessions') ||
         ctx?.sessions ||
@@ -712,10 +743,10 @@ button.am-board-pill:hover{filter:brightness(.96)}
         appCtx?.get?.('sessions') ||
         appCtx?.sessions ||
         null
-      );
+      ) as AmSessionsService | null;
     }
 
-    function getWorkspacesService(ctx) {
+    function getWorkspacesService(ctx?: AmHostContext | null): AmWorkspacesService | null {
       return (
         ctx?.get?.('workspaces') ||
         ctx?.workspaces ||
@@ -723,10 +754,10 @@ button.am-board-pill:hover{filter:brightness(.96)}
         appCtx?.get?.('workspaces') ||
         appCtx?.workspaces ||
         null
-      );
+      ) as AmWorkspacesService | null;
     }
 
-    function getUiWorkspaceService(ctx) {
+    function getUiWorkspaceService(ctx?: AmHostContext | null): AmUiWorkspaceService | null {
       return (
         ctx?.get?.('uiWorkspace') ||
         ctx?.uiWorkspace ||
@@ -734,10 +765,10 @@ button.am-board-pill:hover{filter:brightness(.96)}
         appCtx?.get?.('uiWorkspace') ||
         appCtx?.uiWorkspace ||
         null
-      );
+      ) as AmUiWorkspaceService | null;
     }
 
-    function getLayoutService(ctx) {
+    function getLayoutService(ctx?: AmHostContext | null): AmLayoutService | null {
       return (
         ctx?.get?.('layout') ||
         ctx?.layout ||
@@ -745,10 +776,15 @@ button.am-board-pill:hover{filter:brightness(.96)}
         appCtx?.get?.('layout') ||
         appCtx?.layout ||
         null
-      );
+      ) as AmLayoutService | null;
     }
 
-    function AgentLogo(props) {
+    interface AgentLogoProps {
+      adapterId: string;
+      size?: number;
+    }
+
+    function AgentLogo(props: AgentLogoProps) {
       const id = props.adapterId === 'dsh-native' ? 'dsh' : props.adapterId;
       const size = props.size || 16;
       const mark = MARKS[id];
@@ -771,8 +807,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
     }
 
     // Pixel mascots (sprites ported from CrossNode).
-    const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-    const mix = (a, b, t) => {
+    const rgb = (hex: string): number[] => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const mix = (a: string, b: string, t: number): string => {
       const to = rgb(b);
       return (
         '#' +
@@ -781,9 +817,9 @@ button.am-board-pill:hover{filter:brightness(.96)}
           .join('')
       );
     };
-    const band = (t, steps = 4) =>
+    const band = (t: number, steps = 4): number =>
       Math.round(Math.max(0, Math.min(1, t)) * (steps - 1)) / (steps - 1);
-    const grad = (stops, t) => {
+    const grad = (stops: Array<[number, string]>, t: number): string => {
       for (let i = 1; i < stops.length; i++) {
         if (t <= stops[i][0]) {
           return mix(
@@ -795,17 +831,24 @@ button.am-board-pill:hover{filter:brightness(.96)}
       }
       return stops[stops.length - 1][1];
     };
-    const rect = (x0, y0, x1, y1) => (x, y) => x > x0 && x < x1 + 1 && y > y0 && y < y1 + 1;
-    const any = (...masks) => (x, y) => masks.some((m) => m(x, y));
+    const rect =
+      (x0: number, y0: number, x1: number, y1: number) =>
+      (x: number, y: number): boolean =>
+        x > x0 && x < x1 + 1 && y > y0 && y < y1 + 1;
+    const any =
+      (...masks: Array<(x: number, y: number) => boolean>) =>
+      (x: number, y: number): boolean =>
+        masks.some((m) => m(x, y));
 
-    function paint(n, draw) {
-      const grid = Array.from({ length: n }, () => Array(n).fill(null));
-      const set = (x, y, colour) => {
+    function paint(n: number, draw: (ctx: AmPaintContext) => void): AmGrid {
+      const grid: AmGrid = Array.from({ length: n }, () => Array(n).fill(null));
+      const set = (x: number, y: number, colour: string | null): void => {
         if (x >= 0 && y >= 0 && x < n && y < n) grid[y][x] = colour;
       };
       draw({
         shape(mask, fill, line) {
-          const inside = (x, y) => x >= 0 && y >= 0 && x < n && y < n && mask(x + 0.5, y + 0.5);
+          const inside = (x: number, y: number): boolean =>
+            x >= 0 && y >= 0 && x < n && y < n && mask(x + 0.5, y + 0.5);
           for (let y = 0; y < n; y++) {
             for (let x = 0; x < n; x++) {
               if (!inside(x, y)) continue;
@@ -826,7 +869,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
     }
 
     /** A square grid from mask rows ('#' = filled), centred vertically. */
-    function fromMask(rows, colour) {
+    function fromMask(rows: string[], colour: (x: number, y: number) => string): AmGrid {
       const n = rows[0].length;
       const top = Math.floor((n - rows.length) / 2);
       return Array.from({ length: n }, (_, y) =>
@@ -834,7 +877,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     }
 
-    const SPRITES = {
+    const SPRITES: Record<string, AmSpriteFactory> = {
       // Clawd (Claude)
       claude: () =>
         paint(20, (s) => {
@@ -860,7 +903,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       // Codex cloud
       codex: () =>
         paint(20, (s) => {
-          const cloud = (x, y) =>
+          const cloud = (x: number, y: number): boolean =>
             Math.hypot(x - 10, y - 10) <=
             8 + 1.6 * Math.abs(Math.cos(4 * Math.atan2(y - 10, x - 10))) ** 0.45;
           s.shape(cloud, (x, y) => mix('#a8c6ff', '#8466f6', band((x + y - 4) / 30, 5)), '#6a56e2');
@@ -882,8 +925,20 @@ button.am-board-pill:hover{filter:brightness(.96)}
             '...####..................####...', '..####....................####..', '.####......................####.', '..##........................##..', '................................',
           ],
           (x, y) => {
-            const left = [[2, '#ff5a3a'], [7, '#fbbc04'], [12.5, '#34a853'], [18, '#1a9be0'], [23, '#3b82f6']];
-            const right = [[2, '#ff5a3a'], [7, '#ef4444'], [12.5, '#c84aa6'], [18, '#8b5cf6'], [23, '#3b82f6']];
+            const left: Array<[number, string]> = [
+              [2, '#ff5a3a'],
+              [7, '#fbbc04'],
+              [12.5, '#34a853'],
+              [18, '#1a9be0'],
+              [23, '#3b82f6'],
+            ];
+            const right: Array<[number, string]> = [
+              [2, '#ff5a3a'],
+              [7, '#ef4444'],
+              [12.5, '#c84aa6'],
+              [18, '#8b5cf6'],
+              [23, '#3b82f6'],
+            ];
             const t = Math.min(1, Math.max(0, (x + 0.5 - 11) / 10));
             return mix(grad(left, y + 0.5), grad(right, y + 0.5), t * t * (3 - 2 * t));
           },
@@ -933,7 +988,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       // Qoder duck
       qoder: () =>
         paint(20, (s) => {
-          const duck = (x, y) =>
+          const duck = (x: number, y: number): boolean =>
             Math.hypot(x - 12.5, y - 7.5) <= 4 ||
             Math.hypot((x - 9) / 7.5, (y - 13.5) / 4.5) <= 1 ||
             (x >= 1.5 && x <= 3.6 && y >= 10 && y <= 12.6);
@@ -945,9 +1000,9 @@ button.am-board-pill:hover{filter:brightness(.96)}
         }),
     };
 
-    const mascotUrls = new Map();
+    const mascotUrls = new Map<string, string>();
 
-    function pixelMascotUrl(adapterId) {
+    function pixelMascotUrl(adapterId: string): string | null {
       const sprite = SPRITES[adapterId];
       if (!sprite || typeof document === 'undefined') return null;
       const cached = mascotUrls.get(adapterId);
@@ -971,7 +1026,14 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return url;
     }
 
-    function AgentFace(props) {
+    interface AgentFaceProps {
+      adapterId: string;
+      size?: number;
+      className?: string;
+      title?: string;
+    }
+
+    function AgentFace(props: AgentFaceProps) {
       const url = pixelMascotUrl(props.adapterId);
       const size = props.size || 20;
       if (!url) return h(AgentLogo, { adapterId: props.adapterId, size });
@@ -982,7 +1044,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       });
     }
 
-    function AgentMeshNavIcon(props) {
+    function AgentMeshNavIcon(props: { size?: number }) {
       const size = (props && props.size) || 16;
       return h(
         'svg',
@@ -1004,7 +1066,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     }
 
-    function displayAdapterName(id, title) {
+    function displayAdapterName(id: string, title?: string): string {
       if (id === 'qoder') return 'Qoder CLI';
       if (id === 'antigravity') return 'Antigravity';
       if (id === 'dsh') return 'DeepSeek Harness';
@@ -1013,7 +1075,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return title || id;
     }
 
-    const MODE_LABELS = {
+    const MODE_LABELS: Record<string, string> = {
       default: '默认',
       auto: '自动',
       plan: '计划模式',
@@ -1031,7 +1093,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       architect: '架构',
       ask: '每次询问',
     };
-    const PERMISSION_POLICY_OPTIONS = [
+    const PERMISSION_POLICY_OPTIONS: AmPermissionPolicyOption[] = [
       {
         id: 'auto_allow',
         label: '完全访问权限',
@@ -1057,7 +1119,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         desc: '拒绝全部工具执行请求',
       },
     ];
-    const EFFORT_LABELS = {
+    const EFFORT_LABELS: Record<string, string> = {
       off: '关闭',
       none: '关闭',
       minimal: '最低',
@@ -1068,20 +1130,27 @@ button.am-board-pill:hover{filter:brightness(.96)}
       xhigh: '极高',
     };
 
-    function localizeOption(map, id, fallback) {
+    function localizeOption(map: Record<string, string>, id: unknown, fallback?: string | null): string {
       const key = String(id || '');
       return map[key] || map[key.toLowerCase()] || fallback || key;
     }
 
     /** The swarm only has read_only / workspace_full: unknown ACP policies must stay read-only. */
-    function swarmPermissionFromPolicy(policy) {
+    /** Host metadata is Record<string, unknown>; policy fields must be narrowed, never trusted. */
+    function asPermissionPolicy(value: unknown): AcpPermissionPolicy | undefined {
+      return value === 'auto_allow' || value === 'read_only' || value === 'deny_all' || value === 'ask_user'
+        ? value
+        : undefined;
+    }
+
+    function swarmPermissionFromPolicy(policy?: AcpPermissionPolicy | null): AmSwarmPermission {
       return policy === 'read_only' || policy === 'deny_all' ? 'read_only' : 'workspace_full';
     }
 
     /** Handles both flat ACP config options and grouped `{ group, name, options }` lists. */
-    function flattenConfigOptions(rawOptions) {
+    function flattenConfigOptions(rawOptions: unknown): AmCapOption[] {
       if (!Array.isArray(rawOptions)) return [];
-      const out = [];
+      const out: AmCapOption[] = [];
       for (const entry of rawOptions) {
         if (!entry || typeof entry !== 'object') continue;
         if (Array.isArray(entry.options)) {
@@ -1107,23 +1176,23 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return out;
     }
 
-    function renderSelectOptions(options) {
+    function renderSelectOptions(options: AmCapOption[]): AmNode[] {
       const hasGroups = options.some((opt) => opt.group);
       if (!hasGroups) {
         return options.map((opt) =>
           h('option', { key: opt.id, value: opt.id, title: opt.description || undefined }, opt.label),
         );
       }
-      const groups = [];
-      const byGroup = new Map();
+      const groups: Array<[string, AmCapOption[]]> = [];
+      const byGroup = new Map<string, AmCapOption[]>();
       for (const opt of options) {
         const key = opt.group || '';
         if (!byGroup.has(key)) {
-          const bucket = [];
+          const bucket: AmCapOption[] = [];
           byGroup.set(key, bucket);
           groups.push([key, bucket]);
         }
-        byGroup.get(key).push(opt);
+        byGroup.get(key)!.push(opt);
       }
       return groups.map(([groupLabel, items]) =>
         groupLabel
@@ -1140,7 +1209,10 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     }
 
-    function extractCaps(adapter, liveSession) {
+    function extractCaps(
+      adapter: AdapterDetailView | null | undefined,
+      liveSession: ManagedAcpSession | null | undefined,
+    ): AmCaps {
       const caps = liveSession
         ? {
             models: liveSession.models,
@@ -1151,7 +1223,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
 
       if (!caps) return { models: null, efforts: null, modes: null };
 
-      let models = null;
+      let models: AmModelCaps | null = null;
       const modelCfg = (caps.configOptions || []).find(
         (o) => o.category === 'model' || o.id === 'model',
       );
@@ -1175,9 +1247,9 @@ button.am-board-pill:hover{filter:brightness(.96)}
         };
       }
 
-      let efforts = null;
+      let efforts: AmEffortCaps | null = null;
       const effortCfg = (caps.configOptions || []).find(
-        (o) => o.category === 'thought_level' || /reason|thought|effort/i.test(o.id),
+        (o) => o.category === 'thought_level' || /reason|thought|effort/i.test(String(o.id || '')),
       );
       const effortCfgOptions = effortCfg ? flattenConfigOptions(effortCfg.options) : [];
       if (effortCfg && effortCfgOptions.length > 0) {
@@ -1189,7 +1261,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         };
       }
 
-      let modes = null;
+      let modes: AmModeCaps | null = null;
       if (caps.modes?.availableModes?.length) {
         modes = {
           currentId: caps.modes.currentModeId || '',
@@ -1204,7 +1276,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return { models, efforts, modes };
     }
 
-    const store = {
+    const store: MeshStore = {
       adapters: [],
       settings: null,
       sessions: [],
@@ -1312,7 +1384,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       },
 
       /** Patches one session in place; false when the session is not in the current snapshot. */
-      patchSession(sessionId, patch) {
+      patchSession(sessionId: string | undefined, patch: Partial<ManagedAcpSession>) {
         let hit = false;
         this.sessions = this.sessions.map((view) => {
           if (view.session?.id !== sessionId) return view;
@@ -1502,7 +1574,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
 
       async refreshState() {
         try {
-          this.applySnapshot(await apiJson('/agent-mesh/api/state?lite=1'));
+          this.applySnapshot(await apiJson<AmStateSnapshot>('/agent-mesh/api/state?lite=1'));
         } catch (error) {
           this.reportError(error, '读取状态失败');
         }
@@ -1511,7 +1583,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       /** One request for every swarm; the detail is inlined, so there is no per-swarm follow-up. */
       async refreshSwarms() {
         try {
-          const data = await apiJson('/agent-mesh/api/swarms');
+          const data = await apiJson<AmSwarmsResponse>('/agent-mesh/api/swarms');
           this.swarms = data.swarms || [];
           this.notify();
         } catch (error) {
@@ -1520,7 +1592,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       },
 
       async startSwarm(input) {
-        const detail = await apiJson('/agent-mesh/api/swarms', {
+        const detail = await apiJson<SwarmDetailView>('/agent-mesh/api/swarms', {
           method: 'POST',
           body: JSON.stringify(input),
         });
@@ -1530,14 +1602,14 @@ button.am-board-pill:hover{filter:brightness(.96)}
       },
 
       async swarmAction(swarmId, suffix, payload) {
-        return apiJson(`/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}${suffix}`, {
+        return apiJson<AmSwarmActionResponse>(`/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}${suffix}`, {
           method: 'POST',
           body: JSON.stringify(payload ?? {}),
         });
       },
 
       async spawnSwarmMember(swarmId, payload) {
-        const result = await apiJson(
+        const result = await apiJson<AmSwarmSpawnResult>(
           `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/members`,
           {
             method: 'POST',
@@ -1582,7 +1654,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         const globalPermission = swarmPermissionFromPolicy(this.settings?.defaultPermissionPolicy);
         const permission =
           ceiling === 'read_only' || globalPermission === 'read_only' ? 'read_only' : 'workspace_full';
-        const slot = {
+        const slot: AmSwarmDraftSlot = {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           adapterId,
           name: '',
@@ -1623,7 +1695,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
 
       findSwarmForSession(dshSessionId) {
         if (!dshSessionId) return null;
-        const candidateIds = new Set();
+        const candidateIds = new Set<string>();
         const target = this.targetBySession.get(dshSessionId);
         if (target) {
           const bound = this.boundSessionByPair.get(`${dshSessionId}:${target}`);
@@ -1636,7 +1708,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         return (
           this.swarms.find(
             (entry) =>
-              candidateIds.has(entry.coordinatorSessionId) ||
+              candidateIds.has(entry.coordinatorSessionId as string) ||
               (entry.members || []).some((m) => m.sessionId && candidateIds.has(m.sessionId)),
           ) || null
         );
@@ -1654,7 +1726,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       appendSessionFeed(sessionId, te) {
         if (!sessionId || !te) return;
         const list = this.sessionFeedBySessionId.get(sessionId) || [];
-        const pushItem = (item) => {
+        const pushItem = (item: AmFeedInput): void => {
           const last = list[list.length - 1];
           if (
             last &&
@@ -1710,9 +1782,13 @@ button.am-board-pill:hover{filter:brightness(.96)}
         if (!sessionId || this.hydratedFeedSessions.has(sessionId)) return;
         this.hydratedFeedSessions.add(sessionId);
         try {
-          const view = await apiJson(sessionUrl(sessionId, ''));
+          const view = await apiJson<MeshSessionView>(sessionUrl(sessionId, ''));
           const events = view?.session?.recentEvents;
-          if (Array.isArray(events) && events.length > 0 && !(this.sessionFeedBySessionId.get(sessionId)?.length > 0)) {
+          if (
+            Array.isArray(events) &&
+            events.length > 0 &&
+            (this.sessionFeedBySessionId.get(sessionId)?.length || 0) === 0
+          ) {
             for (const te of events) {
               this.trackActivity(sessionId, te);
               this.appendSessionFeed(sessionId, te);
@@ -1813,7 +1889,9 @@ button.am-board-pill:hover{filter:brightness(.96)}
         try {
           const params = new URLSearchParams({ scope });
           if (projectDir) params.set('projectDir', projectDir);
-          this.skillsReport = await apiJson(`/agent-mesh/api/skills/status?${params.toString()}`);
+          this.skillsReport = await apiJson<AmSkillSyncInspectionReport>(
+            `/agent-mesh/api/skills/status?${params.toString()}`,
+          );
           this.notify();
         } catch (error) {
           this.reportError(error, '读取 Skill 状态失败');
@@ -1825,7 +1903,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         this.probingIds.add(adapterId);
         this.notify();
         try {
-          const report = await apiJson(
+          const report = await apiJson<AmProbeReport>(
             `/agent-mesh/api/adapters/${encodeURIComponent(adapterId)}/probe`,
             {
               method: 'POST',
@@ -1867,9 +1945,9 @@ button.am-board-pill:hover{filter:brightness(.96)}
           this.setError(SSE_DOWN_TEXT);
         };
         es.onmessage = (msg) => {
-          let ev;
+          let ev: AmServerEvent;
           try {
-            ev = JSON.parse(msg.data);
+            ev = JSON.parse(msg.data) as AmServerEvent;
           } catch (error) {
             this.reportError(error, '收到无法解析的实时事件');
             return;
@@ -1880,9 +1958,9 @@ button.am-board-pill:hover{filter:brightness(.96)}
                 Array.isArray(ev.swarms) &&
                 (ev.swarms.length === 0 || Array.isArray(ev.swarms[0]?.board));
               if (hasInlineSwarms) {
-                this.swarms = ev.swarms;
+                this.swarms = ev.swarms as SwarmDetailView[];
               }
-              this.applySnapshot(ev);
+              this.applySnapshot(ev as AmStateSnapshot);
               if (!hasInlineSwarms) void this.refreshSwarms();
               return;
             }
@@ -1898,8 +1976,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
               return;
             }
             if (ev.type === 'approval_requested') {
-              if (!this.pendingApprovals.some((a) => a.id === ev.approval.id)) {
-                this.pendingApprovals = [...this.pendingApprovals, ev.approval];
+              if (!this.pendingApprovals.some((a) => a.id === ev.approval!.id)) {
+                this.pendingApprovals = [...this.pendingApprovals, ev.approval!];
                 this.scheduleNotify();
               }
               return;
@@ -1912,11 +1990,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
               return;
             }
             if (ev.type === 'turn_event') {
-              this.appendTurnEvent(ev.sessionId, ev.event);
+              this.appendTurnEvent(ev.sessionId as string, ev.event as AmTurnEvent);
               return;
             }
             if (typeof ev.type === 'string' && ev.type.startsWith('swarm_')) {
-              if (!this.applySwarmEvent(ev)) void this.refreshSwarms();
+              if (!this.applySwarmEvent(ev as unknown as AmSwarmEvent)) void this.refreshSwarms();
               return;
             }
             if (
@@ -2013,7 +2091,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       trackActivity(sessionId, te) {
         if (!sessionId || !te) return;
         const prev = this.activityBySession.get(sessionId) || {};
-        let next = null;
+        let next: AmSessionActivity | null = null;
         if (te.type === 'tool_call' || te.type === 'tool_update') {
           next = {
             ...prev,
@@ -2045,7 +2123,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         } else if (te.type === 'tool_call') {
           this.appendMessage(pair, {
             role: 'tool',
-            text: te.title,
+            text: te.title as string,
             toolCallId: te.toolCallId,
             status: te.status,
             kind: te.kind,
@@ -2182,7 +2260,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       },
     };
 
-    function shallowEqual(a, b) {
+    function shallowEqual(a: unknown, b: unknown): boolean {
       if (Object.is(a, b)) return true;
       if (Array.isArray(a) && Array.isArray(b)) {
         if (a.length !== b.length) return false;
@@ -2194,12 +2272,12 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return false;
     }
 
-    function useMeshStore(selector) {
+    function useMeshStore<T = MeshStore>(selector?: (state: MeshStore) => T): T {
       const [, setTick] = React.useState(0);
-      const selRef = React.useRef(null);
-      const prevRef = React.useRef(null);
-      selRef.current = selector;
-      const current = typeof selector === 'function' ? selector(store) : store;
+      const selRef = React.useRef<((state: MeshStore) => T) | null>(null);
+      const prevRef = React.useRef<unknown>(null);
+      selRef.current = selector || null;
+      const current = typeof selector === 'function' ? selector(store) : (store as unknown as T);
       prevRef.current = current;
       React.useEffect(
         () =>
@@ -2216,7 +2294,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return current;
     }
 
-    function resolveSessionCwd(ctx, sessionId) {
+    function resolveSessionCwd(ctx: AmHostContext | null, sessionId?: string): string {
       try {
         const sessionsSvc = ctx?.get?.('sessions');
         const snap = sessionsSvc?.list?.getSnapshot?.();
@@ -2243,12 +2321,12 @@ button.am-board-pill:hover{filter:brightness(.96)}
 
     const NEW_DSH_SESSION_GRACE_MS = 10_000;
 
-    function markDshSessionTouched(dshSessionId) {
+    function markDshSessionTouched(dshSessionId?: string): void {
       if (!dshSessionId || dshSessionId === '__hero__') return;
       store.recentlyCreatedDshIds.set(dshSessionId, Date.now());
     }
 
-    function isRecentlyCreatedDshSession(dshSessionId) {
+    function isRecentlyCreatedDshSession(dshSessionId: string): boolean {
       const ts = store.recentlyCreatedDshIds.get(dshSessionId);
       if (!ts) return false;
       if (Date.now() - ts > NEW_DSH_SESSION_GRACE_MS) {
@@ -2258,17 +2336,21 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return true;
     }
 
-    function getArchivedDshSessionIds() {
+    function getArchivedDshSessionIds(): Set<string> {
       try {
         const ids = getWorkspacesService()?.list?.getSnapshot?.()?.archivedSessionIds;
         if (Array.isArray(ids) && ids.length > 0) return new Set(ids);
       } catch (error) {
         console.warn('[agent-mesh] could not read archived sessions:', error);
       }
-      return new Set();
+      return new Set<string>();
     }
 
-    function isDshSessionArchived(dshSessionId, listSnap, archivedIds) {
+    function isDshSessionArchived(
+      dshSessionId: string | undefined,
+      listSnap?: AmSessionsSnapshot | null,
+      archivedIds?: Set<string>,
+    ): boolean {
       if (!dshSessionId) return false;
       const set = archivedIds || getArchivedDshSessionIds();
       if (set.has(dshSessionId)) return true;
@@ -2276,7 +2358,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return Boolean(row && (row.archived || row.archivedAt));
     }
 
-    function isDshSessionOpenable(dshSessionId, listSnap, archivedIds) {
+    function isDshSessionOpenable(
+      dshSessionId: string | undefined,
+      listSnap?: AmSessionsSnapshot | null,
+      archivedIds?: Set<string>,
+    ): boolean {
       if (!dshSessionId || dshSessionId === '__hero__') return false;
       const snap = listSnap || getSessionsService()?.list?.getSnapshot?.();
       if (isDshSessionArchived(dshSessionId, snap, archivedIds)) return false;
@@ -2286,8 +2372,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return true;
     }
 
-    function collectAcpSessionsForDsh(dshSessionId) {
-      const ids = new Set();
+    function collectAcpSessionsForDsh(dshSessionId: string): string[] {
+      const ids = new Set<string>();
       const binding = store.bindings[dshSessionId];
       if (binding?.acpSessionId) ids.add(binding.acpSessionId);
       const prefix = `${dshSessionId}:`;
@@ -2297,14 +2383,17 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return [...ids];
     }
 
-    function clearBoundPairsForDsh(dshSessionId) {
+    function clearBoundPairsForDsh(dshSessionId: string): void {
       const prefix = `${dshSessionId}:`;
       for (const pair of [...store.boundSessionByPair.keys()]) {
         if (pair.startsWith(prefix)) store.boundSessionByPair.delete(pair);
       }
     }
 
-    async function clearBindingAcpSession(dshSessionId, binding) {
+    async function clearBindingAcpSession(
+      dshSessionId: string,
+      binding: SessionBindingRecord,
+    ): Promise<void> {
       if (!dshSessionId || !binding?.adapterId || !binding.acpSessionId) return;
       if (store.clearingBindingIds.has(dshSessionId)) return;
       store.clearingBindingIds.add(dshSessionId);
@@ -2328,7 +2417,10 @@ button.am-board-pill:hover{filter:brightness(.96)}
       }
     }
 
-    async function closeAcpSessionSafe(acpSessionId, options = {}) {
+    async function closeAcpSessionSafe(
+      acpSessionId: string,
+      options: { worktree?: boolean } = {},
+    ): Promise<void> {
       if (!acpSessionId || store.closingSessionIds.has(acpSessionId)) return;
       store.closingSessionIds.add(acpSessionId);
       try {
@@ -2358,14 +2450,14 @@ button.am-board-pill:hover{filter:brightness(.96)}
       }
     }
 
-    function pruneDeadBindings() {
+    function pruneDeadBindings(): void {
       const sessions = getSessionsService();
       const snap = sessions?.list?.getSnapshot?.();
       const archivedIds = getArchivedDshSessionIds();
       const ready = Boolean(snap && snap.phase === 'ready');
       if (!ready && archivedIds.size === 0) return;
 
-      const byId = snap?.byId || {};
+      const byId: Record<string, AmSessionListRow> = snap?.byId || {};
       const candidateIds = new Set([
         ...store.externalIds(),
         ...Object.keys(store.bindings || {}),
@@ -2440,7 +2532,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       }
     }
 
-    function keepRowsVisible() {
+    function keepRowsVisible(): void {
       const sessions = getSessionsService();
       if (!sessions?.handleSessionStatus) {
         if (!warnedMissingStatus) {
@@ -2450,7 +2542,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         return;
       }
       const snap = sessions.list?.getSnapshot?.();
-      const byId = snap?.byId || {};
+      const byId: Record<string, AmSessionListRow> = snap?.byId || {};
       const archivedIds = getArchivedDshSessionIds();
       for (const id of store.externalIds()) {
         if (store.nudgedIds.has(id)) continue;
@@ -2471,7 +2563,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
     }
 
     /** Re-elect the composer takeover whenever the set of externally bound sessions changes. */
-    function syncTakeover() {
+    function syncTakeover(): void {
       const ids = store.externalIds();
       const signature = ids.slice().sort().join('|');
       if (signature === takeoverSignature) return;
@@ -2491,13 +2583,13 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     }
 
-    async function renameDshSession(sessionId, title) {
+    async function renameDshSession(sessionId: string, title: string): Promise<void> {
       const sessions = appCtx?.get?.('sessions');
       if (!sessions || !title) return;
       try {
         if (sessions.using) {
           await sessions.using(sessionId, { source: 'agent-mesh' }, (reference) =>
-            reference.binding.session.rename(title),
+            reference.binding.session.rename!(title),
           );
           return;
         }
@@ -2508,7 +2600,10 @@ button.am-board-pill:hover{filter:brightness(.96)}
       }
     }
 
-    function openDshSession(sessionId, options = {}) {
+    function openDshSession(
+      sessionId: string,
+      options: { adapterId?: string; acpSessionId?: string } = {},
+    ): boolean {
       if (!sessionId) return false;
       try {
         if (options.adapterId) {
@@ -2544,7 +2639,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         }
         if (typeof requestAnimationFrame === 'function' && typeof document !== 'undefined') {
           requestAnimationFrame(() => {
-            const input = document.querySelector('.am-mesh .am-editor, .am-mesh .am-textarea');
+            const input = document.querySelector<HTMLElement>('.am-mesh .am-editor, .am-mesh .am-textarea');
             input?.focus?.();
           });
         }
@@ -2556,7 +2651,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       }
     }
 
-    async function createDshSession(cwd) {
+    async function createDshSession(cwd?: string): Promise<string | null> {
       const sessions = appCtx?.get?.('sessions');
       if (!sessions?.create) return null;
       const workspaces = appCtx?.get?.('workspaces')?.list?.getSnapshot?.();
@@ -2567,10 +2662,14 @@ button.am-board-pill:hover{filter:brightness(.96)}
         ? await sessions.create({ workspaceId: match.workspaceId })
         : await sessions.create(cwd ? { cwd } : {});
       if (typeof created === 'string' && created) markDshSessionTouched(created);
-      return created;
+      return created as string | null;
     }
 
-    async function persistBinding(dshSessionId, adapterId, extra) {
+    async function persistBinding(
+      dshSessionId: string,
+      adapterId: string,
+      extra?: AmBindingExtra,
+    ): Promise<void> {
       if (!dshSessionId || dshSessionId === '__hero__') return;
       const pair = `${dshSessionId}:${adapterId}`;
       const msgs = (store.messagesByPair.get(pair) || []).map((m) => ({
@@ -2592,16 +2691,16 @@ button.am-board-pill:hover{filter:brightness(.96)}
       }
     }
 
-    async function startConversation(options) {
+    async function startConversation(options: AmStartConversationOptions): Promise<string | null> {
       const { adapterId, baseSessionId, workspaceMode, workspaceId } = options;
       let cwd = options.cwd || '';
-      let sessionId = null;
+      let sessionId: string | null = null;
       try {
         if (workspaceId) {
           const items = appCtx?.get?.('workspaces')?.list?.getSnapshot?.()?.items || [];
           const workspace = items.find((w) => w.workspaceId === workspaceId);
           cwd = workspace?.path || cwd;
-          sessionId = await appCtx.get('sessions').create({ workspaceId });
+          sessionId = (await appCtx!.get!('sessions')!.create!({ workspaceId })) as string | null;
         } else {
           cwd = resolveSessionCwd(appCtx, baseSessionId);
           sessionId = await createDshSession(cwd);
@@ -2627,7 +2726,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return sessionId;
     }
 
-    async function sendToExternalAgent(opts) {
+    async function sendToExternalAgent(opts: AmSendOptions): Promise<boolean> {
       const { sessionKey, adapterId, prompt, cwd, content, attachments } = opts;
       const pair = `${sessionKey}:${adapterId}`;
       const rawBoundSessionId = store.boundSessionByPair.get(pair);
@@ -2662,7 +2761,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       let replyChars = 0;
 
       try {
-        const data = await apiJson('/agent-mesh/api/ask', {
+        const data = await apiJson<AmAskResponse>('/agent-mesh/api/ask', {
           method: 'POST',
           body: JSON.stringify({
             adapterId,
@@ -2731,7 +2830,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return true;
     }
 
-    async function flushQueue(sessionKey, adapterId, cwd) {
+    async function flushQueue(sessionKey: string, adapterId: string, cwd: string): Promise<void> {
       const pair = `${sessionKey}:${adapterId}`;
       if (store.busyPairs.has(pair)) return;
       const queue = store.queueByPair.get(pair) || [];
@@ -2749,7 +2848,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       });
     }
 
-    async function steerQueuedItem(opts) {
+    async function steerQueuedItem(opts: AmSteerOptions): Promise<void> {
       const { sessionKey, adapterId, cwd, itemId } = opts;
       const pair = `${sessionKey}:${adapterId}`;
       const queue = store.queueByPair.get(pair) || [];
@@ -2796,13 +2895,13 @@ button.am-board-pill:hover{filter:brightness(.96)}
 
     /** Small markdown subset with 512-entry LRU parse cache and one-click code copy. */
     const MARKDOWN_CACHE_MAX = 512;
-    const markdownBlocksCache = new Map();
+    const markdownBlocksCache = new Map<string, AmMarkdownBlock[]>();
 
-    function tokenizeInline(text) {
-      const tokens = [];
+    function tokenizeInline(text: string): Array<string | AmInlineToken> {
+      const tokens: Array<string | AmInlineToken> = [];
       const pattern = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\[[^\]\n]+\]\([^)\s]+\))/g;
       let last = 0;
-      let match;
+      let match: RegExpExecArray | null;
       while ((match = pattern.exec(text)) !== null) {
         if (match.index > last) tokens.push(text.slice(last, match.index));
         const token = match[0];
@@ -2811,7 +2910,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         } else if (token.startsWith('**')) {
           tokens.push({ t: 'bold', v: token.slice(2, -2) });
         } else {
-          const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(token);
+          const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(token)!;
           tokens.push({ t: 'link', v: link[1], href: link[2] });
         }
         last = match.index + token.length;
@@ -2820,7 +2919,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return tokens;
     }
 
-    function parseMarkdownBlocks(rawText) {
+    function parseMarkdownBlocks(rawText: string): AmMarkdownBlock[] {
       const key = String(rawText || '');
       const hit = markdownBlocksCache.get(key);
       if (hit) {
@@ -2828,12 +2927,12 @@ button.am-board-pill:hover{filter:brightness(.96)}
         markdownBlocksCache.set(key, hit);
         return hit;
       }
-      const parsed = [];
+      const parsed: AmMarkdownBlock[] = [];
       const lines = key.split('\n');
-      let buffer = [];
-      let fence = null;
-      let fenceLines = [];
-      const flushParagraph = (keyPrefix) => {
+      let buffer: string[] = [];
+      let fence: string | null = null;
+      let fenceLines: string[] = [];
+      const flushParagraph = (keyPrefix: string): void => {
         if (buffer.length === 0) return;
         const paragraphs = buffer.join('\n').split(/\n{2,}/);
         for (const [pIndex, para] of paragraphs.entries()) {
@@ -2878,7 +2977,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return parsed;
     }
 
-    function renderTokens(tokens, keyPrefix) {
+    function renderTokens(tokens: Array<string | AmInlineToken>, keyPrefix: string): AmNode[] {
       return tokens.map((tok, index) => {
         if (typeof tok === 'string') return tok;
         if (tok.t === 'code') return h('code', { key: `${keyPrefix}-${index}` }, tok.v);
@@ -2891,7 +2990,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       });
     }
 
-    function CopyCodeButton(props) {
+    function CopyCodeButton(props: { code: string }) {
       const [copied, setCopied] = React.useState(false);
       const copy = () => {
         try {
@@ -2909,7 +3008,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     }
 
-    const Markdown = memoComponent(function Markdown(props) {
+    const Markdown = memoComponent(function Markdown(props: { text: string }) {
       const parsed = parseMarkdownBlocks(props.text);
       const blocks = parsed.map((block) => {
         if (block.type === 'code') {
@@ -2938,7 +3037,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return h('div', { className: 'am-md' }, ...blocks);
     });
 
-    const ThoughtBlock = memoComponent(function ThoughtBlock(props) {
+    const ThoughtBlock = memoComponent(function ThoughtBlock(props: { text: string }) {
       const [open, setOpen] = React.useState(false);
       return h(
         'div',
@@ -2958,7 +3057,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
     const TEXT_LIKE =
       /\.(txt|md|markdown|json|jsonc|ya?ml|toml|ini|cfg|conf|csv|tsv|log|xml|html?|css|scss|less|js|jsx|mjs|cjs|ts|tsx|py|rb|go|rs|java|kt|c|h|cpp|hpp|cs|php|sh|bash|zsh|ps1|sql|graphql|env)$/i;
 
-    function shortPath(value) {
+    function shortPath(value: string): string {
       const parts = String(value || '')
         .replace(/\\/g, '/')
         .split('/')
@@ -2966,8 +3065,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return parts.length <= 2 ? String(value || '') : `…/${parts.slice(-2).join('/')}`;
     }
 
-    function readFileAsBase64(file) {
-      return new Promise((resolve, reject) => {
+    function readFileAsBase64(file: File): Promise<string> {
+      return new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onerror = () => reject(new Error(`读取文件失败：${file.name}`));
         reader.onload = () => {
@@ -2980,7 +3079,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
     }
 
     /** Desktop exposes real paths for picked files; the web host does not. */
-    function hostPathFor(file) {
+    function hostPathFor(file: File): string {
       try {
         const path = globalThis.__DSH_HOST_PATHS__?.pathFor?.(file);
         return typeof path === 'string' && path ? path : '';
@@ -2990,13 +3089,14 @@ button.am-board-pill:hover{filter:brightness(.96)}
       }
     }
 
-    function toFileUri(filePath) {
+    function toFileUri(filePath: string): string {
       const normalized = String(filePath).replace(/\\/g, '/');
       return `file://${encodeURI(normalized.startsWith('/') ? normalized : `/${normalized}`)}`;
     }
 
-    function relativeMention(filePath, cwd) {
-      const norm = (value) => String(value || '').replace(/\\/g, '/').replace(/\/+$/, '');
+    function relativeMention(filePath: string, cwd: string): string {
+      const norm = (value: string | null | undefined): string =>
+        String(value || '').replace(/\\/g, '/').replace(/\/+$/, '');
       const target = norm(filePath);
       const root = norm(cwd);
       if (root && target.toLowerCase().startsWith(`${root.toLowerCase()}/`)) {
@@ -3005,15 +3105,15 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return target;
     }
 
-    function formatMention(relPath) {
+    function formatMention(relPath: string): string {
       return /\s/.test(relPath) ? `@"${relPath}"` : `@${relPath}`;
     }
 
-    async function searchProjectFiles(cwd, query) {
+    async function searchProjectFiles(cwd: string, query: string): Promise<AmProjectFile[]> {
       if (!cwd) return [];
       try {
         const params = new URLSearchParams({ cwd, q: query || '', limit: '20' });
-        const data = await apiJson(`/agent-mesh/api/files?${params.toString()}`);
+        const data = await apiJson<AmProjectFileList>(`/agent-mesh/api/files?${params.toString()}`);
         return Array.isArray(data.files) ? data.files : [];
       } catch (error) {
         store.reportError(error, '搜索项目文件失败');
@@ -3023,9 +3123,12 @@ button.am-board-pill:hover{filter:brightness(.96)}
 
     // Only capabilities the agent explicitly declares unsupported are refused; unknown ones are
     // sent and the agent's own error surfaces.
-    function buildPromptContent(attachments, promptCaps) {
-      const blocks = [];
-      const mentions = [];
+    function buildPromptContent(
+      attachments: AmAttachment[],
+      promptCaps?: AmPromptCapabilities | null,
+    ): AmPromptBuildResult {
+      const blocks: AmPromptContent[] = [];
+      const mentions: string[] = [];
       for (const item of attachments) {
         if (item.kind === 'image') {
           if (promptCaps && promptCaps.image !== true) {
@@ -3042,7 +3145,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
             ...(item.mimeType ? { mimeType: item.mimeType } : {}),
             ...(item.size ? { size: item.size } : {}),
           });
-          mentions.push(formatMention(relativeMention(item.path, item.cwd)));
+          mentions.push(formatMention(relativeMention(item.path, item.cwd || '')));
           continue;
         }
         if (item.text !== undefined && (!promptCaps || promptCaps.embeddedContext === true)) {
@@ -3063,7 +3166,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return { blocks, mentions };
     }
 
-    function describeToolContent(content) {
+    function describeToolContent(content: unknown): AmToolContentSummary | null {
       if (!Array.isArray(content) || content.length === 0) return null;
       const summaries = [];
       const parts = [];
@@ -3086,7 +3189,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return { summary: summaries.join(' · '), body: parts.join('\n\n') || '(无文本内容)' };
     }
 
-    const ToolRow = memoComponent(function ToolRow(props) {
+    const ToolRow = memoComponent(function ToolRow(props: { message: AmChatMessage }) {
       const message = props.message;
       const [open, setOpen] = React.useState(false);
       const detail = describeToolContent(message.content);
@@ -3114,7 +3217,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     });
 
-    function PlanBlock(props) {
+    function PlanBlock(props: { entries?: AmPlanEntry[] }) {
       const entries = props.entries || [];
       const [open, setOpen] = React.useState(true);
       if (entries.length === 0) return null;
@@ -3149,7 +3252,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     }
 
-    function NoticeRows(props) {
+    function NoticeRows(props: { notices?: AmNotice[]; onDismiss: (id: string) => void }) {
       const list = props.notices || [];
       if (list.length === 0) return null;
       return h(
@@ -3184,8 +3287,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     }
 
-    function UsageMeter(props) {
-      const fmt = (value) => {
+    function UsageMeter(props: { usage?: AmUsageSnapshot; totals?: AmTokenTotals; stats?: AmPairStats }) {
+      const fmt = (value: number | string | null | undefined): string => {
         const count = Number(value) || 0;
         return count >= 1000 ? `${(count / 1000).toFixed(count >= 100000 ? 0 : 1)}k` : String(count);
       };
@@ -3223,10 +3326,15 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     }
 
-    function TranscriptView(props) {
-      const bodyRef = React.useRef(null);
-      const bottomRef = React.useRef(null);
-      const stickyRef = React.useRef(null);
+    function TranscriptView(props: {
+      messages: AmChatMessage[];
+      adapterId: string;
+      busy?: boolean;
+      className?: string;
+    }) {
+      const bodyRef = React.useRef<HTMLDivElement | null>(null);
+      const bottomRef = React.useRef<HTMLDivElement | null>(null);
+      const stickyRef = React.useRef<boolean | null>(null);
       if (stickyRef.current === null) stickyRef.current = true;
       const [showJump, setShowJump] = React.useState(false);
 
@@ -3262,7 +3370,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
                 'div',
                 { key: m.id, className: 'am-msg user' },
                 hasSegments
-                  ? m.segments.map((seg, idx) =>
+                  ? m.segments!.map((seg, idx) =>
                       seg.type === 'agent' || seg.type === 'member'
                         ? h(
                             'span',
@@ -3342,10 +3450,10 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     }
 
-    function ApprovalQueueRows(props) {
+    function ApprovalQueueRows(props: { approvals?: PendingPermissionView[] }) {
       const approvals = props.approvals || [];
       if (approvals.length === 0) return null;
-      const decide = async (approvalId, payload) => {
+      const decide = async (approvalId: string, payload: AmPermissionResolution | AmDict): Promise<void> => {
         try {
           await decideApproval(approvalId, payload);
         } catch (error) {
@@ -3397,7 +3505,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     }
 
-    function FolderIcon(props) {
+    function FolderIcon(props: { size?: number }) {
       const size = (props && props.size) || 14;
       return h(
         'svg',
@@ -3416,7 +3524,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     }
 
-    function BranchIcon(props) {
+    function BranchIcon(props: { size?: number }) {
       const size = (props && props.size) || 14;
       return h(
         'svg',
@@ -3438,7 +3546,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     }
 
-    function ShieldIcon(props) {
+    function ShieldIcon(props: { size?: number }) {
       const size = (props && props.size) || 14;
       return h(
         'svg',
@@ -3457,13 +3565,17 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     }
 
-    function useDismissPopover(open, setOpen, wrapRef) {
+    function useDismissPopover(
+      open: boolean,
+      setOpen: (next: boolean) => void,
+      wrapRef: { current: Element | null },
+    ): void {
       React.useEffect(() => {
         if (!open) return undefined;
-        const onDoc = (event) => {
-          if (wrapRef.current && !wrapRef.current.contains(event.target)) setOpen(false);
+        const onDoc = (event: MouseEvent): void => {
+          if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setOpen(false);
         };
-        const onKey = (event) => {
+        const onKey = (event: KeyboardEvent): void => {
           if (event.key === 'Escape') setOpen(false);
         };
         document.addEventListener('mousedown', onDoc);
@@ -3476,9 +3588,13 @@ button.am-board-pill:hover{filter:brightness(.96)}
     }
 
     /** DSH-style workspace selector: inherit current directory vs isolated Git worktree. */
-    function WorktreeToggle(props) {
+    function WorktreeToggle(props: {
+      mode?: string;
+      onChange: (mode: string) => void;
+      openDirection?: string;
+    }) {
       const [open, setOpen] = React.useState(false);
-      const wrapRef = React.useRef(null);
+      const wrapRef = React.useRef<HTMLElement | null>(null);
       const on = props.mode === 'worktree';
       useDismissPopover(open, setOpen, wrapRef);
 
@@ -3552,7 +3668,18 @@ button.am-board-pill:hover{filter:brightness(.96)}
     }
 
     /** DSH-style unified Model + Reasoning Effort (+ optional Mode) floating card popover. */
-    function ModelConfigSwitch(props) {
+    interface ModelConfigSwitchProps {
+      caps: AmCaps;
+      isProbing?: boolean;
+      currentModelId?: string;
+      currentEffortId?: string;
+      currentModeId?: string;
+      onModelChange: (modelId: string) => void;
+      onEffortChange: (effortId: string) => void;
+      onModeChange: (modeId: string) => void;
+    }
+
+    function ModelConfigSwitch(props: ModelConfigSwitchProps) {
       const {
         caps,
         isProbing,
@@ -3565,7 +3692,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       } = props;
       const [open, setOpen] = React.useState(false);
       const [view, setView] = React.useState('root');
-      const wrapRef = React.useRef(null);
+      const wrapRef = React.useRef<HTMLElement | null>(null);
       useDismissPopover(open, setOpen, wrapRef);
 
       const hasModels = Boolean(caps?.models && caps.models.options.length > 0);
@@ -3577,13 +3704,13 @@ button.am-board-pill:hover{filter:brightness(.96)}
       }
 
       const activeModelOpt = hasModels
-        ? caps.models.options.find((o) => o.id === currentModelId) || caps.models.options[0]
+        ? caps.models!.options.find((o) => o.id === currentModelId) || caps.models!.options[0]
         : null;
       const activeEffortOpt = hasEfforts
-        ? caps.efforts.options.find((o) => o.id === currentEffortId) || caps.efforts.options[0]
+        ? caps.efforts!.options.find((o) => o.id === currentEffortId) || caps.efforts!.options[0]
         : null;
       const activeModeOpt = hasModes
-        ? caps.modes.options.find((o) => o.id === currentModeId) || caps.modes.options[0]
+        ? caps.modes!.options.find((o) => o.id === currentModeId) || caps.modes!.options[0]
         : null;
 
       const modelLabel = activeModelOpt ? activeModelOpt.label || activeModelOpt.id : '默认模型';
@@ -3601,18 +3728,18 @@ button.am-board-pill:hover{filter:brightness(.96)}
         });
       };
 
-      const renderModelOptions = () => {
-        const grouped = new Map();
-        const ungrouped = [];
-        for (const opt of caps.models.options) {
+      const renderModelOptions = (): AmNode[] => {
+        const grouped = new Map<string, AmCapOption[]>();
+        const ungrouped: AmCapOption[] = [];
+        for (const opt of caps.models!.options) {
           if (opt.group) {
             if (!grouped.has(opt.group)) grouped.set(opt.group, []);
-            grouped.get(opt.group).push(opt);
+            grouped.get(opt.group)!.push(opt);
           } else {
             ungrouped.push(opt);
           }
         }
-        const renderItem = (opt) =>
+        const renderItem = (opt: AmCapOption): AmNode =>
           h(
             'button',
             {
@@ -3758,7 +3885,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
                     h(
                       'div',
                       { className: 'am-cfg-list' },
-                      ...caps.efforts.options.map((opt) =>
+                      ...caps.efforts!.options.map((opt) =>
                         h(
                           'button',
                           {
@@ -3811,7 +3938,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
                     h(
                       'div',
                       { className: 'am-cfg-list' },
-                      ...caps.modes.options.map((m) =>
+                      ...caps.modes!.options.map((m) =>
                         h(
                           'button',
                           {
@@ -3853,9 +3980,12 @@ button.am-board-pill:hover{filter:brightness(.96)}
     }
 
     /** DSH-style permission policy pill + floating card popover. */
-    function PermissionSwitch(props) {
+    function PermissionSwitch(props: {
+      value?: AcpPermissionPolicy;
+      onChange: (policy: AcpPermissionPolicy) => void;
+    }) {
       const [open, setOpen] = React.useState(false);
-      const wrapRef = React.useRef(null);
+      const wrapRef = React.useRef<HTMLElement | null>(null);
       useDismissPopover(open, setOpen, wrapRef);
       const current =
         PERMISSION_POLICY_OPTIONS.find((p) => p.id === props.value) ||
@@ -3913,19 +4043,26 @@ button.am-board-pill:hover{filter:brightness(.96)}
     }
 
     /** The one agent switcher: same control in the native composer and in the takeover composer. */
-    function AgentSwitch(props) {
+    interface AgentSwitchProps {
+      current?: string;
+      onPick: (adapterId: string) => void;
+      onEnd?: () => void;
+      openDirection?: string;
+    }
+
+    function AgentSwitch(props: AgentSwitchProps) {
       const adapters = useMeshStore((s) => s.adapters);
       const [open, setOpen] = React.useState(false);
-      const wrapRef = React.useRef(null);
+      const wrapRef = React.useRef<HTMLElement | null>(null);
       const external = adapters.filter((a) => a.found && a.enabled && a.id !== 'dsh');
       const current = props.current || 'dsh';
 
       React.useEffect(() => {
         if (!open) return undefined;
-        const onDoc = (event) => {
-          if (wrapRef.current && !wrapRef.current.contains(event.target)) setOpen(false);
+        const onDoc = (event: MouseEvent): void => {
+          if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setOpen(false);
         };
-        const onKey = (event) => {
+        const onKey = (event: KeyboardEvent): void => {
           if (event.key === 'Escape') setOpen(false);
         };
         document.addEventListener('mousedown', onDoc);
@@ -3995,7 +4132,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
                         title: '关闭外部进程并清理工作树',
                         onClick: () => {
                           setOpen(false);
-                          props.onEnd();
+                          props.onEnd!();
                         },
                       },
                       h('span', { className: 'am-menu-label' }, '结束外部会话'),
@@ -4008,7 +4145,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
     }
 
     /** Detects an active `@query` immediately before the caret, including after CJK text or punctuation. */
-    function matchMentionTrigger(beforeText) {
+    function matchMentionTrigger(beforeText: string): AmMentionTrigger | null {
       const source = String(beforeText || '');
       const match = /(?:^|[^A-Za-z0-9._%+-])@([^\s@]*)$/.exec(source);
       if (!match) return null;
@@ -4020,10 +4157,14 @@ button.am-board-pill:hover{filter:brightness(.96)}
     }
 
     /** Computes payload slots and disambiguated display/prompt names when multiple slots share an adapter (e.g. 2x DSH). */
-    function resolveSwarmSlots(slots) {
+    function resolveSwarmSlots(slots: AmSwarmDraftSlot[] | undefined): {
+      slotsPayload: AmSwarmSlotPreference[];
+      labelById: Map<string, string>;
+      tokenById: Map<string, string>;
+    } {
       const list = Array.isArray(slots) ? slots : [];
-      const countByAdapter = new Map();
-      const usedNames = new Set();
+      const countByAdapter = new Map<string, number>();
+      const usedNames = new Set<string>();
       for (const slot of list) {
         if (!slot?.adapterId) continue;
         countByAdapter.set(slot.adapterId, (countByAdapter.get(slot.adapterId) || 0) + 1);
@@ -4031,10 +4172,10 @@ button.am-board-pill:hover{filter:brightness(.96)}
           usedNames.add(slot.name.trim().toLowerCase());
         }
       }
-      const seqByAdapter = new Map();
-      const labelById = new Map();
-      const tokenById = new Map();
-      const slotsPayload = [];
+      const seqByAdapter = new Map<string, number>();
+      const labelById = new Map<string, string>();
+      const tokenById = new Map<string, string>();
+      const slotsPayload: AmSwarmSlotPreference[] = [];
       for (const slot of list) {
         if (!slot?.adapterId) continue;
         const baseTitle = displayAdapterName(slot.adapterId);
@@ -4064,11 +4205,14 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return { slotsPayload, labelById, tokenById };
     }
 
-    function buildSlotMetaSummary(slot, adapters) {
+    function buildSlotMetaSummary(
+      slot: AmSwarmDraftSlot | null | undefined,
+      adapters?: AdapterDetailView[],
+    ): string {
       if (!slot) return '';
       const adapter = (adapters || []).find((a) => a.id === slot.adapterId);
       const caps = extractCaps(adapter, null);
-      const parts = [];
+      const parts: string[] = [];
       if (slot.model) {
         const hit = caps.models?.options?.find((m) => m.id === slot.model);
         parts.push(hit?.label || slot.model);
@@ -4080,7 +4224,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return parts.join(' · ');
     }
 
-    function createLogoDomElement(adapterId, size = 14) {
+    function createLogoDomElement(adapterId: string, size = 14): Element | null {
       if (typeof document === 'undefined') return null;
       const id = adapterId === 'dsh-native' ? 'dsh' : adapterId;
       const mark = MARKS[id];
@@ -4116,13 +4260,13 @@ button.am-board-pill:hover{filter:brightness(.96)}
       } else if (mark.d) {
         const p = document.createElementNS(SVG_NS, 'path');
         p.setAttribute('d', mark.d);
-        p.setAttribute('fill', mark.fill);
+        p.setAttribute('fill', mark.fill as string);
         svg.appendChild(p);
       }
       return svg;
     }
 
-    function createMentionPillElement(opts) {
+    function createMentionPillElement(opts: AmMentionPillOptions): HTMLElement | null {
       if (typeof document === 'undefined') return null;
       const span = document.createElement('span');
       span.className = 'am-mention-pill';
@@ -4164,7 +4308,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return span;
     }
 
-    function updateMentionPillElement(el, opts) {
+    function updateMentionPillElement(el: HTMLElement | null, opts: AmMentionPillUpdate): void {
       if (!el) return;
       el.setAttribute('data-open', String(Boolean(opts.open)));
       if (opts.title) el.title = opts.title;
@@ -4172,7 +4316,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       if (labelEl && typeof opts.label === 'string') {
         labelEl.textContent = opts.label;
       }
-      const metaEl = el.querySelector('.am-mention-meta');
+      const metaEl = el.querySelector('.am-mention-meta') as HTMLElement | null;
       if (metaEl) {
         if (opts.meta) {
           metaEl.textContent = `· ${opts.meta}`;
@@ -4184,15 +4328,19 @@ button.am-board-pill:hover{filter:brightness(.96)}
       }
     }
 
-    function serializeEditorNode(root, slots, adapters) {
-      if (!root) return { text: '', segments: [], activeSlotIds: new Set() };
+    function serializeEditorNode(
+      root: Node | null,
+      slots?: AmSwarmDraftSlot[],
+      adapters?: AdapterDetailView[],
+    ): AmSerializedEditor {
+      if (!root) return { text: '', segments: [], activeSlotIds: new Set<string>() };
       const { labelById, tokenById } = resolveSwarmSlots(slots);
       const slotById = new Map((slots || []).map((slot) => [slot.id, slot]));
-      const activeSlotIds = new Set();
-      const segments = [];
-      const textParts = [];
+      const activeSlotIds = new Set<string>();
+      const segments: AmMessageSegment[] = [];
+      const textParts: string[] = [];
 
-      const pushText = (str) => {
+      const pushText = (str: string): void => {
         if (!str) return;
         textParts.push(str);
         const prev = segments[segments.length - 1];
@@ -4200,28 +4348,29 @@ button.am-board-pill:hover{filter:brightness(.96)}
         else segments.push({ type: 'text', text: str });
       };
 
-      const walk = (node) => {
+      const walk = (node: Node): void => {
         for (let child = node.firstChild; child; child = child.nextSibling) {
           if (child.nodeType === 3) {
             pushText(child.nodeValue || '');
             continue;
           }
           if (child.nodeType !== 1) continue;
-          if (child.classList && child.classList.contains('am-mention-pill')) {
-            const kind = child.getAttribute('data-kind') || 'adapter';
-            const adapterId = child.getAttribute('data-adapter') || 'dsh';
+          const el = child as Element;
+          if (el.classList && el.classList.contains('am-mention-pill')) {
+            const kind = el.getAttribute('data-kind') || 'adapter';
+            const adapterId = el.getAttribute('data-adapter') || 'dsh';
             if (kind === 'member') {
-              const memberName = child.getAttribute('data-member-name') || '';
+              const memberName = el.getAttribute('data-member-name') || '';
               const label = `@${memberName}`;
               textParts.push(label);
               segments.push({ type: 'member', memberName, adapterId, label });
             } else {
-              const slotId = child.getAttribute('data-slot-id') || '';
+              const slotId = el.getAttribute('data-slot-id') || '';
               if (slotId) activeSlotIds.add(slotId);
               const slot = slotById.get(slotId);
               const label =
                 (slotId && labelById.get(slotId)) ||
-                child.querySelector?.('.am-mention-label')?.textContent ||
+                el.querySelector?.('.am-mention-label')?.textContent ||
                 displayAdapterName(adapterId);
               const token = (slotId && tokenById.get(slotId)) || `@${displayAdapterName(adapterId)}`;
               const meta = slot ? buildSlotMetaSummary(slot, adapters) : '';
@@ -4230,7 +4379,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
             }
             continue;
           }
-          const tag = child.tagName;
+          const tag = el.tagName;
           if (tag === 'BR') {
             pushText('\n');
             continue;
@@ -4248,22 +4397,22 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return { text: rawText, segments, activeSlotIds };
     }
 
-    function getCaretTriggerInfo(root) {
+    function getCaretTriggerInfo(root: HTMLElement | null): AmCaretTrigger | null {
       if (typeof window === 'undefined' || !root) return null;
       const sel = window.getSelection?.();
       if (!sel || sel.rangeCount === 0 || !sel.isCollapsed) return null;
       const range = sel.getRangeAt(0);
       if (!root.contains(range.startContainer)) return null;
 
-      let textNode = null;
+      let textNode: Text | null = null;
       let offset = 0;
       if (range.startContainer.nodeType === 3) {
-        textNode = range.startContainer;
+        textNode = range.startContainer as Text;
         offset = range.startOffset;
       } else if (range.startContainer.nodeType === 1 && range.startOffset > 0) {
         const prev = range.startContainer.childNodes[range.startOffset - 1];
         if (prev && prev.nodeType === 3) {
-          textNode = prev;
+          textNode = prev as Text;
           offset = (prev.nodeValue || '').length;
         }
       }
@@ -4301,10 +4450,13 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return null;
     }
 
-    function parseMentionedMembers(text, members) {
+    function parseMentionedMembers(
+      text: string,
+      members?: Array<{ name: string; [key: string]: unknown }>,
+    ): string[] {
       const source = String(text || '');
       if (!source) return [];
-      const found = [];
+      const found: string[] = [];
       if (/(?:^|[^A-Za-z0-9._%+-])@(?:all|全体)(?=$|[^A-Za-z0-9_-])/i.test(source)) {
         found.push('all');
       }
@@ -4320,11 +4472,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
     }
 
     /** Orders swarm members in parent-child hierarchy (depth 0 -> 1 -> 2) so sub-agents sit under their spawner. */
-    function sortMembersTree(members) {
+    function sortMembersTree(members: SwarmMemberRecord[] | undefined): SwarmMemberRecord[] {
       const list = Array.isArray(members) ? members : [];
-      const byName = new Map(list.map((m) => [m.name, m]));
-      const children = new Map();
-      const roots = [];
+      const byName = new Map<string, SwarmMemberRecord>(list.map((m) => [m.name, m]));
+      const children = new Map<string, SwarmMemberRecord[]>();
+      const roots: SwarmMemberRecord[] = [];
       for (const member of list) {
         if (member.spawnedBy && byName.has(member.spawnedBy)) {
           const bucket = children.get(member.spawnedBy) || [];
@@ -4334,13 +4486,13 @@ button.am-board-pill:hover{filter:brightness(.96)}
           roots.push(member);
         }
       }
-      const order = (a, b) =>
+      const order = (a: SwarmMemberRecord, b: SwarmMemberRecord): number =>
         (a.depth || 0) - (b.depth || 0) ||
         (a.state === 'killed' ? 1 : 0) - (b.state === 'killed' ? 1 : 0) ||
         a.name.localeCompare(b.name);
       roots.sort(order);
-      const out = [];
-      const visit = (node) => {
+      const out: SwarmMemberRecord[] = [];
+      const visit = (node: SwarmMemberRecord): void => {
         out.push(node);
         const kids = (children.get(node.name) || []).slice().sort(order);
         for (const kid of kids) visit(kid);
@@ -4349,7 +4501,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return out;
     }
 
-    function openRightPane(options = {}) {
+    function openRightPane(options: AmRightPanePatch = {}): string {
       store.setRightPaneState(options);
       const right = appCtx?.get?.('sidebarRight');
       const dshSessionId =
@@ -4385,7 +4537,16 @@ button.am-board-pill:hover{filter:brightness(.96)}
       }
     }
 
-    function AgentSlotPopover(props) {
+    interface AgentSlotPopoverProps {
+      slot: AmSwarmDraftSlot;
+      slotLabel?: string;
+      suggestedName?: string;
+      onUpdate: (patch: Partial<AmSwarmDraftSlot>) => void;
+      onRemove: () => void;
+      onClose: () => void;
+    }
+
+    function AgentSlotPopover(props: AgentSlotPopoverProps) {
       const s = useMeshStore();
       const { slot, slotLabel, suggestedName, onUpdate, onRemove, onClose } = props;
       const adapter = s.adapters.find((a) => a.id === slot.adapterId);
@@ -4492,7 +4653,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
                 title: '默认继承本次协同的权限上限',
                 value: slot.permission || 'workspace_full',
                 onChange: (e) => {
-                  const nextPermission = e.target.value;
+                  const nextPermission = e.target.value as AmSwarmPermission;
                   onUpdate(
                     nextPermission === 'read_only'
                       ? { permission: nextPermission, workspaceMode: 'inherit' }
@@ -4578,12 +4739,23 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     }
 
-    function SwarmComposerBar(props) {
+    interface SwarmComposerBarProps {
+      sessionId: string;
+      activeSwarm: SwarmDetailView | null;
+      draftState: AmSwarmDraft;
+      editingSlotId: string | null;
+      onEditSlot: (slotId: string | null) => void;
+      onOpenDock?: () => void;
+      onAddAgent: (adapter: AdapterDetailView) => void;
+      onExitSwarm?: () => void;
+    }
+
+    function SwarmComposerBar(props: SwarmComposerBarProps) {
       const s = useMeshStore();
       const { sessionId, activeSwarm, draftState, editingSlotId, onEditSlot, onOpenDock, onAddAgent } = props;
       const [pickerOpen, setPickerOpen] = React.useState(false);
       const [pickerIndex, setPickerIndex] = React.useState(0);
-      const pickerWrapRef = React.useRef(null);
+      const pickerWrapRef = React.useRef<HTMLElement | null>(null);
       useDismissPopover(pickerOpen, setPickerOpen, pickerWrapRef);
       const readyAdapters = s.adapters.filter((a) => a.found && a.enabled);
       const slots = draftState.slots || [];
@@ -4593,7 +4765,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         if (pickerOpen) setPickerIndex(0);
       }, [pickerOpen]);
 
-      const onPickerKeyDown = (event) => {
+      const onPickerKeyDown = (event: AmDomEvent): void => {
         if (!pickerOpen) {
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault();
@@ -4622,7 +4794,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         }
       };
 
-      const slotSummary = (slot) => buildSlotMetaSummary(slot, s.adapters);
+      const slotSummary = (slot: AmSwarmDraftSlot): string => buildSlotMetaSummary(slot, s.adapters);
 
       return h(
         'div',
@@ -4770,19 +4942,43 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     }
 
-    function MeshComposer(props) {
+    interface MeshComposerProps {
+      sessionId: string;
+      adapterId: string;
+      adapterTitle?: string;
+      busy?: boolean;
+      cwd: string;
+      promptCaps?: AmPromptCapabilities | null;
+      commands?: AmComposerCommandItem[];
+      queue: AmQueueItem[];
+      controls?: AmNode;
+      meter?: AmNode;
+      swarmMode?: boolean;
+      activeSwarm?: SwarmDetailView | null;
+      swarmDraft?: AmSwarmDraft | null;
+      onSend: (prompt: string, content: AmPromptContent[], attachments: AmDisplayAttachment[]) => void;
+      onQueue: (item: AmQueueItem) => void;
+      onSwarmSend?: (text: string, segments: AmMessageSegment[]) => void;
+      onCancel: () => void;
+      onSteer: (itemId: string) => void;
+      onDequeue: (itemId: string) => void;
+      onOpenSwarmDock?: () => void;
+      onExitSwarm?: () => void;
+    }
+
+    function MeshComposer(props: MeshComposerProps) {
       const s = useMeshStore();
       const { sessionId, adapterId, busy, cwd, promptCaps } = props;
       const [draft, setDraft] = React.useState('');
-      const [attachments, setAttachments] = React.useState([]);
-      const [menu, setMenu] = React.useState(null);
-      const [editingSlotId, setEditingSlotId] = React.useState(null);
+      const [attachments, setAttachments] = React.useState<AmAttachment[]>([]);
+      const [menu, setMenu] = React.useState<AmComposerMenu | null>(null);
+      const [editingSlotId, setEditingSlotId] = React.useState<string | null>(null);
       const [error, setError] = React.useState('');
       const [dragging, setDragging] = React.useState(false);
-      const composerRef = React.useRef(null);
-      const editorRef = React.useRef(null);
-      const popRef = React.useRef(null);
-      const fileInputRef = React.useRef(null);
+      const composerRef = React.useRef<HTMLElement | null>(null);
+      const editorRef = React.useRef<HTMLElement | null>(null);
+      const popRef = React.useRef<HTMLElement | null>(null);
+      const fileInputRef = React.useRef<HTMLInputElement | null>(null);
       useDismissPopover(
         Boolean(menu),
         (next) => {
@@ -4790,29 +4986,33 @@ button.am-board-pill:hover{filter:brightness(.96)}
         },
         composerRef,
       );
-      const searchTimer = React.useRef(null);
-      const searchSeq = React.useRef(null);
-      const composingRef = React.useRef(null);
-      const lastRangeRef = React.useRef(null);
-      const editorSlotIdsRef = React.useRef(null);
+      const searchTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+      const searchSeq = React.useRef<number | null>(null);
+      const composingRef = React.useRef<boolean | null>(null);
+      const lastRangeRef = React.useRef<Range | null>(null);
+      const editorSlotIdsRef = React.useRef<Set<string> | null>(null);
       if (searchSeq.current === null) searchSeq.current = 0;
       if (composingRef.current === null) composingRef.current = false;
       if (editorSlotIdsRef.current === null) editorSlotIdsRef.current = new Set();
       const swarmMode = Boolean(props.swarmMode);
       const activeSwarm = props.activeSwarm || null;
-      const swarmDraft = props.swarmDraft || { active: false, permissionCeiling: 'workspace_full', slots: [] };
+      const swarmDraft: AmSwarmDraft = props.swarmDraft || {
+        active: false,
+        permissionCeiling: 'workspace_full',
+        slots: [],
+      };
       const editingSlot = (swarmDraft.slots || []).find((slot) => slot.id === editingSlotId) || null;
       const canMentionAgents = Boolean(swarmMode || props.onSwarmSend);
 
-      const clearEditorDom = () => {
+      const clearEditorDom = (): void => {
         const el = editorRef.current;
         if (el) el.textContent = '';
-        editorSlotIdsRef.current.clear();
+        editorSlotIdsRef.current!.clear();
         lastRangeRef.current = null;
         setDraft('');
       };
 
-      const saveCurrentSelection = () => {
+      const saveCurrentSelection = (): void => {
         if (typeof window === 'undefined') return;
         const el = editorRef.current;
         const sel = window.getSelection?.();
@@ -4823,15 +5023,17 @@ button.am-board-pill:hover{filter:brightness(.96)}
         }
       };
 
-      const syncFromEditor = (options = {}) => {
+      const syncFromEditor = (options: { pruneRemovedSlots?: boolean } = {}): AmSerializedEditor => {
         const el = editorRef.current;
-        if (!el) return { text: draft, segments: [], activeSlotIds: new Set() };
+        if (!el) return { text: draft, segments: [], activeSlotIds: new Set<string>() };
         const serialized = serializeEditorNode(el, swarmDraft.slots || [], s.adapters);
         const hasPills = serialized.activeSlotIds.size > 0 || Boolean(el.querySelector?.('.am-mention-pill'));
         if (!serialized.text.trim() && !hasPills && el.childNodes.length > 0) {
           // Strip stray Chromium `<br>` left after clearing content so placeholder shows immediately.
           const onlyEmptyBreaks = Array.from(el.childNodes).every(
-            (n) => (n.nodeType === 1 && n.tagName === 'BR') || (n.nodeType === 3 && !(n.nodeValue || '').trim()),
+            (n) =>
+              ((n.nodeType === 1 && (n as Element).tagName === 'BR') ||
+                (n.nodeType === 3 && !(n.nodeValue || '').trim())),
           );
           if (onlyEmptyBreaks && serialized.text.replace(/\n/g, '').length === 0) {
             el.textContent = '';
@@ -4841,9 +5043,9 @@ button.am-board-pill:hover{filter:brightness(.96)}
         }
         setDraft(serialized.text);
         if (options.pruneRemovedSlots !== false) {
-          for (const prevId of Array.from(editorSlotIdsRef.current)) {
+          for (const prevId of Array.from(editorSlotIdsRef.current!)) {
             if (!serialized.activeSlotIds.has(prevId)) {
-              editorSlotIdsRef.current.delete(prevId);
+              editorSlotIdsRef.current!.delete(prevId);
               if (editingSlotId === prevId) setEditingSlotId(null);
               s.removeSwarmSlot(sessionId, prevId);
             }
@@ -4869,13 +5071,13 @@ button.am-board-pill:hover{filter:brightness(.96)}
           const slot = slotById.get(sid);
           if (!slot) {
             pill.remove();
-            editorSlotIdsRef.current.delete(sid);
+            editorSlotIdsRef.current!.delete(sid);
             mutated = true;
             continue;
           }
           const label = labelById.get(sid) || slot.name || displayAdapterName(slot.adapterId);
           const meta = buildSlotMetaSummary(slot, s.adapters);
-          updateMentionPillElement(pill, {
+          updateMentionPillElement(pill as HTMLElement, {
             label,
             meta,
             open: editingSlotId === sid,
@@ -4897,8 +5099,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
         [],
       );
 
-      const addFiles = async (fileList) => {
-        const next = [];
+      const addFiles = async (fileList: Iterable<File> | null | undefined): Promise<void> => {
+        const next: AmAttachment[] = [];
         for (const file of Array.from(fileList || [])) {
           if (file.size > MAX_ATTACHMENT_BYTES) {
             setError(`「${file.name}」超过 8 MB 上限，未附加。`);
@@ -4947,9 +5149,9 @@ button.am-board-pill:hover{filter:brightness(.96)}
         if (next.length > 0) setAttachments((prev) => [...prev, ...next]);
       };
 
-      const buildMentionCandidates = (query) => {
+      const buildMentionCandidates = (query: string): AmComposerMenuItem[] => {
         const q = String(query || '').toLowerCase();
-        const items = [];
+        const items: AmComposerMenuItem[] = [];
         if (canMentionAgents) {
           if (activeSwarm) {
             if (!q || 'all'.startsWith(q) || '全体'.includes(q)) {
@@ -4998,14 +5200,17 @@ button.am-board-pill:hover{filter:brightness(.96)}
         return items;
       };
 
-      const openMentionMenu = (trigger) => {
+      const openMentionMenu = (trigger: AmCaretTriggerMention): void => {
         const { query } = trigger;
         const baseItems = buildMentionCandidates(query);
         // Never allow an open AgentSlotPopover to cover the `@` picker.
         setEditingSlotId(null);
         setMenu((prev) => {
           const sameQuery = prev && prev.kind === 'mention' && prev.query === query;
-          const nextIndex = sameQuery && baseItems.length > 0 ? Math.min(prev.index, baseItems.length - 1) : 0;
+          const nextIndex =
+            sameQuery && baseItems.length > 0
+              ? Math.min((prev as AmComposerMenuMention).index, baseItems.length - 1)
+              : 0;
           return {
             kind: 'mention',
             query,
@@ -5021,7 +5226,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         searchTimer.current = setTimeout(async () => {
           const files = await searchProjectFiles(cwd, query);
           if (searchSeq.current !== seq) return;
-          const fileItems = files.map((file) => ({
+          const fileItems: AmComposerMenuItem[] = files.map((file) => ({
             entryKind: 'file',
             key: `file:${file.path}`,
             path: file.path,
@@ -5038,7 +5243,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         }, 35);
       };
 
-      const refreshTriggerFromCaret = () => {
+      const refreshTriggerFromCaret = (): void => {
         const el = editorRef.current;
         if (!el) return;
         const trigger = getCaretTriggerInfo(el);
@@ -5088,12 +5293,12 @@ button.am-board-pill:hover{filter:brightness(.96)}
         }
       };
 
-      const insertNodeIntoEditor = (insertedNode, rangeInfo) => {
+      const insertNodeIntoEditor = (insertedNode: Node, rangeInfo: AmCaretTrigger | null): void => {
         const el = editorRef.current;
         if (!el || typeof document === 'undefined' || !insertedNode) return;
         el.focus();
         const sel = window.getSelection?.();
-        let range = null;
+        let range: Range | null = null;
         if (
           rangeInfo &&
           rangeInfo.node &&
@@ -5133,13 +5338,13 @@ button.am-board-pill:hover{filter:brightness(.96)}
         lastRangeRef.current = afterRange.cloneRange();
       };
 
-      const addAdapterMention = (adapter, rangeInfo) => {
+      const addAdapterMention = (adapter: AdapterDetailView, rangeInfo: AmCaretTrigger | null): void => {
         const slot = s.addSwarmSlot(sessionId, adapter.id);
         const latestSlots = s.getSwarmDraft(sessionId).slots || [];
         const { labelById } = resolveSwarmSlots(latestSlots);
         const label =
           (slot && labelById.get(slot.id)) || displayAdapterName(adapter.id, adapter.title);
-        if (slot) editorSlotIdsRef.current.add(slot.id);
+        if (slot) editorSlotIdsRef.current!.add(slot.id);
         const pillEl = createMentionPillElement({
           kind: 'adapter',
           slotId: slot?.id || '',
@@ -5159,7 +5364,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         requestAnimationFrame(() => editorRef.current?.focus?.());
       };
 
-      const applyMention = (item) => {
+      const applyMention = (item: AmComposerMenuItem): void => {
         if (!menu || !item) return;
         const rangeInfo = menu.rangeInfo || null;
         if (item.entryKind === 'adapter') {
@@ -5194,7 +5399,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         requestAnimationFrame(() => editorRef.current?.focus?.());
       };
 
-      const applyCommand = (command) => {
+      const applyCommand = (command: AmComposerCommandItem): void => {
         if (!command) return;
         if (command.name === 'swarm') {
           if (!activeSwarm) s.setSwarmDraft(sessionId, { active: true });
@@ -5222,7 +5427,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         requestAnimationFrame(() => editorRef.current?.focus?.());
       };
 
-      const submit = () => {
+      const submit = (): void => {
         const serialized = editorRef.current
           ? serializeEditorNode(editorRef.current, swarmDraft.slots || [], s.adapters)
           : { text: draft, segments: [] };
@@ -5255,7 +5460,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
           return;
         }
         const built = buildPromptContent(attachments, promptCaps);
-        if (built.error) {
+        if (built.error !== undefined) {
           setError(built.error);
           return;
         }
@@ -5276,7 +5481,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         props.onSend(prompt, built.blocks, display);
       };
 
-      const onKeyDown = (event) => {
+      const onKeyDown = (event: AmDomEvent): void => {
         const isComposing = Boolean(event.nativeEvent?.isComposing || composingRef.current);
         if (menu && menu.items.length > 0) {
           if (event.key === 'ArrowDown') {
@@ -5300,8 +5505,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
           if ((event.key === 'Enter' || event.key === 'Tab') && !isComposing) {
             event.preventDefault();
             const item = menu.items[Math.min(menu.index, menu.items.length - 1)];
-            if (menu.kind === 'mention') applyMention(item);
-            else applyCommand(item);
+            if (menu.kind === 'mention') applyMention(item as AmComposerMenuItem);
+            else applyCommand(item as AmComposerCommandItem);
             return;
           }
           if (event.key === 'Escape') {
@@ -5316,7 +5521,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         }
       };
 
-      const onKeyUp = (event) => {
+      const onKeyUp = (event: AmDomEvent): void => {
         if (
           event.key === 'ArrowDown' ||
           event.key === 'ArrowUp' ||
@@ -5332,7 +5537,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         }
       };
 
-      const onEditorClick = (event) => {
+      const onEditorClick = (event: AmDomEvent): void => {
         const pill = event.target?.closest?.('.am-mention-pill[data-slot-id]');
         if (pill) {
           event.preventDefault();
@@ -5348,7 +5553,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         refreshTriggerFromCaret();
       };
 
-      const onEditorPaste = (event) => {
+      const onEditorPaste = (event: AmDomEvent): void => {
         const files = Array.from(event.clipboardData?.files || []);
         if (files.length > 0) {
           event.preventDefault();
@@ -5375,7 +5580,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
         }
       };
 
-      const renderMenu = () => {
+      const renderMenu = (): AmNode => {
+        if (!menu) return null;
         if (menu.kind === 'command') {
           return h(
             'div',
@@ -5407,7 +5613,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
           );
         }
 
-        const sectionLabel = {
+        const sectionLabel: Record<string, string> = {
           member: '当前协同成员（↑↓ 选择，Enter / Tab 插入）',
           adapter: swarmMode
             ? '本机智能体（↑↓ 选择，Enter / Tab 插入胶囊，可多次 @ 同类型）'
@@ -5415,7 +5621,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
           file: '项目文件',
         };
         let lastKind = '';
-        const rows = [];
+        const rows: AmNode[] = [];
         menu.items.forEach((item, index) => {
           if (item.entryKind !== lastKind) {
             lastKind = item.entryKind;
@@ -5671,13 +5877,21 @@ button.am-board-pill:hover{filter:brightness(.96)}
       { id: 'squash', label: 'squash' },
     ];
 
+    interface WorktreeActionsProps {
+      sessionId: string;
+      worktree?: boolean;
+      onDiff: (text: string) => void;
+      onMerge?: (result: AmMergeResult, dryRun: boolean) => void;
+      onClosed?: () => void;
+    }
+
     /** The single Diff / Merge / Close control set, shared by the takeover header and the board. */
-    function WorktreeActions(props) {
+    function WorktreeActions(props: WorktreeActionsProps) {
       const [strategy, setStrategy] = React.useState('merge');
       const [commitMessage, setCommitMessage] = React.useState('');
       const [pending, setPending] = React.useState('');
 
-      const run = async (label, action) => {
+      const run = async (label: string, action: () => Promise<void>) => {
         if (pending) return;
         setPending(label);
         try {
@@ -5689,7 +5903,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         }
       };
 
-      const actions = [];
+      const actions: AmNode[] = [];
       if (props.worktree) {
         actions.push(
           h(
@@ -5769,7 +5983,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
               onClick: () =>
                 void run('关闭会话', async () => {
                   await closeAcpSession(props.sessionId, { worktree: props.worktree });
-                  props.onClosed();
+                  props.onClosed?.();
                 }),
             },
             '关闭',
@@ -5779,7 +5993,13 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return h('div', { className: 'am-ctrl-group' }, ...actions);
     }
 
-    function MeshConversation(props) {
+    interface MeshConversationProps {
+      sessionId: string;
+      matched?: { sessionId?: string } | null;
+      inPane?: boolean;
+    }
+
+    function MeshConversation(props: MeshConversationProps) {
       const s = useMeshStore();
       const sessionId = props.matched?.sessionId || props.sessionId;
       const active = s.targetFor(sessionId);      const [diffOpen, setDiffOpen] = React.useState(false);
@@ -5829,14 +6049,14 @@ button.am-board-pill:hover{filter:brightness(.96)}
         '';
       const currentModeId =
         s.selectedModeByPair.get(pair) || adapter?.defaultModeId || caps.modes?.currentId || '';
-      const currentPermissionPolicy =
+      const currentPermissionPolicy: AcpPermissionPolicy =
         s.selectedPermissionByPair.get(pair) ||
-        liveView?.session?.metadata?.permissionPolicy ||
+        asPermissionPolicy(liveView?.session?.metadata?.permissionPolicy) ||
         adapter?.permissionPolicy ||
         s.settings?.defaultPermissionPolicy ||
         'ask_user';
 
-      const handleModelChange = async (nextModel) => {
+      const handleModelChange = async (nextModel: string) => {
         s.selectedModelByPair.set(pair, nextModel);
         s.notify();
         if (!liveBoundSessionId) return;
@@ -5852,7 +6072,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         if (s.sseState !== 'open') await s.refreshState();
       };
 
-      const handleEffortChange = async (nextEffort) => {
+      const handleEffortChange = async (nextEffort: string) => {
         s.selectedEffortByPair.set(pair, nextEffort);
         s.notify();
         if (!liveBoundSessionId || !caps.efforts?.configId) return;
@@ -5868,7 +6088,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         if (s.sseState !== 'open') await s.refreshState();
       };
 
-      const handleModeChange = async (nextMode) => {
+      const handleModeChange = async (nextMode: string) => {
         s.selectedModeByPair.set(pair, nextMode);
         s.notify();
         if (!liveBoundSessionId) return;
@@ -5884,7 +6104,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         if (s.sseState !== 'open') await s.refreshState();
       };
 
-      const handlePermissionChange = async (nextPolicy) => {
+      const handlePermissionChange = async (nextPolicy: AcpPermissionPolicy) => {
         s.selectedPermissionByPair.set(pair, nextPolicy);
         s.notify();
         if (liveBoundSessionId) {
@@ -5926,7 +6146,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         (a) => (liveBoundSessionId && a.sessionId === liveBoundSessionId) || a.adapterId === active,
       );
 
-      const pickAgent = (adapterId) => {
+      const pickAgent = (adapterId: string) => {
         if (adapterId === active) return;
         const keepSwarmTakeover = Boolean(swarmMode);
         if (s.messageCount(sessionId) === 0) {
@@ -5942,7 +6162,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         }
       };
 
-      const openSwarmDock = (tab = 'graph', memberName = null) => {
+      const openSwarmDock = (tab = 'graph', memberName: string | null = null) => {
         const targetSwarmId = activeSwarm?.swarm?.id || s.swarms[0]?.swarm?.id || null;
         setSplitError(
           openRightPane({
@@ -5955,12 +6175,12 @@ button.am-board-pill:hover{filter:brightness(.96)}
         );
       };
 
-      const handleSwarmSend = async (text, segments = []) => {
+      const handleSwarmSend = async (text: string, segments: AmMessageSegment[] = []) => {
         const cleanText = String(text || '').trim();
         if (!cleanText || swarmBusy) return;
         setSwarmBusy(true);
         const { slotsPayload } = resolveSwarmSlots(swarmDraft.slots || []);
-        const userMessagePayload = {
+        const userMessagePayload: AmMessageInput = {
           role: 'user',
           text: cleanText,
           ...(Array.isArray(segments) && segments.length > 0 ? { segments } : {}),
@@ -5974,7 +6194,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
             const readyAdapterIds = s.adapters
               .filter((a) => a.found && a.enabled)
               .map((a) => a.id);
-            const payload = {
+            const payload: AmSwarmStartInput = {
               goal: cleanText,
               permissionCeiling: swarmDraft.permissionCeiling || 'workspace_full',
               allowedAdapters: readyAdapterIds,
@@ -6109,12 +6329,16 @@ button.am-board-pill:hover{filter:brightness(.96)}
         }),
         h(PermissionSwitch, {
           value: currentPermissionPolicy,
-          onChange: (nextPolicy) => void handlePermissionChange(nextPolicy),
+          onChange: (nextPolicy: AcpPermissionPolicy | AmDomEvent) => {
+            if (typeof nextPolicy === 'string') void handlePermissionChange(nextPolicy);
+          },
         }),
         !liveBoundSessionId
           ? h(WorktreeToggle, {
               mode: wsMode,
-              onChange: (mode) => s.setWorkspaceMode(sessionId, mode),
+              onChange: (mode: string | AmDomEvent) => {
+                if (mode === 'inherit' || mode === 'worktree') s.setWorkspaceMode(sessionId, mode);
+              },
             })
           : null,
       );
@@ -6254,10 +6478,14 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     }
 
-    function RightPaneSwarm(props) {
+    interface RightPaneSwarmProps {
+      sessionId?: string | null;
+    }
+
+    function RightPaneSwarm(_props: RightPaneSwarmProps) {
       const s = useMeshStore();
       const [boardFilter, setBoardFilter] = React.useState('all');
-      const [boardMember, setBoardMember] = React.useState('');
+      const [boardMember, setBoardMember] = React.useState<string | null>('');
       const [boardQuery, setBoardQuery] = React.useState('');
       const [postText, setPostText] = React.useState('');
       const [postTarget, setPostTarget] = React.useState(SWARM_COORDINATOR);
@@ -6280,7 +6508,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       const detail =
         s.swarms.find((entry) => entry.swarm.id === s.rightSwarmId) || s.swarms[0] || null;
       const tab = s.rightSwarmTab || 'graph';
-      const setTab = (nextTab) => s.setRightPaneState({ tab: nextTab });
+      const setTab = (nextTab: string) => s.setRightPaneState({ tab: nextTab });
 
       const orderedMembers = detail ? sortMembersTree(detail.members || []) : [];
       const inspectedMember =
@@ -6304,7 +6532,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         if (addOpen && effectiveAddAdapterId) s.ensureProbed(effectiveAddAdapterId);
       }, [addOpen, effectiveAddAdapterId]);
 
-      const run = async (label, action) => {
+      const run = async (label: string, action: () => Promise<void>) => {
         if (pending) return;
         setPending(label);
         try {
@@ -6316,21 +6544,22 @@ button.am-board-pill:hover{filter:brightness(.96)}
         }
       };
 
-      const inspectMember = (memberName, nextTab = 'activity') => {
+      const inspectMember = (memberName: string, nextTab = 'activity') => {
         s.setRightPaneState({ tab: nextTab, memberName });
         const target = orderedMembers.find((m) => m.name === memberName);
         if (target?.sessionId) void s.loadSessionHistory(target.sessionId);
       };
 
-      const openMemberBoard = (memberName) => {
+      const openMemberBoard = (memberName: string) => {
         setBoardMember(memberName);
         setTab('board');
       };
 
-      const openMemberDiff = (member) => {
-        if (!member?.sessionId) return;
+      const openMemberDiff = (member: SwarmMemberRecord) => {
+        const memberSessionId = member.sessionId;
+        if (!memberSessionId) return;
         void run('读取 Diff', async () => {
-          const text = await loadSessionDiff(member.sessionId);
+          const text = await loadSessionDiff(memberSessionId);
           setDiffState({ member: member.name, text });
         });
       };
@@ -6339,7 +6568,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         const runningSessions = s.sessions.filter((v) => v.session?.status !== 'closed');
         const listSnap = getSessionsService()?.list?.getSnapshot?.();
         const archivedIds = getArchivedDshSessionIds();
-        const closeRunningSession = (view, linkedDshId) =>
+        const closeRunningSession = (view: MeshSessionView, linkedDshId: string) =>
           void run('关闭会话', async () => {
             await closeAcpSessionSafe(view.session.id, { worktree: Boolean(view.worktree) });
             if (linkedDshId && s.bindings[linkedDshId]?.acpSessionId === view.session.id) {
@@ -6455,9 +6684,9 @@ button.am-board-pill:hover{filter:brightness(.96)}
       const warnings = s.swarmWarnings.get(swarm.id) || [];
       const restores = detail.pendingRestores || [];
       const memberByName = new Map(orderedMembers.map((m) => [m.name, m]));
-      const depthLabel = (depth) => (depth === 0 ? '协调者' : depth === 1 ? '成员' : '子 Agent');
+      const depthLabel = (depth: number) => (depth === 0 ? '协调者' : depth === 1 ? '成员' : '子 Agent');
 
-      const sendPost = (targetOverride) =>
+      const sendPost = (targetOverride?: string) =>
         run('发送留言', async () => {
           const body = postText.trim();
           if (!body) return;
@@ -6512,9 +6741,9 @@ button.am-board-pill:hover{filter:brightness(.96)}
         return true;
       });
 
-      const renderMemberCard = (member, compact) => {
+      const renderMemberCard = (member: SwarmMemberRecord, compact: boolean) => {
         const signals = memberSignals(member, detail, s);
-        const lines = [];
+        const lines: Array<[string, string]> = [];
         if (signals.doing) lines.push(['doing', `在做：${signals.doing}`]);
         if (signals.plan) lines.push(['plan', `计划：${signals.plan}`]);
         if (signals.blocked) lines.push(['blocked', signals.blocked]);
@@ -6648,6 +6877,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       const inspectedActivity = inspectedMember?.sessionId
         ? s.activityBySession.get(inspectedMember.sessionId) || null
         : null;
+      const inspectedPlan = inspectedActivity?.plan || [];
 
       return h(
         React.Fragment,
@@ -7368,9 +7598,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
                           .join(' · '),
                       ),
                     ),
-                    inspectedActivity?.plan?.length > 0
-                      ? h(PlanBlock, { entries: inspectedActivity.plan })
-                      : null,
+                    inspectedPlan.length > 0 ? h(PlanBlock, { entries: inspectedPlan }) : null,
                     diffState.member === inspectedMember.name && diffState.text
                       ? h('pre', { className: 'am-diff-box' }, diffState.text)
                       : null,
@@ -7421,7 +7649,12 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     }
 
-    function RightPaneConversation(props) {
+    interface RightPaneConversationProps {
+      ctx?: AmHostContext;
+      sessionId?: string | null;
+    }
+
+    function RightPaneConversation(props: RightPaneConversationProps) {
       const sessionId = props.sessionId || store.splitSessionId;
       return h(
         'div',
@@ -7431,18 +7664,25 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     }
 
+    interface ComposerAgentSwitchProps {
+      sessionId?: string;
+      useSession?: <T>(selector: (snapshot: { blank?: boolean; [key: string]: unknown }) => T) => T;
+    }
+
     /** Native composer tool row: the only agent switcher while DSH owns the conversation. */
-    function ComposerAgentSwitch(props) {
+    function ComposerAgentSwitch(props: ComposerAgentSwitchProps) {
       const sessionId = props.sessionId;
-      const [adapters, currentTarget, wsMode] = useMeshStore((s) => [
-        s.adapters,
-        sessionId ? s.targetFor(sessionId) : 'dsh',
-        sessionId ? s.getWorkspaceMode(sessionId) : 'inherit',
-      ]);
+      const [adapters, currentTarget, wsMode] = useMeshStore<[AdapterDetailView[], string, AmWorkspaceMode]>(
+        (s) => [
+          s.adapters,
+          sessionId ? s.targetFor(sessionId) : 'dsh',
+          sessionId ? s.getWorkspaceMode(sessionId) : 'inherit',
+        ],
+      );
       const blank = props.useSession ? props.useSession((snapshot) => snapshot.blank) : true;
       if (!sessionId) return null;
 
-      const pickAgent = (adapterId) => {
+      const pickAgent = (adapterId: string) => {
         if (adapterId === 'dsh') {
           void store.setTarget(sessionId, 'dsh');
           return;
@@ -7503,13 +7743,19 @@ button.am-board-pill:hover{filter:brightness(.96)}
         ),
         h(WorktreeToggle, {
           mode: wsMode,
-          onChange: (mode) => store.setWorkspaceMode(sessionId, mode),
+          onChange: (mode: string | AmDomEvent) => {
+            if (mode === 'inherit' || mode === 'worktree') store.setWorkspaceMode(sessionId, mode);
+          },
         }),
       );
     }
 
-    function WorkspaceRowLeading(props) {
-      const [external, adapterId] = useMeshStore((s) =>
+    interface WorkspaceRowLeadingProps {
+      sessionId?: string;
+    }
+
+    function WorkspaceRowLeading(props: WorkspaceRowLeadingProps) {
+      const [external, adapterId] = useMeshStore<[boolean, string]>((s) =>
         props.sessionId ? [s.isExternal(props.sessionId), s.targetFor(props.sessionId)] : [false, 'dsh'],
       );
       if (!props.sessionId || !external || adapterId === 'dsh') return null;
@@ -7520,10 +7766,13 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     }
 
-    function summarizeAdapterDefaults(adapter, settings) {
+    function summarizeAdapterDefaults(
+      adapter: AdapterDetailView,
+      settings: AgentMeshSettings | null,
+    ): string {
       const cfg = settings?.adapters?.[adapter.id] || {};
       const caps = extractCaps(adapter, null);
-      const parts = [];
+      const parts: string[] = [];
       if (cfg.defaultModelId) {
         const hit = caps.models?.options?.find((m) => m.id === cfg.defaultModelId);
         parts.push(hit?.label || cfg.defaultModelId);
@@ -7542,11 +7791,16 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return parts.join(' · ');
     }
 
-    function AgentProfileCard(props) {
+    interface AgentProfileCardProps {
+      adapter: AdapterDetailView;
+      onClose?: () => void;
+    }
+
+    function AgentProfileCard(props: AgentProfileCardProps) {
       const s = useMeshStore();
       const adapter = props.adapter;
-      const [localOverride, setLocalOverride] = React.useState({});
-      const [commandDraft, setCommandDraft] = React.useState(null);
+      const [localOverride, setLocalOverride] = React.useState<AmAdapterOverridePatch>({});
+      const [commandDraft, setCommandDraft] = React.useState<string | null>(null);
       const [advancedOpen, setAdvancedOpen] = React.useState(false);
       const [saveMsg, setSaveMsg] = React.useState('');
       const caps = extractCaps(adapter, null);
@@ -7554,7 +7808,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       const stored = s.settings?.adapters?.[adapter.id] || {};
       const current = { ...stored, ...localOverride };
 
-      const persistPatch = async (patchObj) => {
+      const persistPatch = async (patchObj: AmAdapterOverridePatch) => {
         setLocalOverride((prev) => ({ ...prev, ...patchObj }));
         setSaveMsg('保存中…');
         try {
@@ -7789,11 +8043,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
             h(
               'div',
               { className: 'am-effort-pills' },
-              ...[
+              ...([
                 { id: '', label: '跟随全局' },
                 { id: 'worktree', label: '独立工作树' },
                 { id: 'inherit', label: '当前目录' },
-              ].map((opt) =>
+              ] as const).map((opt) =>
                 h(
                   'button',
                   {
@@ -7882,7 +8136,9 @@ button.am-board-pill:hover{filter:brightness(.96)}
     function AgentRoster() {
       const s = useMeshStore();
       const adapters = s.adapters;
-      const [expandedId, setExpandedId] = React.useState(() => adapters[0]?.id || null);
+      const [expandedId, setExpandedId] = React.useState<string | null>(
+        () => adapters[0]?.id || null,
+      );
       const [showMissing, setShowMissing] = React.useState(false);
       const selected =
         expandedId === ''
@@ -7897,7 +8153,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       const missingAdapters = adapters.filter((a) => !a.found);
       const visiblePrimary = installedAdapters.length > 0 ? installedAdapters : adapters;
 
-      const toggleAdapterEnabled = async (adapter, nextEnabled) => {
+      const toggleAdapterEnabled = async (adapter: AdapterDetailView, nextEnabled: boolean) => {
         try {
           const data = await saveSettings({
             adapters: {
@@ -7921,13 +8177,13 @@ button.am-board-pill:hover{filter:brightness(.96)}
         }
       };
 
-      const renderCard = (a) => {
+      const renderCard = (a: AdapterDetailView) => {
         const cfg = s.settings?.adapters?.[a.id] || {};
         const isEnabled = cfg.enabled !== undefined ? Boolean(cfg.enabled) : a.enabled !== false;
         const status = !a.found ? 'missing' : !isEnabled ? 'disabled' : 'ready';
         const isSelected = selected?.id === a.id;
         const caps = extractCaps(a, null);
-        const capTags = [];
+        const capTags: string[] = [];
         if (caps.models) capTags.push(`${caps.models.options.length} 模型`);
         if (caps.efforts) capTags.push('思考强度');
         if (caps.modes) capTags.push(`${caps.modes.options.length} 模式`);
@@ -8151,7 +8407,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
 
     function SkillSyncSection() {
       const s = useMeshStore();
-      const [scope, setScope] = React.useState('global');
+      const [scope, setScope] = React.useState<'global' | 'project'>('global');
       const [projectDir, setProjectDir] = React.useState('');
       const [prune, setPrune] = React.useState(false);
       const [statusMsg, setStatusMsg] = React.useState('');
@@ -8162,7 +8418,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         if (!s.skillsReport) void s.refreshSkills('global');
       }, []);
 
-      const runSync = async (dryRun) => {
+      const runSync = async (dryRun: boolean) => {
         setStatusMsg(dryRun ? '预演中…' : '同步中…');
         try {
           const data = await runSkillSync({
@@ -8210,7 +8466,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
                 className: 'am-select',
                 value: scope,
                 title: '同步范围',
-                onChange: (event) => setScope(event.target.value),
+                onChange: (event) => setScope(event.target.value as 'global' | 'project'),
               },
               h('option', { value: 'global' }, '全局'),
               h('option', { value: 'project' }, '项目'),
@@ -8272,7 +8528,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
 
     function GlobalDefaultsSection() {
       const s = useMeshStore();
-      const [draft, setDraft] = React.useState(null);
+      const [draft, setDraft] = React.useState<AgentMeshSettings | null>(null);
       const [saveMsg, setSaveMsg] = React.useState('');
 
       React.useEffect(() => {
@@ -8323,7 +8579,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
               {
                 className: 'am-select',
                 value: settings.defaultPermissionPolicy,
-                onChange: (e) => setDraft({ ...settings, defaultPermissionPolicy: e.target.value }),
+                onChange: (e) =>
+                  setDraft({
+                    ...settings,
+                    defaultPermissionPolicy: e.target.value as AcpPermissionPolicy,
+                  }),
               },
               ...PERMISSION_POLICY_OPTIONS.map((p) =>
                 h('option', { key: p.id, value: p.id }, p.label),
@@ -8344,7 +8604,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
               {
                 className: 'am-select',
                 value: settings.defaultWorkspaceMode,
-                onChange: (e) => setDraft({ ...settings, defaultWorkspaceMode: e.target.value }),
+                onChange: (e) =>
+                  setDraft({ ...settings, defaultWorkspaceMode: e.target.value as AmWorkspaceMode }),
               },
               h('option', { value: 'worktree' }, '独立工作树'),
               h('option', { value: 'inherit' }, '当前目录'),
@@ -8378,7 +8639,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
 
     const SWARM_COORDINATOR = 'coordinator';
     const BOARD_PREVIEW = 5;
-    const POST_KIND_LABELS = {
+    const POST_KIND_LABELS: Record<string, string> = {
       brief: '任务书',
       directive: '指令',
       handoff: '交接',
@@ -8394,7 +8655,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
      * What a member is doing, what blocks it and who it waits for. Everything is derived from the
      * snapshot, so a stale row can never claim something the backend has not reported.
      */
-    function memberSignals(member, detail, s) {
+    function memberSignals(
+      member: SwarmMemberRecord,
+      detail: SwarmDetailView,
+      s: MeshStore,
+    ): AmMemberSignals {
       const activity = (member.sessionId && s.activityBySession.get(member.sessionId)) || null;
       const planEntry = (activity?.plan || []).find((entry) => entry.status === 'in_progress');
       const approval =
@@ -8422,40 +8687,42 @@ button.am-board-pill:hover{filter:brightness(.96)}
     }
 
     /** `edges[]` are undirected pairs; the newest board post between a pair gives the direction. */
-    function directedEdges(detail) {
+    function directedEdges(detail: SwarmDetailView): AmTopoEdge[] {
       const board = detail.board || [];
-      const members = new Map((detail.members || []).map((member) => [member.name, member]));
-      return (detail.edges || [])
-        .map((edge) => {
-          const [a, b] = String(edge.pairKey || '').split('|');
-          if (!a || !b) return null;
-          let from = '';
-          for (let index = board.length - 1; index >= 0; index -= 1) {
-            const post = board[index];
-            if (post.sender === a && (post.mentions || []).includes(b)) {
-              from = a;
-              break;
-            }
-            if (post.sender === b && (post.mentions || []).includes(a)) {
-              from = b;
-              break;
-            }
+      const members = new Map<string, SwarmMemberRecord>(
+        (detail.members || []).map((member) => [member.name, member] as const),
+      );
+      const result: AmTopoEdge[] = [];
+      for (const edge of detail.edges || []) {
+        const [a, b] = String(edge.pairKey || '').split('|');
+        if (!a || !b) continue;
+        let from = '';
+        for (let index = board.length - 1; index >= 0; index -= 1) {
+          const post = board[index];
+          if (post.sender === a && (post.mentions || []).includes(b)) {
+            from = a;
+            break;
           }
-          if (!from) {
-            if (members.get(b)?.spawnedBy === a) from = a;
-            else if (members.get(a)?.spawnedBy === b) from = b;
+          if (post.sender === b && (post.mentions || []).includes(a)) {
+            from = b;
+            break;
           }
-          return {
-            pairKey: edge.pairKey,
-            from: from || a,
-            to: from === a ? b : from === b ? a : b,
-            directed: Boolean(from),
-            hops: edge.totalHops || 0,
-            paused: Boolean(edge.paused),
-            pauseReason: edge.pauseReason || '',
-          };
-        })
-        .filter(Boolean);
+        }
+        if (!from) {
+          if (members.get(b)?.spawnedBy === a) from = a;
+          else if (members.get(a)?.spawnedBy === b) from = b;
+        }
+        result.push({
+          pairKey: edge.pairKey,
+          from: from || a,
+          to: from === a ? b : from === b ? a : b,
+          directed: Boolean(from),
+          hops: edge.totalHops || 0,
+          paused: Boolean(edge.paused),
+          pauseReason: edge.pauseReason || '',
+        });
+      }
+      return result;
     }
 
     const TOPO_NODE_W = 124;
@@ -8465,7 +8732,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
     const TOPO_GAP_Y = 48;
     const TOPO_PAD_X = 16;
     const TOPO_PAD_Y = 12;
-    const TOPO_STATUS_META = {
+    const TOPO_STATUS_META: Record<string, { label: string; color: string }> = {
       working: { label: '工作中', color: '#f59e0b' },
       waiting: { label: '待命中', color: '#22c55e' },
       queued: { label: '等待中', color: '#6b7280' },
@@ -8473,18 +8740,26 @@ button.am-board-pill:hover{filter:brightness(.96)}
       failed: { label: '失败', color: '#dc2626' },
       killed: { label: '已终止', color: '#9ca3af' },
     };
-    const shorten = (value, max) => {
+    const shorten = (value: unknown, max: number): string => {
       const text = String(value ?? '');
       return text.length > max ? `${text.slice(0, max - 1)}…` : text;
     };
 
+    interface SwarmTopologyProps {
+      id?: string;
+      members?: SwarmMemberRecord[];
+      edges?: AmTopoEdge[];
+      selectedName?: string;
+      onSelectMember?: (name: string) => void;
+    }
+
     /** Layered by depth, circular pixel-mascot avatars with live status indicators and directed links. */
-    const SwarmTopology = memoComponent(function SwarmTopology(props) {
+    const SwarmTopology = memoComponent(function SwarmTopology(props: SwarmTopologyProps) {
       const members = props.members || [];
       const edges = props.edges || [];
       if (members.length === 0) return null;
 
-      const rows = [];
+      const rows: SwarmMemberRecord[][] = [];
       for (const member of members) {
         const depth = Number(member.depth) || 0;
         if (!rows[depth]) rows[depth] = [];
@@ -8500,7 +8775,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       const width = innerWidth + TOPO_PAD_X * 2;
       const height =
         levels.length * TOPO_NODE_H + (levels.length - 1) * TOPO_GAP_Y + TOPO_PAD_Y * 2;
-      const boxes = new Map();
+      const boxes = new Map<string, AmTopoBox>();
       levels.forEach((row, rowIndex) => {
         const rowWidth = row.length * TOPO_NODE_W + (row.length - 1) * TOPO_GAP_X;
         const left = TOPO_PAD_X + (innerWidth - rowWidth) / 2;
@@ -8517,17 +8792,19 @@ button.am-board-pill:hover{filter:brightness(.96)}
       const shadowId = `am-topo-shadow-${props.id || 'swarm'}`;
       const lines = edges.filter((edge) => boxes.has(edge.from) && boxes.has(edge.to));
       const existingPairs = new Set(lines.map((edge) => edge.pairKey));
-      const spawnLinks = members
-        .filter((member) => {
-          if (!member.spawnedBy || !boxes.has(member.spawnedBy) || !boxes.has(member.name)) {
-            return false;
-          }
-          const pairKey = [member.spawnedBy, member.name].sort().join('|');
-          return !existingPairs.has(pairKey);
-        })
+      const spawnLinks: Array<{ from: string; to: string }> = members
+        .filter(
+          (member): member is SwarmMemberRecord & { spawnedBy: string } => {
+            if (!member.spawnedBy || !boxes.has(member.spawnedBy) || !boxes.has(member.name)) {
+              return false;
+            }
+            const pairKey = [member.spawnedBy, member.name].sort().join('|');
+            return !existingPairs.has(pairKey);
+          },
+        )
         .map((member) => ({ from: member.spawnedBy, to: member.name }));
 
-      const renderNodeAvatarArt = (adapterId, cx, cy) => {
+      const renderNodeAvatarArt = (adapterId: string, cx: number, cy: number) => {
         const mascotUrl = pixelMascotUrl(adapterId);
         if (mascotUrl) {
           return h('image', {
@@ -8609,7 +8886,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
           ),
         ),
         ...(() => {
-          const buildConnectorPath = (from, to) => {
+          const buildConnectorPath = (from: AmTopoBox, to: AmTopoBox) => {
             const sameRow = from.y === to.y;
             if (sameRow) {
               const cy = from.y + TOPO_AVATAR_R + 4;
@@ -8629,8 +8906,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
           };
           return [
             ...spawnLinks.map((link) => {
-              const from = boxes.get(link.from);
-              const to = boxes.get(link.to);
+              const from = boxes.get(link.from)!;
+              const to = boxes.get(link.to)!;
               const { d } = buildConnectorPath(from, to);
               return h(
                 'path',
@@ -8643,8 +8920,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
               );
             }),
             ...lines.map((edge) => {
-              const from = boxes.get(edge.from);
-              const to = boxes.get(edge.to);
+              const from = boxes.get(edge.from)!;
+              const to = boxes.get(edge.to)!;
               const { d, sameRow } = buildConnectorPath(from, to);
               return h(
                 'path',
@@ -8669,7 +8946,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         ...[...boxes.values()].map((box) => {
           const cx = box.x + TOPO_NODE_W / 2;
           const cy = box.y + TOPO_AVATAR_R + 4;
-          const st = TOPO_STATUS_META[box.member.state] || {
+          const st: { label: string; color: string } = TOPO_STATUS_META[box.member.state] || {
             label: STATUS_LABELS[box.member.state] || String(box.member.state || ''),
             color: '#9ca3af',
           };
@@ -8686,7 +8963,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
               'data-clickable': String(Boolean(props.onSelectMember)),
               'data-selected': String(props.selectedName === box.member.name),
               onClick: props.onSelectMember
-                ? () => props.onSelectMember(box.member.name)
+                ? () => props.onSelectMember?.(box.member.name)
                 : undefined,
             },
             h(
@@ -8740,8 +9017,15 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     });
 
+    interface BoardAgentCapsuleProps {
+      name?: string | null;
+      adapterId?: string;
+      onClick?: () => void;
+      key?: string;
+    }
+
     /** Pixel-mascot agent capsule shared across the Swarm board and card views. */
-    function BoardAgentCapsule(props) {
+    function BoardAgentCapsule(props: BoardAgentCapsuleProps) {
       const { name, adapterId, onClick } = props;
       const isHost = !name;
       const isAll = name === 'all';
@@ -8765,9 +9049,16 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     }
 
-    function SwarmBoard(props) {
+    interface SwarmBoardProps {
+      posts?: SwarmBoardMessage[];
+      members?: SwarmMemberRecord[];
+    }
+
+    function SwarmBoard(props: SwarmBoardProps) {
       const posts = props.posts || [];
-      const memberByName = new Map((props.members || []).map((m) => [m.name, m]));
+      const memberByName = new Map<string, SwarmMemberRecord>(
+        (props.members || []).map((m) => [m.name, m] as const),
+      );
       const [expanded, setExpanded] = React.useState(false);
       if (posts.length === 0) return h('div', { className: 'am-notice' }, '留言板暂无内容。');
       const visible = expanded ? posts : posts.slice(-BOARD_PREVIEW);
@@ -8833,10 +9124,15 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     }
 
-    function SwarmMemberRow(props) {
+    interface SwarmMemberRowProps {
+      member: SwarmMemberRecord;
+      signals: AmMemberSignals;
+    }
+
+    function SwarmMemberRow(props: SwarmMemberRowProps) {
       const member = props.member;
       const signals = props.signals;
-      const lines = [];
+      const lines: Array<[string, string]> = [];
       if (signals.doing) lines.push(['doing', `在做：${signals.doing}`]);
       if (signals.plan) lines.push(['plan', `计划：${signals.plan}`]);
       if (signals.blocked) lines.push(['blocked', signals.blocked]);
@@ -8878,7 +9174,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     }
 
-    function SwarmCard(props) {
+    interface SwarmCardProps {
+      detail: SwarmDetailView;
+    }
+
+    function SwarmCard(props: SwarmCardProps) {
       const s = useMeshStore();
       const detail = props.detail;
       const swarm = detail.swarm;
@@ -8890,7 +9190,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       const warnings = s.swarmWarnings.get(swarm.id) || [];
       const restores = detail.pendingRestores || [];
 
-      const run = async (label, action) => {
+      const run = async (label: string, action: () => Promise<void>) => {
         if (pending) return;
         setPending(label);
         try {
@@ -9079,8 +9379,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
       const current = appCtx?.get?.('sessions')?.list?.getSnapshot?.()?.current;
       const preferred = s.coordinatorDefault(current);
       const [picked, setPicked] = React.useState('');
-      const [excluded, setExcluded] = React.useState([]);
-      const [draftGoal, setDraftGoal] = React.useState(null);
+      const [excluded, setExcluded] = React.useState<string[]>([]);
+      const [draftGoal, setDraftGoal] = React.useState<string | null>(null);
       const [pending, setPending] = React.useState(false);
       const adapters = s.adapters.filter((adapter) => adapter.found && adapter.enabled);
       const defaultAdapterOption = adapters[0] ? `adapter:${adapters[0].id}` : '';
@@ -9372,8 +9672,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
       }, 'agent-mesh: composer takeover');
 
       // Watch DSH session list & workspace archive state so archived/deleted chats immediately release ACP sessions.
-      const watchedLists = new Set();
-      const bindHostList = (listStore) => {
+      const watchedLists = new Set<AmHostListStore>();
+      const bindHostList = (listStore: AmHostListStore | null | undefined) => {
         if (!listStore?.subscribe || watchedLists.has(listStore)) return undefined;
         watchedLists.add(listStore);
         const onHostChange = () => {
@@ -9526,10 +9826,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
       try {
         ctx.inject?.(['sidebarRightTabs'], (scope) => {
           const tabs = scope.get?.('sidebarRightTabs');
-          if (!tabs?.register) return;
+          const registerTab = tabs?.register;
+          if (!registerTab) return;
           scope.effect?.(
             () =>
-              tabs.register({
+              registerTab({
                 id: RIGHT_TAB_ID,
                 kind: RIGHT_TAB_ID,
                 patterns: ['agent-mesh://**'],
@@ -9570,10 +9871,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
       try {
         ctx.inject?.(['betterSidebar'], (scope) => {
           const sidebar = scope.get?.('betterSidebar');
-          if (!sidebar?.registerTab) return;
+          const registerTab = sidebar?.registerTab;
+          if (!registerTab) return;
           scope.effect?.(
             () =>
-              sidebar.registerTab({
+              registerTab({
                 id: 'agent-mesh',
                 title: () => '协同看板',
                 description: () => '查看 Swarm 协作图、留言板与成员实时过程',

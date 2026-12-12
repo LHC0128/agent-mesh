@@ -5,7 +5,7 @@ window.__ModuleLoader__.load({
         const module = { exports: {} };
         const React = require('react');
         const h = React.createElement;
-        const memoComponent = (fn) => (typeof React.memo === 'function' ? React.memo(fn) : fn);
+        const memoComponent = (fn) => typeof React.memo === 'function' ? React.memo(fn) : fn;
         const NS = 'agentMesh';
         const zh = {
             nav: 'Agent Mesh',
@@ -92,10 +92,9 @@ window.__ModuleLoader__.load({
             failed: '失败',
             killed: '已终止',
         };
-        /** The only status badge in the client: one tone map, one label map. */
         function StatusPill(props) {
-            const tone = props.tone || STATUS_TONES[props.status] || 'muted';
-            const label = props.label || STATUS_LABELS[props.status] || String(props.status || '');
+            const tone = props.tone || STATUS_TONES[props.status || ''] || 'muted';
+            const label = props.label || STATUS_LABELS[props.status || ''] || String(props.status || '');
             return h('span', { className: `am-pill ${tone}`, title: props.title || label }, h('span', { className: `am-dot ${tone}` }), props.dotOnly ? null : label);
         }
         const SSE_DOWN_TEXT = '实时连接已断开，正在自动重连…';
@@ -747,8 +746,20 @@ button.am-board-pill:hover{filter:brightness(.96)}
                 '.....#####............#####.....', '.....#####............#####.....', '.....####..............####.....', '....####................####....', '...#####................#####...',
                 '...####..................####...', '..####....................####..', '.####......................####.', '..##........................##..', '................................',
             ], (x, y) => {
-                const left = [[2, '#ff5a3a'], [7, '#fbbc04'], [12.5, '#34a853'], [18, '#1a9be0'], [23, '#3b82f6']];
-                const right = [[2, '#ff5a3a'], [7, '#ef4444'], [12.5, '#c84aa6'], [18, '#8b5cf6'], [23, '#3b82f6']];
+                const left = [
+                    [2, '#ff5a3a'],
+                    [7, '#fbbc04'],
+                    [12.5, '#34a853'],
+                    [18, '#1a9be0'],
+                    [23, '#3b82f6'],
+                ];
+                const right = [
+                    [2, '#ff5a3a'],
+                    [7, '#ef4444'],
+                    [12.5, '#c84aa6'],
+                    [18, '#8b5cf6'],
+                    [23, '#3b82f6'],
+                ];
                 const t = Math.min(1, Math.max(0, (x + 0.5 - 11) / 10));
                 return mix(grad(left, y + 0.5), grad(right, y + 0.5), t * t * (3 - 2 * t));
             }),
@@ -921,6 +932,12 @@ button.am-board-pill:hover{filter:brightness(.96)}
             return map[key] || map[key.toLowerCase()] || fallback || key;
         }
         /** The swarm only has read_only / workspace_full: unknown ACP policies must stay read-only. */
+        /** Host metadata is Record<string, unknown>; policy fields must be narrowed, never trusted. */
+        function asPermissionPolicy(value) {
+            return value === 'auto_allow' || value === 'read_only' || value === 'deny_all' || value === 'ask_user'
+                ? value
+                : undefined;
+        }
         function swarmPermissionFromPolicy(policy) {
             return policy === 'read_only' || policy === 'deny_all' ? 'read_only' : 'workspace_full';
         }
@@ -1009,7 +1026,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
                 };
             }
             let efforts = null;
-            const effortCfg = (caps.configOptions || []).find((o) => o.category === 'thought_level' || /reason|thought|effort/i.test(o.id));
+            const effortCfg = (caps.configOptions || []).find((o) => o.category === 'thought_level' || /reason|thought|effort/i.test(String(o.id || '')));
             const effortCfgOptions = effortCfg ? flattenConfigOptions(effortCfg.options) : [];
             if (effortCfg && effortCfgOptions.length > 0) {
                 efforts = {
@@ -1535,7 +1552,9 @@ button.am-board-pill:hover{filter:brightness(.96)}
                 try {
                     const view = await apiJson(sessionUrl(sessionId, ''));
                     const events = view?.session?.recentEvents;
-                    if (Array.isArray(events) && events.length > 0 && !(this.sessionFeedBySessionId.get(sessionId)?.length > 0)) {
+                    if (Array.isArray(events) &&
+                        events.length > 0 &&
+                        (this.sessionFeedBySessionId.get(sessionId)?.length || 0) === 0) {
                         for (const te of events) {
                             this.trackActivity(sessionId, te);
                             this.appendSessionFeed(sessionId, te);
@@ -2039,7 +2058,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
             const [, setTick] = React.useState(0);
             const selRef = React.useRef(null);
             const prevRef = React.useRef(null);
-            selRef.current = selector;
+            selRef.current = selector || null;
             const current = typeof selector === 'function' ? selector(store) : store;
             prevRef.current = current;
             React.useEffect(() => store.subscribe(() => {
@@ -2443,7 +2462,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
                     const items = appCtx?.get?.('workspaces')?.list?.getSnapshot?.()?.items || [];
                     const workspace = items.find((w) => w.workspaceId === workspaceId);
                     cwd = workspace?.path || cwd;
-                    sessionId = await appCtx.get('sessions').create({ workspaceId });
+                    sessionId = (await appCtx.get('sessions').create({ workspaceId }));
                 }
                 else {
                     cwd = resolveSessionCwd(appCtx, baseSessionId);
@@ -2840,7 +2859,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
                         ...(item.mimeType ? { mimeType: item.mimeType } : {}),
                         ...(item.size ? { size: item.size } : {}),
                     });
-                    mentions.push(formatMention(relativeMention(item.path, item.cwd)));
+                    mentions.push(formatMention(relativeMention(item.path, item.cwd || '')));
                     continue;
                 }
                 if (item.text !== undefined && (!promptCaps || promptCaps.embeddedContext === true)) {
@@ -3152,7 +3171,6 @@ button.am-board-pill:hover{filter:brightness(.96)}
                     : null)))
                 : null);
         }
-        /** DSH-style unified Model + Reasoning Effort (+ optional Mode) floating card popover. */
         function ModelConfigSwitch(props) {
             const { caps, isProbing, currentModelId, currentEffortId, currentModeId, onModelChange, onEffortChange, onModeChange, } = props;
             const [open, setOpen] = React.useState(false);
@@ -3323,7 +3341,6 @@ button.am-board-pill:hover{filter:brightness(.96)}
                     : null)))
                 : null);
         }
-        /** The one agent switcher: same control in the native composer and in the takeover composer. */
         function AgentSwitch(props) {
             const adapters = useMeshStore((s) => s.adapters);
             const [open, setOpen] = React.useState(false);
@@ -3594,22 +3611,23 @@ button.am-board-pill:hover{filter:brightness(.96)}
                     }
                     if (child.nodeType !== 1)
                         continue;
-                    if (child.classList && child.classList.contains('am-mention-pill')) {
-                        const kind = child.getAttribute('data-kind') || 'adapter';
-                        const adapterId = child.getAttribute('data-adapter') || 'dsh';
+                    const el = child;
+                    if (el.classList && el.classList.contains('am-mention-pill')) {
+                        const kind = el.getAttribute('data-kind') || 'adapter';
+                        const adapterId = el.getAttribute('data-adapter') || 'dsh';
                         if (kind === 'member') {
-                            const memberName = child.getAttribute('data-member-name') || '';
+                            const memberName = el.getAttribute('data-member-name') || '';
                             const label = `@${memberName}`;
                             textParts.push(label);
                             segments.push({ type: 'member', memberName, adapterId, label });
                         }
                         else {
-                            const slotId = child.getAttribute('data-slot-id') || '';
+                            const slotId = el.getAttribute('data-slot-id') || '';
                             if (slotId)
                                 activeSlotIds.add(slotId);
                             const slot = slotById.get(slotId);
                             const label = (slotId && labelById.get(slotId)) ||
-                                child.querySelector?.('.am-mention-label')?.textContent ||
+                                el.querySelector?.('.am-mention-label')?.textContent ||
                                 displayAdapterName(adapterId);
                             const token = (slotId && tokenById.get(slotId)) || `@${displayAdapterName(adapterId)}`;
                             const meta = slot ? buildSlotMetaSummary(slot, adapters) : '';
@@ -3618,7 +3636,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
                         }
                         continue;
                     }
-                    const tag = child.tagName;
+                    const tag = el.tagName;
                     if (tag === 'BR') {
                         pushText('\n');
                         continue;
@@ -3993,7 +4011,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
                 editorSlotIdsRef.current = new Set();
             const swarmMode = Boolean(props.swarmMode);
             const activeSwarm = props.activeSwarm || null;
-            const swarmDraft = props.swarmDraft || { active: false, permissionCeiling: 'workspace_full', slots: [] };
+            const swarmDraft = props.swarmDraft || {
+                active: false,
+                permissionCeiling: 'workspace_full',
+                slots: [],
+            };
             const editingSlot = (swarmDraft.slots || []).find((slot) => slot.id === editingSlotId) || null;
             const canMentionAgents = Boolean(swarmMode || props.onSwarmSend);
             const clearEditorDom = () => {
@@ -4024,7 +4046,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
                 const hasPills = serialized.activeSlotIds.size > 0 || Boolean(el.querySelector?.('.am-mention-pill'));
                 if (!serialized.text.trim() && !hasPills && el.childNodes.length > 0) {
                     // Strip stray Chromium `<br>` left after clearing content so placeholder shows immediately.
-                    const onlyEmptyBreaks = Array.from(el.childNodes).every((n) => (n.nodeType === 1 && n.tagName === 'BR') || (n.nodeType === 3 && !(n.nodeValue || '').trim()));
+                    const onlyEmptyBreaks = Array.from(el.childNodes).every((n) => ((n.nodeType === 1 && n.tagName === 'BR') ||
+                        (n.nodeType === 3 && !(n.nodeValue || '').trim())));
                     if (onlyEmptyBreaks && serialized.text.replace(/\n/g, '').length === 0) {
                         el.textContent = '';
                         serialized.text = '';
@@ -4194,7 +4217,9 @@ button.am-board-pill:hover{filter:brightness(.96)}
                 setEditingSlotId(null);
                 setMenu((prev) => {
                     const sameQuery = prev && prev.kind === 'mention' && prev.query === query;
-                    const nextIndex = sameQuery && baseItems.length > 0 ? Math.min(prev.index, baseItems.length - 1) : 0;
+                    const nextIndex = sameQuery && baseItems.length > 0
+                        ? Math.min(prev.index, baseItems.length - 1)
+                        : 0;
                     return {
                         kind: 'mention',
                         query,
@@ -4450,7 +4475,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
                     return;
                 }
                 const built = buildPromptContent(attachments, promptCaps);
-                if (built.error) {
+                if (built.error !== undefined) {
                     setError(built.error);
                     return;
                 }
@@ -4562,6 +4587,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
                 }
             };
             const renderMenu = () => {
+                if (!menu)
+                    return null;
                 if (menu.kind === 'command') {
                     return h('div', { className: 'am-pop', ref: popRef, role: 'listbox', 'aria-label': '可用命令' }, menu.items.length === 0
                         ? h('div', { className: 'am-pop-empty' }, '没有可用命令')
@@ -4805,7 +4832,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
                     disabled: Boolean(pending),
                     onClick: () => void run('关闭会话', async () => {
                         await closeAcpSession(props.sessionId, { worktree: props.worktree });
-                        props.onClosed();
+                        props.onClosed?.();
                     }),
                 }, '关闭'));
             }
@@ -4855,7 +4882,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
                 '';
             const currentModeId = s.selectedModeByPair.get(pair) || adapter?.defaultModeId || caps.modes?.currentId || '';
             const currentPermissionPolicy = s.selectedPermissionByPair.get(pair) ||
-                liveView?.session?.metadata?.permissionPolicy ||
+                asPermissionPolicy(liveView?.session?.metadata?.permissionPolicy) ||
                 adapter?.permissionPolicy ||
                 s.settings?.defaultPermissionPolicy ||
                 'ask_user';
@@ -5122,11 +5149,17 @@ button.am-board-pill:hover{filter:brightness(.96)}
                 onModeChange: (nextMode) => void handleModeChange(nextMode),
             }), h(PermissionSwitch, {
                 value: currentPermissionPolicy,
-                onChange: (nextPolicy) => void handlePermissionChange(nextPolicy),
+                onChange: (nextPolicy) => {
+                    if (typeof nextPolicy === 'string')
+                        void handlePermissionChange(nextPolicy);
+                },
             }), !liveBoundSessionId
                 ? h(WorktreeToggle, {
                     mode: wsMode,
-                    onChange: (mode) => s.setWorkspaceMode(sessionId, mode),
+                    onChange: (mode) => {
+                        if (mode === 'inherit' || mode === 'worktree')
+                            s.setWorkspaceMode(sessionId, mode);
+                    },
                 })
                 : null);
             return h('div', { className: `am-mesh am-root${props.inPane ? ' am-mesh-pane' : ''}` }, liveView?.worktree && liveBoundSessionId
@@ -5189,7 +5222,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
             const swarmCount = useMeshStore((s) => s.swarms.length);
             return h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } }, h(AgentMeshNavIcon, { size: 15 }), h('span', null, swarmCount > 0 ? `协同看板 (${swarmCount})` : '协同看板'));
         }
-        function RightPaneSwarm(props) {
+        function RightPaneSwarm(_props) {
             const s = useMeshStore();
             const [boardFilter, setBoardFilter] = React.useState('all');
             const [boardMember, setBoardMember] = React.useState('');
@@ -5256,10 +5289,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
                 setTab('board');
             };
             const openMemberDiff = (member) => {
-                if (!member?.sessionId)
+                const memberSessionId = member.sessionId;
+                if (!memberSessionId)
                     return;
                 void run('读取 Diff', async () => {
-                    const text = await loadSessionDiff(member.sessionId);
+                    const text = await loadSessionDiff(memberSessionId);
                     setDiffState({ member: member.name, text });
                 });
             };
@@ -5464,6 +5498,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
             const inspectedActivity = inspectedMember?.sessionId
                 ? s.activityBySession.get(inspectedMember.sessionId) || null
                 : null;
+            const inspectedPlan = inspectedActivity?.plan || [];
             return h(React.Fragment, null, h('div', { className: 'am-dock-head' }, h('div', { className: 'am-row-text' }, s.swarms.length > 1
                 ? h('select', {
                     className: 'am-select',
@@ -5743,9 +5778,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
                         inspectedMember.branch ? `工作树 ${inspectedMember.branch}` : null,
                     ]
                         .filter(Boolean)
-                        .join(' · '))), inspectedActivity?.plan?.length > 0
-                        ? h(PlanBlock, { entries: inspectedActivity.plan })
-                        : null, diffState.member === inspectedMember.name && diffState.text
+                        .join(' · '))), inspectedPlan.length > 0 ? h(PlanBlock, { entries: inspectedPlan }) : null, diffState.member === inspectedMember.name && diffState.text
                         ? h('pre', { className: 'am-diff-box' }, diffState.text)
                         : null, inspectedFeed.length > 0
                         ? h(TranscriptView, {
@@ -5841,7 +5874,10 @@ button.am-board-pill:hover{filter:brightness(.96)}
                 onClick: () => void startQuickSwarm(),
             }, '⚡ 协同'), h(WorktreeToggle, {
                 mode: wsMode,
-                onChange: (mode) => store.setWorkspaceMode(sessionId, mode),
+                onChange: (mode) => {
+                    if (mode === 'inherit' || mode === 'worktree')
+                        store.setWorkspaceMode(sessionId, mode);
+                },
             }));
         }
         function WorkspaceRowLeading(props) {
@@ -6270,7 +6306,10 @@ button.am-board-pill:hover{filter:brightness(.96)}
             return h('div', null, h('p', { className: 'am-group-title' }, '全局默认'), h('div', { className: 'am-list' }, h('div', { className: 'am-row' }, h('div', { className: 'am-row-text' }, h('div', { className: 'am-row-title' }, '工具执行审批策略'), h('div', { className: 'am-row-hint' }, '外部 Agent 请求改文件或执行命令时的默认权限处理方式')), h('select', {
                 className: 'am-select',
                 value: settings.defaultPermissionPolicy,
-                onChange: (e) => setDraft({ ...settings, defaultPermissionPolicy: e.target.value }),
+                onChange: (e) => setDraft({
+                    ...settings,
+                    defaultPermissionPolicy: e.target.value,
+                }),
             }, ...PERMISSION_POLICY_OPTIONS.map((p) => h('option', { key: p.id, value: p.id }, p.label)))), h('div', { className: 'am-row' }, h('div', { className: 'am-row-text' }, h('div', { className: 'am-row-title' }, '默认工作区模式'), h('div', { className: 'am-row-hint' }, '单任务可直接在当前目录执行，并行开发推荐独立工作树')), h('select', {
                 className: 'am-select',
                 value: settings.defaultWorkspaceMode,
@@ -6324,11 +6363,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
         function directedEdges(detail) {
             const board = detail.board || [];
             const members = new Map((detail.members || []).map((member) => [member.name, member]));
-            return (detail.edges || [])
-                .map((edge) => {
+            const result = [];
+            for (const edge of detail.edges || []) {
                 const [a, b] = String(edge.pairKey || '').split('|');
                 if (!a || !b)
-                    return null;
+                    continue;
                 let from = '';
                 for (let index = board.length - 1; index >= 0; index -= 1) {
                     const post = board[index];
@@ -6347,7 +6386,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
                     else if (members.get(a)?.spawnedBy === b)
                         from = b;
                 }
-                return {
+                result.push({
                     pairKey: edge.pairKey,
                     from: from || a,
                     to: from === a ? b : from === b ? a : b,
@@ -6355,9 +6394,9 @@ button.am-board-pill:hover{filter:brightness(.96)}
                     hops: edge.totalHops || 0,
                     paused: Boolean(edge.paused),
                     pauseReason: edge.pauseReason || '',
-                };
-            })
-                .filter(Boolean);
+                });
+            }
+            return result;
         }
         const TOPO_NODE_W = 124;
         const TOPO_NODE_H = 104;
@@ -6534,7 +6573,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
                     'data-clickable': String(Boolean(props.onSelectMember)),
                     'data-selected': String(props.selectedName === box.member.name),
                     onClick: props.onSelectMember
-                        ? () => props.onSelectMember(box.member.name)
+                        ? () => props.onSelectMember?.(box.member.name)
                         : undefined,
                 }, h('title', null, `@${box.member.name} · d${box.member.depth} · ${displayAdapterName(box.member.adapterId)}${box.member.model ? ` · ${box.member.model}` : ''} · ${st.label}${box.member.sessionTurnCount ? ` · ${box.member.sessionTurnCount} 轮` : ''}${box.member.scopeSummary ? `\n分工：${box.member.scopeSummary}` : ''}${box.member.branch ? `\n分支：${box.member.branch}` : ''}`), h('circle', {
                     className: 'am-topo-avatar-bg',
@@ -6990,9 +7029,10 @@ button.am-board-pill:hover{filter:brightness(.96)}
             try {
                 ctx.inject?.(['sidebarRightTabs'], (scope) => {
                     const tabs = scope.get?.('sidebarRightTabs');
-                    if (!tabs?.register)
+                    const registerTab = tabs?.register;
+                    if (!registerTab)
                         return;
-                    scope.effect?.(() => tabs.register({
+                    scope.effect?.(() => registerTab({
                         id: RIGHT_TAB_ID,
                         kind: RIGHT_TAB_ID,
                         patterns: ['agent-mesh://**'],
@@ -7021,9 +7061,10 @@ button.am-board-pill:hover{filter:brightness(.96)}
             try {
                 ctx.inject?.(['betterSidebar'], (scope) => {
                     const sidebar = scope.get?.('betterSidebar');
-                    if (!sidebar?.registerTab)
+                    const registerTab = sidebar?.registerTab;
+                    if (!registerTab)
                         return;
-                    scope.effect?.(() => sidebar.registerTab({
+                    scope.effect?.(() => registerTab({
                         id: 'agent-mesh',
                         title: () => '协同看板',
                         description: () => '查看 Swarm 协作图、留言板与成员实时过程',

@@ -20,7 +20,8 @@
     "declaration": false
   },
   "files": [
-    "client.ts",
-    "globals.d.ts"
+    "contracts.d.ts",
+    "globals.d.ts",
+    "client.ts"
   ]
 }
