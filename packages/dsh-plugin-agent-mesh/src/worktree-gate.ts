@@ -86,17 +86,22 @@ function resolveCommandOnPath(name: string): string | null {
  * already rejected every unquoted shell metacharacter and every argument is quoted literally.
  * Executables (`.exe` or no extension) keep the plain shell:false path.
  */
-export function resolveVerifySpawnPlan(argv: readonly string[]): VerifySpawnPlan {
+export function resolveVerifySpawnPlan(
+  argv: readonly string[],
+  cwd: string = process.cwd(),
+): VerifySpawnPlan {
   const command = argv[0] ?? '';
   const rest = [...argv.slice(1)];
   if (process.platform !== 'win32') return { command, args: rest };
 
-  const looksLikePath = command.includes('\\') || command.includes('/');
-  const resolved = looksLikePath
-    ? fsSync.existsSync(command)
+  const looksLikePath =
+    command.includes('\\') || command.includes('/') || /\.(?:cmd|bat)$/i.test(command);
+  const candidate = looksLikePath
+    ? path.isAbsolute(command)
       ? command
-      : null
-    : resolveCommandOnPath(command);
+      : path.resolve(cwd, command)
+    : null;
+  const resolved = candidate ? (fsSync.existsSync(candidate) ? candidate : null) : resolveCommandOnPath(command);
   if (resolved && isBatchShim(resolved)) {
     return {
       command: process.env.ComSpec ?? 'cmd.exe',
@@ -209,9 +214,16 @@ export function parseVerifyCommand(command: string): string[] {
   }
   if (tokenStarted) argv.push(token);
   // A literal double quote would let cmd.exe (used only for .cmd/.bat shims) re-parse the
-  // command line and escape its quoting; % is expanded by cmd even inside quotes. Both are
-  // rejected here so the batch wrapper can never be turned back into a shell.
+  // command line and escape its quoting; % is expanded by cmd even inside quotes, and CR/LF or
+  // other control characters would be treated as command separators. All are rejected so the
+  // batch wrapper can never be turned back into a shell.
   for (const value of argv) {
+    if (/[\u0000-\u001f\u007f]/.test(value)) {
+      throw unparsableVerifyCommand(
+        command,
+        `verify command 的参数不能包含换行/控制字符（Windows cmd 会把它当作命令分隔）。${SHELL_SYNTAX_HINT}`,
+      );
+    }
     if (value.includes('"')) {
       throw unparsableVerifyCommand(
         command,
@@ -291,7 +303,7 @@ async function runGateCommand(
   return new Promise<WorktreeGateCommandResult>((resolve) => {
     // shell:false + explicit argv: nothing in the command string can become shell syntax.
     // Batch shims (pnpm.cmd / npm.cmd) need the cmd.exe wrapper, planned without a shell.
-    const plan = resolveVerifySpawnPlan(argv);
+    const plan = resolveVerifySpawnPlan(argv, cwd);
     const child = spawn(plan.command, plan.args, {
       cwd,
       shell: false,
@@ -339,7 +351,11 @@ async function runGateCommand(
 
     const timer = setTimeout(() => {
       timedOut = true;
-      void terminateProcessTree(child.pid).finally(() => {
+      void terminateProcessTree(child.pid, {
+        onDiagnostic: (event) => {
+          console.warn('[agent-mesh] verify command tree kill failed', event.scope, event.error);
+        },
+      }).finally(() => {
         // Give the close event a moment to fire naturally, otherwise settle explicitly.
         const fallback = setTimeout(() => finish(null), 1000);
         fallback.unref();

@@ -359,6 +359,12 @@ test('runWorktreeGate rejects shell syntax and empty commands without executing 
     assert.equal(percentLiteral.commands.length, 0);
     assert.match(percentLiteral.error, /不能包含 '%'/);
 
+    // CR/LF inside a quoted argument would be a command separator for cmd.exe.
+    const lineBreak = await runWorktreeGate({ cwd: repo, commands: ['tool "a\nb"'] });
+    assert.equal(lineBreak.passed, false);
+    assert.equal(lineBreak.commands.length, 0);
+    assert.match(lineBreak.error, /控制字符|换行/);
+
     // cmd.exe would expand %VAR% and treat ^ as an escape once a .cmd shim is involved.
     for (const cmdExpansion of ['echo %PATH%', 'echo hi ^& echo bye']) {
       const expansion = await runWorktreeGate({ cwd: repo, commands: [cmdExpansion] });
@@ -459,6 +465,13 @@ test('verify commands can run .cmd batch shims without opening a shell to arbitr
     assert.equal(report.passed, true, 'a real .cmd shim must execute and exit 0');
     assert.equal(report.commands[0].exitCode, 0);
     assert.equal(report.commands[0].timedOut, false);
+
+    // A relative shim name must be resolved against the gate cwd, not the host process cwd.
+    const relativePlan = resolveVerifySpawnPlan(['verify-shim.cmd'], repo);
+    assert.equal(relativePlan.command, process.env.ComSpec ?? 'cmd.exe');
+    assert.match(relativePlan.args[3], /verify-shim\.cmd/);
+    const relativeReport = await runWorktreeGate({ cwd: repo, commands: ['verify-shim.cmd'] });
+    assert.equal(relativeReport.passed, true, 'a relative .cmd name runs from the worktree cwd');
   } finally {
     await fs.rm(root, { recursive: true, force: true }).catch(() => {});
   }

@@ -389,17 +389,21 @@ export const RULES = [
   },
   {
     id: 'hygiene/no-silent-rejection',
-    title: '禁止静默吞掉 Promise 拒绝（.catch(() => {})）',
+    title: '禁止静默吞掉错误（空 catch / .catch(() => {}) / 空事件处理器）',
     why: '把失败交给空处理器等于把错误删掉：会话清理、worktree 删除、配置落盘失败全部不可观测。',
-    fix: '把错误交给能记录的地方（emitEvent / 事件回调 / 聚合到 shutdown 结果），或改用 bestEffort(label, task, sink) 帮助函数；确实无害的清理需在 baseline.json 写明原因。',
+    fix: '把错误交给能记录的地方（reportDiagnostic / reportCleanupFailure / console.warn 到 stderr / 聚合到 shutdown 结果）；确实无害的清理需在 baseline.json 写明原因。',
     check(ctx) {
       const ruleId = this.id;
       const out = [];
       for (const file of ctx.srcFiles) {
         forEachNode(file.sf, function (node) {
           if (!ts.isCallExpression(node)) return;
-          if (!isPropertyAccess(node.expression, 'catch') || node.arguments.length === 0) return;
-          const handler = node.arguments[0];
+          if (!ts.isPropertyAccessExpression(node.expression)) return;
+          const method = node.expression.name.text;
+          if (method !== 'catch' && method !== 'on' && method !== 'once' && method !== 'addListener') return;
+          const handler =
+            method === 'catch' ? node.arguments[0] : node.arguments[1];
+          if (!handler) return;
           let empty = false;
           if (ts.isArrowFunction(handler)) {
             if (ts.isBlock(handler.body)) empty = handler.body.statements.length === 0;
@@ -416,8 +420,8 @@ export const RULES = [
             const chain = node.expression.expression.getText(file.sf);
             out.push(
               violation(file, ruleId, node, {
-                snippet: chain + '.catch(() => {})',
-                detail: 'promise rejection swallowed',
+                snippet: chain + '.' + method + '(empty handler)',
+                detail: 'error or event failure swallowed by an empty handler',
               }),
             );
           }

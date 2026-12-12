@@ -182,9 +182,18 @@ expectViolation(
   'hygiene/no-silent-rejection',
   ctxFor({ src: [{ rel: PACKAGE + 'p.ts', text: 'p.catch(() => {});\n' }] }),
 );
+expectViolation(
+  'hygiene/no-silent-rejection',
+  ctxFor({ src: [{ rel: PACKAGE + 'p3.ts', text: "emitter.on('error', () => {});\n" }] }),
+  'an empty event handler swallows failures just like an empty catch',
+);
 expectClean(
   'hygiene/no-silent-rejection',
   ctxFor({ src: [{ rel: PACKAGE + 'p2.ts', text: 'p.catch((error) => report(error));\n' }] }),
+);
+expectClean(
+  'hygiene/no-silent-rejection',
+  ctxFor({ src: [{ rel: PACKAGE + 'p4.ts', text: "emitter.on('error', (error) => console.warn(error));\n" }] }),
 );
 expectViolation(
   'hygiene/no-process-exit',

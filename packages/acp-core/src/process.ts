@@ -12,26 +12,36 @@ const MAX_STDERR_BYTES = 16 * 1024;
  */
 const EOF_GRACE_MS = 200;
 
+/**
+ * Codes that only mean "the target process or its pipe is already gone". EPERM is deliberately
+ * NOT expected: it means we were denied permission, i.e. the process may still be alive.
+ */
 const EXPECTED_PROCESS_EXIT_CODES = new Set([
   'ESRCH',
-  'EPERM',
   'EPIPE',
   'ERR_STREAM_DESTROYED',
   'ERR_STREAM_WRITE_AFTER_END',
 ]);
 
-/**
- * True when a teardown failure only means the target process or pipe is already gone.
- *
- * `execFile` folds a non-zero `taskkill` exit into `error.code` as a number; taskkill exits
- * non-zero when the process already exited or is protected, and the direct-kill fallback is
- * the authoritative teardown for that case.
- */
+/** taskkill exits with 128 when the pid no longer exists; any other non-zero code is a failure. */
+const EXPECTED_TASKKILL_EXIT_CODES = new Set([128]);
+
+/** True when a kill/pipe failure only means the target is already gone (ESRCH / EPIPE / stream closed). */
 export function isExpectedProcessExitError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
   const code = (error as { code?: unknown }).code;
-  if (typeof code === 'string') return EXPECTED_PROCESS_EXIT_CODES.has(code.toUpperCase());
-  return typeof code === 'number';
+  return typeof code === 'string' && EXPECTED_PROCESS_EXIT_CODES.has(code.toUpperCase());
+}
+
+/**
+ * True only for the documented taskkill "process not found" exit. `execFile` folds a non-zero
+ * taskkill exit into `error.code` as a number; every other numeric code (e.g. access denied,
+ * taskkill internal failure) is a real teardown failure and must be reported.
+ */
+export function isExpectedTaskkillExitCode(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'number' && EXPECTED_TASKKILL_EXIT_CODES.has(code);
 }
 
 /** Optional diagnostic sink for process teardown paths. */
@@ -72,11 +82,11 @@ export async function terminateProcessTree(
       });
       return;
     } catch (error) {
-      if (!isExpectedProcessExitError(error)) {
+      if (!isExpectedTaskkillExitCode(error)) {
         reportDiagnostic(options.onDiagnostic, 'process.taskkill-fallback', error);
       }
-      // Expected: taskkill could not stop it (already exited / access denied), so the direct
-      // kill below is the authoritative fallback.
+      // Expected: taskkill reports the pid is already gone (128); the direct kill below is the
+      // authoritative fallback. Any other failure (denied, taskkill broken) was reported above.
     }
   }
   try {
@@ -85,7 +95,7 @@ export async function terminateProcessTree(
     if (!isExpectedProcessExitError(error)) {
       reportDiagnostic(options.onDiagnostic, 'process.kill-fallback', error);
     }
-    // Expected: ESRCH/EPERM mean the target already exited or is no longer ours to kill.
+    // Expected: ESRCH means the target already exited. EPERM is reported (permission denied).
   }
 }
 
@@ -104,6 +114,17 @@ export function buildWindowsBatchCommandLine(
   command: string,
   args: readonly string[],
 ): string {
+  // This API cannot escape quotes/percent signs/control characters for cmd.exe (cmd has no
+  // reliable escaping for them), so it fails closed instead of trusting callers to have checked.
+  for (const value of [command, ...args]) {
+    if (/["%\u0000-\u001f\u007f]/.test(value)) {
+      throw new Error(
+        'Refusing to build a Windows batch command line: argument ' +
+          JSON.stringify(value) +
+          ' contains a quote, percent sign or control character that cmd.exe would re-parse.',
+      );
+    }
+  }
   // cmd.exe /s strips the first and last quote of the /c payload before parsing it. Wrapping the
   // whole line keeps the per-argument quotes intact, otherwise a path with spaces is split.
   return `"${[command, ...args].map(quoteCmdArg).join(' ')}"`;
@@ -156,8 +177,11 @@ export function spawnAcpProcess(
   let closed = false;
   let terminatePromise: Promise<void> | undefined;
 
-  child.stdin.on('error', () => {
-    // Ignore EPIPE when child exits while closing stdin.
+  child.stdin.on('error', (error) => {
+    // EPIPE/stream-closed means the child is already gone; anything else is a real pipe failure.
+    if (!isExpectedProcessExitError(error)) {
+      reportDiagnostic(options.onDiagnostic, 'process.stdin-close', error);
+    }
   });
 
   child.stderr.on('data', (chunk: Buffer) => {

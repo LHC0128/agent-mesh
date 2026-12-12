@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {
   buildWindowsBatchCommandLine,
   isExpectedProcessExitError,
+  isExpectedTaskkillExitCode,
   spawnAcpProcess,
   terminateProcessTree,
 } from '../dist/index.js';
@@ -22,22 +23,27 @@ const fakeSpec = {
 
 const errorWithCode = (code) => Object.assign(new Error(String(code)), { code });
 
-test('isExpectedProcessExitError accepts only "already gone" failure shapes', () => {
-  for (const expected of [
-    'ESRCH',
-    'EPERM',
-    'EPIPE',
-    'ERR_STREAM_DESTROYED',
-    'ERR_STREAM_WRITE_AFTER_END',
-  ]) {
+test('teardown error classification only forgives "already gone" states', () => {
+  for (const expected of ['ESRCH', 'EPIPE', 'ERR_STREAM_DESTROYED', 'ERR_STREAM_WRITE_AFTER_END']) {
     assert.equal(
       isExpectedProcessExitError(errorWithCode(expected)),
       true,
       expected + ' means the process/pipe is already gone',
     );
   }
-  // execFile folds a non-zero taskkill exit into a numeric code; the direct-kill fallback owns it.
-  assert.equal(isExpectedProcessExitError(errorWithCode(128)), true);
+  // EPERM means permission denied: the process may still be alive, so it must be reported.
+  assert.equal(isExpectedProcessExitError(errorWithCode('EPERM')), false);
+  assert.equal(isExpectedProcessExitError(errorWithCode(128)), false, 'numeric codes are not kill errors');
+
+  // taskkill's only documented "already gone" exit is 128; any other non-zero exit is a failure.
+  assert.equal(isExpectedTaskkillExitCode(errorWithCode(128)), true);
+  for (const unexpected of [1, 5, 0, 'ESRCH', undefined]) {
+    assert.equal(
+      isExpectedTaskkillExitCode(unexpected === undefined ? undefined : errorWithCode(unexpected)),
+      false,
+      'taskkill exit ' + String(unexpected) + ' must be reported',
+    );
+  }
 
   assert.equal(isExpectedProcessExitError(new Error('teardown exploded')), false, 'uncoded error');
   assert.equal(isExpectedProcessExitError(errorWithCode('ERR_INVALID_ARG_TYPE')), false);
@@ -87,11 +93,16 @@ test('a non-exit teardown failure is reported instead of swallowed', async () =>
   );
   assert.equal(reported.error?.code, 'ERR_INVALID_ARG_TYPE');
   assert.equal(typeof reported.timestamp, 'string');
-  assert.equal(
-    diagnostics.some((event) => event.scope === 'process.taskkill-fallback'),
-    false,
-    'taskkill non-zero exit is the documented fallback trigger, not a diagnostic',
-  );
+});
+
+test('buildWindowsBatchCommandLine refuses characters cmd.exe would re-parse', () => {
+  for (const unsafe of ['a"b', 'a%b', 'a\nb', 'a\rb', 'a\u0000b']) {
+    assert.throws(
+      () => buildWindowsBatchCommandLine('C:\\safe\\agent.cmd', [unsafe]),
+      /Refusing to build a Windows batch command line/,
+      'unsafe argument must fail closed: ' + JSON.stringify(unsafe),
+    );
+  }
 });
 
 test('buildWindowsBatchCommandLine survives cmd.exe /s quote stripping', () => {
