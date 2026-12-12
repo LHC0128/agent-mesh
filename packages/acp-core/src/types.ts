@@ -42,6 +42,17 @@ export type AcpSessionUpdateListener = (notification: SessionNotification) => vo
 
 export type AcpTurnEventListener = (event: AcpTurnEvent) => void;
 
+/** A best-effort failure (observer, teardown, cleanup) reported by the ACP kernel. */
+export interface AcpDiagnosticEvent {
+  /** Stable, dot-separated origin of the failure, e.g. "connection.session-close". */
+  scope: string;
+  error: unknown;
+  /** ISO-8601 timestamp of the moment the failure was reported. */
+  timestamp: string;
+}
+
+export type AcpDiagnosticListener = (event: AcpDiagnosticEvent) => void;
+
 export interface AcpModelState {
   availableModels?: Array<{
     modelId: string;
@@ -131,6 +142,8 @@ export interface AcpConnectionOptions {
   onPermissionRequest?: AcpPermissionDecisionHandler;
   onSessionUpdate?: AcpSessionUpdateListener;
   requestTimeoutMs?: number;
+  /** Receives best-effort teardown/observer failures; omitted keeps them silent. */
+  onDiagnostic?: AcpDiagnosticListener;
 }
 
 export interface AcpProbeOptions {
@@ -139,6 +152,8 @@ export interface AcpProbeOptions {
   commandWaitMs?: number;
   /** Per-RPC timeout during probe. */
   timeoutMs?: number;
+  /** Receives teardown/cleanup failures; omitted keeps them silent. */
+  onDiagnostic?: AcpDiagnosticListener;
 }
 
 export interface AcpProbeReport {

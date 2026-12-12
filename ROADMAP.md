@@ -44,15 +44,9 @@ flowchart TB
 
 ---
 
-## 3. 架构红线：彻底放弃的 7 个坏模式
+## 3. 架构红线
 
-1. **禁止代工文件/命令虚拟层**：绝不用 MCP 接管文件读写或命令执行（不限文件大小、不限修改文件数、不限制命令并发槽）。
-2. **禁止没收原生工具或降格只读**：绝不传 `--tools ""`、绝不在 Worktree 写任务里禁用 `Edit`/`Write`/`Bash`。
-3. **禁止空隔离 `cwd` 与伪造 `HOME`**：绝不将进程 `cwd` 扔进空白运行目录，绝不覆盖 `HOME`/`USERPROFILE`/`APPDATA` 或封杀原生自定义项。
-4. **禁止中心化强导 Skill/MCP**：绝不强制把 Skill 导入私有 SQLite 再通过工具转发；跨 CLI 共享 Skill 仅靠文件系统原生目录或符号链接。
-5. **禁止独立 ESBuild 远端 Bundle 与磁盘文件信箱轮询**：进程内直连，通过 stdio 管道双向 JSON-RPC 通信。
-6. **禁止双轨权限仪式**：不叠第二套 Grant/Lease/Reconciliation 门禁，直接透传或按策略响应 ACP `session/request_permission`，以 Git 作为可逆安全网。
-7. **禁止将未公开私有目录 Hack 焊死在核心**：能力协商严格以 ACP `initialize` / `session/new` 通告为准，优雅降级。
+7 条红线中可机械检查的部分（启动参数、身份环境、子进程入口、软链接、危险默认值）由 `tools/guardrails/` 强制（`pnpm check`）；其余为人工判断底线，见 [AGENTS.md](AGENTS.md)。本节不再保留人工复述副本，避免与代码漂移。
 
 ---
 
@@ -95,7 +89,7 @@ flowchart TB
 ### Phase 3：横向协作 MCP + DSH 可视化面板 + Skill 原生软链同步
 - **目标**：补齐 Agent 间横向通信与日常可视化操作体验。
 - **交付**：
-  - [x] `packages/collab-mcp`（极薄协作 MCP，仅提供 `board_post` / `board_read` / `handoff_write` / `handoff_read` / `task_status_update`，通过 ACP `mcpServers` 增量挂载；双进程并发读写测试通过）
+  - ~~`packages/collab-mcp`~~（已彻底移除：已被 Phase 5 的 `@agent-mesh/swarm` + `@agent-mesh/swarm-mcp` 完整替代）
   - [x] DSH Web/Desktop 插件 UI 面板（`ctx.webServer` `/agent-mesh/` + `dsh.client` 浮窗入口 + SSE 实时流 + `ask_user` 审批队列 + Worktree 状态/Diff/一键 Merge）
   - [x] 一键 Skill 目录软链同步助手（`packages/skill-sync` 与 `pnpm skills:sync`，映射 `~/.agents/skills` / `.agents/skills` ↔ 各家原生 skills 目录）
   - [ ] 如有需要，补齐非原生 ACP CLI（如 MiniMax）的极薄外围 Shim

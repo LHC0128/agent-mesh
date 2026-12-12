@@ -7,11 +7,13 @@ import type {
   SessionNotification,
 } from '@agentclientprotocol/sdk';
 import { AcpConnection } from './client.js';
+import { reportDiagnostic } from './diagnostics.js';
 import type { AcpTurnEvent } from './events.js';
 import { findLaunchSpecViolation } from './launch-guard.js';
 import { RingBuffer } from './ring-buffer.js';
 import type {
   AcpAgentId,
+  AcpDiagnosticListener,
   AcpLaunchSpec,
   AcpNewSessionResult,
   AcpPermissionPolicy,
@@ -72,6 +74,8 @@ export interface AcpWarmPoolOptions {
   permissionPolicy?: AcpPermissionPolicy;
   /** Cap of notifications buffered per warm entry before handoff. Default 256. */
   maxBufferedNotifications?: number;
+  /** Receives best-effort warm/teardown/observer failures; omitted keeps them silent. */
+  onDiagnostic?: AcpDiagnosticListener;
 }
 
 export interface AcpWarmRequest {
@@ -370,6 +374,7 @@ export class AcpWarmPool {
   private readonly requestTimeoutMs: number;
   private readonly permissionPolicy: AcpPermissionPolicy;
   private readonly maxBufferedNotifications: number;
+  private readonly onDiagnostic: AcpDiagnosticListener | undefined;
 
   private readonly entries = new Map<string, WarmEntry>();
   private readonly byKey = new Map<string, Set<string>>();
@@ -417,6 +422,7 @@ export class AcpWarmPool {
       'maxBufferedNotifications',
     );
     this.permissionPolicy = options.permissionPolicy ?? 'deny_all';
+    this.onDiagnostic = options.onDiagnostic;
     this.startTimer();
   }
 
@@ -436,7 +442,10 @@ export class AcpWarmPool {
     const promise = this.warmInternal(request);
     this.inFlightWarms.add(promise);
     void promise
-      .catch(() => {})
+      .catch((error) => {
+        // The caller still gets the rejection; bookkeeping must not swallow it.
+        reportDiagnostic(this.onDiagnostic, 'pool.warm-rejected', error);
+      })
       .finally(() => {
         this.inFlightWarms.delete(promise);
       });
@@ -477,6 +486,7 @@ export class AcpWarmPool {
         cwd,
         permissionPolicy: this.permissionPolicy,
         requestTimeoutMs: this.requestTimeoutMs,
+        onDiagnostic: this.onDiagnostic,
       });
       entry.attach(conn);
       void conn.exited.then(() => this.handleProcessExit(entry));
@@ -516,7 +526,10 @@ export class AcpWarmPool {
       }
       const stderrTail = conn?.stderrTail();
       if (conn) {
-        await conn.close().catch(() => {});
+        await conn.close().catch((error) => {
+          // Warm already failed; the cleanup failure must not replace the warm error.
+          reportDiagnostic(this.onDiagnostic, 'pool.warm-teardown', error);
+        });
       }
       const poolError =
         error instanceof AcpWarmPoolError
@@ -692,7 +705,14 @@ export class AcpWarmPool {
       });
     }
 
-    await Promise.all(rest.map((entry) => this.destroy(entry, 'drain').catch(() => {})));
+    await Promise.all(
+      rest.map((entry) =>
+        this.destroy(entry, 'drain').catch((error) => {
+          // Drain must keep tearing down the remaining entries.
+          reportDiagnostic(this.onDiagnostic, 'pool.drain-destroy', error);
+        }),
+      ),
+    );
     await Promise.allSettled([...this.inFlightWarms]);
     await Promise.allSettled([...this.pendingDestroys]);
   }
@@ -739,8 +759,9 @@ export class AcpWarmPool {
     for (const listener of this.listeners) {
       try {
         listener(event);
-      } catch {
+      } catch (error) {
         // Observer errors must not break pool lifecycle.
+        reportDiagnostic(this.onDiagnostic, 'pool.event-listener', error);
       }
     }
   }
@@ -824,7 +845,10 @@ export class AcpWarmPool {
       if (entry.state !== 'idle') continue;
       if (now - entry.idleSince < this.idleTimeoutMs) continue;
       expired += 1;
-      void this.destroy(entry, 'idle_timeout').catch(() => {});
+      void this.destroy(entry, 'idle_timeout').catch((error) => {
+        // The sweep must keep expiring the other idle entries.
+        reportDiagnostic(this.onDiagnostic, 'pool.idle-timeout-destroy', error);
+      });
     }
     return expired;
   }
@@ -836,7 +860,10 @@ export class AcpWarmPool {
       if (!entry.dead && entry.hasSession) {
         await conn.closeSessionBestEffort(entry.session.sessionId);
       }
-      await conn.close().catch(() => {});
+      await conn.close().catch((error) => {
+        // Termination is final for the entry; the failure still needs to be observable.
+        reportDiagnostic(this.onDiagnostic, 'pool.entry-terminate', error);
+      });
     })();
     this.pendingDestroys.add(promise);
     void promise.finally(() => {

@@ -12,7 +12,8 @@ export interface ProfileInstallDeps {
     args: string[],
     cwd: string,
   ): { status: number; stdout: string; stderr: string };
-  isDshAppRunning(): boolean;
+  /** Tri-state DSH probe: anything except `not_running` must block the install by default. */
+  isDshAppRunning(): DshAppState;
   resolveFrom(profileDir: string, specifier: string): boolean;
 }
 
@@ -21,6 +22,8 @@ export interface ProfileInstallOptions {
   /** pnpm entry script; must be the one DSH ships with unless `allowForeignPnpm` is set. */
   pnpmPath?: string;
   allowForeignPnpm?: boolean;
+  /** Operator attestation that DSH is closed; only an explicit `true` overrides a running/unknown probe. */
+  assumeDshClosed?: boolean;
   deps?: Partial<ProfileInstallDeps>;
 }
 
@@ -45,6 +48,46 @@ export class ProfileInstallError extends Error {
     super(`${message}\nCorrect approach: ${remedy}`);
     this.name = 'ProfileInstallError';
     this.remedy = remedy;
+  }
+}
+
+export type DshAppState = 'running' | 'not_running' | 'unknown';
+
+/** Environment the DSH process probe reads; injectable so the mapping is testable off-Windows. */
+export interface DshAppProbeEnv {
+  platform: string;
+  runTasklist(): unknown;
+}
+
+const DSH_IMAGE_NAME = 'DeepSeek Harness.exe';
+
+function classifyTasklistOutput(output: unknown): DshAppState {
+  if (typeof output !== 'string' || output.trim() === '') return 'unknown';
+  return output.includes(DSH_IMAGE_NAME) ? 'running' : 'not_running';
+}
+
+function defaultDshAppProbe(): DshAppProbeEnv {
+  return {
+    platform: process.platform,
+    runTasklist: () =>
+      execFileSync('tasklist', ['/FI', `IMAGENAME eq ${DSH_IMAGE_NAME}`], {
+        encoding: 'utf8',
+        windowsHide: true,
+      }),
+  };
+}
+
+/**
+ * Only a successful `tasklist` run that definitely does not list DSH may report `not_running`;
+ * an unsupported platform or a failed/unparseable run is `unknown`, which callers must treat as
+ * "possibly running", never as "closed".
+ */
+export function isDshAppRunning(env: DshAppProbeEnv = defaultDshAppProbe()): DshAppState {
+  if (env.platform !== 'win32') return 'unknown';
+  try {
+    return classifyTasklistOutput(env.runTasklist());
+  } catch {
+    return 'unknown';
   }
 }
 
@@ -80,17 +123,7 @@ function defaultDeps(): ProfileInstallDeps {
         };
       }
     },
-    isDshAppRunning: () => {
-      if (process.platform !== 'win32') return false;
-      try {
-        const out = execFileSync('tasklist', ['/FI', 'IMAGENAME eq DeepSeek Harness.exe'], {
-          encoding: 'utf8',
-        });
-        return out.includes('DeepSeek Harness.exe');
-      } catch {
-        return false;
-      }
-    },
+    isDshAppRunning: () => isDshAppRunning(),
     resolveFrom: (profileDir, specifier) =>
       fs.existsSync(
         path.join(profileDir, 'node_modules', ...specifier.split('/'), 'package.json'),
@@ -170,10 +203,13 @@ export function installProfileBundles(options: ProfileInstallOptions): {
   const d = withDeps(options.deps);
   readProfileManifest(options.profileDir, options.deps);
 
-  if (d.isDshAppRunning()) {
+  const dshState = d.isDshAppRunning();
+  if (dshState !== 'not_running' && options.assumeDshClosed !== true) {
     throw new ProfileInstallError(
-      'DSH is running, so its profile files are locked.',
-      'quit DSH completely (including the tray icon) and run this again; installing while DSH runs can leave node_modules half-emptied.',
+      dshState === 'running'
+        ? 'DSH is running, so its profile files are locked.'
+        : 'Cannot confirm DSH is closed before touching its profile: the running-state probe returned "unknown" (tasklist failed, returned unparseable output, or this is not Windows), so DSH may still be holding the files.',
+      'quit DSH completely (including the tray icon), confirm in Task Manager that no "DeepSeek Harness.exe" process remains, then run this again; installing while DSH runs can leave node_modules half-emptied. Pass assumeDshClosed: true (CLI: --assume-dsh-closed) only after independently confirming DSH is closed.',
     );
   }
 

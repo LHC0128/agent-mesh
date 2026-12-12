@@ -112,7 +112,7 @@ test('parallel createWorktree, listWorktrees, diffWorktree, mergeWorktree (dryRu
     assert.equal(truncatedDiff.truncated, true);
     assert.ok(Buffer.byteLength(truncatedDiff.diffText, 'utf8') <= 16);
 
-    // Dry-run merge of wtA (autoCommitDirty commits wtA changes on wtA.branch without touching main)
+    // Dry-run merge mutates NOTHING: no main commit, and the worktree stays dirty (no auto-commit).
     const dryA = await mergeWorktree(wtA, { dryRun: true });
     assert.deepEqual(dryA, {
       ok: true,
@@ -123,9 +123,20 @@ test('parallel createWorktree, listWorktrees, diffWorktree, mergeWorktree (dryRu
     const afterDryInfo = await inspectRepo(repoDir);
     assert.equal(afterDryInfo.headCommit, baseInfo.headCommit);
     assert.equal(afterDryInfo.dirtyCount, 0);
+    const wtAfterDry = await diffWorktree(wtA.worktreePath);
+    assert.deepEqual(wtAfterDry.untrackedFiles, ['alpha.txt']);
 
-    // Real merge of wtA into main
-    const mergeA = await mergeWorktree(wtA, { commitMessage: 'Merge alpha work' });
+    // Omitting options is a dry-run too: destructive work must be opted into explicitly.
+    const implicitDry = await mergeWorktree(wtA);
+    assert.deepEqual(implicitDry, { ok: true, merged: false, dryRun: true, conflictedFiles: [] });
+    assert.equal((await inspectRepo(repoDir)).headCommit, baseInfo.headCommit);
+
+    // Real merge of wtA into main (explicit opt-in; dirty worktree committed only on request)
+    const mergeA = await mergeWorktree(wtA, {
+      dryRun: false,
+      autoCommitDirty: true,
+      commitMessage: 'Merge alpha work',
+    });
     assert.equal(mergeA.ok, true);
     if (mergeA.ok && mergeA.merged) {
       assert.equal(mergeA.strategy, 'merge');
@@ -139,6 +150,8 @@ test('parallel createWorktree, listWorktrees, diffWorktree, mergeWorktree (dryRu
     assert.equal(dryB.dryRun, true);
 
     const mergeB = await mergeWorktree(wtB, {
+      dryRun: false,
+      autoCommitDirty: true,
       strategy: 'squash',
       commitMessage: 'Squash beta work',
     });
@@ -177,7 +190,11 @@ test('parallel createWorktree, listWorktrees, diffWorktree, mergeWorktree (dryRu
     await fs.writeFile(path.join(wtC.worktreePath, 'ff.txt'), 'fast-forward\n', 'utf8');
     const dryFf = await mergeWorktree(wtC, { strategy: 'ff-only', dryRun: true });
     assert.equal(dryFf.ok, true);
-    const mergeFf = await mergeWorktree(wtC, { strategy: 'ff-only' });
+    const mergeFf = await mergeWorktree(wtC, {
+      dryRun: false,
+      autoCommitDirty: true,
+      strategy: 'ff-only',
+    });
     assert.equal(mergeFf.ok, true);
     if (mergeFf.ok && mergeFf.merged) {
       assert.equal(mergeFf.strategy, 'ff-only');
@@ -205,8 +222,10 @@ test('conflict detection in dryRun and real merge safely aborts and leaves main 
     await git(['commit', '-m', 'main edits shared.txt'], repoDir);
     const mainHeadBefore = (await inspectRepo(repoDir)).headCommit;
 
-    // Conflicting edit in worktree (left dirty to also verify autoCommitDirty)
+    // Conflicting edit committed on the worktree branch (dry-run must never auto-commit).
     await fs.writeFile(path.join(wt.worktreePath, 'shared.txt'), 'worktree version\n', 'utf8');
+    await git(['add', 'shared.txt'], wt.worktreePath);
+    await git(['-c', 'user.name=Agent Mesh Test', '-c', 'user.email=test@agent-mesh.local', 'commit', '-m', 'worktree edits shared.txt'], wt.worktreePath);
 
     // Dry-run conflict detection
     const dryConflict = await mergeWorktree(wt, { dryRun: true });
@@ -222,7 +241,7 @@ test('conflict detection in dryRun and real merge safely aborts and leaves main 
     assert.equal(afterDry.dirtyCount, 0);
 
     // Real merge conflict must abort cleanly
-    const realConflict = await mergeWorktree(wt, { strategy: 'merge' });
+    const realConflict = await mergeWorktree(wt, { dryRun: false, strategy: 'merge' });
     assert.equal(realConflict.ok, false);
     assert.equal(realConflict.merged, false);
     assert.deepEqual(realConflict.conflictedFiles, ['shared.txt']);
@@ -234,7 +253,7 @@ test('conflict detection in dryRun and real merge safely aborts and leaves main 
     assert.equal(await fs.readFile(path.join(repoDir, 'shared.txt'), 'utf8'), 'main version\n');
 
     // Squash conflict must also abort cleanly without leaving staged/unmerged files
-    const squashConflict = await mergeWorktree(wt, { strategy: 'squash' });
+    const squashConflict = await mergeWorktree(wt, { dryRun: false, strategy: 'squash' });
     assert.equal(squashConflict.ok, false);
     assert.equal(squashConflict.merged, false);
     assert.deepEqual(squashConflict.conflictedFiles, ['shared.txt']);

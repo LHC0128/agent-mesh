@@ -2,9 +2,15 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
 import { findLaunchSpecViolation } from '@agent-mesh/acp-core';
+import { CLAUDE_ACP_SPEC } from '../dist/agents/claude.js';
+import { CODEX_ACP_SPEC } from '../dist/agents/codex.js';
+import { defineOfficialAcpAdapter } from '../dist/agents/official-acp.js';
 import {
   BUILTIN_ADAPTERS,
   buildAdapterLaunchSpec,
+  claudeAdapter,
+  codexAdapter,
+  discoverAdapter,
   discoverAllAdapters,
   findAdapter,
   getAdapterDefinition,
@@ -173,5 +179,161 @@ test('registry guardrails reject adapters whose launch spec cripples tools or fa
     );
   } finally {
     disposeBadEnv();
+  }
+});
+
+const OFFICIAL_ACP_HOME = '/fake-home';
+const OFFICIAL_ACP_LOCAL_APP_DATA = '/fake-local';
+const OFFICIAL_ACP_APP_DATA = '/fake-appdata';
+
+function officialAcpContext(platform) {
+  return {
+    platform,
+    homeDir: OFFICIAL_ACP_HOME,
+    localAppData: OFFICIAL_ACP_LOCAL_APP_DATA,
+    env: { PATH: '', APPDATA: OFFICIAL_ACP_APP_DATA },
+  };
+}
+
+function expectedWindowsPaths(expected) {
+  const stem = expected.binNames[0];
+  return [
+    path.join(OFFICIAL_ACP_APP_DATA, 'npm', `${stem}.cmd`),
+    path.join(OFFICIAL_ACP_LOCAL_APP_DATA, 'pnpm', `${stem}.cmd`),
+    path.join(OFFICIAL_ACP_HOME, '.local', 'bin', `${stem}.exe`),
+    path.join(OFFICIAL_ACP_HOME, '.local', 'bin', `${stem}.cmd`),
+    ...expected.win32Extra.map((relativePath) =>
+      path.join(OFFICIAL_ACP_HOME, ...relativePath.split('/')),
+    ),
+  ];
+}
+
+function expectedPosixPaths(expected) {
+  const stem = expected.binNames[0];
+  return [
+    path.join(OFFICIAL_ACP_HOME, '.local', 'bin', stem),
+    ...expected.posixExtra.map((relativePath) =>
+      path.join(OFFICIAL_ACP_HOME, ...relativePath.split('/')),
+    ),
+    `/usr/local/bin/${stem}`,
+  ];
+}
+
+const OFFICIAL_ACP_EXPECTED = {
+  codex: {
+    title: 'Codex (codex-acp)',
+    shortName: 'Codex',
+    binNames: ['codex-acp'],
+    args: [],
+    missingNote: '需要安装官方 ACP 适配器 @agentclientprotocol/codex-acp（提供 codex-acp）。',
+    readyNote:
+      'Official ACP adapter (@agentclientprotocol/codex-acp); uses real HOME and native Codex config.',
+    win32Extra: ['.cargo/bin/codex-acp.exe'],
+    posixExtra: ['.cargo/bin/codex-acp'],
+    skillDirs: {
+      global: {
+        label: 'Codex (global)',
+        dir: path.join(OFFICIAL_ACP_HOME, '.codex', 'skills'),
+        optional: true,
+        protectedEntries: ['.system'],
+        notes: 'Preserves built-in .system directory.',
+      },
+    },
+  },
+  claude: {
+    title: 'Claude Code (claude-agent-acp)',
+    shortName: 'Claude Code',
+    binNames: ['claude-agent-acp'],
+    args: [],
+    missingNote:
+      '需要安装官方 ACP 适配器 @agentclientprotocol/claude-agent-acp（提供 claude-agent-acp）。',
+    readyNote:
+      'Official ACP adapter (@agentclientprotocol/claude-agent-acp); uses real HOME and native Claude Code config.',
+    win32Extra: [],
+    posixExtra: [],
+    skillDirs: {
+      global: {
+        label: 'Claude Code (global)',
+        dir: path.join(OFFICIAL_ACP_HOME, '.claude', 'skills'),
+        optional: true,
+        protectedEntries: [],
+      },
+      project: {
+        label: 'Claude Code (project)',
+        dir: path.join('/fake-project', '.claude', 'skills'),
+        optional: true,
+        protectedEntries: [],
+      },
+    },
+  },
+};
+
+test('official ACP adapters stay one declarative spec table: codex/claude are factory(spec) output', () => {
+  const cases = [
+    { id: 'codex', adapter: codexAdapter, spec: CODEX_ACP_SPEC, expected: OFFICIAL_ACP_EXPECTED.codex },
+    { id: 'claude', adapter: claudeAdapter, spec: CLAUDE_ACP_SPEC, expected: OFFICIAL_ACP_EXPECTED.claude },
+  ];
+  const win32 = officialAcpContext('win32');
+  const posix = officialAcpContext('linux');
+
+  for (const { id, adapter, spec, expected } of cases) {
+    const command = path.join('/custom-bin', id);
+    const rebuilt = defineOfficialAcpAdapter(spec);
+    assert.equal(adapter.tier, 'official-acp-adapter');
+    assert.equal(adapter.primary, false);
+
+    for (const ctx of [win32, posix]) {
+      assert.deepEqual(
+        discoverAdapter(adapter, ctx),
+        discoverAdapter(rebuilt, ctx),
+        `${id}: discovery on ${ctx.platform} must be the shared factory output`,
+      );
+    }
+    assert.deepEqual(
+      adapter.buildLaunchSpec(command, win32),
+      rebuilt.buildLaunchSpec(command, win32),
+      `${id}: launch spec must be the shared factory output`,
+    );
+
+    // The spec table is the single source; a silent per-adapter edit fails here.
+    assert.deepEqual(spec.binNames, expected.binNames);
+    assert.deepEqual(spec.args, expected.args);
+    assert.equal(spec.title, expected.title);
+    assert.equal(spec.shortName, expected.shortName);
+    assert.equal(spec.missingNote, expected.missingNote);
+    assert.equal(spec.readyNote, expected.readyNote);
+    assert.deepEqual([...(spec.extraHomeCandidates?.win32 ?? [])], expected.win32Extra);
+    assert.deepEqual([...(spec.extraHomeCandidates?.posix ?? [])], expected.posixExtra);
+
+    const launch = adapter.buildLaunchSpec(command, win32);
+    assert.equal(launch.title, expected.title);
+    assert.deepEqual(launch.args, expected.args);
+    assert.equal(launch.notes, expected.readyNote);
+    assert.equal(launch.env, undefined);
+
+    const win32Discovery = discoverAdapter(adapter, win32);
+    assert.equal(win32Discovery.found, false);
+    assert.equal(win32Discovery.notes, expected.missingNote);
+    assert.deepEqual(win32Discovery.searchedPaths, expectedWindowsPaths(expected));
+
+    const posixDiscovery = discoverAdapter(adapter, posix);
+    assert.equal(posixDiscovery.found, false);
+    assert.equal(posixDiscovery.notes, expected.missingNote);
+    assert.deepEqual(posixDiscovery.searchedPaths, expectedPosixPaths(expected));
+
+    assert.deepEqual(
+      Object.keys(adapter.skillDirs ?? {}).sort(),
+      Object.keys(expected.skillDirs).sort(),
+    );
+    for (const [scope, dirEntry] of Object.entries(expected.skillDirs)) {
+      const actual = adapter.skillDirs?.[scope];
+      assert.ok(actual, `${id}: missing ${scope} skill dir`);
+      assert.equal(actual.label, dirEntry.label);
+      assert.equal(actual.optional, dirEntry.optional);
+      assert.deepEqual(actual.protectedEntries ?? [], dirEntry.protectedEntries);
+      assert.equal(actual.notes, dirEntry.notes);
+      const baseDir = scope === 'project' ? '/fake-project' : OFFICIAL_ACP_HOME;
+      assert.equal(actual.resolveDir(baseDir), dirEntry.dir);
+    }
   }
 });

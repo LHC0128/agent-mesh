@@ -7,6 +7,7 @@ import {
   ProfileInstallError,
   assertProfileBundles,
   installProfileBundles,
+  isDshAppRunning,
   readProfileManifest,
   verifyProfileBundles,
 } from '../dist/index.js';
@@ -28,7 +29,7 @@ function makeDeps(overrides = {}) {
       calls.push({ pnpmPath, args, cwd });
       return { status: 0, stdout: args[0] === '--version' ? '11.28.5\n' : 'done', stderr: '' };
     },
-    isDshAppRunning: () => false,
+    isDshAppRunning: () => 'not_running',
     resolveFrom: () => true,
     ...overrides,
   };
@@ -106,7 +107,7 @@ describe('profile verification', () => {
 
 describe('profile install preflight', () => {
   it('refuses to install while DSH is running', () => {
-    const { deps, calls } = makeDeps({ isDshAppRunning: () => true });
+    const { deps, calls } = makeDeps({ isDshAppRunning: () => 'running' });
     assert.throws(
       () => installProfileBundles({ profileDir: PROFILE_DIR, deps }),
       (error) =>
@@ -186,5 +187,120 @@ describe('profile install', () => {
         /REMOVE_MODULES_DIR/.test(error.message) &&
         /do not retry blindly/.test(error.remedy),
     );
+  });
+});
+
+describe('DSH running-state probe', () => {
+  it('reports running only when tasklist lists the DSH image', () => {
+    assert.equal(
+      isDshAppRunning({
+        platform: 'win32',
+        runTasklist: () => 'DeepSeek Harness.exe   4242 Console   1  123,456 K',
+      }),
+      'running',
+    );
+  });
+
+  it('reports not_running only when tasklist succeeds without the DSH image', () => {
+    assert.equal(
+      isDshAppRunning({
+        platform: 'win32',
+        runTasklist: () => 'INFO: No tasks are running which match the specified criteria.',
+      }),
+      'not_running',
+    );
+  });
+
+  it('reports unknown instead of not_running on unsupported platforms', () => {
+    let probed = false;
+    const state = isDshAppRunning({
+      platform: 'linux',
+      runTasklist: () => {
+        probed = true;
+        return '';
+      },
+    });
+    assert.equal(state, 'unknown');
+    assert.equal(probed, false, 'tasklist must not run on unsupported platforms');
+  });
+
+  it('reports unknown instead of not_running when tasklist exits non-zero', () => {
+    const error = new Error('tasklist exited with code 1');
+    error.status = 1;
+    assert.equal(
+      isDshAppRunning({
+        platform: 'win32',
+        runTasklist: () => {
+          throw error;
+        },
+      }),
+      'unknown',
+    );
+  });
+
+  it('reports unknown when tasklist output cannot be parsed', () => {
+    for (const output of ['', '   ', undefined, null, 42]) {
+      assert.equal(
+        isDshAppRunning({ platform: 'win32', runTasklist: () => output }),
+        'unknown',
+        'output ' + String(output) + ' must not be read as not_running',
+      );
+    }
+  });
+});
+
+describe('profile install runtime gate', () => {
+  const cases = [
+    { state: 'running', assume: false, installRuns: false, message: /DSH is running/, remedy: /quit DSH completely/ },
+    { state: 'unknown', assume: false, installRuns: false, message: /probe returned "unknown"/, remedy: /--assume-dsh-closed/ },
+    { state: 'running', assume: true, installRuns: true },
+    { state: 'unknown', assume: true, installRuns: true },
+    { state: 'not_running', assume: false, installRuns: true },
+    { state: 'not_running', assume: true, installRuns: true },
+  ];
+
+  for (const testCase of cases) {
+    it(testCase.state + ' with assumeDshClosed=' + testCase.assume + (testCase.installRuns ? ' installs' : ' refuses'), () => {
+      const { deps, calls } = makeDeps({ isDshAppRunning: () => testCase.state });
+      const options = {
+        profileDir: PROFILE_DIR,
+        deps,
+        ...(testCase.assume ? { assumeDshClosed: true } : {}),
+      };
+      if (testCase.installRuns) {
+        const result = installProfileBundles(options);
+        assert.equal(result.installed, 2);
+        assert.deepEqual(calls.map((call) => call.args), [['--version'], ['install']]);
+        return;
+      }
+      assert.throws(
+        () => installProfileBundles(options),
+        (error) =>
+          error instanceof ProfileInstallError &&
+          testCase.message.test(error.message) &&
+          testCase.remedy.test(error.remedy),
+      );
+      assert.equal(calls.length, 0, 'no pnpm command may run while the runtime state is unconfirmed');
+    });
+  }
+
+  it('does not accept a truthy non-boolean as the closed-DSH attestation', () => {
+    const { deps, calls } = makeDeps({ isDshAppRunning: () => 'unknown' });
+    assert.throws(
+      () => installProfileBundles({ profileDir: PROFILE_DIR, deps, assumeDshClosed: 'true' }),
+      (error) => error instanceof ProfileInstallError && /probe returned "unknown"/.test(error.message),
+    );
+    assert.equal(calls.length, 0, 'a string is not an explicit boolean attestation');
+  });
+
+  it('keeps verification read-only: it never probes the DSH running state', () => {
+    const { deps, calls } = makeDeps({
+      isDshAppRunning: () => {
+        throw new Error('verifyProfileBundles must not consult the DSH running state');
+      },
+    });
+    const result = verifyProfileBundles({ profileDir: PROFILE_DIR, deps });
+    assert.deepEqual(result.dependencies, ['pkg-a', 'pkg-b']);
+    assert.equal(calls.length, 0);
   });
 });

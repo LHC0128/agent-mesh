@@ -1,9 +1,9 @@
 import { readFile, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { AcpPromptContent } from '@agent-mesh/acp-core';
+import type { AcpPermissionPolicy, AcpPromptContent } from '@agent-mesh/acp-core';
 import type { CordisLikeContext } from './dsh-bridge.js';
+import { isAcpPermissionPolicy } from './permissions.js';
 import {
-  listProjectFiles,
   normalizePromptContent,
   type AgentMeshPluginConfig,
   type AgentMeshService,
@@ -107,6 +107,30 @@ function optionalString(obj: Record<string, unknown>, key: string): string | und
   return typeof val === 'string' && val.trim() ? val : undefined;
 }
 
+/**
+ * Destructive flags are never coerced: Boolean("false") is true, which would turn a
+ * safety check into a real merge/force-delete. Missing values use the safe default.
+ */
+function optionalBoolean(obj: Record<string, unknown>, key: string, fallback: boolean): boolean {
+  const val = obj[key];
+  if (val === undefined) return fallback;
+  if (typeof val !== 'boolean') {
+    throw new HttpError(400, `Field '${key}' must be a boolean.`);
+  }
+  return val;
+}
+
+function permissionPolicyFrom(service: AgentMeshService, value: unknown): AcpPermissionPolicy {
+  if (value === undefined) return service.getSettings().defaultPermissionPolicy;
+  if (!isAcpPermissionPolicy(value)) {
+    throw new HttpError(
+      400,
+      "Field 'permissionPolicy' must be one of 'ask_user', 'auto_allow', 'read_only', 'deny_all'.",
+    );
+  }
+  return value;
+}
+
 function parsePromptContent(body: Record<string, unknown>): AcpPromptContent[] {
   try {
     return normalizePromptContent(body.content);
@@ -164,6 +188,15 @@ function stringList(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const out = value.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()));
   return out.length > 0 ? out : undefined;
+}
+
+/**
+ * verifyCommands are executed by the host gate, so empty/shell-looking entries must reach the
+ * validator instead of being silently dropped here; it fails closed with a 400.
+ */
+function verifyCommandList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.filter((item): item is string => typeof item === 'string');
 }
 
 function parseSwarmSlots(value: unknown): SwarmSlotPreference[] | undefined {
@@ -436,8 +469,7 @@ export function registerDshWebPanel(
         }
         const limitRaw = Number(url.searchParams.get('limit'));
         try {
-          const result = await listProjectFiles({
-            cwd,
+          const result = await service.listProjectFiles(cwd, {
             query: url.searchParams.get('q') ?? undefined,
             limit: Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : 50,
           });
@@ -540,13 +572,15 @@ export function registerDshWebPanel(
         const body = await readJsonBody(req);
         const adapterId = requiredString(body, 'adapterId');
         const cwd = requiredString(body, 'cwd');
-        const workspaceMode = body.workspaceMode === 'worktree' ? 'worktree' : 'inherit';
-        const permissionPolicy =
-          body.permissionPolicy === 'read_only' ||
-          body.permissionPolicy === 'deny_all' ||
-          body.permissionPolicy === 'ask_user'
-            ? body.permissionPolicy
-            : 'auto_allow';
+        const workspaceMode =
+          body.workspaceMode === undefined
+            ? 'inherit'
+            : body.workspaceMode === 'worktree' || body.workspaceMode === 'inherit'
+              ? body.workspaceMode
+              : (() => {
+                  throw new HttpError(400, "Field 'workspaceMode' must be 'inherit' or 'worktree'.");
+                })();
+        const permissionPolicy = permissionPolicyFrom(service, body.permissionPolicy);
         const view = await service.spawnSession({
           adapterId,
           cwd,
@@ -554,9 +588,6 @@ export function registerDshWebPanel(
           label: optionalString(body, 'label'),
           baseRef: optionalString(body, 'baseRef'),
           permissionPolicy,
-          enableCollabBoard: Boolean(body.enableCollabBoard),
-          boardFile: optionalString(body, 'boardFile'),
-          agentName: optionalString(body, 'agentName'),
           modeId: optionalString(body, 'modeId'),
           modelId: optionalString(body, 'modelId'),
           reasoningEffort: optionalString(body, 'reasoningEffort'),
@@ -612,18 +643,14 @@ export function registerDshWebPanel(
         const sessionId = decodeURIComponent(policyMatch[1]);
         const body = await readJsonBody(req);
         const permissionPolicy =
-          body.permissionPolicy === 'auto_allow' ||
-          body.permissionPolicy === 'read_only' ||
-          body.permissionPolicy === 'deny_all' ||
-          body.permissionPolicy === 'ask_user'
-            ? body.permissionPolicy
-            : undefined;
-        if (!permissionPolicy) {
-          throw new HttpError(
-            400,
-            "Field 'permissionPolicy' must be one of 'ask_user', 'auto_allow', 'read_only', 'deny_all'.",
-          );
-        }
+          body.permissionPolicy === undefined
+            ? (() => {
+                throw new HttpError(
+                  400,
+                  "Field 'permissionPolicy' must be one of 'ask_user', 'auto_allow', 'read_only', 'deny_all'.",
+                );
+              })()
+            : permissionPolicyFrom(service, body.permissionPolicy);
         const session = service.setPermissionPolicy(sessionId, permissionPolicy);
         sendJson(res, 200, { ok: true, session });
         return;
@@ -665,13 +692,19 @@ export function registerDshWebPanel(
         const sessionId = decodeURIComponent(mergeMatch[1]);
         const body = await readJsonBody(req);
         const strategy =
-          body.strategy === 'ff-only' || body.strategy === 'squash' ? body.strategy : 'merge';
+          body.strategy === undefined
+            ? 'merge'
+            : body.strategy === 'ff-only' || body.strategy === 'squash' || body.strategy === 'merge'
+              ? body.strategy
+              : (() => {
+                  throw new HttpError(400, "Field 'strategy' must be 'merge', 'ff-only' or 'squash'.");
+                })();
         const result = await service.merge(sessionId, {
           targetBranch: optionalString(body, 'targetBranch'),
           strategy,
-          dryRun: Boolean(body.dryRun),
-          autoCommitDirty:
-            typeof body.autoCommitDirty === 'boolean' ? body.autoCommitDirty : true,
+          // Safe default: merging is destructive, so dry-run unless the caller opted in.
+          dryRun: optionalBoolean(body, 'dryRun', true),
+          autoCommitDirty: optionalBoolean(body, 'autoCommitDirty', false),
           commitMessage: optionalString(body, 'commitMessage'),
         });
         sendJson(res, 200, result);
@@ -683,9 +716,9 @@ export function registerDshWebPanel(
         const sessionId = decodeURIComponent(closeMatch[1]);
         const body = await readJsonBody(req);
         await service.closeSession(sessionId, {
-          removeWorktree: Boolean(body.removeWorktree),
-          deleteBranch: Boolean(body.deleteBranch),
-          force: Boolean(body.force),
+          removeWorktree: optionalBoolean(body, 'removeWorktree', false),
+          deleteBranch: optionalBoolean(body, 'deleteBranch', false),
+          force: optionalBoolean(body, 'force', false),
         });
         sendJson(res, 200, { ok: true, sessionId });
         return;
@@ -708,16 +741,6 @@ export function registerDshWebPanel(
           throw new HttpError(404, `Pending approval not found: ${approvalId}`);
         }
         sendJson(res, 200, { ok: true, approvalId, resolution });
-        return;
-      }
-
-      if (pathname === '/agent-mesh/api/board' && method === 'GET') {
-        const file = url.searchParams.get('file');
-        if (!file || !file.trim()) {
-          throw new HttpError(400, "Missing required query parameter 'file'.");
-        }
-        const data = await service.readCollabBoard(file);
-        sendJson(res, 200, data);
         return;
       }
 
@@ -745,9 +768,9 @@ export function registerDshWebPanel(
           scope,
           projectDir: optionalString(body, 'projectDir'),
           targets,
-          dryRun: Boolean(body.dryRun),
-          prune: Boolean(body.prune),
-          includeOptional: Boolean(body.includeOptional),
+          dryRun: optionalBoolean(body, 'dryRun', true),
+          prune: optionalBoolean(body, 'prune', false),
+          includeOptional: optionalBoolean(body, 'includeOptional', false),
         });
         sendJson(res, 200, result);
         return;
@@ -757,7 +780,11 @@ export function registerDshWebPanel(
         if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
         if (method === 'GET') {
           // Detail is inlined so a client renders every swarm with one request instead of N+1.
-          sendJson(res, 200, { swarms: swarmService.listDetails() });
+          // Recovered swarms are read-only crash forensics: display only, never auto-resumed.
+          sendJson(res, 200, {
+            swarms: swarmService.listDetails(),
+            recovered: await swarmService.listRecoveredSwarms(),
+          });
           return;
         }
         if (method === 'POST') {
@@ -832,13 +859,33 @@ export function registerDshWebPanel(
             ...(stringList(body.allowedAdapters) ? { allowedAdapters: stringList(body.allowedAdapters) } : {}),
             ...(slots ? { slots } : {}),
             ...(permissionCeiling ? { permissionCeiling } : {}),
-            ...(stringList(body.verifyCommands) ? { verifyCommands: stringList(body.verifyCommands) } : {}),
+            ...(verifyCommandList(body.verifyCommands)
+              ? { verifyCommands: verifyCommandList(body.verifyCommands) }
+              : {}),
             ...(verifyTimeoutMs !== undefined ? { verifyTimeoutMs } : {}),
             ...(loopPolicy && Object.keys(loopPolicy).length > 0 ? { loopPolicy } : {}),
           });
           sendJson(res, 201, started);
           return;
         }
+      }
+
+      const recoveredBoardMatch =
+        /^\/agent-mesh\/api\/swarms\/recovered\/([^/]+)\/board$/.exec(pathname);
+      if (recoveredBoardMatch && method === 'GET') {
+        if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
+        const swarmId = decodeURIComponent(recoveredBoardMatch[1]);
+        const fromSeqRaw = Number(url.searchParams.get('fromSeq'));
+        const limitRaw = Number(url.searchParams.get('limit'));
+        // Read-only: invalid ids throw SwarmError(INVALID_REQUEST) and map to 400 below.
+        const messages = await swarmService.readRecoveredBoard(swarmId, {
+          ...(Number.isFinite(fromSeqRaw) && fromSeqRaw >= 1
+            ? { fromSeq: Math.floor(fromSeqRaw) }
+            : {}),
+          ...(Number.isFinite(limitRaw) && limitRaw >= 1 ? { limit: Math.floor(limitRaw) } : {}),
+        });
+        sendJson(res, 200, { swarmId, messages });
+        return;
       }
 
       const swarmDetailMatch = /^\/agent-mesh\/api\/swarms\/([^/]+)$/.exec(pathname);

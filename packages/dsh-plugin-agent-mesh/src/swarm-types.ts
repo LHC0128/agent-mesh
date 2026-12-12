@@ -1,0 +1,347 @@
+import type {
+  AcpPermissionPolicy,
+  AcpPrewarmedSession,
+  McpServer,
+} from '@agent-mesh/acp-core';
+import type {
+  SwarmBoardMessage,
+  SwarmJoinGroup,
+  SwarmLoopEdge,
+  SwarmLoopPolicy,
+  SwarmMemberRecord,
+  SwarmPermission,
+  SwarmPlannedWake,
+  SwarmPostKind,
+  SwarmPostResult,
+  SwarmPriority,
+  SwarmRecord,
+  SwarmSnapshot,
+  SwarmStatus,
+  SwarmStore,
+  SwarmWorkspaceMode,
+} from '@agent-mesh/swarm';
+import type { ManagedWorktree } from '@agent-mesh/worktree-manager';
+
+import type { WorktreeGateReport } from './worktree-gate.js';
+
+/** Shared state/event/request contracts and tuning constants of the swarm layer. */
+
+export const SWARM_MCP_SERVER_NAME = 'agent-mesh-swarm';
+export const SWARM_TOOL_TITLE_RE = /\bswarm_(status|post|read_board|spawn)\b/i;
+/** Host-native wait tools (e.g. DSH `wait_agent`) that cannot see Agent Mesh board wakes. */
+export const HOST_WAIT_TOOL_RE = /\bwait(?:[_ ]+for)?[_ ]+agents?\b/i;
+/**
+ * Host-native subagent spawn/launch tools (e.g. DSH `spawn_agent`, `invoke_subagent`,
+ * `Subagent`). Used to distinguish legitimate local subagent waits from mistakenly
+ * calling `wait_agent` on Agent Mesh swarm members.
+ */
+export const HOST_SUBAGENT_SPAWN_RE =
+  /\b(?:(?:spawn|launch|start|create|invoke|run|fork|delegate)[_ ]+(?:sub[_ -]?agents?|agents?)|sub[_ -]?agents?)\b/i;
+export const BOARD_VIEW_LIMIT = 50;
+export const WARM_WORKTREE_LABEL = 'swarm-prewarm';
+/** Safety net for `idle()`; it throws when it expires instead of silently returning. */
+export const IDLE_TIMEOUT_MS = 60_000;
+
+export interface SwarmSlotPreference {
+  adapterId: string;
+  name?: string;
+  model?: string | null;
+  reasoningEffort?: string | null;
+  permission?: SwarmPermission;
+  workspaceMode?: SwarmWorkspaceMode;
+}
+
+export interface SwarmStartInput {
+  /** Mesh session id of the existing entry conversation that becomes the coordinator. */
+  coordinatorSessionId?: string;
+  /** Optional adapter id used to auto-spawn a fresh coordinator session when coordinatorSessionId is omitted. */
+  coordinatorAdapterId?: string;
+  /** Project root used when auto-spawning the coordinator session. */
+  cwd?: string;
+  coordinatorModelId?: string;
+  coordinatorReasoningEffort?: string;
+  coordinatorModeId?: string;
+  coordinatorPermissionPolicy?: AcpPermissionPolicy;
+  goal: string;
+  /** Optional shared contract pointers, boundaries, or conventions injected into every member's first turn. */
+  charter?: string;
+  title?: string;
+  allowedAdapters?: string[];
+  /** Optional user-configured @Agent preferences (model, reasoning effort, permission, workspace). */
+  slots?: SwarmSlotPreference[];
+  permissionCeiling?: SwarmPermission;
+  maxActiveWorkers?: number;
+  /** Optional host-side deterministic commands run in a worker's worktree before waking downstream on review_request/result. */
+  verifyCommands?: string[];
+  /** Per-command timeout for `verifyCommands` (default 120000ms). */
+  verifyTimeoutMs?: number;
+  /** Optional per-swarm overrides for anti-loop and review round caps. */
+  loopPolicy?: SwarmLoopPolicy;
+}
+
+export interface SwarmHostPostInput {
+  body: string;
+  kind?: SwarmPostKind;
+  mentions?: string[];
+  priority?: SwarmPriority;
+  replyToSeq?: number | null;
+  idempotencyKey?: string;
+  slots?: SwarmSlotPreference[];
+}
+
+export interface SwarmHostSpawnInput {
+  adapterId: string;
+  brief: string;
+  name?: string;
+  model?: string | null;
+  reasoningEffort?: string | null;
+  permission?: SwarmPermission;
+  workspaceMode?: SwarmWorkspaceMode;
+  idempotencyKey?: string;
+}
+
+export interface SwarmPendingRestore {
+  swarmId: string;
+  memberName: string;
+  sessionId: string;
+  adapterId: string;
+  kind: 'model' | 'reasoning_effort';
+  configId?: string;
+  previousValue: string | null;
+  appliedValue: string;
+  createdAt: string;
+}
+
+export interface SwarmRestoreFailure {
+  restore: SwarmPendingRestore;
+  error: string;
+}
+
+export interface SwarmShutdownResult {
+  swarmId: string;
+  closedSessions: string[];
+  keptWorktrees: string[];
+  restored: SwarmPendingRestore[];
+  restoreFailures: SwarmRestoreFailure[];
+  storeClosed: boolean;
+}
+
+export interface SwarmRolloverOptions {
+  /** Optional structured handoff summary carried into the fresh session's first turn. */
+  handoff?: string;
+  /** Optional directive posted to wake the member immediately after rollover. */
+  resumePrompt?: string;
+}
+
+export interface SwarmRolloverResult {
+  swarmId: string;
+  member: SwarmMemberRecord;
+  previousSessionId: string | null;
+  sessionId: string;
+  worktreePath: string | null;
+  branch: string | null;
+}
+
+export interface SwarmRetireResult {
+  swarmId: string;
+  retired: string[];
+  closedSessions: string[];
+  keptWorktrees: string[];
+}
+
+export interface SwarmDetailView {
+  swarm: SwarmRecord;
+  members: SwarmMemberRecord[];
+  edges: SwarmLoopEdge[];
+  joinGroups: SwarmJoinGroup[];
+  budget: SwarmSnapshot['budget'];
+  board: SwarmBoardMessage[];
+  pendingRestores: SwarmPendingRestore[];
+  coordinatorSessionId: string;
+  filePath: string;
+}
+
+/**
+ * Read-only projection of a swarm state file that no live runtime owns and that was never closed
+ * (a crashed/restarted host). Display-only: Agent Mesh never resumes it automatically, it only
+ * lets a human inspect what the previous process left behind.
+ */
+export interface RecoveredSwarmView {
+  swarmId: string;
+  projectId: string;
+  title: string | null;
+  goal: string | null;
+  /** On-disk status when the process stopped (active / paused / needs_attention). */
+  status: SwarmStatus;
+  displayStatus: 'interrupted';
+  boardHeadSeq: number;
+  memberCount: number;
+  createdAt: string;
+  updatedAt: string;
+  filePath: string;
+}
+
+export interface RecoveredSwarmBoardOptions {
+  fromSeq?: number;
+  limit?: number;
+}
+
+export type SwarmEvent =
+  | {
+      type: 'swarm_started';
+      swarmId: string;
+      swarm: SwarmRecord;
+      /** Appended so a client can render the roster without refetching the swarm. */
+      members: SwarmMemberRecord[];
+      budget: SwarmSnapshot['budget'];
+      coordinatorSessionId: string;
+      timestamp: string;
+    }
+  | {
+      type: 'swarm_board_posted';
+      swarmId: string;
+      message: SwarmBoardMessage;
+      plannedWakes: SwarmPlannedWake[];
+      skipped: SwarmPostResult['skipped'];
+      breakers: SwarmPostResult['breakers'];
+      warnings: string[];
+      /** Appended: breaker posts this message produced, and the board head after them. */
+      breakerMessages: SwarmBoardMessage[];
+      boardHeadSeq: number;
+      timestamp: string;
+    }
+  | { type: 'swarm_member_state'; swarmId: string; member: SwarmMemberRecord; timestamp: string }
+  | {
+      type: 'swarm_turn';
+      swarmId: string;
+      memberName: string;
+      phase: 'started' | 'settled' | 'failed';
+      fromSeq?: number;
+      toSeq?: number;
+      outcome?: string;
+      hadExternalEvidence?: boolean;
+      error?: string;
+      /** Appended: the managed session the turn ran on, when the member has one. */
+      sessionId?: string | null;
+      timestamp: string;
+    }
+  | {
+      type: 'swarm_budget';
+      swarmId: string;
+      status: SwarmStatus;
+      attentionReason: string | null;
+      budget: SwarmSnapshot['budget'];
+      timestamp: string;
+    }
+  | { type: 'swarm_restores'; swarmId: string; pendingRestores: SwarmPendingRestore[]; timestamp: string }
+  | {
+      type: 'swarm_gate';
+      swarmId: string;
+      memberName: string;
+      kind: SwarmPostKind;
+      passed: boolean;
+      durationMs: number;
+      failedCommand: string | null;
+      /** Present when the command list itself was rejected (shell syntax / empty / bad quotes). */
+      error?: string;
+      timestamp: string;
+    }
+  | {
+      type: 'swarm_member_rollover';
+      swarmId: string;
+      member: SwarmMemberRecord;
+      previousSessionId: string | null;
+      sessionId: string;
+      timestamp: string;
+    }
+  | { type: 'swarm_warning'; swarmId: string; message: string; timestamp: string }
+  | { type: 'swarm_shutdown'; swarmId: string; result: SwarmShutdownResult; timestamp: string };
+
+export interface TokenRecord {
+  swarmId: string | null;
+  memberName: string | null;
+  sessionId: string | null;
+}
+
+/**
+ * One prewarmed worker slot: a worktree plus an agent process that already finished
+ * `spawn` → `initialize` → `session/new` against this slot's unbound swarm token.
+ */
+export interface SwarmWarmSlot {
+  adapterId: string;
+  workspaceMode: SwarmWorkspaceMode;
+  /** Resolves once the slot is warm, failed or abandoned. Never rejects. */
+  ready: Promise<void>;
+  token: string | null;
+  worktree: ManagedWorktree | null;
+  /** The exact MCP entry the process was warmed with; acquire must match it byte for byte. */
+  mcpServers: McpServer[] | null;
+  entry: AcpPrewarmedSession | null;
+  /** True while a spawning member has reserved this slot (prevents concurrent warm-slot contention). */
+  reserved: boolean;
+  /** True once a member took the slot; the entry and worktree belong to that member then. */
+  claimed: boolean;
+  failed: boolean;
+}
+
+export interface SwarmGateIntentCache {
+  rawKind: string;
+  rawBody: string;
+  rawMentions: string[];
+  effectiveBody: string;
+  effectiveMentions: string[];
+  report: WorktreeGateReport;
+  blockerSeq: number | null;
+}
+
+export interface TrackedSlotPreference extends SwarmSlotPreference {
+  normalizedName?: string;
+  claimed?: boolean;
+}
+
+export interface SwarmRuntime {
+  id: string;
+  filePath: string;
+  store: SwarmStore;
+  projectRoot: string;
+  coordinatorSessionId: string;
+  verifyCommands: string[];
+  verifyTimeoutMs: number;
+  gateIntents: Map<string, SwarmGateIntentCache>;
+  protocolSentSessions: Set<string>;
+  pendingHandoffs: Map<string, string>;
+  slotPreferences: TrackedSlotPreference[];
+  tokens: Set<string>;
+  memberSessions: Map<string, string>;
+  warmSlots: Map<string, SwarmWarmSlot>;
+  timers: Map<string, { timer: NodeJS.Timeout; due: number }>;
+  spawningMembers: Set<string>;
+  inFlight: Set<string>;
+  waitingToolCalls: Map<string, Set<string>>;
+  nativeSubagentSpawns: Map<string, Set<string>>;
+  nativeSubagentBalance: Map<string, number>;
+  turnNativeSubagentSpawns: Map<string, Set<string>>;
+  unblockingWait: Set<string>;
+  turns: Set<Promise<void>>;
+  restores: SwarmPendingRestore[];
+  lastBudgetKey: string;
+  closing: boolean;
+  shutdownPromise?: Promise<SwarmShutdownResult>;
+}
+
+export interface SwarmServiceOptions {
+  swarmDir?: string;
+  now?: () => Date;
+  /** Diagnostics: every MCP request the gateway or the swarm MCP server handled. */
+  onMcpLog?: (entry: SwarmMcpLogRecord) => void;
+}
+
+export interface SwarmMcpLogRecord {
+  source: 'gateway';
+  httpMethod: string;
+  path: string;
+  member: string | null;
+  rpcMethods: string[];
+  status: number;
+  [key: string]: unknown;
+}

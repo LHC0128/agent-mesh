@@ -1,0 +1,374 @@
+import { randomBytes } from 'node:crypto';
+import type { AcpPrewarmedSession, McpServer } from '@agent-mesh/acp-core';
+import type { SwarmMemberRecord, SwarmWorkspaceMode } from '@agent-mesh/swarm';
+import { createWorktree, removeWorktree, type ManagedWorktree } from '@agent-mesh/worktree-manager';
+
+import { toAcpPermission } from './permissions.js';
+import type { MeshSessionView } from './service.js';
+import type { SwarmHost } from './swarm-host.js';
+import { createSwarmMcpServerEntry } from './swarm-mcp-gateway.js';
+import { bindSessionToken, issueMemberToken } from './swarm-tokens.js';
+import type {
+  SwarmPendingRestore,
+  SwarmRestoreFailure,
+  SwarmRuntime,
+  SwarmSlotPreference,
+  SwarmWarmSlot,
+} from './swarm-types.js';
+import { WARM_WORKTREE_LABEL } from './swarm-types.js';
+import { currentModelId, errorMessage } from './swarm-util.js';
+/**
+ * Member ACP sessions: warm-slot prewarming/claiming, worktree hand-off, model/reasoning-effort
+ * application and restore bookkeeping. The service owns the maps and process lifecycle.
+ */
+
+/**
+ * Pre-creates warm worker slots (worktree for coders, and inherit when requested by slot
+ * preferences or read-only ceilings). Nothing here is awaited by `start()`: a member that
+ * arrives before its slot is warm cold-starts explicitly.
+ */
+export function startPrewarm(
+  host: SwarmHost,
+  rt: SwarmRuntime,
+  adapterIds: string[],
+  slots: SwarmSlotPreference[] = [],
+): void {
+  const requestedInherit = new Set<string>();
+  const requestedWorktree = new Set<string>();
+  for (const pref of slots) {
+    const id = pref.adapterId.trim();
+    if (!id) continue;
+    if (pref.workspaceMode === 'inherit' || pref.permission === 'read_only') {
+      requestedInherit.add(id);
+    } else {
+      requestedWorktree.add(id);
+    }
+  }
+
+  const targets: Array<{ adapterId: string; workspaceMode: SwarmWorkspaceMode }> = [];
+  const swarm = rt.store.readSwarmRecord();
+  for (const adapterId of adapterIds) {
+    if (swarm.permissionCeiling === 'read_only') {
+      targets.push({ adapterId, workspaceMode: 'inherit' });
+      continue;
+    }
+    if (requestedInherit.has(adapterId) && !requestedWorktree.has(adapterId)) {
+      targets.push({ adapterId, workspaceMode: 'inherit' });
+    } else {
+      targets.push({ adapterId, workspaceMode: 'worktree' });
+      if (requestedInherit.has(adapterId)) {
+        targets.push({ adapterId, workspaceMode: 'inherit' });
+      }
+    }
+  }
+
+  for (const { adapterId, workspaceMode } of targets) {
+    const slotKey = `${adapterId}:${workspaceMode}`;
+    if (rt.warmSlots.has(slotKey)) continue;
+    const slot: SwarmWarmSlot = {
+      adapterId,
+      workspaceMode,
+      ready: Promise.resolve(),
+      token: null,
+      worktree: null,
+      mcpServers: null,
+      entry: null,
+      reserved: false,
+      claimed: false,
+      failed: false,
+    };
+    slot.ready = (async () => {
+      try {
+        const baseUrl = await host.ensureGateway();
+        const worktree =
+          workspaceMode === 'worktree'
+            ? await createWorktree(rt.projectRoot, { label: WARM_WORKTREE_LABEL })
+            : null;
+        slot.worktree = worktree;
+        const token = randomBytes(24).toString('hex');
+        host.tokens.set(token, { swarmId: null, memberName: null, sessionId: null });
+        slot.token = token;
+        slot.mcpServers = [
+          createSwarmMcpServerEntry({ baseUrl, token }) as unknown as McpServer,
+        ];
+        slot.entry = await host.service.prewarmSession({
+          adapterId,
+          cwd: worktree ? worktree.worktreePath : rt.projectRoot,
+          mcpServers: slot.mcpServers,
+        });
+      } catch (error) {
+        slot.failed = true;
+        host.emitWarning(
+          rt.id,
+          `Prewarm for '${adapterId}' failed; its members cold-start instead: ${errorMessage(error)}`,
+        );
+      }
+    })();
+    rt.warmSlots.set(slotKey, slot);
+  }
+}
+
+/** Takes the warm entry of this member's adapter + workspaceMode, or null when the member must cold-start. */
+async function takeWarmSlot(
+  host: SwarmHost,
+  rt: SwarmRuntime,
+  member: SwarmMemberRecord,
+): Promise<{
+  entry: AcpPrewarmedSession;
+  slot: SwarmWarmSlot;
+  token: string;
+  worktree: ManagedWorktree | null;
+  mcpServers: McpServer[];
+} | null> {
+  if (rt.closing || host.isDisposed()) return null;
+  const slotKey = `${member.adapterId}:${member.workspaceMode}`;
+  const slot = rt.warmSlots.get(slotKey);
+  if (!slot || slot.reserved || slot.claimed) return null;
+  // Reserve synchronously before awaiting `slot.ready` so concurrent spawns of the same
+  // adapter never contend on the same warm slot; extra spawns cold-start in parallel.
+  slot.reserved = true;
+  await slot.ready;
+  if (rt.closing || host.isDisposed()) {
+    slot.reserved = false;
+    return null;
+  }
+  const { entry, token, worktree, mcpServers } = slot;
+  if (slot.failed || !entry || !token || !mcpServers) {
+    slot.reserved = false;
+    return null;
+  }
+  if (member.workspaceMode === 'worktree' && !worktree) {
+    slot.reserved = false;
+    return null;
+  }
+  if (!host.tokens.has(token)) {
+    slot.reserved = false;
+    return null;
+  }
+  const acquired = host.service.acquireWarmSession({
+    adapterId: member.adapterId,
+    cwd: worktree ? worktree.worktreePath : rt.projectRoot,
+    mcpServers,
+  });
+  if (!acquired) {
+    slot.reserved = false;
+    return null;
+  }
+  slot.claimed = true;
+  bindSessionToken(host, token, rt, member.name);
+  return { entry: acquired, slot, token, worktree, mcpServers };
+}
+
+export async function releaseWarmSlots(
+  host: SwarmHost,
+  rt: SwarmRuntime): Promise<void> {
+  const slots = Array.from(rt.warmSlots.values());
+  rt.warmSlots.clear();
+  await Promise.all(
+    slots.map(async (slot) => {
+      // A claimed slot belongs to a live member: its session and worktree are that member's.
+      if (slot.claimed) return;
+      await slot.ready;
+      if (slot.token) host.tokens.delete(slot.token);
+      if (slot.entry) await host.service.destroyWarmSession(slot.entry);
+      if (slot.worktree) {
+        await removeWorktree(slot.worktree, { deleteBranch: true, force: true }).catch((error) =>
+          host.service.reportCleanupFailure('remove-warm-slot-worktree', error),
+        );
+      }
+    }),
+);
+}
+
+export async function createMemberSession(
+  host: SwarmHost,
+  rt: SwarmRuntime,
+  member: SwarmMemberRecord,
+): Promise<{ view: MeshSessionView; token: string; slot: SwarmWarmSlot | null }> {
+  const baseUrl = await host.ensureGateway();
+  const warm = await takeWarmSlot(host, rt, member);
+  if (warm) {
+    const view = await host.service.spawnSession({
+      adapterId: member.adapterId,
+      cwd: rt.projectRoot,
+      workspaceMode: member.workspaceMode,
+      label: `swarm-${member.name}`,
+      permissionPolicy: toAcpPermission(member.permission),
+      mcpServers: warm.mcpServers,
+      metadata: { swarmId: rt.id, memberName: member.name },
+      // Model / reasoning effort are applied by the swarm itself so every change is
+      // recorded and restored; never let the generic preference pass touch them.
+      applySessionPreferences: false,
+      prewarmed: warm.entry,
+      ...(warm.worktree ? { worktree: warm.worktree } : {}),
+    });
+    return { view, token: warm.token, slot: warm.slot };
+  }
+
+  const token = issueMemberToken(host, rt, member.name);
+  const view = await host.service.spawnSession({
+    adapterId: member.adapterId,
+    cwd: rt.projectRoot,
+    workspaceMode: member.workspaceMode,
+    label: `swarm-${member.name}`,
+    permissionPolicy: toAcpPermission(member.permission),
+    mcpServers: [createSwarmMcpServerEntry({ baseUrl, token }) as unknown as McpServer],
+    metadata: { swarmId: rt.id, memberName: member.name },
+    applySessionPreferences: false,
+  });
+  return { view, token, slot: null };
+}
+
+export interface ApplyMemberPreferenceOptions {
+  /**
+   * Provenance of the reasoning effort. An explicit request (user slot or coordinator argument)
+   * must fail loudly when the adapter cannot express it; a globally configured default only gets a
+   * warning, so a stale adapter setting cannot make every member spawn fail.
+   */
+  effortSource?: 'explicit' | 'default';
+}
+
+export async function applyMemberPreferences(
+  host: SwarmHost,
+  rt: SwarmRuntime,
+  memberName: string,
+  sessionId: string,
+  options: ApplyMemberPreferenceOptions = {},
+): Promise<void> {
+  const member = rt.store.getMember(memberName);
+  const session = host.service.getSession(sessionId)?.session;
+  if (!session) throw new Error(`Managed session ${sessionId} disappeared.`);
+
+  if (member.model) {
+    const current = currentModelId(session);
+    if (current !== member.model) {
+      await host.service.setModel(sessionId, member.model, { transport: 'session_set_model' });
+      recordRestore(host, rt, {
+        swarmId: rt.id,
+        memberName,
+        sessionId,
+        adapterId: member.adapterId,
+        kind: 'model',
+        previousValue: current,
+        appliedValue: member.model,
+        createdAt: host.timestamp(),
+      });
+    }
+  }
+
+  if (member.reasoningEffort) {
+    const option = session.configOptions?.find(
+      (opt) =>
+        opt.category === 'thought_level' || /reason|thought|effort/i.test(opt.id),
+    );
+    if (!option) {
+      if ((options.effortSource ?? 'explicit') === 'default') {
+        host.emitWarning(
+          rt.id,
+          `Adapter "${member.adapterId}" exposes no reasoning-effort option; member "${memberName}" keeps ` +
+            `the CLI default instead of the configured default "${member.reasoningEffort}".`,
+        );
+      } else {
+        throw new Error(
+          `Adapter "${member.adapterId}" does not expose a reasoning-effort option; refusing to start ` +
+            `"${memberName}" with reasoning_effort="${member.reasoningEffort}".`,
+        );
+      }
+    }
+    if (option && option.currentValue !== member.reasoningEffort) {
+      await host.service.setConfigOption(sessionId, option.id, member.reasoningEffort);
+      recordRestore(host, rt, {
+        swarmId: rt.id,
+        memberName,
+        sessionId,
+        adapterId: member.adapterId,
+        kind: 'reasoning_effort',
+        configId: option.id,
+        previousValue: typeof option.currentValue === 'string' ? option.currentValue : null,
+        appliedValue: member.reasoningEffort,
+        createdAt: host.timestamp(),
+      });
+    }
+  }
+}
+
+function recordRestore(
+  host: SwarmHost,
+  rt: SwarmRuntime, restore: SwarmPendingRestore): void {
+  rt.restores.push(restore);
+  host.emit({
+    type: 'swarm_restores',
+    swarmId: rt.id,
+    pendingRestores: [...rt.restores],
+    timestamp: host.timestamp(),
+  });
+}
+
+export async function restorePreferences(
+  host: SwarmHost,
+  rt: SwarmRuntime,
+): Promise<{ restored: SwarmPendingRestore[]; failures: SwarmRestoreFailure[] }> {
+  const restored: SwarmPendingRestore[] = [];
+  const failures: SwarmRestoreFailure[] = [];
+  const groups = new Map<string, SwarmPendingRestore[]>();
+  for (const restore of rt.restores) {
+    const key = `${restore.kind}:${restore.adapterId}`;
+    const bucket = groups.get(key) ?? [];
+    bucket.push(restore);
+    groups.set(key, bucket);
+  }
+
+  for (const bucket of groups.values()) {
+    const first = bucket[0];
+    const liveSessionId = bucket
+      .map((entry) => entry.sessionId)
+      .find((sessionId) => {
+        const view = host.service.getSession(sessionId);
+        return Boolean(view && view.session.status !== 'closed');
+      });
+
+    if (!liveSessionId) {
+      failures.push(
+        ...bucket.map((restore) => ({
+          restore,
+          error: 'No live session is left to restore the original value.',
+        })),
+      );
+      continue;
+    }
+    if (first.previousValue === null) {
+      failures.push(
+        ...bucket.map((restore) => ({
+          restore,
+          error: 'The original value was unknown, so it cannot be restored.',
+        })),
+      );
+      continue;
+    }
+
+    try {
+      if (first.kind === 'model') {
+        await host.service.setModel(liveSessionId, first.previousValue, {
+          transport: 'session_set_model',
+        });
+      } else if (first.configId) {
+        await host.service.setConfigOption(liveSessionId, first.configId, first.previousValue);
+      } else {
+        throw new Error('Missing config option id for the reasoning-effort restore.');
+      }
+      restored.push(...bucket);
+    } catch (error) {
+      failures.push(...bucket.map((restore) => ({ restore, error: errorMessage(error) })));
+    }
+  }
+
+  if (restored.length > 0 || failures.length > 0) {
+    host.emit({
+      type: 'swarm_restores',
+      swarmId: rt.id,
+      pendingRestores: failures.map((failure) => failure.restore),
+      timestamp: host.timestamp(),
+    });
+  }
+  return { restored, failures };
+}

@@ -10,14 +10,15 @@ function parseArgs(argv: string[]) {
   let projectDir: string | undefined;
   let sourceDir: string | undefined;
   let targets: string[] | undefined;
-  let dryRun = false;
+  let dryRun = true;
   let prune = false;
   let includeOptional = false;
   let json = false;
 
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
-    if (arg === '--dry-run') dryRun = true;
+    if (arg === '--apply') dryRun = false;
+    else if (arg === '--dry-run') dryRun = true;
     else if (arg === '--prune') prune = true;
     else if (arg === '--include-optional') includeOptional = true;
     else if (arg === '--json') json = true;
@@ -62,6 +63,9 @@ async function main(): Promise<void> {
     console.log(
       `[skill-sync] source=${result.sourceDir} skills=${result.skills.length} dryRun=${result.dryRun}`,
     );
+    for (const warning of result.warnings) {
+      console.warn(`[skill-sync] warning: ${warning}`);
+    }
     for (const act of result.actions) {
       const note = act.reason ? ` (${act.reason})` : '';
       console.log(`  - [${act.targetId}] ${act.skillName}: ${act.action}${note}`);
@@ -77,6 +81,9 @@ async function main(): Promise<void> {
   console.log(
     `[skill-sync] scope=${report.scope} source=${report.sourceDir} exists=${report.sourceExists} skills=${report.skills.length}`,
   );
+  for (const warning of report.warnings) {
+    console.warn(`[skill-sync] warning: ${warning}`);
+  }
   for (const t of report.targets) {
     const c = t.counts;
     console.log(

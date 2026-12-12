@@ -55,7 +55,9 @@ export interface MergeWorktreeOptions {
   targetBranch?: string;
   strategy?: MergeStrategy;
   commitMessage?: string;
+  /** Only honored for a real merge; defaults to false (never auto-commit on the user's behalf). */
   autoCommitDirty?: boolean;
+  /** Defaults to true: a real merge must be opted into explicitly with `dryRun: false`. */
   dryRun?: boolean;
 }
 
@@ -467,8 +469,10 @@ export async function mergeWorktree(
   const resolvedRepoRoot = await resolveGitToplevel(worktree.repoRoot);
   const resolvedWorktreePath = await resolveGitToplevel(worktree.worktreePath);
   const strategy: MergeStrategy = options?.strategy ?? 'merge';
+  // Safe defaults: merging is destructive, so it must be opted into explicitly.
+  const dryRun = options?.dryRun !== false;
 
-  if (options?.autoCommitDirty !== false) {
+  if (!dryRun && options?.autoCommitDirty === true) {
     const wtStatus = await getPorcelainStatus(resolvedWorktreePath);
     if (wtStatus.length > 0) {
       await execGit(['add', '-A'], resolvedWorktreePath);
@@ -497,7 +501,7 @@ export async function mergeWorktree(
     );
   }
 
-  if (options?.dryRun) {
+  if (dryRun) {
     if (strategy === 'ff-only') {
       const ancestor = await execGit(
         ['merge-base', '--is-ancestor', targetBranch, worktree.branch],
@@ -569,60 +573,68 @@ export async function mergeWorktree(
     );
   }
 
-  if (currentBranch !== targetBranch) {
+  const switchedBranch = currentBranch !== targetBranch;
+  if (switchedBranch) {
     await execGit(['checkout', targetBranch], resolvedRepoRoot);
   }
 
-  const commitMessage =
-    options?.commitMessage ?? `Merge branch '${worktree.branch}' into ${targetBranch}`;
+  try {
+    const commitMessage =
+      options?.commitMessage ?? `Merge branch '${worktree.branch}' into ${targetBranch}`;
 
-  let mergeArgs: string[];
-  if (strategy === 'ff-only') {
-    mergeArgs = ['merge', '--ff-only', worktree.branch];
-  } else if (strategy === 'squash') {
-    mergeArgs = ['merge', '--squash', worktree.branch];
-  } else {
-    mergeArgs = ['merge', '--no-ff', '-m', commitMessage, worktree.branch];
-  }
+    let mergeArgs: string[];
+    if (strategy === 'ff-only') {
+      mergeArgs = ['merge', '--ff-only', worktree.branch];
+    } else if (strategy === 'squash') {
+      mergeArgs = ['merge', '--squash', worktree.branch];
+    } else {
+      mergeArgs = ['merge', '--no-ff', '-m', commitMessage, worktree.branch];
+    }
 
-  const mergeRes = await execGit(mergeArgs, resolvedRepoRoot, { allowFailure: true });
-  if (mergeRes.exitCode !== 0) {
-    const conflictsRes = await execGit(
-      ['-c', 'core.quotePath=false', 'diff', '--name-only', '--diff-filter=U', '-z'],
-      resolvedRepoRoot,
-      { allowFailure: true },
-    );
-    const conflictedFiles = splitNul(conflictsRes.stdout);
-    await abortConflictedMerge(resolvedRepoRoot);
+    const mergeRes = await execGit(mergeArgs, resolvedRepoRoot, { allowFailure: true });
+    if (mergeRes.exitCode !== 0) {
+      const conflictsRes = await execGit(
+        ['-c', 'core.quotePath=false', 'diff', '--name-only', '--diff-filter=U', '-z'],
+        resolvedRepoRoot,
+        { allowFailure: true },
+      );
+      const conflictedFiles = splitNul(conflictsRes.stdout);
+      await abortConflictedMerge(resolvedRepoRoot);
 
-    const detail = [mergeRes.stdout, mergeRes.stderr]
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .join('\n');
+      const detail = [mergeRes.stdout, mergeRes.stderr]
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join('\n');
 
+      return {
+        ok: false,
+        merged: false,
+        conflictedFiles,
+        message: detail || `Merge failed with exit code ${mergeRes.exitCode}.`,
+      };
+    }
+
+    if (strategy === 'squash') {
+      const postSquashStatus = await getPorcelainStatus(resolvedRepoRoot);
+      if (postSquashStatus.length > 0) {
+        await execGit(['commit', '-m', commitMessage], resolvedRepoRoot);
+      }
+    }
+
+    const shaRes = await execGit(['rev-parse', 'HEAD'], resolvedRepoRoot);
     return {
-      ok: false,
-      merged: false,
-      conflictedFiles,
-      message: detail || `Merge failed with exit code ${mergeRes.exitCode}.`,
+      ok: true,
+      merged: true,
+      strategy,
+      targetBranch,
+      commitSha: shaRes.stdout.trim(),
     };
-  }
-
-  if (strategy === 'squash') {
-    const postSquashStatus = await getPorcelainStatus(resolvedRepoRoot);
-    if (postSquashStatus.length > 0) {
-      await execGit(['commit', '-m', commitMessage], resolvedRepoRoot);
+  } finally {
+    // Merging must not steal the checkout the user had before the call.
+    if (switchedBranch) {
+      await execGit(['checkout', currentBranch], resolvedRepoRoot, { allowFailure: true });
     }
   }
-
-  const shaRes = await execGit(['rev-parse', 'HEAD'], resolvedRepoRoot);
-  return {
-    ok: true,
-    merged: true,
-    strategy,
-    targetBranch,
-    commitSha: shaRes.stdout.trim(),
-  };
 }
 
 /**

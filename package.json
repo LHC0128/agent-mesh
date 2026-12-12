@@ -5,13 +5,22 @@
   "scripts": {
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test",
+    "test": "pnpm run build && pnpm -r test",
+    "check": "node tools/check.mjs",
+    "check:rules": "node tools/guardrails/selftest.mjs && node tools/guardrails/run.mjs",
+    "hooks:install": "git config core.hooksPath .githooks",
     "probe": "node packages/adapters/dist/cli-probe.js",
     "dsh:profile-install": "node packages/adapters/dist/cli-profile-install.js",
-    "skills:sync": "node packages/skill-sync/dist/cli.js"
+    "skills:sync": "node packages/skill-sync/dist/cli.js",
+    "build:ui": "tsc -p packages/dsh-plugin-agent-mesh/ui/tsconfig.json",
+    "typecheck:ui": "tsc -p packages/dsh-plugin-agent-mesh/ui/tsconfig.json --noEmit",
+    "check:ui": "node tools/check-ui.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
     "typescript": "^5.8.0"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

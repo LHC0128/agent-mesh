@@ -23,14 +23,15 @@ export * from './worktree-gate.js';
 function attachDisposers(
   targetCtx: CordisLikeContext,
   disposers: Array<() => void>,
+  onError: (scope: string, error: unknown) => void,
 ): void {
   if (disposers.length === 0) return;
   targetCtx.on('dispose', () => {
     for (const dispose of disposers.splice(0)) {
       try {
         dispose();
-      } catch {
-        // Ignore disposer errors during teardown.
+      } catch (error) {
+        onError('dispose-extension', error);
       }
     }
   });
@@ -60,16 +61,25 @@ export function apply(ctx: CordisLikeContext, config: AgentMeshPluginConfig = {}
           registerDshSubagentProviders(subCtx, service, {
             permissionPolicy: config.defaultPermissionPolicy,
           }),
+          (scope, error) => service.reportCleanupFailure(scope, error),
         );
       }),
       ctx.inject(['tools'], (toolCtx) => {
-        attachDisposers(toolCtx, registerDshMeshTools(toolCtx, service));
+        attachDisposers(toolCtx, registerDshMeshTools(toolCtx, service), (scope, error) =>
+          service.reportCleanupFailure(scope, error),
+        );
       }),
       ctx.inject(['systemPrompt'], (spCtx) => {
-        attachDisposers(spCtx, registerDshSystemPrompt(spCtx, service));
+        attachDisposers(spCtx, registerDshSystemPrompt(spCtx, service), (scope, error) =>
+          service.reportCleanupFailure(scope, error),
+        );
       }),
       ctx.inject(['webServer'], (webCtx) => {
-        attachDisposers(webCtx, registerDshWebPanel(webCtx, service, config, swarmService));
+        attachDisposers(
+          webCtx,
+          registerDshWebPanel(webCtx, service, config, swarmService),
+          (scope, error) => service.reportCleanupFailure(scope, error),
+        );
       }),
     );
   } else {
@@ -87,11 +97,13 @@ export function apply(ctx: CordisLikeContext, config: AgentMeshPluginConfig = {}
     for (const dispose of disposers.splice(0)) {
       try {
         dispose();
-      } catch {
-        // Ignore disposer errors during teardown.
+      } catch (error) {
+        service.reportCleanupFailure('dispose-extension', error);
       }
     }
-    await swarmService.dispose().catch(() => {});
+    await swarmService
+      .dispose()
+      .catch((error) => service.reportCleanupFailure('dispose-swarm-service', error));
     await service.dispose();
   });
 

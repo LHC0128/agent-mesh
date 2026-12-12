@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import type { AcpPermissionPolicy } from '@agent-mesh/acp-core';
+import { requireAcpPermissionPolicy } from './permissions.js';
 import type { AgentMeshService } from './service.js';
 import type { SwarmService } from './swarm-service.js';
 
@@ -149,7 +150,7 @@ export function registerDshSubagentProviders(
           adapterId: adapter.id,
           cwd,
           workspaceMode: 'inherit',
-          permissionPolicy: options.permissionPolicy ?? 'auto_allow',
+          permissionPolicy: options.permissionPolicy ?? service.getSettings().defaultPermissionPolicy,
         });
 
         let disposed = false;
@@ -157,7 +158,9 @@ export function registerDshSubagentProviders(
         const doDispose = () => {
           if (disposePromise) return disposePromise;
           disposed = true;
-          disposePromise = service.closeSession(view.session.id).catch(() => {});
+          disposePromise = service
+            .closeSession(view.session.id)
+            .catch((error) => service.reportCleanupFailure('close-subagent-session', error));
           return disposePromise;
         };
 
@@ -245,6 +248,19 @@ function optStr(obj: Record<string, unknown>, key: string): string | undefined {
   return typeof val === 'string' && val.trim() ? val : undefined;
 }
 
+/**
+ * Destructive flags are never coerced: Boolean("false") is true, which would turn a
+ * safety check into a real merge/force-delete. Values must be real booleans.
+ */
+function optBool(obj: Record<string, unknown>, key: string, fallback: boolean): boolean {
+  const val = obj[key];
+  if (val === undefined) return fallback;
+  if (typeof val !== 'boolean') {
+    throw new Error(`Argument '${key}' must be a boolean, got ${JSON.stringify(val)}.`);
+  }
+  return val;
+}
+
 export function registerDshMeshTools(
   ctx: CordisLikeContext,
   service: AgentMeshService,
@@ -320,12 +336,9 @@ export function registerDshMeshTools(
             ? obj.workspace_mode
             : undefined;
         const permissionPolicy =
-          obj.permission_policy === 'auto_allow' ||
-          obj.permission_policy === 'read_only' ||
-          obj.permission_policy === 'deny_all' ||
-          obj.permission_policy === 'ask_user'
-            ? obj.permission_policy
-            : undefined;
+          obj.permission_policy === undefined
+            ? undefined
+            : requireAcpPermissionPolicy(obj.permission_policy);
         return service.quickAsk({
           adapterId: asStr(obj, 'adapter_id'),
           prompt: asStr(obj, 'prompt'),
@@ -358,34 +371,32 @@ export function registerDshMeshTools(
             type: 'string',
             enum: ['auto_allow', 'read_only', 'deny_all', 'ask_user'],
           },
-          enable_collab_board: {
-            type: 'boolean',
-            description: 'Incrementally attach the lightweight 5-tool collab board MCP.',
-          },
-          board_file: { type: 'string', description: 'Optional shared collab board JSON path.' },
-          agent_name: { type: 'string', description: 'Agent display name on the collab board.' },
         },
         additionalProperties: false,
       },
       output: genericOutput,
       async execute(args) {
         const obj = asObj(args);
-        const workspaceMode = obj.workspace_mode === 'worktree' ? 'worktree' : 'inherit';
+        const workspaceMode =
+          obj.workspace_mode === undefined
+            ? 'inherit'
+            : obj.workspace_mode === 'worktree' || obj.workspace_mode === 'inherit'
+              ? obj.workspace_mode
+              : (() => {
+                  throw new Error(
+                    `Argument 'workspace_mode' must be 'inherit' or 'worktree', got ${JSON.stringify(obj.workspace_mode)}.`,
+                  );
+                })();
         const permissionPolicy =
-          obj.permission_policy === 'read_only' ||
-          obj.permission_policy === 'deny_all' ||
-          obj.permission_policy === 'ask_user'
-            ? obj.permission_policy
-            : 'auto_allow';
+          obj.permission_policy === undefined
+            ? service.getSettings().defaultPermissionPolicy
+            : requireAcpPermissionPolicy(obj.permission_policy);
         return service.spawnSession({
           adapterId: asStr(obj, 'adapter_id'),
           cwd: asStr(obj, 'cwd'),
           workspaceMode,
           label: optStr(obj, 'label'),
           permissionPolicy,
-          enableCollabBoard: Boolean(obj.enable_collab_board),
-          boardFile: optStr(obj, 'board_file'),
-          agentName: optStr(obj, 'agent_name'),
         });
       },
     },
@@ -470,13 +481,21 @@ export function registerDshMeshTools(
       async execute(args) {
         const obj = asObj(args);
         const strategy =
-          obj.strategy === 'ff-only' || obj.strategy === 'squash' ? obj.strategy : 'merge';
+          obj.strategy === undefined
+            ? 'merge'
+            : obj.strategy === 'ff-only' || obj.strategy === 'squash' || obj.strategy === 'merge'
+              ? obj.strategy
+              : (() => {
+                  throw new Error(
+                    `Argument 'strategy' must be 'merge', 'ff-only' or 'squash', got ${JSON.stringify(obj.strategy)}.`,
+                  );
+                })();
         return service.merge(asStr(obj, 'session_id'), {
           targetBranch: optStr(obj, 'target_branch'),
           strategy,
-          dryRun: Boolean(obj.dry_run),
-          autoCommitDirty:
-            typeof obj.auto_commit_dirty === 'boolean' ? obj.auto_commit_dirty : true,
+          // Safe default: merging is destructive, so dry-run unless the caller opted in.
+          dryRun: optBool(obj, 'dry_run', true),
+          autoCommitDirty: optBool(obj, 'auto_commit_dirty', false),
           commitMessage: optStr(obj, 'commit_message'),
         });
       },
@@ -500,9 +519,9 @@ export function registerDshMeshTools(
         const obj = asObj(args);
         const sessionId = asStr(obj, 'session_id');
         await service.closeSession(sessionId, {
-          removeWorktree: Boolean(obj.remove_worktree),
-          deleteBranch: Boolean(obj.delete_branch),
-          force: Boolean(obj.force),
+          removeWorktree: optBool(obj, 'remove_worktree', false),
+          deleteBranch: optBool(obj, 'delete_branch', false),
+          force: optBool(obj, 'force', false),
         });
         return { ok: true, sessionId };
       },
@@ -540,7 +559,7 @@ export function registerDshSystemPrompt(
       `Available native ACP v1 agents: ${ready.length > 0 ? ready.join(', ') : 'none currently discovered'}.`,
       '- When the user asks to message, ask, or collaborate with another native ACP agent:',
       '  1. Use `agent_ask` for a quick direct message or single-agent turn (automatically reuses an idle ACP session or spawns one).',
-      '  2. Use `agent_spawn` (with `workspace_mode: "worktree"` and `enable_collab_board: true`) + `agent_send` + `agent_diff` + `agent_merge` + `agent_close` for parallel multi-agent coding.',
+      '  2. Use `agent_spawn` (with `workspace_mode: "worktree"`) + `agent_send` + `agent_diff` + `agent_merge` + `agent_close` for parallel multi-agent coding, or start an Agent Mesh Swarm for autonomous board-coordinated teamwork.',
       providerList
         ? `  3. One-shot delegation is also available via subagent providers ${providerList}.`
         : '  3. One-shot delegation is also available via `acp:<adapter_id>` subagent providers when adapters are available.',

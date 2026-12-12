@@ -1,0 +1,170 @@
+import type {
+  AcpLaunchSpec,
+  AcpPermissionDecisionHandler,
+  AcpPermissionPolicy,
+  AcpPrewarmedSession,
+  AcpPromptContent,
+  AcpPromptTurnResult,
+  ManagedAcpSession,
+  ManagedSessionEvent,
+  McpServer,
+} from '@agent-mesh/acp-core';
+import type {
+  MergeWorktreeResult,
+  ManagedWorktree,
+  RemoveWorktreeOptions,
+} from '@agent-mesh/worktree-manager';
+
+import type { PendingPermissionView, PermissionResolution } from './approval-queue.js';
+import type {
+  AdapterCapabilitySnapshot,
+  AgentMeshSettings,
+  SessionBindingRecord,
+} from './config-store.js';
+
+/** Public contract types of the mesh service: plugin config, session/spawn requests, session
+ * views, mesh events and close options. Kept apart from the implementation so adapters, tools,
+ * the web panel and the swarm layer can depend on the shapes without importing the class. */
+
+export interface AgentMeshPluginConfig {
+  defaultPermissionPolicy?: AcpPermissionPolicy;
+  customSpecs?: Record<string, AcpLaunchSpec>;
+  trustedHosts?: string[];
+  /** Override config file path (pass null to keep settings in-memory only). */
+  configFile?: string | null;
+  /** Override the directory that holds swarm state files (defaults to `<config dir>/swarms`). */
+  swarmDir?: string;
+}
+
+/**
+ * MCP entries a provider wants to attach to one `session/new` call.
+ * ACP has no "add MCP server to an existing session", so entries must be known
+ * before the session is created; `bind` receives the managed session id afterwards.
+ */
+export interface SessionMcpAttachment {
+  entries: McpServer[];
+  bind(sessionId: string): void;
+  discard(): void;
+}
+
+export interface SessionMcpProvider {
+  createAttachment(context: {
+    adapterId: string;
+    cwd: string;
+    /** MCP entries the caller already requested for this session. */
+    existing: McpServer[];
+  }): Promise<SessionMcpAttachment | null> | SessionMcpAttachment | null;
+  onSessionClosed?(sessionId: string): void;
+}
+
+export interface QuickAskOptions {
+  adapterId: string;
+  prompt: string;
+  content?: AcpPromptContent[];
+  cwd?: string;
+  sessionId?: string;
+  workspaceMode?: 'inherit' | 'worktree';
+  permissionPolicy?: AcpPermissionPolicy;
+  modeId?: string;
+  modelId?: string;
+  reasoningEffort?: string;
+  reuseSession?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface QuickAskResult {
+  sessionId: string;
+  adapterId: string;
+  reused: boolean;
+  cwd: string;
+  workspaceMode: 'inherit' | 'worktree';
+  turn: AcpPromptTurnResult;
+}
+
+export interface MeshSpawnOptions {
+  adapterId: string;
+  cwd: string;
+  workspaceMode?: 'inherit' | 'worktree';
+  label?: string;
+  baseRef?: string;
+  worktreeBaseDir?: string;
+  permissionPolicy?: AcpPermissionPolicy;
+  onPermissionRequest?: AcpPermissionDecisionHandler;
+  mcpServers?: McpServer[];
+  resumeSessionId?: string;
+  modeId?: string;
+  modelId?: string;
+  reasoningEffort?: string;
+  metadata?: Record<string, unknown>;
+  /**
+   * Apply adapter-level default mode/model/effort after the session exists (default true).
+   * Pass false when the caller applies and records those changes itself.
+   */
+  applySessionPreferences?: boolean;
+  /**
+   * A warm pool entry taken from `acquireWarmSession`. The session adopts its process and
+   * first ACP session instead of cold-starting; `mcpServers` must be the exact list the
+   * entry was warmed with.
+   */
+  prewarmed?: AcpPrewarmedSession;
+  /** An already-created worktree to adopt. Only valid together with `prewarmed` and `workspaceMode: 'worktree'`. */
+  worktree?: ManagedWorktree;
+}
+
+export interface MeshWarmRequest {
+  adapterId: string;
+  /** Real project or worktree root the warm process must run in. */
+  cwd: string;
+  mcpServers?: McpServer[];
+}
+
+export interface MeshSessionView {
+  session: ManagedAcpSession;
+  workspaceMode: 'inherit' | 'worktree';
+  worktree?: ManagedWorktree;
+}
+
+export type MeshEvent =
+  | ManagedSessionEvent
+  | { type: 'approval_requested'; approval: PendingPermissionView; timestamp: string }
+  | {
+      type: 'approval_resolved';
+      approvalId: string;
+      sessionId: string;
+      resolution: PermissionResolution;
+      timestamp: string;
+    }
+  | {
+      type: 'session_merged';
+      sessionId: string;
+      result: MergeWorktreeResult;
+      timestamp: string;
+    }
+  | {
+      type: 'config_updated';
+      settings: AgentMeshSettings;
+      timestamp: string;
+    }
+  | {
+      type: 'bindings_updated';
+      bindings: Record<string, SessionBindingRecord>;
+      timestamp: string;
+    }
+  | {
+      type: 'capabilities_updated';
+      adapterId: string;
+      capabilities: AdapterCapabilitySnapshot;
+      timestamp: string;
+    }
+  | {
+      /** Non-fatal degraded failure: the operation continued, but something was lost. */
+      type: 'diagnostics';
+      level: 'warning';
+      scope: string;
+      message: string;
+      timestamp: string;
+    };
+
+export interface MeshCloseOptions extends RemoveWorktreeOptions {
+  removeWorktree?: boolean;
+}

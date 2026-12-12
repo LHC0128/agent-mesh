@@ -11,10 +11,12 @@ import {
   type RequestPermissionResponse,
   type SessionNotification,
 } from '@agentclientprotocol/sdk';
+import { reportDiagnostic } from './diagnostics.js';
 import { normalizeSessionUpdate, type AcpTurnEvent } from './events.js';
 import { spawnAcpProcess, type AcpChildProcess } from './process.js';
 import type {
   AcpConnectionOptions,
+  AcpDiagnosticListener,
   AcpLaunchSpec,
   AcpLoadSessionResult,
   AcpModelState,
@@ -94,6 +96,7 @@ export class AcpConnection {
   private requestTimeoutMs: number;
   private policy: AcpPermissionPolicy;
   private permissionHandler: AcpPermissionDecisionHandler | undefined;
+  private readonly onDiagnostic: AcpDiagnosticListener | undefined;
   private readonly listeners = new Set<(notification: SessionNotification) => void>();
   private readonly turnEventListeners = new Set<AcpTurnEventListener>();
   private closing = false;
@@ -107,6 +110,7 @@ export class AcpConnection {
     requestTimeoutMs: number,
     policy: AcpPermissionPolicy,
     permissionHandler: AcpPermissionDecisionHandler | undefined,
+    onDiagnostic: AcpDiagnosticListener | undefined,
   ) {
     this.spec = spec;
     this.cwd = cwd;
@@ -115,10 +119,11 @@ export class AcpConnection {
     this.requestTimeoutMs = requestTimeoutMs;
     this.policy = policy;
     this.permissionHandler = permissionHandler;
+    this.onDiagnostic = onDiagnostic;
   }
 
   static connect(spec: AcpLaunchSpec, options: AcpConnectionOptions): AcpConnection {
-    const proc = spawnAcpProcess(spec, { cwd: options.cwd });
+    const proc = spawnAcpProcess(spec, { cwd: options.cwd, onDiagnostic: options.onDiagnostic });
     const policy = options.permissionPolicy ?? 'deny_all';
     const timeoutMs = options.requestTimeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
 
@@ -198,6 +203,7 @@ export class AcpConnection {
       timeoutMs,
       policy,
       options.onPermissionRequest,
+      options.onDiagnostic,
     );
     return instance;
   }
@@ -206,8 +212,9 @@ export class AcpConnection {
     for (const listener of this.turnEventListeners) {
       try {
         listener(event);
-      } catch {
+      } catch (error) {
         // Observer errors must not block protocol handling.
+        reportDiagnostic(this.onDiagnostic, 'connection.turn-listener', error);
       }
     }
   }
@@ -423,8 +430,9 @@ export class AcpConnection {
       if (options?.onEvent) {
         try {
           options.onEvent(event);
-        } catch {
+        } catch (error) {
           // Observer errors must not abort the turn.
+          reportDiagnostic(this.onDiagnostic, 'connection.prompt-observer', error);
         }
       }
     });
@@ -433,7 +441,10 @@ export class AcpConnection {
     const onAbort = () => {
       if (cancelSent) return;
       cancelSent = true;
-      void this.cancel(sessionId).catch(() => {});
+      void this.cancel(sessionId).catch((error) => {
+        // Cancel is best-effort after an abort; the failure must stay observable.
+        reportDiagnostic(this.onDiagnostic, 'connection.cancel-on-abort', error);
+      });
     };
 
     const signal = options?.signal;
@@ -486,8 +497,9 @@ export class AcpConnection {
         3000,
         `${this.spec.id}.session/close`,
       );
-    } catch {
+    } catch (error) {
       // Best-effort during teardown.
+      reportDiagnostic(this.onDiagnostic, 'connection.session-close', error);
     }
   }
 

@@ -1,0 +1,26 @@
+#!/bin/sh
+# Pre-commit gate: run the same machine-checked guardrails as `pnpm check`.
+# Install with: pnpm run hooks:install
+set -u
+
+root=$(git rev-parse --show-toplevel) || exit 1
+cd "$root" || exit 1
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "[pre-commit] node not found - run pnpm check before committing" >&2
+  exit 1
+fi
+
+if ! out=$(node tools/guardrails/selftest.mjs 2>&1); then
+  printf '%s\n' "$out"
+  echo "[pre-commit] guardrail self-test FAILED - run pnpm check before committing" >&2
+  exit 1
+fi
+
+if ! out=$(node tools/guardrails/run.mjs 2>&1); then
+  printf '%s\n' "$out"
+  echo "[pre-commit] guardrail scan FAILED - run pnpm check before committing" >&2
+  exit 1
+fi
+
+echo "[pre-commit] guardrails passed (self-test + architecture scan)"

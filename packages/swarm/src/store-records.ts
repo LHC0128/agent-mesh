@@ -1,0 +1,198 @@
+import { randomUUID } from 'node:crypto';
+import {
+  SWARM_COORDINATOR_NAME,
+  SWARM_DEFAULT_MAX_ACTIVE_WORKERS,
+  assertCharter,
+  computeEpochWakeLimit,
+  type SwarmBoardMessage,
+  type SwarmBreaker,
+  type SwarmCreateInput,
+  type SwarmJoinGroup,
+  type SwarmLoopEdge,
+  type SwarmLoopPolicy,
+  type SwarmMemberRecord,
+  type SwarmPermission,
+  type SwarmPlannedWake,
+  type SwarmRecord,
+  type SwarmRosterEntry,
+  type SwarmSkippedWake,
+} from './contracts.js';
+
+export function cloneMessage(message: SwarmBoardMessage): SwarmBoardMessage {
+  return { ...message, mentions: message.mentions.slice() };
+}
+
+export function cloneMember(member: SwarmMemberRecord): SwarmMemberRecord {
+  return { ...member, recentWakeAt: member.recentWakeAt.slice() };
+}
+
+export function normalizeLoopPolicy(policy: SwarmLoopPolicy | undefined): SwarmLoopPolicy | undefined {
+  if (!policy || typeof policy !== 'object') return undefined;
+  const out: SwarmLoopPolicy = {};
+  const assign = (key: keyof SwarmLoopPolicy) => {
+    const value = policy[key];
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 1) {
+      out[key] = Math.floor(value);
+    }
+  };
+  assign('textOnlySoftWarnHops');
+  assign('textOnlyHardPauseHops');
+  assign('pairHardCap');
+  assign('maxReviewRoundsPerPair');
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+export function cloneSwarm(swarm: SwarmRecord): SwarmRecord {
+  return {
+    ...swarm,
+    allowedAdapters: swarm.allowedAdapters.slice(),
+    ...(swarm.loopPolicy ? { loopPolicy: { ...swarm.loopPolicy } } : {}),
+  };
+}
+
+export function cloneEdge(edge: SwarmLoopEdge): SwarmLoopEdge {
+  return { ...edge };
+}
+
+export function cloneJoinGroup(group: SwarmJoinGroup): SwarmJoinGroup {
+  return {
+    ...group,
+    pendingMembers: group.pendingMembers.slice(),
+    completedMembers: group.completedMembers.slice(),
+  };
+}
+
+export function cloneWake(wake: SwarmPlannedWake): SwarmPlannedWake {
+  return { ...wake };
+}
+
+export function cloneSkipped(skipped: SwarmSkippedWake): SwarmSkippedWake {
+  return { ...skipped };
+}
+
+export function cloneBreaker(breaker: SwarmBreaker): SwarmBreaker {
+  return { ...breaker };
+}
+
+/** Initial swarm record for a freshly created store (v2 state format). */
+export function buildSwarmRecord(input: SwarmCreateInput, iso: string): SwarmRecord {
+  const permissionCeiling: SwarmPermission = input.permissionCeiling ?? 'workspace_full';
+  const allowedAdapters = Array.from(
+    new Set([input.coordinatorAdapterId, ...(input.allowedAdapters ?? [])]),
+  );
+  const loopPolicy = normalizeLoopPolicy(input.loopPolicy);
+  const charter = assertCharter(input.charter);
+  return {
+    id: input.id ?? `swarm_${randomUUID().replace(/-/g, '').slice(0, 16)}`,
+    projectId: input.projectId,
+    hostSessionId: input.hostSessionId,
+    title: input.title ?? null,
+    goal: input.goal ?? null,
+    ...(charter !== null ? { charter } : {}),
+    status: 'active',
+    attentionReason: null,
+    permissionCeiling,
+    allowedAdapters,
+    ...(loopPolicy ? { loopPolicy } : {}),
+    epoch: 1,
+    epochWakeCount: 0,
+    epochWakeLimit: computeEpochWakeLimit(0),
+    maxActiveWorkers: input.maxActiveWorkers ?? SWARM_DEFAULT_MAX_ACTIVE_WORKERS,
+    boardHeadSeq: 0,
+    createdAt: iso,
+    updatedAt: iso,
+  };
+}
+
+/** Initial depth-0 coordinator member for a freshly created store. */
+export function buildCoordinatorMember(
+  input: SwarmCreateInput,
+  iso: string,
+  permissionCeiling: SwarmPermission,
+): SwarmMemberRecord {
+  return {
+    name: SWARM_COORDINATOR_NAME,
+    memberId: `sm_${randomUUID().replace(/-/g, '').slice(0, 16)}`,
+    role: 'coordinator',
+    depth: 0,
+    spawnedBy: null,
+    adapterId: input.coordinatorAdapterId,
+    model: input.coordinatorModel ?? null,
+    reasoningEffort: input.coordinatorReasoningEffort ?? null,
+    permission: permissionCeiling,
+    workspaceMode: 'inherit',
+    sessionId: input.hostSessionId,
+    worktreePath: null,
+    branch: null,
+    state: 'waiting',
+    deliveredSeq: 0,
+    ackedSeq: 0,
+    pendingWakeSeq: 0,
+    wakeCountedSeq: 0,
+    recentWakeAt: [],
+    lastTurnHadExternalEvidence: true,
+    sessionTurnCount: 0,
+    scopeSummary: null,
+    lastError: null,
+    createdAt: iso,
+    updatedAt: iso,
+  };
+}
+/** Fields the store owns when appending a board message; the sequence is derived from the head. */
+export interface SwarmBoardMessageInput {
+  sender: string | null;
+  senderDepth: number | null;
+  kind: SwarmBoardMessage['kind'];
+  priority: SwarmBoardMessage['priority'];
+  mentions: string[];
+  replyToSeq: number | null;
+  body: string;
+}
+
+export function buildBoardMessage(
+  swarm: Pick<SwarmRecord, 'boardHeadSeq' | 'epoch'>,
+  now: () => Date,
+  input: SwarmBoardMessageInput,
+): SwarmBoardMessage {
+  const seq = swarm.boardHeadSeq + 1;
+  return {
+    seq,
+    id: `msg_${randomUUID().replace(/-/g, '').slice(0, 16)}`,
+    epoch: swarm.epoch,
+    sender: input.sender,
+    senderDepth: input.senderDepth,
+    kind: input.kind,
+    priority: input.priority,
+    mentions: input.mentions,
+    replyToSeq: input.replyToSeq,
+    body: input.body,
+    createdAt: now().toISOString(),
+  };
+}
+
+/** Roster projection: every member without the board or a deep clone of writes. */
+export function projectRoster(members: SwarmMemberRecord[]): SwarmRosterEntry[] {
+  return members.map((member) => ({
+    name: member.name,
+    memberId: member.memberId,
+    role: member.role,
+    depth: member.depth,
+    spawnedBy: member.spawnedBy,
+    adapterId: member.adapterId,
+    model: member.model,
+    reasoningEffort: member.reasoningEffort,
+    permission: member.permission,
+    workspaceMode: member.workspaceMode,
+    sessionId: member.sessionId,
+    worktreePath: member.worktreePath,
+    branch: member.branch,
+    state: member.state,
+    deliveredSeq: member.deliveredSeq,
+    ackedSeq: member.ackedSeq,
+    pendingWakeSeq: member.pendingWakeSeq,
+    sessionTurnCount: member.sessionTurnCount ?? 0,
+    scopeSummary: member.scopeSummary ?? null,
+    lastError: member.lastError,
+    updatedAt: member.updatedAt,
+  }));
+}
