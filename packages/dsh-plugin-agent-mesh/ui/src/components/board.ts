@@ -9,12 +9,13 @@ import type { AmMemberSignals } from '../ui-types.js';
 import { useMeshStore } from '../store.js';
 import { closeAcpSessionSafe, isDshSessionOpenable, openRightPane, resolveSessionCwd } from '../actions.js';
 import { STATUS_LABELS } from '../theme.js';
-import { directedEdges, memberSignals } from './swarm.js';
+import { directedEdges, memberSignals } from '../swarm-signals.js';
+import { SWARM_COORDINATOR } from '../swarm-shared.js';
 import { getSwarmTopology } from './topology.js';
 import { appCtx } from '../host.js';
 import type { SwarmBoardMessage, SwarmDetailView, SwarmMemberRecord } from '../contracts.js';
 
-export const SWARM_COORDINATOR = 'coordinator';
+export { SWARM_COORDINATOR };
 
 const BOARD_PREVIEW = 5;
 

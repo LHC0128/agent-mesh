@@ -3431,6 +3431,72 @@ button.am-board-pill:hover{filter:brightness(.96)}
   }
   __name(ErrorRow, "ErrorRow");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/swarm-shared.ts
+  var SWARM_COORDINATOR = "coordinator";
+  function depthLabel(depth) {
+    return depth === 0 ? "协调者" : depth === 1 ? "成员" : "子 Agent";
+  }
+  __name(depthLabel, "depthLabel");
+
+  // packages/dsh-plugin-agent-mesh/ui/src/swarm-signals.ts
+  function memberSignals(member, detail, s) {
+    const activity = member.sessionId && s.activityBySession.get(member.sessionId) || null;
+    const planEntry = (activity?.plan || []).find((entry) => entry.status === "in_progress");
+    const approval = s.pendingApprovals.find((item) => item.sessionId === member.sessionId) || null;
+    const board = detail.board || [];
+    const undelivered = board.filter(
+      (post) => post.seq > member.deliveredSeq && post.seq <= member.pendingWakeSeq && post.sender !== member.name
+    );
+    const lastUndelivered = undelivered[undelivered.length - 1] || null;
+    const ownLast = [...board].reverse().find((post) => post.sender === member.name) || null;
+    const asksCoordinator = member.state === "waiting" && ownLast && (ownLast.kind === "question" || ownLast.kind === "blocker") && (ownLast.mentions || []).includes(SWARM_COORDINATOR);
+    return {
+      doing: activity?.lastTool?.title || "",
+      plan: planEntry?.content || "",
+      blocked: approval ? `等待审批：${approval.title}` : asksCoordinator ? "等协调者回复" : "",
+      waitingFor: lastUndelivered ? lastUndelivered.sender || "你" : ""
+    };
+  }
+  __name(memberSignals, "memberSignals");
+  function directedEdges(detail) {
+    const board = detail.board || [];
+    const members = new Map(
+      (detail.members || []).map((member) => [member.name, member])
+    );
+    const result = [];
+    for (const edge of detail.edges || []) {
+      const [a, b] = String(edge.pairKey || "").split("|");
+      if (!a || !b) continue;
+      let from = "";
+      for (let index = board.length - 1; index >= 0; index -= 1) {
+        const post = board[index];
+        if (post.sender === a && (post.mentions || []).includes(b)) {
+          from = a;
+          break;
+        }
+        if (post.sender === b && (post.mentions || []).includes(a)) {
+          from = b;
+          break;
+        }
+      }
+      if (!from) {
+        if (members.get(b)?.spawnedBy === a) from = a;
+        else if (members.get(a)?.spawnedBy === b) from = b;
+      }
+      result.push({
+        pairKey: edge.pairKey,
+        from: from || a,
+        to: from === a ? b : from === b ? a : b,
+        directed: Boolean(from),
+        hops: edge.totalHops || 0,
+        paused: Boolean(edge.paused),
+        pauseReason: edge.pauseReason || ""
+      });
+    }
+    return result;
+  }
+  __name(directedEdges, "directedEdges");
+
   // packages/dsh-plugin-agent-mesh/ui/src/components/topology.ts
   var TOPO_NODE_W = 124;
   var TOPO_NODE_H = 104;
@@ -3698,2233 +3764,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
   }
   __name(getSwarmTopology, "getSwarmTopology");
 
-  // packages/dsh-plugin-agent-mesh/ui/src/markdown.ts
-  var MARKDOWN_CACHE_MAX = 512;
-  var markdownBlocksCache = /* @__PURE__ */ new Map();
-  function tokenizeInline(text) {
-    const tokens = [];
-    const pattern = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\[[^\]\n]+\]\([^)\s]+\))/g;
-    let last = 0;
-    let match;
-    while ((match = pattern.exec(text)) !== null) {
-      if (match.index > last) tokens.push(text.slice(last, match.index));
-      const token = match[0];
-      if (token.startsWith("`")) {
-        tokens.push({ t: "code", v: token.slice(1, -1) });
-      } else if (token.startsWith("**")) {
-        tokens.push({ t: "bold", v: token.slice(2, -2) });
-      } else {
-        const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(token);
-        tokens.push({ t: "link", v: link[1], href: link[2] });
-      }
-      last = match.index + token.length;
-    }
-    if (last < text.length) tokens.push(text.slice(last));
-    return tokens;
-  }
-  __name(tokenizeInline, "tokenizeInline");
-  function parseMarkdownBlocks(rawText, keyOffset = 0) {
-    const key = String(rawText || "").replace(/\n+$/, "");
-    const cacheKey = `${keyOffset}\0${key}`;
-    const hit = markdownBlocksCache.get(cacheKey);
-    if (hit) {
-      markdownBlocksCache.delete(cacheKey);
-      markdownBlocksCache.set(cacheKey, hit);
-      return hit;
-    }
-    const parsed = [];
-    const lines = key.split("\n");
-    let buffer = [];
-    let fence = null;
-    let fenceLines = [];
-    const flushParagraph = /* @__PURE__ */ __name((keyPrefix) => {
-      if (buffer.length === 0) return;
-      while (buffer.length > 0 && buffer[buffer.length - 1] === "") buffer.pop();
-      if (buffer.length === 0) return;
-      const paragraphs = buffer.join("\n").split(/\n{2,}/);
-      for (const [pIndex, para] of paragraphs.entries()) {
-        if (para.length === 0) continue;
-        const pieces = para.split("\n");
-        let firstLine = 0;
-        while (firstLine < pieces.length && pieces[firstLine].length === 0) firstLine += 1;
-        if (firstLine === pieces.length) continue;
-        parsed.push({
-          type: "para",
-          key: `${keyPrefix}-p${pIndex}`,
-          lines: pieces.slice(firstLine).map((piece) => tokenizeInline(piece))
-        });
-      }
-      buffer = [];
-    }, "flushParagraph");
-    for (const [lineIndex, line] of lines.entries()) {
-      const fenceMatch = /^\s*```(\w*)\s*$/.exec(line);
-      if (fenceMatch) {
-        if (fence === null) {
-          flushParagraph(`b${lineIndex}`);
-          fence = fenceMatch[1] || "";
-          fenceLines = [];
-        } else {
-          parsed.push({ type: "code", key: `code-${lineIndex}`, code: fenceLines.join("\n") });
-          fence = null;
-          fenceLines = [];
-        }
-        continue;
-      }
-      if (fence !== null) {
-        fenceLines.push(line);
-        continue;
-      }
-      buffer.push(line);
-    }
-    if (fence !== null) {
-      parsed.push({ type: "code", key: "code-open", code: fenceLines.join("\n") });
-    }
-    flushParagraph("tail");
-    parsed.forEach((block, index) => {
-      block.key = `md-${keyOffset + index}`;
-    });
-    markdownBlocksCache.set(cacheKey, parsed);
-    if (markdownBlocksCache.size > MARKDOWN_CACHE_MAX) {
-      const oldest = markdownBlocksCache.keys().next();
-      if (!oldest.done) markdownBlocksCache.delete(oldest.value);
-    }
-    return parsed;
-  }
-  __name(parseMarkdownBlocks, "parseMarkdownBlocks");
-  function lastSafeEnd(text, from) {
-    let fence = null;
-    let safe = from;
-    let lineStart = from;
-    for (; ; ) {
-      const newline = text.indexOf("\n", lineStart);
-      if (newline < 0) break;
-      const line = text.slice(lineStart, newline);
-      const fenceMatch = /^\s*```(\w*)\s*$/.exec(line);
-      if (fenceMatch) {
-        if (fence === null) {
-          fence = fenceMatch[1] || "";
-        } else {
-          fence = null;
-          safe = newline + 1;
-        }
-      } else if (fence === null && line.length === 0) {
-        safe = newline + 1;
-      }
-      lineStart = newline + 1;
-    }
-    return safe;
-  }
-  __name(lastSafeEnd, "lastSafeEnd");
-  function parseMarkdownProgress(text, previous) {
-    const raw = String(text ?? "");
-    if (previous && raw.startsWith(previous.text)) {
-      let safeEnd2 = previous.safeEnd;
-      let stable2 = previous.stable;
-      const grownTo = lastSafeEnd(raw, safeEnd2);
-      if (grownTo > safeEnd2) {
-        stable2 = stable2.concat(parseMarkdownBlocks(raw.slice(safeEnd2, grownTo), stable2.length));
-        safeEnd2 = grownTo;
-      }
-      const tail2 = parseMarkdownBlocks(raw.slice(safeEnd2), stable2.length);
-      return { text: raw, safeEnd: safeEnd2, stable: stable2, blocks: stable2.concat(tail2) };
-    }
-    const safeEnd = lastSafeEnd(raw, 0);
-    const stable = safeEnd > 0 ? parseMarkdownBlocks(raw.slice(0, safeEnd), 0) : [];
-    const tail = parseMarkdownBlocks(raw.slice(safeEnd), stable.length);
-    return { text: raw, safeEnd, stable, blocks: stable.concat(tail) };
-  }
-  __name(parseMarkdownProgress, "parseMarkdownProgress");
-  function renderTokens(tokens, keyPrefix) {
-    return tokens.map((tok, index) => {
-      if (typeof tok === "string") return tok;
-      if (tok.t === "code") return h("code", { key: `${keyPrefix}-${index}` }, tok.v);
-      if (tok.t === "bold") return h("strong", { key: `${keyPrefix}-${index}` }, tok.v);
-      return h(
-        "a",
-        { key: `${keyPrefix}-${index}`, href: tok.href, target: "_blank", rel: "noreferrer" },
-        tok.v
-      );
-    });
-  }
-  __name(renderTokens, "renderTokens");
-  function CopyCodeButton(props) {
-    const [copied, setCopied] = React.useState(false);
-    const copy = /* @__PURE__ */ __name(() => {
-      try {
-        navigator?.clipboard?.writeText?.(props.code);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1400);
-      } catch {
-      }
-    }, "copy");
-    return h(
-      "button",
-      { type: "button", className: "am-code-copy", title: "复制代码", onClick: copy },
-      copied ? "已复制" : "复制"
-    );
-  }
-  __name(CopyCodeButton, "CopyCodeButton");
-  function streamCaret(key) {
-    return h("span", { key, className: "am-stream-caret", "aria-hidden": "true" });
-  }
-  __name(streamCaret, "streamCaret");
-  var MarkdownBlockInner = /* @__PURE__ */ __name(function MarkdownBlock(props) {
-    const block = props.block;
-    if (block.type === "code") {
-      return h(
-        "div",
-        { className: "am-code-wrap" },
-        h("pre", null, h("code", null, block.code, props.caret ? streamCaret("stream-caret") : null)),
-        h(CopyCodeButton, { code: block.code })
-      );
-    }
-    return h(
-      "p",
-      null,
-      ...block.lines.map(
-        (lineTokens, lineIndex) => lineIndex === 0 ? renderTokens(lineTokens, `${block.key}-${lineIndex}`) : h(
-          React.Fragment,
-          { key: `${block.key}-${lineIndex}` },
-          h("br"),
-          ...renderTokens(lineTokens, `${block.key}-${lineIndex}`)
-        )
-      ),
-      props.caret ? streamCaret("stream-caret") : null
-    );
-  }, "MarkdownBlock");
-  var markdownBlockMemo = null;
-  function getMarkdownBlock() {
-    return markdownBlockMemo ??= memoComponent(MarkdownBlockInner);
-  }
-  __name(getMarkdownBlock, "getMarkdownBlock");
-  var MarkdownInner = /* @__PURE__ */ __name(function Markdown(props) {
-    const progressRef = React.useRef(null);
-    const progress = parseMarkdownProgress(props.text, progressRef.current);
-    progressRef.current = progress;
-    if (progress.blocks.length === 0 && props.streaming) {
-      return h("div", { className: "am-md" }, h("p", null, streamCaret("stream-caret")));
-    }
-    const lastIndex = progress.blocks.length - 1;
-    return h(
-      "div",
-      { className: "am-md" },
-      ...progress.blocks.map(
-        (block, index) => h(getMarkdownBlock(), {
-          key: block.key,
-          block,
-          caret: Boolean(props.streaming) && index === lastIndex
-        })
-      )
-    );
-  }, "Markdown");
-  var markdownMemo = null;
-  function getMarkdown() {
-    return markdownMemo ??= memoComponent(MarkdownInner);
-  }
-  __name(getMarkdown, "getMarkdown");
-  var ThoughtBlockInner = /* @__PURE__ */ __name(function ThoughtBlock(props) {
-    const [open, setOpen] = React.useState(Boolean(props.defaultOpen));
-    return h(
-      "div",
-      { className: "am-think" },
-      h(
-        "button",
-        { type: "button", className: "am-think-toggle", onClick: /* @__PURE__ */ __name(() => setOpen((v) => !v), "onClick") },
-        open ? "▾ 收起思考过程" : "▸ 已思考"
-      ),
-      open ? h("div", { className: "am-think-body" }, props.text) : null
-    );
-  }, "ThoughtBlock");
-  var thoughtMemo = null;
-  function getThoughtBlock() {
-    return thoughtMemo ??= memoComponent(ThoughtBlockInner);
-  }
-  __name(getThoughtBlock, "getThoughtBlock");
-
-  // packages/dsh-plugin-agent-mesh/ui/src/turn-timer.ts
-  var MAX_TRACKED_TURNS = 400;
-  var startedAtByTurn = /* @__PURE__ */ new Map();
-  var durationByTurn = /* @__PURE__ */ new Map();
-  function timerKey(scope, turnKey) {
-    return `${scope}\0${turnKey}`;
-  }
-  __name(timerKey, "timerKey");
-  function remember(map, key, value) {
-    map.delete(key);
-    map.set(key, value);
-    if (map.size <= MAX_TRACKED_TURNS) return;
-    const oldest = map.keys().next();
-    if (!oldest.done) map.delete(oldest.value);
-  }
-  __name(remember, "remember");
-  function noteTurnActive(scope, turnKey, now = Date.now()) {
-    const key = timerKey(scope, turnKey);
-    const existing = startedAtByTurn.get(key);
-    if (existing !== void 0) return existing;
-    remember(startedAtByTurn, key, now);
-    return now;
-  }
-  __name(noteTurnActive, "noteTurnActive");
-  function noteTurnFinished(scope, turnKey, now = Date.now()) {
-    const key = timerKey(scope, turnKey);
-    const start = startedAtByTurn.get(key);
-    if (start === void 0) return void 0;
-    startedAtByTurn.delete(key);
-    const elapsed = Math.max(0, now - start);
-    if (elapsed > 0) remember(durationByTurn, key, elapsed);
-    return elapsed;
-  }
-  __name(noteTurnFinished, "noteTurnFinished");
-  function turnStartedAt(scope, turnKey) {
-    return startedAtByTurn.get(timerKey(scope, turnKey));
-  }
-  __name(turnStartedAt, "turnStartedAt");
-  function measuredTurnDuration(scope, turnKey) {
-    return durationByTurn.get(timerKey(scope, turnKey));
-  }
-  __name(measuredTurnDuration, "measuredTurnDuration");
-  function resetTurnTimers() {
-    startedAtByTurn.clear();
-    durationByTurn.clear();
-  }
-  __name(resetTurnTimers, "resetTurnTimers");
-  var turnTimers = {
-    reset: resetTurnTimers,
-    noteActive: noteTurnActive,
-    noteFinished: noteTurnFinished,
-    startedAt: turnStartedAt,
-    duration: measuredTurnDuration
-  };
-
-  // packages/dsh-plugin-agent-mesh/ui/src/prompt.ts
-  var uid = /* @__PURE__ */ __name(() => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, "uid");
-  var MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
-  var TEXT_LIKE = /\.(txt|md|markdown|json|jsonc|ya?ml|toml|ini|cfg|conf|csv|tsv|log|xml|html?|css|scss|less|js|jsx|mjs|cjs|ts|tsx|py|rb|go|rs|java|kt|c|h|cpp|hpp|cs|php|sh|bash|zsh|ps1|sql|graphql|env)$/i;
-  function shortPath(value) {
-    const parts = String(value || "").replace(/\\/g, "/").split("/").filter(Boolean);
-    return parts.length <= 2 ? String(value || "") : `…/${parts.slice(-2).join("/")}`;
-  }
-  __name(shortPath, "shortPath");
-  function readFileAsBase64(file) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onerror = () => reject(new Error(`读取文件失败：${file.name}`));
-      reader.onload = () => {
-        const result = String(reader.result || "");
-        const comma = result.indexOf(",");
-        resolve(comma >= 0 ? result.slice(comma + 1) : result);
-      };
-      reader.readAsDataURL(file);
-    });
-  }
-  __name(readFileAsBase64, "readFileAsBase64");
-  function hostPathFor(file) {
-    try {
-      const bridge = globalThis.__DSH_HOST_PATHS__;
-      const path = bridge?.pathFor?.(file);
-      return typeof path === "string" && path ? path : "";
-    } catch (error) {
-      console.warn("[agent-mesh] host path lookup failed:", error);
-      return "";
-    }
-  }
-  __name(hostPathFor, "hostPathFor");
-  function toFileUri(filePath) {
-    const normalized = String(filePath).replace(/\\/g, "/");
-    return `file://${encodeURI(normalized.startsWith("/") ? normalized : `/${normalized}`)}`;
-  }
-  __name(toFileUri, "toFileUri");
-  function relativeMention(filePath, cwd) {
-    const norm = /* @__PURE__ */ __name((value) => String(value || "").replace(/\\/g, "/").replace(/\/+$/, ""), "norm");
-    const target = norm(filePath);
-    const root = norm(cwd);
-    if (root && target.toLowerCase().startsWith(`${root.toLowerCase()}/`)) {
-      return target.slice(root.length + 1);
-    }
-    return target;
-  }
-  __name(relativeMention, "relativeMention");
-  function formatMention(relPath) {
-    return /\s/.test(relPath) ? `@"${relPath}"` : `@${relPath}`;
-  }
-  __name(formatMention, "formatMention");
-  async function searchProjectFiles(cwd, query) {
-    if (!cwd) return [];
-    try {
-      const params = new URLSearchParams({ cwd, q: query || "", limit: "20" });
-      const data = await apiJson(`/agent-mesh/api/files?${params.toString()}`);
-      return Array.isArray(data.files) ? data.files : [];
-    } catch (error) {
-      store.reportError(error, "搜索项目文件失败");
-      return [];
-    }
-  }
-  __name(searchProjectFiles, "searchProjectFiles");
-  function buildPromptContent(attachments, promptCaps) {
-    const blocks = [];
-    const mentions = [];
-    for (const item of attachments) {
-      if (item.kind === "image") {
-        if (promptCaps && promptCaps.image !== true) {
-          return { error: "该 Agent 未声明支持图片（promptCapabilities.image ≠ true），请移除图片后再发送。" };
-        }
-        blocks.push({ type: "image", data: item.data, mimeType: item.mimeType });
-        continue;
-      }
-      if (item.path) {
-        blocks.push({
-          type: "resource_link",
-          uri: toFileUri(item.path),
-          name: item.name,
-          ...item.mimeType ? { mimeType: item.mimeType } : {},
-          ...item.size ? { size: item.size } : {}
-        });
-        mentions.push(formatMention(relativeMention(item.path, item.cwd || "")));
-        continue;
-      }
-      if (item.text !== void 0 && (!promptCaps || promptCaps.embeddedContext === true)) {
-        blocks.push({
-          type: "resource",
-          resource: {
-            uri: item.uri,
-            ...item.mimeType ? { mimeType: item.mimeType } : {},
-            text: item.text
-          }
-        });
-        continue;
-      }
-      return {
-        error: `无法附加「${item.name}」：浏览器端没有本机路径，且该 Agent 未声明支持内嵌上下文。请改用 @ 引用项目内文件。`
-      };
-    }
-    return { blocks, mentions };
-  }
-  __name(buildPromptContent, "buildPromptContent");
-  function describeToolContent(content) {
-    if (!Array.isArray(content) || content.length === 0) return null;
-    const summaries = [];
-    const parts = [];
-    for (const item of content) {
-      if (!item || typeof item !== "object") continue;
-      if (item.type === "diff") {
-        const oldText = typeof item.oldText === "string" ? item.oldText : "";
-        const newText = typeof item.newText === "string" ? item.newText : "";
-        const delta = newText.split("\n").length - (oldText ? oldText.split("\n").length : 0);
-        summaries.push(`${shortPath(item.path)} ${oldText ? `${delta >= 0 ? "+" : ""}${delta} 行` : "新文件"}`);
-        parts.push(`--- ${item.path}
-${newText.slice(0, 4e3)}`);
-      } else if (item.type === "content" && item.content?.type === "text") {
-        summaries.push("输出");
-        parts.push(String(item.content.text || "").slice(0, 4e3));
-      } else if (item.type === "terminal") {
-        summaries.push(`终端 ${item.terminalId}`);
-      }
-    }
-    if (summaries.length === 0) return null;
-    return { summary: summaries.join(" · "), body: parts.join("\n\n") || "(无文本内容)" };
-  }
-  __name(describeToolContent, "describeToolContent");
-
-  // packages/dsh-plugin-agent-mesh/ui/src/components/transcript.ts
-  function PlanBlock(props) {
-    const entries = props.entries || [];
-    const [open, setOpen] = React.useState(true);
-    if (entries.length === 0) return null;
-    const done = entries.filter((entry) => entry.status === "completed").length;
-    return h(
-      "div",
-      { className: "am-plan" },
-      h(
-        "button",
-        { type: "button", className: "am-plan-head", onClick: /* @__PURE__ */ __name(() => setOpen((value) => !value), "onClick") },
-        h("span", null, `计划 ${done}/${entries.length}`),
-        h("span", null, open ? "▾" : "▸")
-      ),
-      open ? entries.map(
-        (entry, index) => h(
-          "div",
-          {
-            key: index,
-            className: "am-plan-item",
-            "data-status": entry.status || "pending"
-          },
-          h(
-            "span",
-            null,
-            entry.status === "completed" ? "✓" : entry.status === "in_progress" ? "◐" : "○"
-          ),
-          h("span", null, entry.content)
-        )
-      ) : null
-    );
-  }
-  __name(PlanBlock, "PlanBlock");
-  function isLowLevelRecord(message) {
-    if (message.role === "thought") return true;
-    return message.role === "tool" && Boolean(message.toolCallId);
-  }
-  __name(isLowLevelRecord, "isLowLevelRecord");
-  var FAILED_TOOL_STATUSES = /* @__PURE__ */ new Set(["failed", "error"]);
-  function groupTranscriptItems(messages) {
-    const items = [];
-    let burst = [];
-    const flush = /* @__PURE__ */ __name(() => {
-      if (burst.length === 0) return;
-      items.push({
-        kind: "log",
-        key: `log:${burst[0].id}`,
-        entries: burst,
-        failed: burst.filter((entry) => FAILED_TOOL_STATUSES.has(String(entry.status || ""))).length
-      });
-      burst = [];
-    }, "flush");
-    for (const message of messages) {
-      if (isLowLevelRecord(message)) {
-        burst.push(message);
-        continue;
-      }
-      flush();
-      items.push({ kind: "message", key: `msg:${message.id}`, message });
-    }
-    flush();
-    return items;
-  }
-  __name(groupTranscriptItems, "groupTranscriptItems");
-  function groupTranscriptTurns(items) {
-    const turns = [];
-    for (const item of items) {
-      const user = item.kind === "message" && item.message.role === "user" ? item.message : null;
-      let turn = turns[turns.length - 1];
-      if (!turn || user) {
-        turn = { key: `turn:${item.key}`, items: [] };
-        turns.push(turn);
-      }
-      turn.items.push(item);
-      if (user) turn.user = user;
-    }
-    return turns;
-  }
-  __name(groupTranscriptTurns, "groupTranscriptTurns");
-  function summarizeTurn(turn) {
-    const summary = { tools: 0, failed: 0, chars: 0, errored: false };
-    for (const item of turn.items) {
-      if (item.kind === "log") {
-        for (const entry of item.entries) {
-          if (entry.role !== "tool") continue;
-          summary.tools += 1;
-          if (FAILED_TOOL_STATUSES.has(String(entry.status || ""))) summary.failed += 1;
-        }
-        continue;
-      }
-      const message = item.message;
-      if (message.role === "tool") {
-        summary.tools += 1;
-        if (FAILED_TOOL_STATUSES.has(String(message.status || ""))) summary.failed += 1;
-      } else if (message.role === "assistant") {
-        summary.chars += message.text.length;
-      } else if (message.role === "error") {
-        summary.errored = true;
-      }
-    }
-    return summary;
-  }
-  __name(summarizeTurn, "summarizeTurn");
-  function turnHasOutcome(turn) {
-    return turn.items.some(
-      (item) => item.kind === "log" || item.kind === "message" && item.message.role !== "user"
-    );
-  }
-  __name(turnHasOutcome, "turnHasOutcome");
-  function clip(value, max) {
-    const text = String(value ?? "").replace(/\s+/g, " ").trim();
-    return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-  }
-  __name(clip, "clip");
-  function formatDuration(ms) {
-    if (!Number.isFinite(ms) || ms <= 0) return "";
-    if (ms < 1e3) return `${Math.max(100, Math.round(ms / 100) * 100)}ms`;
-    if (ms < 6e4) return `${(ms / 1e3).toFixed(1)}s`;
-    const minutes = Math.floor(ms / 6e4);
-    const seconds = Math.round(ms % 6e4 / 1e3);
-    return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
-  }
-  __name(formatDuration, "formatDuration");
-  function formatChars(count) {
-    if (count < 1e3) return String(count);
-    return `${(count / 1e3).toFixed(count < 1e4 ? 1 : 0)}k`;
-  }
-  __name(formatChars, "formatChars");
-  function describeLivePhase(turn) {
-    const last = turn.items[turn.items.length - 1];
-    const record = last?.kind === "log" ? last.entries[last.entries.length - 1] : last?.kind === "message" ? last.message : null;
-    if (!record) return "正在思考…";
-    if (record.role === "assistant") {
-      return record.streaming ? "正在输出回复…" : "正在整理结果…";
-    }
-    if (record.role === "tool") {
-      if (record.status === "pending" || record.status === "in_progress") {
-        return `正在执行 · ${clip(record.text, 40)}`;
-      }
-      return "正在处理结果…";
-    }
-    if (record.role === "thought") return "正在思考…";
-    return "正在生成回复…";
-  }
-  __name(describeLivePhase, "describeLivePhase");
-  function turnTimerKey(turn) {
-    return turn.user?.id || turn.key;
-  }
-  __name(turnTimerKey, "turnTimerKey");
-  function StreamingAnswer(props) {
-    const [, setTick] = React.useState(0);
-    const streamKey = `${props.scope}\0${props.message.id}`;
-    React.useEffect(() => {
-      const unsubscribe = subscribeStream(streamKey, () => setTick((tick) => tick + 1));
-      return () => unsubscribe();
-    }, [streamKey]);
-    seedStreamText(streamKey, props.message.text);
-    const text = readStreamText(streamKey);
-    const typing = props.active || streamBacklog(streamKey) > 0;
-    React.useEffect(() => {
-      props.onGrow?.();
-    });
-    return h(getMarkdown(), { text, streaming: typing });
-  }
-  __name(StreamingAnswer, "StreamingAnswer");
-  function TypingDots(props) {
-    return h(
-      "span",
-      { className: "am-typing" },
-      h(
-        "span",
-        { className: "am-typing-dots", "aria-hidden": "true" },
-        h("span"),
-        h("span"),
-        h("span")
-      ),
-      h("span", { className: "am-typing-label" }, props.label),
-      props.liveMs && props.liveMs > 0 ? h("span", { className: "am-turn-status-time" }, formatDuration(props.liveMs)) : null
-    );
-  }
-  __name(TypingDots, "TypingDots");
-  function TurnCompletion(props) {
-    const failed = props.summary.errored || props.summary.failed > 0;
-    const parts = [
-      h("span", { className: "am-turn-done-mark", "aria-hidden": "true" }, failed ? "!" : "✓"),
-      h("span", { className: "am-turn-done-title" }, failed ? "执行失败" : "完成")
-    ];
-    const append = /* @__PURE__ */ __name((text) => {
-      parts.push(h("span", { className: "am-turn-done-sep", "aria-hidden": "true" }, "·"));
-      parts.push(h("span", null, text));
-    }, "append");
-    if (props.durationMs && props.durationMs > 0) append(`用时 ${formatDuration(props.durationMs)}`);
-    if (props.summary.tools > 0) append(`工具 ${props.summary.tools} 次`);
-    if (props.summary.failed > 0) append(`${props.summary.failed} 项失败`);
-    if (props.summary.chars > 0) append(`回复 ${formatChars(props.summary.chars)} 字`);
-    return h(
-      "div",
-      {
-        className: "am-turn-done",
-        "data-state": failed ? "failed" : "done",
-        role: "status"
-      },
-      ...parts
-    );
-  }
-  __name(TurnCompletion, "TurnCompletion");
-  function TurnRunning(props) {
-    const [, setClock] = React.useState(0);
-    React.useEffect(() => {
-      if (props.startedAt === void 0) return void 0;
-      const timer = globalThis.setInterval(() => setClock(Date.now()), 500);
-      return () => globalThis.clearInterval(timer);
-    }, [props.startedAt]);
-    const liveMs = props.startedAt === void 0 ? 0 : Math.max(0, Date.now() - props.startedAt);
-    const phase = describeLivePhase(props.turn);
-    if (!turnHasOutcome(props.turn)) {
-      return h(
-        "div",
-        { className: "am-msg assistant", "data-typing": "true" },
-        h("span", { className: "am-msg-face" }, h(AgentFace, { adapterId: props.adapterId, size: 22 })),
-        h("div", { className: "am-msg-body" }, h(TypingDots, { label: phase, liveMs }))
-      );
-    }
-    return h(
-      "div",
-      { className: "am-turn-status", role: "status", "aria-live": "polite" },
-      h("span", { className: "am-typing-pulse", "aria-hidden": "true" }),
-      h("span", { className: "am-turn-status-phase" }, phase),
-      liveMs > 0 ? h("span", { className: "am-turn-status-time" }, formatDuration(liveMs)) : null
-    );
-  }
-  __name(TurnRunning, "TurnRunning");
-  function TranscriptView(props) {
-    const bodyRef = React.useRef(null);
-    const stickyRef = React.useRef(null);
-    if (stickyRef.current === null) stickyRef.current = true;
-    const scrollQueuedRef = React.useRef(false);
-    const [showJump, setShowJump] = React.useState(false);
-    const handleScroll = /* @__PURE__ */ __name(() => {
-      const el = bodyRef.current;
-      if (!el) return;
-      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
-      stickyRef.current = nearBottom;
-      setShowJump((prev) => prev === !nearBottom ? prev : !nearBottom);
-    }, "handleScroll");
-    const stickToBottom = /* @__PURE__ */ __name(() => {
-      const el = bodyRef.current;
-      if (!el) return;
-      el.scrollTop = el.scrollHeight;
-    }, "stickToBottom");
-    const requestStickToBottom = /* @__PURE__ */ __name(() => {
-      if (!stickyRef.current || scrollQueuedRef.current) return;
-      scrollQueuedRef.current = true;
-      const paint2 = /* @__PURE__ */ __name(() => {
-        scrollQueuedRef.current = false;
-        if (stickyRef.current) stickToBottom();
-      }, "paint");
-      if (typeof requestAnimationFrame === "function") {
-        requestAnimationFrame(paint2);
-      } else {
-        paint2();
-      }
-    }, "requestStickToBottom");
-    const lastMessage = props.messages[props.messages.length - 1];
-    React.useEffect(() => {
-      requestStickToBottom();
-    }, [props.messages.length, lastMessage?.text, props.busy]);
-    const items = groupTranscriptItems(props.messages);
-    const turns = groupTranscriptTurns(items);
-    const lastItem = items[items.length - 1];
-    const runningKey = props.busy && lastItem?.kind === "log" ? lastItem.key : "";
-    const activeTurn = turns[turns.length - 1];
-    const timerScope = props.pair || props.adapterId;
-    const activeTurnKey = activeTurn ? turnTimerKey(activeTurn) : "";
-    const observedBusyRef = React.useRef(null);
-    if (props.busy && activeTurn) {
-      noteTurnActive(timerScope, activeTurnKey);
-    } else if (observedBusyRef.current === true && activeTurn) {
-      noteTurnFinished(timerScope, activeTurnKey);
-    }
-    observedBusyRef.current = Boolean(props.busy);
-    const startedAt = props.busy && activeTurn ? turnStartedAt(timerScope, activeTurnKey) : void 0;
-    const lastTurnDuration = activeTurn ? measuredTurnDuration(timerScope, activeTurnKey) ?? (props.busy ? void 0 : props.lastTurnMs) : void 0;
-    const streamScope = props.streamScope || `chat:${props.pair || props.adapterId}`;
-    const renderItem = /* @__PURE__ */ __name((item) => {
-      if (item.kind === "log") {
-        return h(ExecutionLog, {
-          key: item.key,
-          entries: item.entries,
-          failed: item.failed,
-          running: item.key === runningKey
-        });
-      }
-      const m = item.message;
-      const streamKey = `${streamScope}\0${m.id}`;
-      if (m.role === "user") {
-        const hasSegments = Array.isArray(m.segments) && m.segments.length > 0;
-        return h(
-          "div",
-          { key: item.key, className: "am-msg user" },
-          hasSegments ? m.segments.map(
-            (seg, idx) => seg.type === "agent" || seg.type === "member" ? h(
-              "span",
-              {
-                key: `seg-${idx}`,
-                className: "am-mention-pill in-msg",
-                "data-kind": seg.type === "member" ? "member" : "adapter",
-                "data-adapter": seg.adapterId || "",
-                title: seg.type === "agent" ? `智能体：${seg.label}${seg.meta ? ` (${seg.meta})` : ""}` : `协同成员：@${seg.memberName || seg.label}`
-              },
-              h(AgentLogo, { adapterId: seg.adapterId || "dsh", size: 13 }),
-              h("span", null, seg.label),
-              seg.meta ? h("span", { className: "am-mention-meta" }, `· ${seg.meta}`) : null
-            ) : seg.text
-          ) : m.text,
-          m.attachments && m.attachments.length ? h(
-            "div",
-            { className: "am-attach-row" },
-            ...m.attachments.map(
-              (attachment, index) => h(
-                "span",
-                { key: index, className: "am-chip" },
-                attachment.preview ? h("img", { src: attachment.preview, alt: "" }) : null,
-                h("span", { className: "am-chip-name" }, attachment.name)
-              )
-            )
-          ) : null
-        );
-      }
-      if (m.role === "tool") {
-        return h(getToolRow(), { key: item.key, message: m });
-      }
-      if (m.role === "error") {
-        return h("div", { key: item.key, className: "am-msg error", role: "alert" }, m.text);
-      }
-      return h(
-        "div",
-        {
-          key: item.key,
-          className: "am-msg assistant",
-          "data-streaming": m.streaming ? "true" : "false"
-        },
-        h("span", { className: "am-msg-face" }, h(AgentFace, { adapterId: props.adapterId, size: 22 })),
-        h(
-          "div",
-          { className: "am-msg-body" },
-          m.streaming || streamBacklog(streamKey) > 0 ? h(StreamingAnswer, {
-            scope: streamScope,
-            message: m,
-            active: Boolean(m.streaming),
-            onGrow: requestStickToBottom
-          }) : h(getMarkdown(), { text: m.text })
-        )
-      );
-    }, "renderItem");
-    return h(
-      "div",
-      { className: "am-scroll-wrap" },
-      h(
-        "div",
-        { ref: bodyRef, className: props.className || "am-mesh-body", onScroll: handleScroll },
-        ...turns.map((turn, index) => {
-          const isLast = index === turns.length - 1;
-          const isActive = Boolean(props.busy) && isLast;
-          const children = turn.items.map(renderItem);
-          if (isActive) {
-            children.push(
-              h(TurnRunning, { key: "running", turn, adapterId: props.adapterId, startedAt })
-            );
-          } else if (isLast && turnHasOutcome(turn)) {
-            children.push(
-              h(TurnCompletion, {
-                key: "done",
-                summary: summarizeTurn(turn),
-                durationMs: lastTurnDuration
-              })
-            );
-          }
-          return h(
-            "div",
-            {
-              key: turn.key,
-              className: "am-turn",
-              "data-state": isActive ? "running" : "done"
-            },
-            ...children
-          );
-        })
-      ),
-      showJump ? h(
-        "button",
-        {
-          type: "button",
-          className: "am-scroll-bottom",
-          onClick: /* @__PURE__ */ __name(() => {
-            stickyRef.current = true;
-            setShowJump(false);
-            const el = bodyRef.current;
-            if (!el) return;
-            if (typeof el.scrollTo === "function") {
-              el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-            } else {
-              el.scrollTop = el.scrollHeight;
-            }
-          }, "onClick")
-        },
-        "↓ 回到底部"
-      ) : null
-    );
-  }
-  __name(TranscriptView, "TranscriptView");
-  var ToolRowInner = /* @__PURE__ */ __name(function ToolRow(props) {
-    const message = props.message;
-    const [open, setOpen] = React.useState(Boolean(props.detailed));
-    const detail = describeToolContent(message.content);
-    const failed = message.status === "failed" || message.status === "error";
-    const running = message.status === "pending" || message.status === "in_progress";
-    const icon = failed ? "✕" : running ? "◐" : message.status === "completed" ? "✓" : "▸";
-    return h(
-      "div",
-      { className: "am-tool", "data-status": message.status || "" },
-      h(
-        "div",
-        { className: "am-tool-main" },
-        h("span", null, icon),
-        h("span", null, message.text),
-        detail ? h(
-          "button",
-          {
-            type: "button",
-            className: "am-tool-toggle",
-            title: open ? "收起工具返回结果" : `展开工具返回结果：${detail.summary}`,
-            onClick: /* @__PURE__ */ __name(() => setOpen((value) => !value), "onClick")
-          },
-          open ? "收起结果" : detail.summary
-        ) : null
-      ),
-      open && detail ? h("pre", { className: "am-tool-detail" }, detail.body) : null
-    );
-  }, "ToolRow");
-  var toolRowMemo = null;
-  function getToolRow() {
-    return toolRowMemo ??= memoComponent(ToolRowInner);
-  }
-  __name(getToolRow, "getToolRow");
-  function ExecutionLog(props) {
-    const [open, setOpen] = React.useState(false);
-    const count = props.entries.length;
-    const failed = props.failed;
-    return h(
-      "div",
-      {
-        className: "am-exec-log",
-        "data-open": String(open),
-        "data-failed": String(failed > 0)
-      },
-      h(
-        "button",
-        {
-          type: "button",
-          className: "am-exec-log-head",
-          "aria-expanded": String(open),
-          title: open ? "收起执行日志" : "展开执行日志，查看完整工具调用与思考记录（不影响 Agent 执行）",
-          onClick: /* @__PURE__ */ __name(() => setOpen((value) => !value), "onClick")
-        },
-        h("span", { className: "am-exec-log-caret" }, open ? "▾" : "▸"),
-        h("span", { className: "am-exec-log-title" }, "执行日志"),
-        h("span", { className: "am-exec-log-meta" }, `· ${count} 条`),
-        failed > 0 ? h(
-          "span",
-          {
-            className: "am-exec-log-alert",
-            role: "alert",
-            title: `${failed} 条工具调用失败，展开可查看错误详情`
-          },
-          `⚠ ${failed} 项失败`
-        ) : null,
-        props.running ? h(
-          "span",
-          { className: "am-exec-log-running" },
-          h("span", { className: "am-typing-pulse" }),
-          "运行中"
-        ) : null
-      ),
-      open ? h(
-        "div",
-        { className: "am-exec-log-body" },
-        ...props.entries.map((entry, index) => renderLogRecord(entry, index))
-      ) : null
-    );
-  }
-  __name(ExecutionLog, "ExecutionLog");
-  function renderLogRecord(entry, index) {
-    const key = entry.id || `record-${index}`;
-    if (entry.role === "thought") {
-      return h(getThoughtBlock(), { key, text: entry.text, defaultOpen: true });
-    }
-    return h(getToolRow(), { key, message: entry, detailed: true });
-  }
-  __name(renderLogRecord, "renderLogRecord");
-  function ApprovalQueueRows(props) {
-    const approvals = props.approvals || [];
-    if (approvals.length === 0) return null;
-    const decide = /* @__PURE__ */ __name(async (approvalId, payload) => {
-      try {
-        await decideApproval(approvalId, payload);
-      } catch (error) {
-        store.reportError(error, "提交审批失败");
-      }
-      if (store.sseState !== "open") await store.refreshState();
-    }, "decide");
-    return h(
-      "div",
-      { style: { display: "flex", flexDirection: "column", gap: "6px" } },
-      ...approvals.map(
-        (ap) => h(
-          "div",
-          { key: ap.id, className: "am-approval-row" },
-          h(
-            "span",
-            null,
-            h("strong", null, `${displayAdapterName(ap.adapterId)}`),
-            ` 请求执行：${ap.title}`
-          ),
-          h(
-            "div",
-            { className: "am-ctrl-group" },
-            ...(ap.options || []).map(
-              (opt) => h(
-                "button",
-                {
-                  key: opt.optionId,
-                  type: "button",
-                  className: `am-btn tiny ${String(opt.kind).startsWith("allow") ? "primary" : ""}`,
-                  onClick: /* @__PURE__ */ __name(() => void decide(ap.id, { outcome: "selected", optionId: opt.optionId }), "onClick")
-                },
-                opt.name || opt.optionId
-              )
-            ),
-            h(
-              "button",
-              {
-                type: "button",
-                className: "am-btn tiny danger",
-                onClick: /* @__PURE__ */ __name(() => void decide(ap.id, { outcome: "cancelled" }), "onClick")
-              },
-              "取消"
-            )
-          )
-        )
-      )
-    );
-  }
-  __name(ApprovalQueueRows, "ApprovalQueueRows");
-
-  // packages/dsh-plugin-agent-mesh/ui/src/components/skill-board.ts
-  var CONFIDENCE_RANK2 = { confirmed: 0, expected: 1, "scan-only": 2 };
-  var CARD_STYLE = {
-    display: "flex",
-    flexDirection: "column",
-    gap: "6px",
-    padding: "10px",
-    border: "0.5px solid var(--dsw-alias-border-neutral,rgba(128,128,128,.28))",
-    borderRadius: "10px",
-    background: "var(--dsw-alias-bg-elevated,rgba(127,127,127,.04))"
-  };
-  var ROW_STYLE = {
-    display: "flex",
-    alignItems: "baseline",
-    gap: "6px",
-    padding: "3px 0"
-  };
-  var NAME_STYLE = {
-    fontFamily: "ui-monospace,SFMono-Regular,Consolas,monospace",
-    fontSize: "12px",
-    flex: "none"
-  };
-  var DESC_STYLE = {
-    fontSize: "11px",
-    color: "var(--dsw-alias-label-tertiary,#6b7280)",
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-    flex: "1 1 auto",
-    minWidth: "0"
-  };
-  function sortSkills(skills) {
-    return skills.slice().sort((a, b) => {
-      const rank = (CONFIDENCE_RANK2[a.confidence] ?? 9) - (CONFIDENCE_RANK2[b.confidence] ?? 9);
-      if (rank !== 0) return rank;
-      const scope = (a.originScope === "project" ? 0 : 1) - (b.originScope === "project" ? 0 : 1);
-      if (scope !== 0) return scope;
-      return a.displayName.localeCompare(b.displayName);
-    });
-  }
-  __name(sortSkills, "sortSkills");
-  function memberCard(member, cwd, onAlign) {
-    const entry = readSkillCatalog(member.adapterId, cwd);
-    const skills = sortSkills(Array.isArray(entry?.skills) ? entry.skills : []);
-    const counts = { confirmed: 0, expected: 0, "scan-only": 0 };
-    for (const skill of skills) counts[skill.confidence] = (counts[skill.confidence] || 0) + 1;
-    const summary = skills.length === 0 ? "暂无条目" : `已确认 ${counts.confirmed} · 预计 ${counts.expected} · 仅目录 ${counts["scan-only"]}`;
-    return h(
-      "div",
-      { key: member.memberId, style: CARD_STYLE },
-      h(
-        "div",
-        { style: { display: "flex", alignItems: "center", gap: "6px" } },
-        h(AgentFace, { adapterId: member.adapterId, size: 16 }),
-        h("strong", { style: { fontSize: "12px" } }, `@${member.name}`),
-        h("span", { className: "am-notice", style: { fontSize: "11px" } }, displayAdapterName(member.adapterId)),
-        h(
-          "button",
-          {
-            type: "button",
-            className: "am-btn tiny",
-            style: { marginLeft: "auto" },
-            title: "重新扫描该 Agent 在当前目录能看到的 Skill",
-            onClick: /* @__PURE__ */ __name(() => void refreshSkillCatalog(member.adapterId, cwd), "onClick")
-          },
-          "刷新"
-        )
-      ),
-      h("div", { className: "am-notice", style: { fontSize: "11px" } }, `${summary} · ${shorten(cwd || "（无工作目录）", 64)}`),
-      skillCatalogStatusNode(member.adapterId, cwd),
-      skills.map(
-        (skill) => h(
-          "div",
-          { key: `${member.memberId}:${skill.rawName}`, style: ROW_STYLE },
-          h("span", { style: NAME_STYLE }, skill.displayName),
-          h("span", { style: skillTagStyle(skill.confidence) }, SKILL_CONFIDENCE_LABELS[skill.confidence] || skill.confidence),
-          skill.originScope ? h("span", { style: SKILL_SCOPE_STYLE }, SKILL_SCOPE_LABELS[skill.originScope] || skill.originScope) : null,
-          h("span", { style: DESC_STYLE, title: skill.description || skill.rawName }, skill.description || "—"),
-          h(
-            "button",
-            {
-              type: "button",
-              className: "am-btn tiny",
-              title: `把一条对齐留言预填到看板输入框：${skillInvokeText(skill.rawName)}`,
-              onClick: /* @__PURE__ */ __name(() => onAlign(member, skill), "onClick")
-            },
-            "对齐"
-          )
-        )
-      )
-    );
-  }
-  __name(memberCard, "memberCard");
-  function SkillBoardTab(props) {
-    const s = useMeshStore();
-    const { members, cwdFor, onAlign } = props;
-    const pairs = members.map((member) => `${member.adapterId}\0${cwdFor(member)}`);
-    const pairKey = pairs.join("");
-    React.useEffect(() => {
-      for (const member of members) {
-        const cwd = cwdFor(member);
-        if (member.adapterId && cwd) void ensureSkillCatalog(member.adapterId, cwd);
-      }
-    }, [pairKey]);
-    return h(
-      "div",
-      { className: "am-dock-body", style: { display: "flex", flexDirection: "column", gap: "8px" } },
-      h(
-        "div",
-        { className: "am-head-row" },
-        h("span", { className: "am-notice" }, "每个 Agent 自己通告的可用 Skill；「对齐」只预填留言，不直接发送"),
-        h(
-          "button",
-          {
-            type: "button",
-            className: "am-btn tiny",
-            onClick: /* @__PURE__ */ __name(() => {
-              for (const member of members) {
-                const cwd = cwdFor(member);
-                if (member.adapterId && cwd) void refreshSkillCatalog(member.adapterId, cwd);
-              }
-            }, "onClick")
-          },
-          "全部刷新"
-        )
-      ),
-      members.length === 0 ? h("span", { className: "am-notice" }, "协同里还没有成员。") : members.map((member) => memberCard(member, cwdFor(member), onAlign))
-    );
-  }
-  __name(SkillBoardTab, "SkillBoardTab");
-
-  // packages/dsh-plugin-agent-mesh/ui/src/components/swarm.ts
-  function RightPaneSwarm(_props) {
-    const s = useMeshStore();
-    const [boardFilter, setBoardFilter] = React.useState("all");
-    const [boardMember, setBoardMember] = React.useState("");
-    const [boardQuery, setBoardQuery] = React.useState("");
-    const [postText, setPostText] = React.useState("");
-    const [postTarget, setPostTarget] = React.useState(SWARM_COORDINATOR);
-    const [pending, setPending] = React.useState("");
-    const [diffState, setDiffState] = React.useState({ member: "", text: "" });
-    const [addOpen, setAddOpen] = React.useState(false);
-    const [newAdapterId, setNewAdapterId] = React.useState("");
-    const [newName, setNewName] = React.useState("");
-    const [newModel, setNewModel] = React.useState("");
-    const [newEffort, setNewEffort] = React.useState("");
-    const [newPerm, setNewPerm] = React.useState("workspace_full");
-    const [newWs, setNewWs] = React.useState("worktree");
-    const [newBrief, setNewBrief] = React.useState("");
-    const [goalExpanded, setGoalExpanded] = React.useState(false);
-    React.useEffect(() => {
-      void s.refreshSwarms();
-    }, []);
-    const detail = s.swarms.find((entry) => entry.swarm.id === s.rightSwarmId) || s.swarms[0] || null;
-    const tab = s.rightSwarmTab || "graph";
-    const setTab = /* @__PURE__ */ __name((nextTab) => s.setRightPaneState({ tab: nextTab }), "setTab");
-    const orderedMembers = detail ? sortMembersTree(detail.members || []) : [];
-    const memberCwd = /* @__PURE__ */ __name((member) => {
-      const view = member.sessionId ? s.sessions.find((entry) => entry.session?.id === member.sessionId) : null;
-      if (view?.session?.cwd) return view.session.cwd;
-      if (member.worktreePath) return member.worktreePath;
-      return s.settings?.defaultCwd || "";
-    }, "memberCwd");
-    const alignWithSkill = /* @__PURE__ */ __name((member, skill) => {
-      const invoke = skillInvokeText(skill.rawName) || skill.displayName;
-      setPostTarget(member.name);
-      setPostText(`@${member.name} 先用 ${invoke} 与我确认目标与边界，确认后再按分工开始。`);
-      setTab("board");
-    }, "alignWithSkill");
-    const inspectedMember = orderedMembers.find((m) => m.name === s.rightInspectMember) || orderedMembers.find((m) => m.state === "working") || orderedMembers[0] || null;
-    React.useEffect(() => {
-      if (tab === "activity" && inspectedMember?.sessionId) {
-        void s.loadSessionHistory(inspectedMember.sessionId);
-      }
-    }, [tab, inspectedMember?.sessionId]);
-    const readyAdapters = s.adapters.filter((a) => a.found && a.enabled);
-    const effectiveAddAdapterId = newAdapterId || readyAdapters[0]?.id || "";
-    const addAdapter = readyAdapters.find((a) => a.id === effectiveAddAdapterId) || null;
-    const addCaps = extractCaps(addAdapter, null);
-    React.useEffect(() => {
-      if (addOpen && effectiveAddAdapterId) s.ensureProbed(effectiveAddAdapterId);
-    }, [addOpen, effectiveAddAdapterId]);
-    const run = /* @__PURE__ */ __name(async (label, action) => {
-      if (pending) return;
-      setPending(label);
-      try {
-        await action();
-      } catch (error) {
-        s.reportServerError(error, `${label}失败`);
-      } finally {
-        setPending("");
-      }
-    }, "run");
-    const inspectMember = /* @__PURE__ */ __name((memberName, nextTab = "activity") => {
-      s.setRightPaneState({ tab: nextTab, memberName });
-      const target = orderedMembers.find((m) => m.name === memberName);
-      if (target?.sessionId) void s.loadSessionHistory(target.sessionId);
-    }, "inspectMember");
-    const openMemberBoard = /* @__PURE__ */ __name((memberName) => {
-      setBoardMember(memberName);
-      setTab("board");
-    }, "openMemberBoard");
-    const openMemberDiff = /* @__PURE__ */ __name((member) => {
-      const memberSessionId = member.sessionId;
-      if (!memberSessionId) return;
-      void run("读取 Diff", async () => {
-        const text = await loadSessionDiff(memberSessionId);
-        setDiffState({ member: member.name, text });
-      });
-    }, "openMemberDiff");
-    if (!detail) {
-      const runningSessions = s.sessions.filter((v) => v.session?.status !== "closed");
-      const listSnap = getSessionsService()?.list?.getSnapshot?.();
-      const archivedIds = getArchivedDshSessionIds();
-      const closeRunningSession = /* @__PURE__ */ __name((view, linkedDshId) => void run("关闭会话", async () => {
-        await closeAcpSessionSafe(view.session.id, { worktree: Boolean(view.worktree) });
-        if (linkedDshId && s.bindings[linkedDshId]?.acpSessionId === view.session.id) {
-          await clearBindingAcpSession(linkedDshId, s.bindings[linkedDshId]);
-        }
-        if (s.sseState !== "open") await s.refreshState();
-      }), "closeRunningSession");
-      return h(
-        "div",
-        { className: "am-dock-body" },
-        h(
-          "div",
-          { className: "am-empty-card" },
-          "当前没有进行中的 Swarm 协同。在左侧聊天框点击「⚡ 协同」或输入 /swarm 任务目标 即可一键启动。"
-        ),
-        runningSessions.length > 0 ? h(
-          "div",
-          { style: { display: "flex", flexDirection: "column", gap: "8px" } },
-          h("div", { className: "am-group-title" }, `运行中的 Agent 会话 (${runningSessions.length})`),
-          ...runningSessions.map((view) => {
-            const linkedDshId = s.findDshSessionByAcpSession(view.session.id);
-            const canOpen = Boolean(
-              linkedDshId && isDshSessionOpenable(linkedDshId, listSnap, archivedIds)
-            );
-            const adapterTitle = displayAdapterName(view.session.adapterId);
-            const linkedTitle = canOpen ? listSnap?.byId?.[linkedDshId]?.displayTitle || listSnap?.byId?.[linkedDshId]?.title || s.bindings[linkedDshId]?.title || "" : "";
-            const locationText = view.worktree ? `工作树 ${view.worktree.branch}` : view.session.cwd;
-            const hintParts = [];
-            if (linkedTitle && linkedTitle !== adapterTitle) hintParts.push(linkedTitle);
-            if (locationText) hintParts.push(locationText);
-            if (!canOpen) hintParts.push("独立后台会话");
-            return h(
-              "div",
-              {
-                key: view.session.id,
-                className: "am-tree-row",
-                "data-clickable": canOpen ? "true" : void 0,
-                title: canOpen ? "点击跳转到关联对话" : "未关联到活跃对话窗口，可直接关闭",
-                onClick: canOpen ? () => openDshSession(linkedDshId, {
-                  adapterId: view.session.adapterId,
-                  acpSessionId: view.session.id
-                }) : void 0
-              },
-              h(
-                "div",
-                { className: "am-tree-row-head" },
-                h(
-                  "div",
-                  { className: "am-row-title" },
-                  h(AgentFace, { adapterId: view.session.adapterId, size: 16 }),
-                  adapterTitle,
-                  h(StatusPill, { status: view.session.status })
-                ),
-                h(
-                  "div",
-                  { className: "am-tree-row-actions" },
-                  canOpen ? h(
-                    "button",
-                    {
-                      type: "button",
-                      className: "am-btn tiny",
-                      onClick: /* @__PURE__ */ __name((e) => {
-                        e.stopPropagation();
-                        openDshSession(linkedDshId, {
-                          adapterId: view.session.adapterId,
-                          acpSessionId: view.session.id
-                        });
-                      }, "onClick")
-                    },
-                    "打开"
-                  ) : null,
-                  h(
-                    "button",
-                    {
-                      type: "button",
-                      className: "am-btn tiny danger",
-                      disabled: Boolean(pending),
-                      onClick: /* @__PURE__ */ __name((e) => {
-                        e.stopPropagation();
-                        closeRunningSession(view, linkedDshId);
-                      }, "onClick")
-                    },
-                    "关闭"
-                  )
-                )
-              ),
-              h("div", { className: "am-row-hint" }, hintParts.join(" · "))
-            );
-          })
-        ) : null
-      );
-    }
-    const swarm = detail.swarm;
-    const budget = detail.budget || { used: 0, limit: 0, remaining: 0 };
-    const percent = budget.limit > 0 ? Math.min(100, Math.round(budget.used / budget.limit * 100)) : 0;
-    const warnings = s.swarmWarnings.get(swarm.id) || [];
-    const restores = detail.pendingRestores || [];
-    const memberByName = new Map(orderedMembers.map((m) => [m.name, m]));
-    const depthLabel = /* @__PURE__ */ __name((depth) => depth === 0 ? "协调者" : depth === 1 ? "成员" : "子 Agent", "depthLabel");
-    const sendPost = /* @__PURE__ */ __name((targetOverride) => run("发送留言", async () => {
-      const body = postText.trim();
-      if (!body) return;
-      const parsed = parseMentionedMembers(body, detail.members || []);
-      const mentions = parsed.length > 0 ? parsed : [targetOverride || postTarget || SWARM_COORDINATOR];
-      await s.swarmAction(swarm.id, "/send", { body, mentions });
-      setPostText("");
-    }), "sendPost");
-    const spawnNewMember = /* @__PURE__ */ __name(() => run("派发成员", async () => {
-      if (!effectiveAddAdapterId || !newBrief.trim()) return;
-      const res = await s.spawnSwarmMember(swarm.id, {
-        adapterId: effectiveAddAdapterId,
-        brief: newBrief.trim(),
-        ...newName.trim() ? { name: newName.trim() } : {},
-        ...newModel ? { model: newModel } : {},
-        ...newEffort ? { reasoningEffort: newEffort } : {},
-        permission: newPerm,
-        workspaceMode: newWs
-      });
-      setNewName("");
-      setNewBrief("");
-      setAddOpen(false);
-      if (res?.name) inspectMember(res.name, "activity");
-    }), "spawnNewMember");
-    const filteredPosts = (detail.board || []).filter((post) => {
-      if (boardFilter === "attention") {
-        const important = post.priority === "urgent" || post.kind === "blocker" || post.kind === "question" || post.kind === "review_request";
-        if (!important) return false;
-      }
-      if (boardMember) {
-        const hit = post.sender === boardMember || (post.mentions || []).includes(boardMember) || (post.mentions || []).includes("all");
-        if (!hit) return false;
-      }
-      if (boardQuery.trim()) {
-        const q = boardQuery.trim().toLowerCase();
-        const hay = `#${post.seq} ${post.sender || ""} ${(post.mentions || []).join(" ")} ${post.kind} ${post.body}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-    const renderMemberCard = /* @__PURE__ */ __name((member, compact) => {
-      const signals = memberSignals(member, detail, s);
-      const lines = [];
-      if (signals.doing) lines.push(["doing", `在做：${signals.doing}`]);
-      if (signals.plan) lines.push(["plan", `计划：${signals.plan}`]);
-      if (signals.blocked) lines.push(["blocked", signals.blocked]);
-      if (signals.waitingFor) lines.push(["waiting", `等 @${signals.waitingFor}`]);
-      if (member.lastError) lines.push(["blocked", `错误：${member.lastError}`]);
-      return h(
-        "div",
-        {
-          key: member.name,
-          className: "am-tree-row",
-          "data-depth": String(Math.min(2, Number(member.depth) || 0)),
-          "data-selected": String(inspectedMember?.name === member.name && tab === "activity")
-        },
-        h(
-          "div",
-          { className: "am-row-main", style: { gap: "8px" } },
-          h(AgentFace, { adapterId: member.adapterId, size: 18 }),
-          h(
-            "div",
-            { className: "am-row-text" },
-            h(
-              "div",
-              { className: "am-row-title", style: { flexWrap: "wrap" } },
-              `@${member.name}`,
-              h("span", { className: "am-tag" }, depthLabel(member.depth)),
-              h(StatusPill, { status: member.state })
-            ),
-            h(
-              "div",
-              { className: "am-row-hint" },
-              [
-                displayAdapterName(member.adapterId),
-                member.model || null,
-                member.reasoningEffort ? `推理:${localizeOption(EFFORT_LABELS, member.reasoningEffort, member.reasoningEffort)}` : null,
-                member.spawnedBy ? `由 @${member.spawnedBy} 分发` : null,
-                member.branch ? `工作树 ${member.branch}` : null
-              ].filter(Boolean).join(" · ")
-            )
-          )
-        ),
-        ...lines.map(
-          ([kind, text], idx) => h("div", { key: idx, className: "am-line", "data-kind": kind, title: text }, text)
-        ),
-        h(
-          "div",
-          { className: "am-ctrl-group", style: { marginTop: "2px" } },
-          h(
-            "button",
-            {
-              type: "button",
-              className: "am-btn tiny",
-              onClick: /* @__PURE__ */ __name(() => inspectMember(member.name, "activity"), "onClick")
-            },
-            "实时过程"
-          ),
-          h(
-            "button",
-            {
-              type: "button",
-              className: "am-btn tiny",
-              onClick: /* @__PURE__ */ __name(() => openMemberBoard(member.name), "onClick")
-            },
-            "看板"
-          ),
-          member.branch && member.sessionId ? h(
-            "button",
-            {
-              type: "button",
-              className: "am-btn tiny",
-              disabled: Boolean(pending),
-              onClick: /* @__PURE__ */ __name(() => openMemberDiff(member), "onClick")
-            },
-            "Diff"
-          ) : null,
-          !compact && member.role !== "coordinator" && member.state !== "killed" ? h(
-            "button",
-            {
-              type: "button",
-              className: "am-btn tiny",
-              disabled: Boolean(pending),
-              title: "保留工作树并轮换到全新上下文会话",
-              onClick: /* @__PURE__ */ __name(() => void run("轮换会话", async () => {
-                await s.swarmAction(
-                  swarm.id,
-                  `/members/${encodeURIComponent(member.name)}/rollover`,
-                  {}
-                );
-                await s.refreshSwarms();
-              }), "onClick")
-            },
-            "轮换"
-          ) : null,
-          !compact && member.role !== "coordinator" && member.state !== "killed" ? h(
-            "button",
-            {
-              type: "button",
-              className: "am-btn tiny danger",
-              disabled: Boolean(pending),
-              title: "停止该成员及其分发的子 Agent（保留工作树）",
-              onClick: /* @__PURE__ */ __name(() => void run("移除成员", async () => {
-                await s.swarmAction(
-                  swarm.id,
-                  `/members/${encodeURIComponent(member.name)}/retire`,
-                  {}
-                );
-                await s.refreshSwarms();
-              }), "onClick")
-            },
-            "移除"
-          ) : null
-        )
-      );
-    }, "renderMemberCard");
-    const inspectedFeed = inspectedMember?.sessionId ? s.sessionFeedBySessionId.get(inspectedMember.sessionId) || [] : [];
-    const inspectedActivity = inspectedMember?.sessionId ? s.activityBySession.get(inspectedMember.sessionId) || null : null;
-    const inspectedPlan = inspectedActivity?.plan || [];
-    return h(
-      React.Fragment,
-      null,
-      h(
-        "div",
-        { className: "am-dock-head" },
-        h(
-          "div",
-          { className: "am-row-text" },
-          s.swarms.length > 1 ? h(
-            "select",
-            {
-              className: "am-select",
-              value: swarm.id,
-              style: { maxWidth: "100%" },
-              onChange: /* @__PURE__ */ __name((e) => s.setRightPaneState({ swarmId: e.target.value, memberName: null }), "onChange")
-            },
-            ...s.swarms.map(
-              (entry) => h(
-                "option",
-                { key: entry.swarm.id, value: entry.swarm.id },
-                shorten(entry.swarm.title || entry.swarm.goal || entry.swarm.id, 30)
-              )
-            )
-          ) : h(
-            "div",
-            { className: "am-row-title" },
-            shorten(swarm.title || swarm.goal || swarm.id, 26),
-            h(StatusPill, {
-              status: swarm.status,
-              title: swarm.attentionReason || STATUS_LABELS[swarm.status] || swarm.status
-            })
-          )
-        ),
-        h(
-          "div",
-          { className: "am-ctrl-group" },
-          h(
-            "span",
-            { className: "am-meter", title: `唤醒预算 ${budget.used}/${budget.limit}` },
-            h("span", { className: "am-meter-bar" }, h("span", { className: "am-meter-fill", style: { width: `${percent}%` } })),
-            h("span", null, `${budget.used}/${budget.limit}`)
-          ),
-          h(
-            "button",
-            {
-              type: "button",
-              className: "am-btn tiny",
-              disabled: Boolean(pending),
-              onClick: /* @__PURE__ */ __name(() => void run("补充预算", async () => {
-                const res = await s.swarmAction(swarm.id, "/refill", {});
-                s.patchSwarm(swarm.id, { budget: res.budget, swarm: res.swarm || swarm });
-                s.notify();
-              }), "onClick")
-            },
-            "+20"
-          ),
-          h(
-            "button",
-            {
-              type: "button",
-              className: "am-btn tiny danger",
-              disabled: Boolean(pending),
-              onClick: /* @__PURE__ */ __name(() => void run("关闭协同", async () => {
-                await s.swarmAction(swarm.id, "/shutdown", {});
-                s.swarms = s.swarms.filter((entry) => entry.swarm.id !== swarm.id);
-                const coordId = detail.coordinatorSessionId;
-                if (coordId) {
-                  const linkedDshId = s.findDshSessionByAcpSession(coordId);
-                  if (!linkedDshId || !isDshSessionOpenable(linkedDshId)) {
-                    await closeAcpSessionSafe(coordId, { worktree: false });
-                  }
-                }
-                s.notify();
-              }), "onClick")
-            },
-            "关闭"
-          )
-        )
-      ),
-      ...warnings.map(
-        (msg, i) => h("div", { key: i, className: "am-notice-row", "data-severity": "warning" }, msg)
-      ),
-      restores.length > 0 ? h(
-        "div",
-        { className: "am-restores", title: "关闭协同后自动恢复原默认模型/推理强度" },
-        `关闭时将自动恢复 ${restores.length} 项 CLI 持久化偏好`
-      ) : null,
-      h(
-        "div",
-        { className: "am-dock-tabs" },
-        h(
-          "button",
-          { type: "button", className: "am-tab", "data-active": String(tab === "graph"), onClick: /* @__PURE__ */ __name(() => setTab("graph"), "onClick") },
-          "协作图"
-        ),
-        h(
-          "button",
-          { type: "button", className: "am-tab", "data-active": String(tab === "board"), onClick: /* @__PURE__ */ __name(() => setTab("board"), "onClick") },
-          `看板 (${(detail.board || []).length})`
-        ),
-        h(
-          "button",
-          { type: "button", className: "am-tab", "data-active": String(tab === "members"), onClick: /* @__PURE__ */ __name(() => setTab("members"), "onClick") },
-          `成员 (${orderedMembers.length})`
-        ),
-        h(
-          "button",
-          { type: "button", className: "am-tab", "data-active": String(tab === "activity"), onClick: /* @__PURE__ */ __name(() => setTab("activity"), "onClick") },
-          "实时过程"
-        ),
-        h(
-          "button",
-          { type: "button", className: "am-tab", "data-active": String(tab === "skills"), onClick: /* @__PURE__ */ __name(() => setTab("skills"), "onClick") },
-          "技能"
-        )
-      ),
-      tab === "graph" ? (() => {
-        const goalText = String(swarm.goal || "").trim();
-        const charterText = String(swarm.charter || "").trim();
-        const goalLong = goalText.length > 160 || goalText.split("\n").length > 3;
-        const joinGroups = detail.joinGroups || [];
-        const pausedEdges = (detail.edges || []).filter((e) => e.paused).length;
-        const workingCount = orderedMembers.filter((m) => m.state === "working").length;
-        const waitingCount = orderedMembers.filter((m) => m.state === "waiting").length;
-        const activeCount = orderedMembers.filter((m) => m.state !== "killed").length;
-        const boardCount = (detail.board || []).length;
-        const headSeq = swarm.boardHeadSeq || boardCount;
-        return h(
-          "div",
-          { className: "am-dock-body" },
-          h(
-            "div",
-            { className: "am-topo-overview" },
-            goalText ? h(
-              "div",
-              { className: "am-topo-section" },
-              h(
-                "div",
-                { className: "am-topo-section-head" },
-                h("span", { className: "am-topo-label" }, "协同目标 · Goal"),
-                goalLong ? h(
-                  "button",
-                  {
-                    type: "button",
-                    className: "am-btn tiny",
-                    onClick: /* @__PURE__ */ __name(() => setGoalExpanded((v) => !v), "onClick")
-                  },
-                  goalExpanded ? "收起" : "展开"
-                ) : null
-              ),
-              h(
-                "div",
-                {
-                  className: "am-topo-goal-text",
-                  "data-clamped": String(goalLong && !goalExpanded),
-                  title: goalText
-                },
-                goalText
-              )
-            ) : null,
-            charterText ? h(
-              "div",
-              { className: "am-topo-section" },
-              h("span", { className: "am-topo-label" }, "共享契约 · Charter"),
-              h("div", { className: "am-topo-charter-text" }, charterText)
-            ) : null,
-            h(
-              "div",
-              { className: "am-topo-chips" },
-              h(
-                "span",
-                {
-                  className: "am-topo-chip",
-                  "data-tone": workingCount > 0 ? "warn" : "ok"
-                },
-                workingCount > 0 ? `工作中 ${workingCount} · 待命 ${waitingCount}` : `活跃成员 ${activeCount}/${orderedMembers.length}`
-              ),
-              h("span", { className: "am-topo-chip" }, `留言 #${headSeq}`),
-              ...joinGroups.map(
-                (group) => h(
-                  "span",
-                  {
-                    key: group.id,
-                    className: "am-topo-chip",
-                    "data-tone": "warn",
-                    title: `Fork-Join 汇合中：等待 ${(group.pendingMembers || []).join(", ") || "无"}`
-                  },
-                  `汇合 ${shorten(group.id, 16)} · 剩 ${(group.pendingMembers || []).length}`
-                )
-              ),
-              pausedEdges > 0 ? h(
-                "span",
-                { className: "am-topo-chip", "data-tone": "danger" },
-                `熔断边 ${pausedEdges}`
-              ) : null,
-              swarm.attentionReason ? h(
-                "span",
-                { className: "am-topo-chip", "data-tone": "danger" },
-                `需关注：${swarm.attentionReason}`
-              ) : null
-            )
-          ),
-          h(
-            "div",
-            { className: "am-swarm-card", style: { padding: "14px 10px" } },
-            h(getSwarmTopology(), {
-              id: `dock-${swarm.id}`,
-              members: detail.members || [],
-              edges: directedEdges(detail),
-              selectedName: inspectedMember?.name || "",
-              onSelectMember: /* @__PURE__ */ __name((name) => inspectMember(name, "activity"), "onSelectMember")
-            }),
-            h(
-              "div",
-              { className: "am-notice", style: { textAlign: "center" } },
-              "点击头像节点或下方分工条目可查看该成员实时过程"
-            ),
-            orderedMembers.length > 0 ? h(
-              "div",
-              { className: "am-topo-roster" },
-              h("span", { className: "am-topo-label" }, "成员分工与状态"),
-              ...orderedMembers.map((member) => {
-                const st = TOPO_STATUS_META[member.state] || {
-                  label: STATUS_LABELS[member.state] || String(member.state || ""),
-                  color: "#9ca3af"
-                };
-                const turns = Number(member.sessionTurnCount) || 0;
-                const scopeText = member.role === "coordinator" ? "统筹目标拆解、派发与结果合流" : member.scopeSummary || "已分配任务（见留言板 brief）";
-                return h(
-                  "button",
-                  {
-                    key: member.name,
-                    type: "button",
-                    className: "am-topo-roster-item",
-                    "data-selected": String(inspectedMember?.name === member.name),
-                    title: scopeText,
-                    onClick: /* @__PURE__ */ __name(() => inspectMember(member.name, "activity"), "onClick")
-                  },
-                  h("span", {
-                    className: "am-topo-roster-dot",
-                    style: { background: st.color }
-                  }),
-                  h(
-                    "span",
-                    { className: "am-topo-roster-main" },
-                    h(
-                      "span",
-                      { className: "am-topo-roster-top" },
-                      h("span", { className: "am-topo-roster-name" }, `@${member.name}`),
-                      h(
-                        "span",
-                        { className: "am-topo-roster-meta" },
-                        `${st.label} · ${displayAdapterName(member.adapterId)}${member.model ? ` · ${member.model}` : ""}${member.permission === "read_only" ? " · 只读" : ""}`
-                      ),
-                      turns > 0 ? h(
-                        "span",
-                        {
-                          className: "am-topo-chip",
-                          "data-tone": turns >= 8 ? "warn" : void 0
-                        },
-                        turns >= 8 ? `${turns} 轮·建议轮换` : `${turns} 轮`
-                      ) : null,
-                      member.branch ? h(
-                        "span",
-                        { className: "am-topo-roster-meta" },
-                        member.branch
-                      ) : null
-                    ),
-                    h("span", { className: "am-topo-roster-scope" }, scopeText)
-                  )
-                );
-              })
-            ) : null
-          ),
-          diffState.text ? h(
-            "div",
-            { style: { display: "flex", flexDirection: "column", gap: "4px" } },
-            h(
-              "div",
-              { className: "am-head-row" },
-              h("span", { className: "am-notice" }, `@${diffState.member} 工作树 Diff`),
-              h(
-                "button",
-                { type: "button", className: "am-btn tiny", onClick: /* @__PURE__ */ __name(() => setDiffState({ member: "", text: "" }), "onClick") },
-                "收起"
-              )
-            ),
-            h("pre", { className: "am-diff-box" }, diffState.text)
-          ) : null
-        );
-      })() : null,
-      tab === "board" ? h(
-        "div",
-        { className: "am-dock-body" },
-        h(
-          "div",
-          { className: "am-board-toolbar" },
-          h(
-            "button",
-            {
-              type: "button",
-              className: "am-btn tiny",
-              "data-on": String(boardFilter === "all"),
-              onClick: /* @__PURE__ */ __name(() => setBoardFilter("all"), "onClick")
-            },
-            "全部"
-          ),
-          h(
-            "button",
-            {
-              type: "button",
-              className: "am-btn tiny",
-              "data-on": String(boardFilter === "attention"),
-              onClick: /* @__PURE__ */ __name(() => setBoardFilter("attention"), "onClick")
-            },
-            "需关注"
-          ),
-          boardMember ? (() => {
-            const filterMember = memberByName.get(boardMember);
-            return h(
-              "span",
-              {
-                className: "am-board-pill",
-                "data-adapter": filterMember?.adapterId || ""
-              },
-              filterMember?.adapterId ? h(AgentFace, { adapterId: filterMember.adapterId, size: 14 }) : null,
-              h("span", null, `@${boardMember}`),
-              h(
-                "button",
-                { type: "button", className: "am-chip-x", onClick: /* @__PURE__ */ __name(() => setBoardMember(""), "onClick") },
-                "×"
-              )
-            );
-          })() : null,
-          h("input", {
-            className: "am-input",
-            style: { flex: "1", minWidth: "110px", height: "24px" },
-            value: boardQuery,
-            placeholder: "搜索留言…",
-            onChange: /* @__PURE__ */ __name((e) => setBoardQuery(e.target.value), "onChange")
-          })
-        ),
-        filteredPosts.length === 0 ? h("div", { className: "am-empty-card" }, "没有匹配的留言。") : h(
-          "div",
-          { className: "am-swarm-board" },
-          ...filteredPosts.map((post) => {
-            const senderMember = post.sender ? memberByName.get(post.sender) : null;
-            return h(
-              "div",
-              {
-                key: post.seq,
-                className: "am-post",
-                "data-kind": post.kind || "",
-                "data-urgent": String(post.priority === "urgent")
-              },
-              h(
-                "div",
-                { className: "am-post-head" },
-                h("span", { className: "am-post-seq" }, `#${post.seq}`),
-                h(BoardAgentCapsule, {
-                  name: post.sender,
-                  adapterId: senderMember?.adapterId || "",
-                  onClick: post.sender ? () => setBoardMember(post.sender) : void 0
-                }),
-                h("span", { className: "am-arrow" }, "→"),
-                ...(post.mentions || []).map((target) => {
-                  const targetMember = target !== "all" ? memberByName.get(target) : null;
-                  return h(BoardAgentCapsule, {
-                    key: target,
-                    name: target,
-                    adapterId: targetMember?.adapterId || "",
-                    onClick: target !== "all" ? () => setBoardMember(target) : void 0
-                  });
-                }),
-                h(
-                  "span",
-                  { className: "am-post-meta-right" },
-                  h(
-                    "span",
-                    { className: "am-post-kind", "data-kind": post.kind || "" },
-                    POST_KIND_LABELS[post.kind] || post.kind
-                  ),
-                  post.priority === "urgent" ? h(StatusPill, { tone: "err", label: "紧急" }) : null
-                )
-              ),
-              h("div", { className: "am-post-body" }, h(getMarkdown(), { text: post.body }))
-            );
-          })
-        ),
-        h(
-          "div",
-          { className: "am-ctrl-group", style: { flexWrap: "nowrap", marginTop: "auto", paddingTop: "6px" } },
-          h(
-            "select",
-            {
-              className: "am-select",
-              style: { width: "104px", flex: "none", height: "28px" },
-              value: postTarget,
-              onChange: /* @__PURE__ */ __name((e) => setPostTarget(e.target.value), "onChange")
-            },
-            h("option", { value: SWARM_COORDINATOR }, "@coordinator"),
-            h("option", { value: "all" }, "@all"),
-            ...orderedMembers.filter((m) => m.name !== SWARM_COORDINATOR && m.state !== "killed").map((m) => h("option", { key: m.name, value: m.name }, `@${m.name}`))
-          ),
-          h("input", {
-            className: "am-input",
-            style: { flex: "1", minWidth: "80px", height: "28px" },
-            value: postText,
-            placeholder: "发消息到看板（支持 @成员名）…",
-            onChange: /* @__PURE__ */ __name((e) => setPostText(e.target.value), "onChange"),
-            onKeyDown: /* @__PURE__ */ __name((e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent?.isComposing) {
-                e.preventDefault();
-                if (postText.trim()) void sendPost();
-              }
-            }, "onKeyDown")
-          }),
-          h(
-            "button",
-            {
-              type: "button",
-              className: "am-btn tiny primary",
-              disabled: Boolean(pending) || !postText.trim(),
-              onClick: /* @__PURE__ */ __name(() => void sendPost(), "onClick")
-            },
-            "发送"
-          )
-        )
-      ) : null,
-      tab === "skills" ? h(SkillBoardTab, {
-        members: orderedMembers,
-        cwdFor: memberCwd,
-        onAlign: alignWithSkill
-      }) : tab === "members" ? h(
-        "div",
-        { className: "am-dock-body" },
-        h(
-          "div",
-          { className: "am-head-row" },
-          h("span", { className: "am-notice" }, `共 ${orderedMembers.length} 个成员（含分发的子 Agent）`),
-          h(
-            "button",
-            {
-              type: "button",
-              className: "am-btn tiny primary",
-              onClick: /* @__PURE__ */ __name(() => setAddOpen((v) => !v), "onClick")
-            },
-            addOpen ? "收起表单" : "＋ 派发新成员"
-          )
-        ),
-        addOpen ? h(
-          "div",
-          { className: "am-swarm-start", style: { padding: "10px", gap: "8px" } },
-          h(
-            "div",
-            { className: "am-slot-grid" },
-            h(
-              "label",
-              { className: "am-field" },
-              "Agent",
-              h(
-                "select",
-                {
-                  className: "am-select",
-                  value: effectiveAddAdapterId,
-                  onChange: /* @__PURE__ */ __name((e) => {
-                    setNewAdapterId(e.target.value);
-                    setNewModel("");
-                    setNewEffort("");
-                  }, "onChange")
-                },
-                ...readyAdapters.map(
-                  (a) => h("option", { key: a.id, value: a.id }, displayAdapterName(a.id, a.title))
-                )
-              )
-            ),
-            h(
-              "label",
-              { className: "am-field" },
-              "成员名（可选）",
-              h("input", {
-                className: "am-input",
-                value: newName,
-                placeholder: "如 frontend / reviewer",
-                onChange: /* @__PURE__ */ __name((e) => setNewName(e.target.value), "onChange")
-              })
-            ),
-            h(
-              "label",
-              { className: "am-field" },
-              "模型",
-              addCaps.models && addCaps.models.options.length > 0 ? h(
-                "select",
-                {
-                  className: "am-select",
-                  value: newModel,
-                  onChange: /* @__PURE__ */ __name((e) => setNewModel(e.target.value), "onChange")
-                },
-                h("option", { value: "" }, "跟随默认模型"),
-                ...renderSelectOptions(addCaps.models.options)
-              ) : h("input", {
-                className: "am-input",
-                value: newModel,
-                placeholder: "留空用默认",
-                onChange: /* @__PURE__ */ __name((e) => setNewModel(e.target.value), "onChange")
-              })
-            ),
-            h(
-              "label",
-              { className: "am-field" },
-              "推理强度",
-              addCaps.efforts && addCaps.efforts.options.length > 0 ? h(
-                "select",
-                {
-                  className: "am-select",
-                  value: newEffort,
-                  onChange: /* @__PURE__ */ __name((e) => setNewEffort(e.target.value), "onChange")
-                },
-                h("option", { value: "" }, "跟随默认"),
-                ...addCaps.efforts.options.map(
-                  (o) => h("option", { key: o.id, value: o.id }, localizeOption(EFFORT_LABELS, o.id, o.label))
-                )
-              ) : h("input", {
-                className: "am-input",
-                value: newEffort,
-                disabled: true,
-                placeholder: "该 CLI 未提供"
-              })
-            ),
-            h(
-              "label",
-              { className: "am-field" },
-              "权限",
-              h(
-                "select",
-                {
-                  className: "am-select",
-                  value: newPerm,
-                  onChange: /* @__PURE__ */ __name((e) => setNewPerm(e.target.value), "onChange")
-                },
-                h("option", { value: "workspace_full" }, "完全访问权限"),
-                h("option", { value: "read_only" }, "仅只读")
-              )
-            ),
-            h(
-              "label",
-              { className: "am-field" },
-              "工作区",
-              h(
-                "select",
-                {
-                  className: "am-select",
-                  value: newWs,
-                  onChange: /* @__PURE__ */ __name((e) => setNewWs(e.target.value), "onChange")
-                },
-                h("option", { value: "worktree" }, "独立工作树"),
-                h("option", { value: "inherit" }, "当前目录")
-              )
-            )
-          ),
-          h(
-            "label",
-            { className: "am-field" },
-            "任务说明",
-            h("textarea", {
-              className: "am-input am-swarm-goal",
-              rows: 2,
-              value: newBrief,
-              placeholder: "交代该成员负责的具体任务与完成标准…",
-              onChange: /* @__PURE__ */ __name((e) => setNewBrief(e.target.value), "onChange")
-            })
-          ),
-          h(
-            "div",
-            { className: "am-footer-bar" },
-            h(
-              "button",
-              {
-                type: "button",
-                className: "am-btn tiny primary",
-                disabled: Boolean(pending) || !effectiveAddAdapterId || !newBrief.trim(),
-                onClick: /* @__PURE__ */ __name(() => void spawnNewMember(), "onClick")
-              },
-              pending === "派发成员" ? "派发中…" : "立即派发"
-            )
-          )
-        ) : null,
-        ...orderedMembers.map((member) => renderMemberCard(member, false)),
-        diffState.text ? h(
-          "div",
-          { style: { display: "flex", flexDirection: "column", gap: "4px" } },
-          h(
-            "div",
-            { className: "am-head-row" },
-            h("span", { className: "am-notice" }, `@${diffState.member} 工作树 Diff`),
-            h(
-              "button",
-              { type: "button", className: "am-btn tiny", onClick: /* @__PURE__ */ __name(() => setDiffState({ member: "", text: "" }), "onClick") },
-              "收起"
-            )
-          ),
-          h("pre", { className: "am-diff-box" }, diffState.text)
-        ) : null
-      ) : null,
-      tab === "activity" ? h(
-        "div",
-        { className: "am-dock-body" },
-        h(
-          "div",
-          { className: "am-member-strip" },
-          ...orderedMembers.map(
-            (member) => h(
-              "button",
-              {
-                key: member.name,
-                type: "button",
-                className: "am-member-pill",
-                "data-active": String(inspectedMember?.name === member.name),
-                onClick: /* @__PURE__ */ __name(() => inspectMember(member.name, "activity"), "onClick")
-              },
-              h(AgentFace, { adapterId: member.adapterId, size: 14 }),
-              h("span", null, `@${member.name}`),
-              member.depth >= 2 ? h("span", { className: "am-tag" }, "子") : null,
-              h(StatusPill, { status: member.state, dotOnly: true })
-            )
-          )
-        ),
-        inspectedMember ? h(
-          React.Fragment,
-          null,
-          h(
-            "div",
-            { className: "am-tree-row", style: { flex: "none" } },
-            h(
-              "div",
-              { className: "am-head-row" },
-              h(
-                "div",
-                { className: "am-row-title" },
-                h(AgentFace, { adapterId: inspectedMember.adapterId, size: 18 }),
-                `@${inspectedMember.name}`,
-                h("span", { className: "am-tag" }, depthLabel(inspectedMember.depth)),
-                h(StatusPill, { status: inspectedMember.state })
-              ),
-              inspectedMember.branch && inspectedMember.sessionId ? h(
-                "button",
-                {
-                  type: "button",
-                  className: "am-btn tiny",
-                  onClick: /* @__PURE__ */ __name(() => openMemberDiff(inspectedMember), "onClick")
-                },
-                "Diff"
-              ) : null
-            ),
-            h(
-              "div",
-              { className: "am-row-hint" },
-              [
-                displayAdapterName(inspectedMember.adapterId),
-                inspectedMember.model || null,
-                inspectedMember.reasoningEffort ? `推理:${localizeOption(EFFORT_LABELS, inspectedMember.reasoningEffort, inspectedMember.reasoningEffort)}` : null,
-                inspectedMember.spawnedBy ? `由 @${inspectedMember.spawnedBy} 分发` : null,
-                inspectedMember.branch ? `工作树 ${inspectedMember.branch}` : null
-              ].filter(Boolean).join(" · ")
-            )
-          ),
-          inspectedPlan.length > 0 ? h(PlanBlock, { entries: inspectedPlan }) : null,
-          diffState.member === inspectedMember.name && diffState.text ? h("pre", { className: "am-diff-box" }, diffState.text) : null,
-          inspectedFeed.length > 0 ? h(TranscriptView, {
-            messages: inspectedFeed,
-            adapterId: inspectedMember.adapterId,
-            pair: inspectedMember.sessionId || inspectedMember.name,
-            streamScope: inspectedMember.sessionId ? `feed:${inspectedMember.sessionId}` : void 0,
-            className: "am-mesh-body"
-          }) : h(
-            "div",
-            { className: "am-empty-card" },
-            inspectedMember.sessionId ? "暂无实时输出记录，成员开始工作后会在这里实时流式展示工具调用与回复。" : "该成员尚未建立活动会话。"
-          ),
-          h(
-            "div",
-            { className: "am-ctrl-group", style: { flexWrap: "nowrap", flex: "none" } },
-            h("input", {
-              className: "am-input",
-              style: { flex: "1", minWidth: "100px", height: "28px" },
-              value: postText,
-              placeholder: `直接 @${inspectedMember.name} 追加指令…`,
-              onChange: /* @__PURE__ */ __name((e) => setPostText(e.target.value), "onChange"),
-              onKeyDown: /* @__PURE__ */ __name((e) => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent?.isComposing) {
-                  e.preventDefault();
-                  if (postText.trim()) void sendPost(inspectedMember.name);
-                }
-              }, "onKeyDown")
-            }),
-            h(
-              "button",
-              {
-                type: "button",
-                className: "am-btn tiny primary",
-                disabled: Boolean(pending) || !postText.trim(),
-                onClick: /* @__PURE__ */ __name(() => void sendPost(inspectedMember.name), "onClick")
-              },
-              "发送"
-            )
-          )
-        ) : null
-      ) : null
-    );
-  }
-  __name(RightPaneSwarm, "RightPaneSwarm");
-  function memberSignals(member, detail, s) {
-    const activity = member.sessionId && s.activityBySession.get(member.sessionId) || null;
-    const planEntry = (activity?.plan || []).find((entry) => entry.status === "in_progress");
-    const approval = s.pendingApprovals.find((item) => item.sessionId === member.sessionId) || null;
-    const board = detail.board || [];
-    const undelivered = board.filter(
-      (post) => post.seq > member.deliveredSeq && post.seq <= member.pendingWakeSeq && post.sender !== member.name
-    );
-    const lastUndelivered = undelivered[undelivered.length - 1] || null;
-    const ownLast = [...board].reverse().find((post) => post.sender === member.name) || null;
-    const asksCoordinator = member.state === "waiting" && ownLast && (ownLast.kind === "question" || ownLast.kind === "blocker") && (ownLast.mentions || []).includes(SWARM_COORDINATOR);
-    return {
-      doing: activity?.lastTool?.title || "",
-      plan: planEntry?.content || "",
-      blocked: approval ? `等待审批：${approval.title}` : asksCoordinator ? "等协调者回复" : "",
-      waitingFor: lastUndelivered ? lastUndelivered.sender || "你" : ""
-    };
-  }
-  __name(memberSignals, "memberSignals");
-  function directedEdges(detail) {
-    const board = detail.board || [];
-    const members = new Map(
-      (detail.members || []).map((member) => [member.name, member])
-    );
-    const result = [];
-    for (const edge of detail.edges || []) {
-      const [a, b] = String(edge.pairKey || "").split("|");
-      if (!a || !b) continue;
-      let from = "";
-      for (let index = board.length - 1; index >= 0; index -= 1) {
-        const post = board[index];
-        if (post.sender === a && (post.mentions || []).includes(b)) {
-          from = a;
-          break;
-        }
-        if (post.sender === b && (post.mentions || []).includes(a)) {
-          from = b;
-          break;
-        }
-      }
-      if (!from) {
-        if (members.get(b)?.spawnedBy === a) from = a;
-        else if (members.get(a)?.spawnedBy === b) from = b;
-      }
-      result.push({
-        pairKey: edge.pairKey,
-        from: from || a,
-        to: from === a ? b : from === b ? a : b,
-        directed: Boolean(from),
-        hops: edge.totalHops || 0,
-        paused: Boolean(edge.paused),
-        pauseReason: edge.pauseReason || ""
-      });
-    }
-    return result;
-  }
-  __name(directedEdges, "directedEdges");
-
   // packages/dsh-plugin-agent-mesh/ui/src/components/board.ts
-  var SWARM_COORDINATOR = "coordinator";
   var BOARD_PREVIEW = 5;
   var POST_KIND_LABELS = {
     brief: "任务书",
@@ -6865,6 +4705,989 @@ ${newText.slice(0, 4e3)}`);
     );
   }
   __name(AgentSwitch, "AgentSwitch");
+
+  // packages/dsh-plugin-agent-mesh/ui/src/turn-timer.ts
+  var MAX_TRACKED_TURNS = 400;
+  var startedAtByTurn = /* @__PURE__ */ new Map();
+  var durationByTurn = /* @__PURE__ */ new Map();
+  function timerKey(scope, turnKey) {
+    return `${scope}\0${turnKey}`;
+  }
+  __name(timerKey, "timerKey");
+  function remember(map, key, value) {
+    map.delete(key);
+    map.set(key, value);
+    if (map.size <= MAX_TRACKED_TURNS) return;
+    const oldest = map.keys().next();
+    if (!oldest.done) map.delete(oldest.value);
+  }
+  __name(remember, "remember");
+  function noteTurnActive(scope, turnKey, now = Date.now()) {
+    const key = timerKey(scope, turnKey);
+    const existing = startedAtByTurn.get(key);
+    if (existing !== void 0) return existing;
+    remember(startedAtByTurn, key, now);
+    return now;
+  }
+  __name(noteTurnActive, "noteTurnActive");
+  function noteTurnFinished(scope, turnKey, now = Date.now()) {
+    const key = timerKey(scope, turnKey);
+    const start = startedAtByTurn.get(key);
+    if (start === void 0) return void 0;
+    startedAtByTurn.delete(key);
+    const elapsed = Math.max(0, now - start);
+    if (elapsed > 0) remember(durationByTurn, key, elapsed);
+    return elapsed;
+  }
+  __name(noteTurnFinished, "noteTurnFinished");
+  function turnStartedAt(scope, turnKey) {
+    return startedAtByTurn.get(timerKey(scope, turnKey));
+  }
+  __name(turnStartedAt, "turnStartedAt");
+  function measuredTurnDuration(scope, turnKey) {
+    return durationByTurn.get(timerKey(scope, turnKey));
+  }
+  __name(measuredTurnDuration, "measuredTurnDuration");
+  function resetTurnTimers() {
+    startedAtByTurn.clear();
+    durationByTurn.clear();
+  }
+  __name(resetTurnTimers, "resetTurnTimers");
+  var turnTimers = {
+    reset: resetTurnTimers,
+    noteActive: noteTurnActive,
+    noteFinished: noteTurnFinished,
+    startedAt: turnStartedAt,
+    duration: measuredTurnDuration
+  };
+
+  // packages/dsh-plugin-agent-mesh/ui/src/markdown.ts
+  var MARKDOWN_CACHE_MAX = 512;
+  var markdownBlocksCache = /* @__PURE__ */ new Map();
+  function tokenizeInline(text) {
+    const tokens = [];
+    const pattern = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\[[^\]\n]+\]\([^)\s]+\))/g;
+    let last = 0;
+    let match;
+    while ((match = pattern.exec(text)) !== null) {
+      if (match.index > last) tokens.push(text.slice(last, match.index));
+      const token = match[0];
+      if (token.startsWith("`")) {
+        tokens.push({ t: "code", v: token.slice(1, -1) });
+      } else if (token.startsWith("**")) {
+        tokens.push({ t: "bold", v: token.slice(2, -2) });
+      } else {
+        const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(token);
+        tokens.push({ t: "link", v: link[1], href: link[2] });
+      }
+      last = match.index + token.length;
+    }
+    if (last < text.length) tokens.push(text.slice(last));
+    return tokens;
+  }
+  __name(tokenizeInline, "tokenizeInline");
+  function parseMarkdownBlocks(rawText, keyOffset = 0) {
+    const key = String(rawText || "").replace(/\n+$/, "");
+    const cacheKey = `${keyOffset}\0${key}`;
+    const hit = markdownBlocksCache.get(cacheKey);
+    if (hit) {
+      markdownBlocksCache.delete(cacheKey);
+      markdownBlocksCache.set(cacheKey, hit);
+      return hit;
+    }
+    const parsed = [];
+    const lines = key.split("\n");
+    let buffer = [];
+    let fence = null;
+    let fenceLines = [];
+    const flushParagraph = /* @__PURE__ */ __name((keyPrefix) => {
+      if (buffer.length === 0) return;
+      while (buffer.length > 0 && buffer[buffer.length - 1] === "") buffer.pop();
+      if (buffer.length === 0) return;
+      const paragraphs = buffer.join("\n").split(/\n{2,}/);
+      for (const [pIndex, para] of paragraphs.entries()) {
+        if (para.length === 0) continue;
+        const pieces = para.split("\n");
+        let firstLine = 0;
+        while (firstLine < pieces.length && pieces[firstLine].length === 0) firstLine += 1;
+        if (firstLine === pieces.length) continue;
+        parsed.push({
+          type: "para",
+          key: `${keyPrefix}-p${pIndex}`,
+          lines: pieces.slice(firstLine).map((piece) => tokenizeInline(piece))
+        });
+      }
+      buffer = [];
+    }, "flushParagraph");
+    for (const [lineIndex, line] of lines.entries()) {
+      const fenceMatch = /^\s*```(\w*)\s*$/.exec(line);
+      if (fenceMatch) {
+        if (fence === null) {
+          flushParagraph(`b${lineIndex}`);
+          fence = fenceMatch[1] || "";
+          fenceLines = [];
+        } else {
+          parsed.push({ type: "code", key: `code-${lineIndex}`, code: fenceLines.join("\n") });
+          fence = null;
+          fenceLines = [];
+        }
+        continue;
+      }
+      if (fence !== null) {
+        fenceLines.push(line);
+        continue;
+      }
+      buffer.push(line);
+    }
+    if (fence !== null) {
+      parsed.push({ type: "code", key: "code-open", code: fenceLines.join("\n") });
+    }
+    flushParagraph("tail");
+    parsed.forEach((block, index) => {
+      block.key = `md-${keyOffset + index}`;
+    });
+    markdownBlocksCache.set(cacheKey, parsed);
+    if (markdownBlocksCache.size > MARKDOWN_CACHE_MAX) {
+      const oldest = markdownBlocksCache.keys().next();
+      if (!oldest.done) markdownBlocksCache.delete(oldest.value);
+    }
+    return parsed;
+  }
+  __name(parseMarkdownBlocks, "parseMarkdownBlocks");
+  function lastSafeEnd(text, from) {
+    let fence = null;
+    let safe = from;
+    let lineStart = from;
+    for (; ; ) {
+      const newline = text.indexOf("\n", lineStart);
+      if (newline < 0) break;
+      const line = text.slice(lineStart, newline);
+      const fenceMatch = /^\s*```(\w*)\s*$/.exec(line);
+      if (fenceMatch) {
+        if (fence === null) {
+          fence = fenceMatch[1] || "";
+        } else {
+          fence = null;
+          safe = newline + 1;
+        }
+      } else if (fence === null && line.length === 0) {
+        safe = newline + 1;
+      }
+      lineStart = newline + 1;
+    }
+    return safe;
+  }
+  __name(lastSafeEnd, "lastSafeEnd");
+  function parseMarkdownProgress(text, previous) {
+    const raw = String(text ?? "");
+    if (previous && raw.startsWith(previous.text)) {
+      let safeEnd2 = previous.safeEnd;
+      let stable2 = previous.stable;
+      const grownTo = lastSafeEnd(raw, safeEnd2);
+      if (grownTo > safeEnd2) {
+        stable2 = stable2.concat(parseMarkdownBlocks(raw.slice(safeEnd2, grownTo), stable2.length));
+        safeEnd2 = grownTo;
+      }
+      const tail2 = parseMarkdownBlocks(raw.slice(safeEnd2), stable2.length);
+      return { text: raw, safeEnd: safeEnd2, stable: stable2, blocks: stable2.concat(tail2) };
+    }
+    const safeEnd = lastSafeEnd(raw, 0);
+    const stable = safeEnd > 0 ? parseMarkdownBlocks(raw.slice(0, safeEnd), 0) : [];
+    const tail = parseMarkdownBlocks(raw.slice(safeEnd), stable.length);
+    return { text: raw, safeEnd, stable, blocks: stable.concat(tail) };
+  }
+  __name(parseMarkdownProgress, "parseMarkdownProgress");
+  function renderTokens(tokens, keyPrefix) {
+    return tokens.map((tok, index) => {
+      if (typeof tok === "string") return tok;
+      if (tok.t === "code") return h("code", { key: `${keyPrefix}-${index}` }, tok.v);
+      if (tok.t === "bold") return h("strong", { key: `${keyPrefix}-${index}` }, tok.v);
+      return h(
+        "a",
+        { key: `${keyPrefix}-${index}`, href: tok.href, target: "_blank", rel: "noreferrer" },
+        tok.v
+      );
+    });
+  }
+  __name(renderTokens, "renderTokens");
+  function CopyCodeButton(props) {
+    const [copied, setCopied] = React.useState(false);
+    const copy = /* @__PURE__ */ __name(() => {
+      try {
+        navigator?.clipboard?.writeText?.(props.code);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1400);
+      } catch {
+      }
+    }, "copy");
+    return h(
+      "button",
+      { type: "button", className: "am-code-copy", title: "复制代码", onClick: copy },
+      copied ? "已复制" : "复制"
+    );
+  }
+  __name(CopyCodeButton, "CopyCodeButton");
+  function streamCaret(key) {
+    return h("span", { key, className: "am-stream-caret", "aria-hidden": "true" });
+  }
+  __name(streamCaret, "streamCaret");
+  var MarkdownBlockInner = /* @__PURE__ */ __name(function MarkdownBlock(props) {
+    const block = props.block;
+    if (block.type === "code") {
+      return h(
+        "div",
+        { className: "am-code-wrap" },
+        h("pre", null, h("code", null, block.code, props.caret ? streamCaret("stream-caret") : null)),
+        h(CopyCodeButton, { code: block.code })
+      );
+    }
+    return h(
+      "p",
+      null,
+      ...block.lines.map(
+        (lineTokens, lineIndex) => lineIndex === 0 ? renderTokens(lineTokens, `${block.key}-${lineIndex}`) : h(
+          React.Fragment,
+          { key: `${block.key}-${lineIndex}` },
+          h("br"),
+          ...renderTokens(lineTokens, `${block.key}-${lineIndex}`)
+        )
+      ),
+      props.caret ? streamCaret("stream-caret") : null
+    );
+  }, "MarkdownBlock");
+  var markdownBlockMemo = null;
+  function getMarkdownBlock() {
+    return markdownBlockMemo ??= memoComponent(MarkdownBlockInner);
+  }
+  __name(getMarkdownBlock, "getMarkdownBlock");
+  var MarkdownInner = /* @__PURE__ */ __name(function Markdown(props) {
+    const progressRef = React.useRef(null);
+    const progress = parseMarkdownProgress(props.text, progressRef.current);
+    progressRef.current = progress;
+    if (progress.blocks.length === 0 && props.streaming) {
+      return h("div", { className: "am-md" }, h("p", null, streamCaret("stream-caret")));
+    }
+    const lastIndex = progress.blocks.length - 1;
+    return h(
+      "div",
+      { className: "am-md" },
+      ...progress.blocks.map(
+        (block, index) => h(getMarkdownBlock(), {
+          key: block.key,
+          block,
+          caret: Boolean(props.streaming) && index === lastIndex
+        })
+      )
+    );
+  }, "Markdown");
+  var markdownMemo = null;
+  function getMarkdown() {
+    return markdownMemo ??= memoComponent(MarkdownInner);
+  }
+  __name(getMarkdown, "getMarkdown");
+  var ThoughtBlockInner = /* @__PURE__ */ __name(function ThoughtBlock(props) {
+    const [open, setOpen] = React.useState(Boolean(props.defaultOpen));
+    return h(
+      "div",
+      { className: "am-think" },
+      h(
+        "button",
+        { type: "button", className: "am-think-toggle", onClick: /* @__PURE__ */ __name(() => setOpen((v) => !v), "onClick") },
+        open ? "▾ 收起思考过程" : "▸ 已思考"
+      ),
+      open ? h("div", { className: "am-think-body" }, props.text) : null
+    );
+  }, "ThoughtBlock");
+  var thoughtMemo = null;
+  function getThoughtBlock() {
+    return thoughtMemo ??= memoComponent(ThoughtBlockInner);
+  }
+  __name(getThoughtBlock, "getThoughtBlock");
+
+  // packages/dsh-plugin-agent-mesh/ui/src/prompt.ts
+  var uid = /* @__PURE__ */ __name(() => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, "uid");
+  var MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+  var TEXT_LIKE = /\.(txt|md|markdown|json|jsonc|ya?ml|toml|ini|cfg|conf|csv|tsv|log|xml|html?|css|scss|less|js|jsx|mjs|cjs|ts|tsx|py|rb|go|rs|java|kt|c|h|cpp|hpp|cs|php|sh|bash|zsh|ps1|sql|graphql|env)$/i;
+  function shortPath(value) {
+    const parts = String(value || "").replace(/\\/g, "/").split("/").filter(Boolean);
+    return parts.length <= 2 ? String(value || "") : `…/${parts.slice(-2).join("/")}`;
+  }
+  __name(shortPath, "shortPath");
+  function readFileAsBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error(`读取文件失败：${file.name}`));
+      reader.onload = () => {
+        const result = String(reader.result || "");
+        const comma = result.indexOf(",");
+        resolve(comma >= 0 ? result.slice(comma + 1) : result);
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+  __name(readFileAsBase64, "readFileAsBase64");
+  function hostPathFor(file) {
+    try {
+      const bridge = globalThis.__DSH_HOST_PATHS__;
+      const path = bridge?.pathFor?.(file);
+      return typeof path === "string" && path ? path : "";
+    } catch (error) {
+      console.warn("[agent-mesh] host path lookup failed:", error);
+      return "";
+    }
+  }
+  __name(hostPathFor, "hostPathFor");
+  function toFileUri(filePath) {
+    const normalized = String(filePath).replace(/\\/g, "/");
+    return `file://${encodeURI(normalized.startsWith("/") ? normalized : `/${normalized}`)}`;
+  }
+  __name(toFileUri, "toFileUri");
+  function relativeMention(filePath, cwd) {
+    const norm = /* @__PURE__ */ __name((value) => String(value || "").replace(/\\/g, "/").replace(/\/+$/, ""), "norm");
+    const target = norm(filePath);
+    const root = norm(cwd);
+    if (root && target.toLowerCase().startsWith(`${root.toLowerCase()}/`)) {
+      return target.slice(root.length + 1);
+    }
+    return target;
+  }
+  __name(relativeMention, "relativeMention");
+  function formatMention(relPath) {
+    return /\s/.test(relPath) ? `@"${relPath}"` : `@${relPath}`;
+  }
+  __name(formatMention, "formatMention");
+  async function searchProjectFiles(cwd, query) {
+    if (!cwd) return [];
+    try {
+      const params = new URLSearchParams({ cwd, q: query || "", limit: "20" });
+      const data = await apiJson(`/agent-mesh/api/files?${params.toString()}`);
+      return Array.isArray(data.files) ? data.files : [];
+    } catch (error) {
+      store.reportError(error, "搜索项目文件失败");
+      return [];
+    }
+  }
+  __name(searchProjectFiles, "searchProjectFiles");
+  function buildPromptContent(attachments, promptCaps) {
+    const blocks = [];
+    const mentions = [];
+    for (const item of attachments) {
+      if (item.kind === "image") {
+        if (promptCaps && promptCaps.image !== true) {
+          return { error: "该 Agent 未声明支持图片（promptCapabilities.image ≠ true），请移除图片后再发送。" };
+        }
+        blocks.push({ type: "image", data: item.data, mimeType: item.mimeType });
+        continue;
+      }
+      if (item.path) {
+        blocks.push({
+          type: "resource_link",
+          uri: toFileUri(item.path),
+          name: item.name,
+          ...item.mimeType ? { mimeType: item.mimeType } : {},
+          ...item.size ? { size: item.size } : {}
+        });
+        mentions.push(formatMention(relativeMention(item.path, item.cwd || "")));
+        continue;
+      }
+      if (item.text !== void 0 && (!promptCaps || promptCaps.embeddedContext === true)) {
+        blocks.push({
+          type: "resource",
+          resource: {
+            uri: item.uri,
+            ...item.mimeType ? { mimeType: item.mimeType } : {},
+            text: item.text
+          }
+        });
+        continue;
+      }
+      return {
+        error: `无法附加「${item.name}」：浏览器端没有本机路径，且该 Agent 未声明支持内嵌上下文。请改用 @ 引用项目内文件。`
+      };
+    }
+    return { blocks, mentions };
+  }
+  __name(buildPromptContent, "buildPromptContent");
+  function describeToolContent(content) {
+    if (!Array.isArray(content) || content.length === 0) return null;
+    const summaries = [];
+    const parts = [];
+    for (const item of content) {
+      if (!item || typeof item !== "object") continue;
+      if (item.type === "diff") {
+        const oldText = typeof item.oldText === "string" ? item.oldText : "";
+        const newText = typeof item.newText === "string" ? item.newText : "";
+        const delta = newText.split("\n").length - (oldText ? oldText.split("\n").length : 0);
+        summaries.push(`${shortPath(item.path)} ${oldText ? `${delta >= 0 ? "+" : ""}${delta} 行` : "新文件"}`);
+        parts.push(`--- ${item.path}
+${newText.slice(0, 4e3)}`);
+      } else if (item.type === "content" && item.content?.type === "text") {
+        summaries.push("输出");
+        parts.push(String(item.content.text || "").slice(0, 4e3));
+      } else if (item.type === "terminal") {
+        summaries.push(`终端 ${item.terminalId}`);
+      }
+    }
+    if (summaries.length === 0) return null;
+    return { summary: summaries.join(" · "), body: parts.join("\n\n") || "(无文本内容)" };
+  }
+  __name(describeToolContent, "describeToolContent");
+
+  // packages/dsh-plugin-agent-mesh/ui/src/components/transcript.ts
+  function PlanBlock(props) {
+    const entries = props.entries || [];
+    const [open, setOpen] = React.useState(true);
+    if (entries.length === 0) return null;
+    const done = entries.filter((entry) => entry.status === "completed").length;
+    return h(
+      "div",
+      { className: "am-plan" },
+      h(
+        "button",
+        { type: "button", className: "am-plan-head", onClick: /* @__PURE__ */ __name(() => setOpen((value) => !value), "onClick") },
+        h("span", null, `计划 ${done}/${entries.length}`),
+        h("span", null, open ? "▾" : "▸")
+      ),
+      open ? entries.map(
+        (entry, index) => h(
+          "div",
+          {
+            key: index,
+            className: "am-plan-item",
+            "data-status": entry.status || "pending"
+          },
+          h(
+            "span",
+            null,
+            entry.status === "completed" ? "✓" : entry.status === "in_progress" ? "◐" : "○"
+          ),
+          h("span", null, entry.content)
+        )
+      ) : null
+    );
+  }
+  __name(PlanBlock, "PlanBlock");
+  function isLowLevelRecord(message) {
+    if (message.role === "thought") return true;
+    return message.role === "tool" && Boolean(message.toolCallId);
+  }
+  __name(isLowLevelRecord, "isLowLevelRecord");
+  var FAILED_TOOL_STATUSES = /* @__PURE__ */ new Set(["failed", "error"]);
+  function groupTranscriptItems(messages) {
+    const items = [];
+    let burst = [];
+    const flush = /* @__PURE__ */ __name(() => {
+      if (burst.length === 0) return;
+      items.push({
+        kind: "log",
+        key: `log:${burst[0].id}`,
+        entries: burst,
+        failed: burst.filter((entry) => FAILED_TOOL_STATUSES.has(String(entry.status || ""))).length
+      });
+      burst = [];
+    }, "flush");
+    for (const message of messages) {
+      if (isLowLevelRecord(message)) {
+        burst.push(message);
+        continue;
+      }
+      flush();
+      items.push({ kind: "message", key: `msg:${message.id}`, message });
+    }
+    flush();
+    return items;
+  }
+  __name(groupTranscriptItems, "groupTranscriptItems");
+  function groupTranscriptTurns(items) {
+    const turns = [];
+    for (const item of items) {
+      const user = item.kind === "message" && item.message.role === "user" ? item.message : null;
+      let turn = turns[turns.length - 1];
+      if (!turn || user) {
+        turn = { key: `turn:${item.key}`, items: [] };
+        turns.push(turn);
+      }
+      turn.items.push(item);
+      if (user) turn.user = user;
+    }
+    return turns;
+  }
+  __name(groupTranscriptTurns, "groupTranscriptTurns");
+  function summarizeTurn(turn) {
+    const summary = { tools: 0, failed: 0, chars: 0, errored: false };
+    for (const item of turn.items) {
+      if (item.kind === "log") {
+        for (const entry of item.entries) {
+          if (entry.role !== "tool") continue;
+          summary.tools += 1;
+          if (FAILED_TOOL_STATUSES.has(String(entry.status || ""))) summary.failed += 1;
+        }
+        continue;
+      }
+      const message = item.message;
+      if (message.role === "tool") {
+        summary.tools += 1;
+        if (FAILED_TOOL_STATUSES.has(String(message.status || ""))) summary.failed += 1;
+      } else if (message.role === "assistant") {
+        summary.chars += message.text.length;
+      } else if (message.role === "error") {
+        summary.errored = true;
+      }
+    }
+    return summary;
+  }
+  __name(summarizeTurn, "summarizeTurn");
+  function turnHasOutcome(turn) {
+    return turn.items.some(
+      (item) => item.kind === "log" || item.kind === "message" && item.message.role !== "user"
+    );
+  }
+  __name(turnHasOutcome, "turnHasOutcome");
+  function clip(value, max) {
+    const text = String(value ?? "").replace(/\s+/g, " ").trim();
+    return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  }
+  __name(clip, "clip");
+  function formatDuration(ms) {
+    if (!Number.isFinite(ms) || ms <= 0) return "";
+    if (ms < 1e3) return `${Math.max(100, Math.round(ms / 100) * 100)}ms`;
+    if (ms < 6e4) return `${(ms / 1e3).toFixed(1)}s`;
+    const minutes = Math.floor(ms / 6e4);
+    const seconds = Math.round(ms % 6e4 / 1e3);
+    return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
+  }
+  __name(formatDuration, "formatDuration");
+  function formatChars(count) {
+    if (count < 1e3) return String(count);
+    return `${(count / 1e3).toFixed(count < 1e4 ? 1 : 0)}k`;
+  }
+  __name(formatChars, "formatChars");
+  function describeLivePhase(turn) {
+    const last = turn.items[turn.items.length - 1];
+    const record = last?.kind === "log" ? last.entries[last.entries.length - 1] : last?.kind === "message" ? last.message : null;
+    if (!record) return "正在思考…";
+    if (record.role === "assistant") {
+      return record.streaming ? "正在输出回复…" : "正在整理结果…";
+    }
+    if (record.role === "tool") {
+      if (record.status === "pending" || record.status === "in_progress") {
+        return `正在执行 · ${clip(record.text, 40)}`;
+      }
+      return "正在处理结果…";
+    }
+    if (record.role === "thought") return "正在思考…";
+    return "正在生成回复…";
+  }
+  __name(describeLivePhase, "describeLivePhase");
+  function turnTimerKey(turn) {
+    return turn.user?.id || turn.key;
+  }
+  __name(turnTimerKey, "turnTimerKey");
+  function StreamingAnswer(props) {
+    const [, setTick] = React.useState(0);
+    const streamKey = `${props.scope}\0${props.message.id}`;
+    React.useEffect(() => {
+      const unsubscribe = subscribeStream(streamKey, () => setTick((tick) => tick + 1));
+      return () => unsubscribe();
+    }, [streamKey]);
+    seedStreamText(streamKey, props.message.text);
+    const text = readStreamText(streamKey);
+    const typing = props.active || streamBacklog(streamKey) > 0;
+    React.useEffect(() => {
+      props.onGrow?.();
+    });
+    return h(getMarkdown(), { text, streaming: typing });
+  }
+  __name(StreamingAnswer, "StreamingAnswer");
+  function TypingDots(props) {
+    return h(
+      "span",
+      { className: "am-typing" },
+      h(
+        "span",
+        { className: "am-typing-dots", "aria-hidden": "true" },
+        h("span"),
+        h("span"),
+        h("span")
+      ),
+      h("span", { className: "am-typing-label" }, props.label),
+      props.liveMs && props.liveMs > 0 ? h("span", { className: "am-turn-status-time" }, formatDuration(props.liveMs)) : null
+    );
+  }
+  __name(TypingDots, "TypingDots");
+  function TurnCompletion(props) {
+    const failed = props.summary.errored || props.summary.failed > 0;
+    const parts = [
+      h("span", { className: "am-turn-done-mark", "aria-hidden": "true" }, failed ? "!" : "✓"),
+      h("span", { className: "am-turn-done-title" }, failed ? "执行失败" : "完成")
+    ];
+    const append = /* @__PURE__ */ __name((text) => {
+      parts.push(h("span", { className: "am-turn-done-sep", "aria-hidden": "true" }, "·"));
+      parts.push(h("span", null, text));
+    }, "append");
+    if (props.durationMs && props.durationMs > 0) append(`用时 ${formatDuration(props.durationMs)}`);
+    if (props.summary.tools > 0) append(`工具 ${props.summary.tools} 次`);
+    if (props.summary.failed > 0) append(`${props.summary.failed} 项失败`);
+    if (props.summary.chars > 0) append(`回复 ${formatChars(props.summary.chars)} 字`);
+    return h(
+      "div",
+      {
+        className: "am-turn-done",
+        "data-state": failed ? "failed" : "done",
+        role: "status"
+      },
+      ...parts
+    );
+  }
+  __name(TurnCompletion, "TurnCompletion");
+  function TurnRunning(props) {
+    const [, setClock] = React.useState(0);
+    React.useEffect(() => {
+      if (props.startedAt === void 0) return void 0;
+      const timer = globalThis.setInterval(() => setClock(Date.now()), 500);
+      return () => globalThis.clearInterval(timer);
+    }, [props.startedAt]);
+    const liveMs = props.startedAt === void 0 ? 0 : Math.max(0, Date.now() - props.startedAt);
+    const phase = describeLivePhase(props.turn);
+    if (!turnHasOutcome(props.turn)) {
+      return h(
+        "div",
+        { className: "am-msg assistant", "data-typing": "true" },
+        h("span", { className: "am-msg-face" }, h(AgentFace, { adapterId: props.adapterId, size: 22 })),
+        h("div", { className: "am-msg-body" }, h(TypingDots, { label: phase, liveMs }))
+      );
+    }
+    return h(
+      "div",
+      { className: "am-turn-status", role: "status", "aria-live": "polite" },
+      h("span", { className: "am-typing-pulse", "aria-hidden": "true" }),
+      h("span", { className: "am-turn-status-phase" }, phase),
+      liveMs > 0 ? h("span", { className: "am-turn-status-time" }, formatDuration(liveMs)) : null
+    );
+  }
+  __name(TurnRunning, "TurnRunning");
+  function TranscriptView(props) {
+    const bodyRef = React.useRef(null);
+    const stickyRef = React.useRef(null);
+    if (stickyRef.current === null) stickyRef.current = true;
+    const scrollQueuedRef = React.useRef(false);
+    const [showJump, setShowJump] = React.useState(false);
+    const handleScroll = /* @__PURE__ */ __name(() => {
+      const el = bodyRef.current;
+      if (!el) return;
+      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+      stickyRef.current = nearBottom;
+      setShowJump((prev) => prev === !nearBottom ? prev : !nearBottom);
+    }, "handleScroll");
+    const stickToBottom = /* @__PURE__ */ __name(() => {
+      const el = bodyRef.current;
+      if (!el) return;
+      el.scrollTop = el.scrollHeight;
+    }, "stickToBottom");
+    const requestStickToBottom = /* @__PURE__ */ __name(() => {
+      if (!stickyRef.current || scrollQueuedRef.current) return;
+      scrollQueuedRef.current = true;
+      const paint2 = /* @__PURE__ */ __name(() => {
+        scrollQueuedRef.current = false;
+        if (stickyRef.current) stickToBottom();
+      }, "paint");
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(paint2);
+      } else {
+        paint2();
+      }
+    }, "requestStickToBottom");
+    const lastMessage = props.messages[props.messages.length - 1];
+    React.useEffect(() => {
+      requestStickToBottom();
+    }, [props.messages.length, lastMessage?.text, props.busy]);
+    const items = groupTranscriptItems(props.messages);
+    const turns = groupTranscriptTurns(items);
+    const lastItem = items[items.length - 1];
+    const runningKey = props.busy && lastItem?.kind === "log" ? lastItem.key : "";
+    const activeTurn = turns[turns.length - 1];
+    const timerScope = props.pair || props.adapterId;
+    const activeTurnKey = activeTurn ? turnTimerKey(activeTurn) : "";
+    const observedBusyRef = React.useRef(null);
+    if (props.busy && activeTurn) {
+      noteTurnActive(timerScope, activeTurnKey);
+    } else if (observedBusyRef.current === true && activeTurn) {
+      noteTurnFinished(timerScope, activeTurnKey);
+    }
+    observedBusyRef.current = Boolean(props.busy);
+    const startedAt = props.busy && activeTurn ? turnStartedAt(timerScope, activeTurnKey) : void 0;
+    const lastTurnDuration = activeTurn ? measuredTurnDuration(timerScope, activeTurnKey) ?? (props.busy ? void 0 : props.lastTurnMs) : void 0;
+    const streamScope = props.streamScope || `chat:${props.pair || props.adapterId}`;
+    const renderItem = /* @__PURE__ */ __name((item) => {
+      if (item.kind === "log") {
+        return h(ExecutionLog, {
+          key: item.key,
+          entries: item.entries,
+          failed: item.failed,
+          running: item.key === runningKey
+        });
+      }
+      const m = item.message;
+      const streamKey = `${streamScope}\0${m.id}`;
+      if (m.role === "user") {
+        const hasSegments = Array.isArray(m.segments) && m.segments.length > 0;
+        return h(
+          "div",
+          { key: item.key, className: "am-msg user" },
+          hasSegments ? m.segments.map(
+            (seg, idx) => seg.type === "agent" || seg.type === "member" ? h(
+              "span",
+              {
+                key: `seg-${idx}`,
+                className: "am-mention-pill in-msg",
+                "data-kind": seg.type === "member" ? "member" : "adapter",
+                "data-adapter": seg.adapterId || "",
+                title: seg.type === "agent" ? `智能体：${seg.label}${seg.meta ? ` (${seg.meta})` : ""}` : `协同成员：@${seg.memberName || seg.label}`
+              },
+              h(AgentLogo, { adapterId: seg.adapterId || "dsh", size: 13 }),
+              h("span", null, seg.label),
+              seg.meta ? h("span", { className: "am-mention-meta" }, `· ${seg.meta}`) : null
+            ) : seg.text
+          ) : m.text,
+          m.attachments && m.attachments.length ? h(
+            "div",
+            { className: "am-attach-row" },
+            ...m.attachments.map(
+              (attachment, index) => h(
+                "span",
+                { key: index, className: "am-chip" },
+                attachment.preview ? h("img", { src: attachment.preview, alt: "" }) : null,
+                h("span", { className: "am-chip-name" }, attachment.name)
+              )
+            )
+          ) : null
+        );
+      }
+      if (m.role === "tool") {
+        return h(getToolRow(), { key: item.key, message: m });
+      }
+      if (m.role === "error") {
+        return h("div", { key: item.key, className: "am-msg error", role: "alert" }, m.text);
+      }
+      return h(
+        "div",
+        {
+          key: item.key,
+          className: "am-msg assistant",
+          "data-streaming": m.streaming ? "true" : "false"
+        },
+        h("span", { className: "am-msg-face" }, h(AgentFace, { adapterId: props.adapterId, size: 22 })),
+        h(
+          "div",
+          { className: "am-msg-body" },
+          m.streaming || streamBacklog(streamKey) > 0 ? h(StreamingAnswer, {
+            scope: streamScope,
+            message: m,
+            active: Boolean(m.streaming),
+            onGrow: requestStickToBottom
+          }) : h(getMarkdown(), { text: m.text })
+        )
+      );
+    }, "renderItem");
+    return h(
+      "div",
+      { className: "am-scroll-wrap" },
+      h(
+        "div",
+        { ref: bodyRef, className: props.className || "am-mesh-body", onScroll: handleScroll },
+        ...turns.map((turn, index) => {
+          const isLast = index === turns.length - 1;
+          const isActive = Boolean(props.busy) && isLast;
+          const children = turn.items.map(renderItem);
+          if (isActive) {
+            children.push(
+              h(TurnRunning, { key: "running", turn, adapterId: props.adapterId, startedAt })
+            );
+          } else if (isLast && turnHasOutcome(turn)) {
+            children.push(
+              h(TurnCompletion, {
+                key: "done",
+                summary: summarizeTurn(turn),
+                durationMs: lastTurnDuration
+              })
+            );
+          }
+          return h(
+            "div",
+            {
+              key: turn.key,
+              className: "am-turn",
+              "data-state": isActive ? "running" : "done"
+            },
+            ...children
+          );
+        })
+      ),
+      showJump ? h(
+        "button",
+        {
+          type: "button",
+          className: "am-scroll-bottom",
+          onClick: /* @__PURE__ */ __name(() => {
+            stickyRef.current = true;
+            setShowJump(false);
+            const el = bodyRef.current;
+            if (!el) return;
+            if (typeof el.scrollTo === "function") {
+              el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+            } else {
+              el.scrollTop = el.scrollHeight;
+            }
+          }, "onClick")
+        },
+        "↓ 回到底部"
+      ) : null
+    );
+  }
+  __name(TranscriptView, "TranscriptView");
+  var ToolRowInner = /* @__PURE__ */ __name(function ToolRow(props) {
+    const message = props.message;
+    const [open, setOpen] = React.useState(Boolean(props.detailed));
+    const detail = describeToolContent(message.content);
+    const failed = message.status === "failed" || message.status === "error";
+    const running = message.status === "pending" || message.status === "in_progress";
+    const icon = failed ? "✕" : running ? "◐" : message.status === "completed" ? "✓" : "▸";
+    return h(
+      "div",
+      { className: "am-tool", "data-status": message.status || "" },
+      h(
+        "div",
+        { className: "am-tool-main" },
+        h("span", null, icon),
+        h("span", null, message.text),
+        detail ? h(
+          "button",
+          {
+            type: "button",
+            className: "am-tool-toggle",
+            title: open ? "收起工具返回结果" : `展开工具返回结果：${detail.summary}`,
+            onClick: /* @__PURE__ */ __name(() => setOpen((value) => !value), "onClick")
+          },
+          open ? "收起结果" : detail.summary
+        ) : null
+      ),
+      open && detail ? h("pre", { className: "am-tool-detail" }, detail.body) : null
+    );
+  }, "ToolRow");
+  var toolRowMemo = null;
+  function getToolRow() {
+    return toolRowMemo ??= memoComponent(ToolRowInner);
+  }
+  __name(getToolRow, "getToolRow");
+  function ExecutionLog(props) {
+    const [open, setOpen] = React.useState(false);
+    const count = props.entries.length;
+    const failed = props.failed;
+    return h(
+      "div",
+      {
+        className: "am-exec-log",
+        "data-open": String(open),
+        "data-failed": String(failed > 0)
+      },
+      h(
+        "button",
+        {
+          type: "button",
+          className: "am-exec-log-head",
+          "aria-expanded": String(open),
+          title: open ? "收起执行日志" : "展开执行日志，查看完整工具调用与思考记录（不影响 Agent 执行）",
+          onClick: /* @__PURE__ */ __name(() => setOpen((value) => !value), "onClick")
+        },
+        h("span", { className: "am-exec-log-caret" }, open ? "▾" : "▸"),
+        h("span", { className: "am-exec-log-title" }, "执行日志"),
+        h("span", { className: "am-exec-log-meta" }, `· ${count} 条`),
+        failed > 0 ? h(
+          "span",
+          {
+            className: "am-exec-log-alert",
+            role: "alert",
+            title: `${failed} 条工具调用失败，展开可查看错误详情`
+          },
+          `⚠ ${failed} 项失败`
+        ) : null,
+        props.running ? h(
+          "span",
+          { className: "am-exec-log-running" },
+          h("span", { className: "am-typing-pulse" }),
+          "运行中"
+        ) : null
+      ),
+      open ? h(
+        "div",
+        { className: "am-exec-log-body" },
+        ...props.entries.map((entry, index) => renderLogRecord(entry, index))
+      ) : null
+    );
+  }
+  __name(ExecutionLog, "ExecutionLog");
+  function renderLogRecord(entry, index) {
+    const key = entry.id || `record-${index}`;
+    if (entry.role === "thought") {
+      return h(getThoughtBlock(), { key, text: entry.text, defaultOpen: true });
+    }
+    return h(getToolRow(), { key, message: entry, detailed: true });
+  }
+  __name(renderLogRecord, "renderLogRecord");
+  function ApprovalQueueRows(props) {
+    const approvals = props.approvals || [];
+    if (approvals.length === 0) return null;
+    const decide = /* @__PURE__ */ __name(async (approvalId, payload) => {
+      try {
+        await decideApproval(approvalId, payload);
+      } catch (error) {
+        store.reportError(error, "提交审批失败");
+      }
+      if (store.sseState !== "open") await store.refreshState();
+    }, "decide");
+    return h(
+      "div",
+      { style: { display: "flex", flexDirection: "column", gap: "6px" } },
+      ...approvals.map(
+        (ap) => h(
+          "div",
+          { key: ap.id, className: "am-approval-row" },
+          h(
+            "span",
+            null,
+            h("strong", null, `${displayAdapterName(ap.adapterId)}`),
+            ` 请求执行：${ap.title}`
+          ),
+          h(
+            "div",
+            { className: "am-ctrl-group" },
+            ...(ap.options || []).map(
+              (opt) => h(
+                "button",
+                {
+                  key: opt.optionId,
+                  type: "button",
+                  className: `am-btn tiny ${String(opt.kind).startsWith("allow") ? "primary" : ""}`,
+                  onClick: /* @__PURE__ */ __name(() => void decide(ap.id, { outcome: "selected", optionId: opt.optionId }), "onClick")
+                },
+                opt.name || opt.optionId
+              )
+            ),
+            h(
+              "button",
+              {
+                type: "button",
+                className: "am-btn tiny danger",
+                onClick: /* @__PURE__ */ __name(() => void decide(ap.id, { outcome: "cancelled" }), "onClick")
+              },
+              "取消"
+            )
+          )
+        )
+      )
+    );
+  }
+  __name(ApprovalQueueRows, "ApprovalQueueRows");
 
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-composer.ts
   function AgentSlotPopover(props) {
@@ -8071,6 +6894,1378 @@ ${newText.slice(0, 4e3)}`);
     );
   }
   __name(MeshComposer, "MeshComposer");
+
+  // packages/dsh-plugin-agent-mesh/ui/src/components/skill-board.ts
+  var CONFIDENCE_RANK2 = { confirmed: 0, expected: 1, "scan-only": 2 };
+  var CARD_STYLE = {
+    display: "flex",
+    flexDirection: "column",
+    gap: "6px",
+    padding: "10px",
+    border: "0.5px solid var(--dsw-alias-border-neutral,rgba(128,128,128,.28))",
+    borderRadius: "10px",
+    background: "var(--dsw-alias-bg-elevated,rgba(127,127,127,.04))"
+  };
+  var ROW_STYLE = {
+    display: "flex",
+    alignItems: "baseline",
+    gap: "6px",
+    padding: "3px 0"
+  };
+  var NAME_STYLE = {
+    fontFamily: "ui-monospace,SFMono-Regular,Consolas,monospace",
+    fontSize: "12px",
+    flex: "none"
+  };
+  var DESC_STYLE = {
+    fontSize: "11px",
+    color: "var(--dsw-alias-label-tertiary,#6b7280)",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    flex: "1 1 auto",
+    minWidth: "0"
+  };
+  function sortSkills(skills) {
+    return skills.slice().sort((a, b) => {
+      const rank = (CONFIDENCE_RANK2[a.confidence] ?? 9) - (CONFIDENCE_RANK2[b.confidence] ?? 9);
+      if (rank !== 0) return rank;
+      const scope = (a.originScope === "project" ? 0 : 1) - (b.originScope === "project" ? 0 : 1);
+      if (scope !== 0) return scope;
+      return a.displayName.localeCompare(b.displayName);
+    });
+  }
+  __name(sortSkills, "sortSkills");
+  function memberCard(member, cwd, onAlign) {
+    const entry = readSkillCatalog(member.adapterId, cwd);
+    const skills = sortSkills(Array.isArray(entry?.skills) ? entry.skills : []);
+    const counts = { confirmed: 0, expected: 0, "scan-only": 0 };
+    for (const skill of skills) counts[skill.confidence] = (counts[skill.confidence] || 0) + 1;
+    const summary = skills.length === 0 ? "暂无条目" : `已确认 ${counts.confirmed} · 预计 ${counts.expected} · 仅目录 ${counts["scan-only"]}`;
+    return h(
+      "div",
+      { key: member.memberId, style: CARD_STYLE },
+      h(
+        "div",
+        { style: { display: "flex", alignItems: "center", gap: "6px" } },
+        h(AgentFace, { adapterId: member.adapterId, size: 16 }),
+        h("strong", { style: { fontSize: "12px" } }, `@${member.name}`),
+        h("span", { className: "am-notice", style: { fontSize: "11px" } }, displayAdapterName(member.adapterId)),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            style: { marginLeft: "auto" },
+            title: "重新扫描该 Agent 在当前目录能看到的 Skill",
+            onClick: /* @__PURE__ */ __name(() => void refreshSkillCatalog(member.adapterId, cwd), "onClick")
+          },
+          "刷新"
+        )
+      ),
+      h("div", { className: "am-notice", style: { fontSize: "11px" } }, `${summary} · ${shorten(cwd || "（无工作目录）", 64)}`),
+      skillCatalogStatusNode(member.adapterId, cwd),
+      skills.map(
+        (skill) => h(
+          "div",
+          { key: `${member.memberId}:${skill.rawName}`, style: ROW_STYLE },
+          h("span", { style: NAME_STYLE }, skill.displayName),
+          h("span", { style: skillTagStyle(skill.confidence) }, SKILL_CONFIDENCE_LABELS[skill.confidence] || skill.confidence),
+          skill.originScope ? h("span", { style: SKILL_SCOPE_STYLE }, SKILL_SCOPE_LABELS[skill.originScope] || skill.originScope) : null,
+          h("span", { style: DESC_STYLE, title: skill.description || skill.rawName }, skill.description || "—"),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "am-btn tiny",
+              title: `把一条对齐留言预填到看板输入框：${skillInvokeText(skill.rawName)}`,
+              onClick: /* @__PURE__ */ __name(() => onAlign(member, skill), "onClick")
+            },
+            "对齐"
+          )
+        )
+      )
+    );
+  }
+  __name(memberCard, "memberCard");
+  function SkillBoardTab(props) {
+    const s = useMeshStore();
+    const { members, cwdFor, onAlign } = props;
+    const pairs = members.map((member) => `${member.adapterId}\0${cwdFor(member)}`);
+    const pairKey = pairs.join("");
+    React.useEffect(() => {
+      for (const member of members) {
+        const cwd = cwdFor(member);
+        if (member.adapterId && cwd) void ensureSkillCatalog(member.adapterId, cwd);
+      }
+    }, [pairKey]);
+    return h(
+      "div",
+      { className: "am-dock-body", style: { display: "flex", flexDirection: "column", gap: "8px" } },
+      h(
+        "div",
+        { className: "am-head-row" },
+        h("span", { className: "am-notice" }, "每个 Agent 自己通告的可用 Skill；「对齐」只预填留言，不直接发送"),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            onClick: /* @__PURE__ */ __name(() => {
+              for (const member of members) {
+                const cwd = cwdFor(member);
+                if (member.adapterId && cwd) void refreshSkillCatalog(member.adapterId, cwd);
+              }
+            }, "onClick")
+          },
+          "全部刷新"
+        )
+      ),
+      members.length === 0 ? h("span", { className: "am-notice" }, "协同里还没有成员。") : members.map((member) => memberCard(member, cwdFor(member), onAlign))
+    );
+  }
+  __name(SkillBoardTab, "SkillBoardTab");
+
+  // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-activity-tab.ts
+  function SwarmActivityTab(props) {
+    const {
+      orderedMembers,
+      inspectedMember,
+      inspectedFeed,
+      inspectedPlan,
+      postText,
+      setPostText,
+      pending,
+      sendPost,
+      inspectMember,
+      openMemberDiff,
+      diffState
+    } = props;
+    return h(
+      "div",
+      { className: "am-dock-body" },
+      h(
+        "div",
+        { className: "am-member-strip" },
+        ...orderedMembers.map(
+          (member) => h(
+            "button",
+            {
+              key: member.name,
+              type: "button",
+              className: "am-member-pill",
+              "data-active": String(inspectedMember?.name === member.name),
+              onClick: /* @__PURE__ */ __name(() => inspectMember(member.name, "activity"), "onClick")
+            },
+            h(AgentFace, { adapterId: member.adapterId, size: 14 }),
+            h("span", null, `@${member.name}`),
+            member.depth >= 2 ? h("span", { className: "am-tag" }, "子") : null,
+            h(StatusPill, { status: member.state, dotOnly: true })
+          )
+        )
+      ),
+      inspectedMember ? h(
+        React.Fragment,
+        null,
+        h(
+          "div",
+          { className: "am-tree-row", style: { flex: "none" } },
+          h(
+            "div",
+            { className: "am-head-row" },
+            h(
+              "div",
+              { className: "am-row-title" },
+              h(AgentFace, { adapterId: inspectedMember.adapterId, size: 18 }),
+              `@${inspectedMember.name}`,
+              h("span", { className: "am-tag" }, depthLabel(inspectedMember.depth)),
+              h(StatusPill, { status: inspectedMember.state })
+            ),
+            inspectedMember.branch && inspectedMember.sessionId ? h(
+              "button",
+              {
+                type: "button",
+                className: "am-btn tiny",
+                onClick: /* @__PURE__ */ __name(() => openMemberDiff(inspectedMember), "onClick")
+              },
+              "Diff"
+            ) : null
+          ),
+          h(
+            "div",
+            { className: "am-row-hint" },
+            [
+              displayAdapterName(inspectedMember.adapterId),
+              inspectedMember.model || null,
+              inspectedMember.reasoningEffort ? `推理:${localizeOption(EFFORT_LABELS, inspectedMember.reasoningEffort, inspectedMember.reasoningEffort)}` : null,
+              inspectedMember.spawnedBy ? `由 @${inspectedMember.spawnedBy} 分发` : null,
+              inspectedMember.branch ? `工作树 ${inspectedMember.branch}` : null
+            ].filter(Boolean).join(" · ")
+          )
+        ),
+        inspectedPlan.length > 0 ? h(PlanBlock, { entries: inspectedPlan }) : null,
+        diffState.member === inspectedMember.name && diffState.text ? h("pre", { className: "am-diff-box" }, diffState.text) : null,
+        inspectedFeed.length > 0 ? h(TranscriptView, {
+          messages: inspectedFeed,
+          adapterId: inspectedMember.adapterId,
+          pair: inspectedMember.sessionId || inspectedMember.name,
+          streamScope: inspectedMember.sessionId ? `feed:${inspectedMember.sessionId}` : void 0,
+          className: "am-mesh-body"
+        }) : h(
+          "div",
+          { className: "am-empty-card" },
+          inspectedMember.sessionId ? "暂无实时输出记录，成员开始工作后会在这里实时流式展示工具调用与回复。" : "该成员尚未建立活动会话。"
+        ),
+        h(
+          "div",
+          { className: "am-ctrl-group", style: { flexWrap: "nowrap", flex: "none" } },
+          h("input", {
+            className: "am-input",
+            style: { flex: "1", minWidth: "100px", height: "28px" },
+            value: postText,
+            placeholder: `直接 @${inspectedMember.name} 追加指令…`,
+            onChange: /* @__PURE__ */ __name((e) => setPostText(e.target.value), "onChange"),
+            onKeyDown: /* @__PURE__ */ __name((e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent?.isComposing) {
+                e.preventDefault();
+                if (postText.trim()) void sendPost(inspectedMember.name);
+              }
+            }, "onKeyDown")
+          }),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "am-btn tiny primary",
+              disabled: Boolean(pending) || !postText.trim(),
+              onClick: /* @__PURE__ */ __name(() => void sendPost(inspectedMember.name), "onClick")
+            },
+            "发送"
+          )
+        )
+      ) : null
+    );
+  }
+  __name(SwarmActivityTab, "SwarmActivityTab");
+
+  // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-board-tab.ts
+  function SwarmBoardTab(props) {
+    const {
+      detail,
+      orderedMembers,
+      memberByName,
+      boardFilter,
+      setBoardFilter,
+      boardMember,
+      setBoardMember,
+      boardQuery,
+      setBoardQuery,
+      postText,
+      setPostText,
+      postTarget,
+      setPostTarget,
+      pending,
+      sendPost
+    } = props;
+    const filteredPosts = (detail.board || []).filter((post) => {
+      if (boardFilter === "attention") {
+        const important = post.priority === "urgent" || post.kind === "blocker" || post.kind === "question" || post.kind === "review_request";
+        if (!important) return false;
+      }
+      if (boardMember) {
+        const hit = post.sender === boardMember || (post.mentions || []).includes(boardMember) || (post.mentions || []).includes("all");
+        if (!hit) return false;
+      }
+      if (boardQuery.trim()) {
+        const q = boardQuery.trim().toLowerCase();
+        const hay = `#${post.seq} ${post.sender || ""} ${(post.mentions || []).join(" ")} ${post.kind} ${post.body}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    return h(
+      "div",
+      { className: "am-dock-body" },
+      h(
+        "div",
+        { className: "am-board-toolbar" },
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            "data-on": String(boardFilter === "all"),
+            onClick: /* @__PURE__ */ __name(() => setBoardFilter("all"), "onClick")
+          },
+          "全部"
+        ),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            "data-on": String(boardFilter === "attention"),
+            onClick: /* @__PURE__ */ __name(() => setBoardFilter("attention"), "onClick")
+          },
+          "需关注"
+        ),
+        boardMember ? (() => {
+          const filterMember = memberByName.get(boardMember);
+          return h(
+            "span",
+            {
+              className: "am-board-pill",
+              "data-adapter": filterMember?.adapterId || ""
+            },
+            filterMember?.adapterId ? h(AgentFace, { adapterId: filterMember.adapterId, size: 14 }) : null,
+            h("span", null, `@${boardMember}`),
+            h(
+              "button",
+              { type: "button", className: "am-chip-x", onClick: /* @__PURE__ */ __name(() => setBoardMember(""), "onClick") },
+              "×"
+            )
+          );
+        })() : null,
+        h("input", {
+          className: "am-input",
+          style: { flex: "1", minWidth: "110px", height: "24px" },
+          value: boardQuery,
+          placeholder: "搜索留言…",
+          onChange: /* @__PURE__ */ __name((e) => setBoardQuery(e.target.value), "onChange")
+        })
+      ),
+      filteredPosts.length === 0 ? h("div", { className: "am-empty-card" }, "没有匹配的留言。") : h(
+        "div",
+        { className: "am-swarm-board" },
+        ...filteredPosts.map((post) => {
+          const senderMember = post.sender ? memberByName.get(post.sender) : null;
+          return h(
+            "div",
+            {
+              key: post.seq,
+              className: "am-post",
+              "data-kind": post.kind || "",
+              "data-urgent": String(post.priority === "urgent")
+            },
+            h(
+              "div",
+              { className: "am-post-head" },
+              h("span", { className: "am-post-seq" }, `#${post.seq}`),
+              h(BoardAgentCapsule, {
+                name: post.sender,
+                adapterId: senderMember?.adapterId || "",
+                onClick: post.sender ? () => setBoardMember(post.sender) : void 0
+              }),
+              h("span", { className: "am-arrow" }, "→"),
+              ...(post.mentions || []).map((target) => {
+                const targetMember = target !== "all" ? memberByName.get(target) : null;
+                return h(BoardAgentCapsule, {
+                  key: target,
+                  name: target,
+                  adapterId: targetMember?.adapterId || "",
+                  onClick: target !== "all" ? () => setBoardMember(target) : void 0
+                });
+              }),
+              h(
+                "span",
+                { className: "am-post-meta-right" },
+                h(
+                  "span",
+                  { className: "am-post-kind", "data-kind": post.kind || "" },
+                  POST_KIND_LABELS[post.kind] || post.kind
+                ),
+                post.priority === "urgent" ? h(StatusPill, { tone: "err", label: "紧急" }) : null
+              )
+            ),
+            h("div", { className: "am-post-body" }, h(getMarkdown(), { text: post.body }))
+          );
+        })
+      ),
+      h(
+        "div",
+        { className: "am-ctrl-group", style: { flexWrap: "nowrap", marginTop: "auto", paddingTop: "6px" } },
+        h(
+          "select",
+          {
+            className: "am-select",
+            style: { width: "104px", flex: "none", height: "28px" },
+            value: postTarget,
+            onChange: /* @__PURE__ */ __name((e) => setPostTarget(e.target.value), "onChange")
+          },
+          h("option", { value: SWARM_COORDINATOR }, "@coordinator"),
+          h("option", { value: "all" }, "@all"),
+          ...orderedMembers.filter((m) => m.name !== SWARM_COORDINATOR && m.state !== "killed").map((m) => h("option", { key: m.name, value: m.name }, `@${m.name}`))
+        ),
+        h("input", {
+          className: "am-input",
+          style: { flex: "1", minWidth: "80px", height: "28px" },
+          value: postText,
+          placeholder: "发消息到看板（支持 @成员名）…",
+          onChange: /* @__PURE__ */ __name((e) => setPostText(e.target.value), "onChange"),
+          onKeyDown: /* @__PURE__ */ __name((e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent?.isComposing) {
+              e.preventDefault();
+              if (postText.trim()) void sendPost();
+            }
+          }, "onKeyDown")
+        }),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny primary",
+            disabled: Boolean(pending) || !postText.trim(),
+            onClick: /* @__PURE__ */ __name(() => void sendPost(), "onClick")
+          },
+          "发送"
+        )
+      )
+    );
+  }
+  __name(SwarmBoardTab, "SwarmBoardTab");
+
+  // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-graph-tab.ts
+  function SwarmGraphTab(props) {
+    const {
+      swarm,
+      detail,
+      orderedMembers,
+      inspectedMember,
+      goalExpanded,
+      setGoalExpanded,
+      diffState,
+      setDiffState,
+      inspectMember
+    } = props;
+    const goalText = String(swarm.goal || "").trim();
+    const charterText = String(swarm.charter || "").trim();
+    const goalLong = goalText.length > 160 || goalText.split("\n").length > 3;
+    const joinGroups = detail.joinGroups || [];
+    const pausedEdges = (detail.edges || []).filter((e) => e.paused).length;
+    const workingCount = orderedMembers.filter((m) => m.state === "working").length;
+    const waitingCount = orderedMembers.filter((m) => m.state === "waiting").length;
+    const activeCount = orderedMembers.filter((m) => m.state !== "killed").length;
+    const boardCount = (detail.board || []).length;
+    const headSeq = swarm.boardHeadSeq || boardCount;
+    return h(
+      "div",
+      { className: "am-dock-body" },
+      h(
+        "div",
+        { className: "am-topo-overview" },
+        goalText ? h(
+          "div",
+          { className: "am-topo-section" },
+          h(
+            "div",
+            { className: "am-topo-section-head" },
+            h("span", { className: "am-topo-label" }, "协同目标 · Goal"),
+            goalLong ? h(
+              "button",
+              {
+                type: "button",
+                className: "am-btn tiny",
+                onClick: /* @__PURE__ */ __name(() => setGoalExpanded((v) => !v), "onClick")
+              },
+              goalExpanded ? "收起" : "展开"
+            ) : null
+          ),
+          h(
+            "div",
+            {
+              className: "am-topo-goal-text",
+              "data-clamped": String(goalLong && !goalExpanded),
+              title: goalText
+            },
+            goalText
+          )
+        ) : null,
+        charterText ? h(
+          "div",
+          { className: "am-topo-section" },
+          h("span", { className: "am-topo-label" }, "共享契约 · Charter"),
+          h("div", { className: "am-topo-charter-text" }, charterText)
+        ) : null,
+        h(
+          "div",
+          { className: "am-topo-chips" },
+          h(
+            "span",
+            {
+              className: "am-topo-chip",
+              "data-tone": workingCount > 0 ? "warn" : "ok"
+            },
+            workingCount > 0 ? `工作中 ${workingCount} · 待命 ${waitingCount}` : `活跃成员 ${activeCount}/${orderedMembers.length}`
+          ),
+          h("span", { className: "am-topo-chip" }, `留言 #${headSeq}`),
+          ...joinGroups.map(
+            (group) => h(
+              "span",
+              {
+                key: group.id,
+                className: "am-topo-chip",
+                "data-tone": "warn",
+                title: `Fork-Join 汇合中：等待 ${(group.pendingMembers || []).join(", ") || "无"}`
+              },
+              `汇合 ${shorten(group.id, 16)} · 剩 ${(group.pendingMembers || []).length}`
+            )
+          ),
+          pausedEdges > 0 ? h(
+            "span",
+            { className: "am-topo-chip", "data-tone": "danger" },
+            `熔断边 ${pausedEdges}`
+          ) : null,
+          swarm.attentionReason ? h(
+            "span",
+            { className: "am-topo-chip", "data-tone": "danger" },
+            `需关注：${swarm.attentionReason}`
+          ) : null
+        )
+      ),
+      h(
+        "div",
+        { className: "am-swarm-card", style: { padding: "14px 10px" } },
+        h(getSwarmTopology(), {
+          id: `dock-${swarm.id}`,
+          members: detail.members || [],
+          edges: directedEdges(detail),
+          selectedName: inspectedMember?.name || "",
+          onSelectMember: /* @__PURE__ */ __name((name) => inspectMember(name, "activity"), "onSelectMember")
+        }),
+        h(
+          "div",
+          { className: "am-notice", style: { textAlign: "center" } },
+          "点击头像节点或下方分工条目可查看该成员实时过程"
+        ),
+        orderedMembers.length > 0 ? h(
+          "div",
+          { className: "am-topo-roster" },
+          h("span", { className: "am-topo-label" }, "成员分工与状态"),
+          ...orderedMembers.map((member) => {
+            const st = TOPO_STATUS_META[member.state] || {
+              label: STATUS_LABELS[member.state] || String(member.state || ""),
+              color: "#9ca3af"
+            };
+            const turns = Number(member.sessionTurnCount) || 0;
+            const scopeText = member.role === "coordinator" ? "统筹目标拆解、派发与结果合流" : member.scopeSummary || "已分配任务（见留言板 brief）";
+            return h(
+              "button",
+              {
+                key: member.name,
+                type: "button",
+                className: "am-topo-roster-item",
+                "data-selected": String(inspectedMember?.name === member.name),
+                title: scopeText,
+                onClick: /* @__PURE__ */ __name(() => inspectMember(member.name, "activity"), "onClick")
+              },
+              h("span", {
+                className: "am-topo-roster-dot",
+                style: { background: st.color }
+              }),
+              h(
+                "span",
+                { className: "am-topo-roster-main" },
+                h(
+                  "span",
+                  { className: "am-topo-roster-top" },
+                  h("span", { className: "am-topo-roster-name" }, `@${member.name}`),
+                  h(
+                    "span",
+                    { className: "am-topo-roster-meta" },
+                    `${st.label} · ${displayAdapterName(member.adapterId)}${member.model ? ` · ${member.model}` : ""}${member.permission === "read_only" ? " · 只读" : ""}`
+                  ),
+                  turns > 0 ? h(
+                    "span",
+                    {
+                      className: "am-topo-chip",
+                      "data-tone": turns >= 8 ? "warn" : void 0
+                    },
+                    turns >= 8 ? `${turns} 轮·建议轮换` : `${turns} 轮`
+                  ) : null,
+                  member.branch ? h(
+                    "span",
+                    { className: "am-topo-roster-meta" },
+                    member.branch
+                  ) : null
+                ),
+                h("span", { className: "am-topo-roster-scope" }, scopeText)
+              )
+            );
+          })
+        ) : null
+      ),
+      diffState.text ? h(
+        "div",
+        { style: { display: "flex", flexDirection: "column", gap: "4px" } },
+        h(
+          "div",
+          { className: "am-head-row" },
+          h("span", { className: "am-notice" }, `@${diffState.member} 工作树 Diff`),
+          h(
+            "button",
+            { type: "button", className: "am-btn tiny", onClick: /* @__PURE__ */ __name(() => setDiffState({ member: "", text: "" }), "onClick") },
+            "收起"
+          )
+        ),
+        h("pre", { className: "am-diff-box" }, diffState.text)
+      ) : null
+    );
+  }
+  __name(SwarmGraphTab, "SwarmGraphTab");
+
+  // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-member-card.ts
+  function SwarmMemberCard(props) {
+    const { s, swarmId, member, detail, compact, selected, pending, run, onInspect, onOpenBoard, onOpenDiff } = props;
+    const signals = memberSignals(member, detail, s);
+    const lines = [];
+    if (signals.doing) lines.push(["doing", `在做：${signals.doing}`]);
+    if (signals.plan) lines.push(["plan", `计划：${signals.plan}`]);
+    if (signals.blocked) lines.push(["blocked", signals.blocked]);
+    if (signals.waitingFor) lines.push(["waiting", `等 @${signals.waitingFor}`]);
+    if (member.lastError) lines.push(["blocked", `错误：${member.lastError}`]);
+    return h(
+      "div",
+      {
+        key: member.name,
+        className: "am-tree-row",
+        "data-depth": String(Math.min(2, Number(member.depth) || 0)),
+        "data-selected": String(selected)
+      },
+      h(
+        "div",
+        { className: "am-row-main", style: { gap: "8px" } },
+        h(AgentFace, { adapterId: member.adapterId, size: 18 }),
+        h(
+          "div",
+          { className: "am-row-text" },
+          h(
+            "div",
+            { className: "am-row-title", style: { flexWrap: "wrap" } },
+            `@${member.name}`,
+            h("span", { className: "am-tag" }, depthLabel(member.depth)),
+            h(StatusPill, { status: member.state })
+          ),
+          h(
+            "div",
+            { className: "am-row-hint" },
+            [
+              displayAdapterName(member.adapterId),
+              member.model || null,
+              member.reasoningEffort ? `推理:${localizeOption(EFFORT_LABELS, member.reasoningEffort, member.reasoningEffort)}` : null,
+              member.spawnedBy ? `由 @${member.spawnedBy} 分发` : null,
+              member.branch ? `工作树 ${member.branch}` : null
+            ].filter(Boolean).join(" · ")
+          )
+        )
+      ),
+      ...lines.map(
+        ([kind, text], idx) => h("div", { key: idx, className: "am-line", "data-kind": kind, title: text }, text)
+      ),
+      h(
+        "div",
+        { className: "am-ctrl-group", style: { marginTop: "2px" } },
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            onClick: /* @__PURE__ */ __name(() => onInspect(member.name, "activity"), "onClick")
+          },
+          "实时过程"
+        ),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            onClick: /* @__PURE__ */ __name(() => onOpenBoard(member.name), "onClick")
+          },
+          "看板"
+        ),
+        member.branch && member.sessionId ? h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            disabled: Boolean(pending),
+            onClick: /* @__PURE__ */ __name(() => onOpenDiff(member), "onClick")
+          },
+          "Diff"
+        ) : null,
+        !compact && member.role !== "coordinator" && member.state !== "killed" ? h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            disabled: Boolean(pending),
+            title: "保留工作树并轮换到全新上下文会话",
+            onClick: /* @__PURE__ */ __name(() => void run("轮换会话", async () => {
+              await s.swarmAction(
+                swarmId,
+                `/members/${encodeURIComponent(member.name)}/rollover`,
+                {}
+              );
+              await s.refreshSwarms();
+            }), "onClick")
+          },
+          "轮换"
+        ) : null,
+        !compact && member.role !== "coordinator" && member.state !== "killed" ? h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny danger",
+            disabled: Boolean(pending),
+            title: "停止该成员及其分发的子 Agent（保留工作树）",
+            onClick: /* @__PURE__ */ __name(() => void run("移除成员", async () => {
+              await s.swarmAction(
+                swarmId,
+                `/members/${encodeURIComponent(member.name)}/retire`,
+                {}
+              );
+              await s.refreshSwarms();
+            }), "onClick")
+          },
+          "移除"
+        ) : null
+      )
+    );
+  }
+  __name(SwarmMemberCard, "SwarmMemberCard");
+
+  // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-members-tab.ts
+  function SwarmMembersTab(props) {
+    const {
+      s,
+      swarm,
+      detail,
+      orderedMembers,
+      inspectedMember,
+      tab,
+      pending,
+      run,
+      inspectMember,
+      openMemberBoard,
+      openMemberDiff,
+      addOpen,
+      setAddOpen,
+      setNewAdapterId,
+      newName,
+      setNewName,
+      newModel,
+      setNewModel,
+      newEffort,
+      setNewEffort,
+      newPerm,
+      setNewPerm,
+      newWs,
+      setNewWs,
+      newBrief,
+      setNewBrief,
+      readyAdapters,
+      effectiveAddAdapterId,
+      addCaps,
+      spawnNewMember,
+      diffState,
+      setDiffState
+    } = props;
+    return h(
+      "div",
+      { className: "am-dock-body" },
+      h(
+        "div",
+        { className: "am-head-row" },
+        h("span", { className: "am-notice" }, `共 ${orderedMembers.length} 个成员（含分发的子 Agent）`),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny primary",
+            onClick: /* @__PURE__ */ __name(() => setAddOpen((v) => !v), "onClick")
+          },
+          addOpen ? "收起表单" : "＋ 派发新成员"
+        )
+      ),
+      addOpen ? h(
+        "div",
+        { className: "am-swarm-start", style: { padding: "10px", gap: "8px" } },
+        h(
+          "div",
+          { className: "am-slot-grid" },
+          h(
+            "label",
+            { className: "am-field" },
+            "Agent",
+            h(
+              "select",
+              {
+                className: "am-select",
+                value: effectiveAddAdapterId,
+                onChange: /* @__PURE__ */ __name((e) => {
+                  setNewAdapterId(e.target.value);
+                  setNewModel("");
+                  setNewEffort("");
+                }, "onChange")
+              },
+              ...readyAdapters.map(
+                (a) => h("option", { key: a.id, value: a.id }, displayAdapterName(a.id, a.title))
+              )
+            )
+          ),
+          h(
+            "label",
+            { className: "am-field" },
+            "成员名（可选）",
+            h("input", {
+              className: "am-input",
+              value: newName,
+              placeholder: "如 frontend / reviewer",
+              onChange: /* @__PURE__ */ __name((e) => setNewName(e.target.value), "onChange")
+            })
+          ),
+          h(
+            "label",
+            { className: "am-field" },
+            "模型",
+            addCaps.models && addCaps.models.options.length > 0 ? h(
+              "select",
+              {
+                className: "am-select",
+                value: newModel,
+                onChange: /* @__PURE__ */ __name((e) => setNewModel(e.target.value), "onChange")
+              },
+              h("option", { value: "" }, "跟随默认模型"),
+              ...renderSelectOptions(addCaps.models.options)
+            ) : h("input", {
+              className: "am-input",
+              value: newModel,
+              placeholder: "留空用默认",
+              onChange: /* @__PURE__ */ __name((e) => setNewModel(e.target.value), "onChange")
+            })
+          ),
+          h(
+            "label",
+            { className: "am-field" },
+            "推理强度",
+            addCaps.efforts && addCaps.efforts.options.length > 0 ? h(
+              "select",
+              {
+                className: "am-select",
+                value: newEffort,
+                onChange: /* @__PURE__ */ __name((e) => setNewEffort(e.target.value), "onChange")
+              },
+              h("option", { value: "" }, "跟随默认"),
+              ...addCaps.efforts.options.map(
+                (o) => h("option", { key: o.id, value: o.id }, localizeOption(EFFORT_LABELS, o.id, o.label))
+              )
+            ) : h("input", {
+              className: "am-input",
+              value: newEffort,
+              disabled: true,
+              placeholder: "该 CLI 未提供"
+            })
+          ),
+          h(
+            "label",
+            { className: "am-field" },
+            "权限",
+            h(
+              "select",
+              {
+                className: "am-select",
+                value: newPerm,
+                onChange: /* @__PURE__ */ __name((e) => setNewPerm(e.target.value), "onChange")
+              },
+              h("option", { value: "workspace_full" }, "完全访问权限"),
+              h("option", { value: "read_only" }, "仅只读")
+            )
+          ),
+          h(
+            "label",
+            { className: "am-field" },
+            "工作区",
+            h(
+              "select",
+              {
+                className: "am-select",
+                value: newWs,
+                onChange: /* @__PURE__ */ __name((e) => setNewWs(e.target.value), "onChange")
+              },
+              h("option", { value: "worktree" }, "独立工作树"),
+              h("option", { value: "inherit" }, "当前目录")
+            )
+          )
+        ),
+        h(
+          "label",
+          { className: "am-field" },
+          "任务说明",
+          h("textarea", {
+            className: "am-input am-swarm-goal",
+            rows: 2,
+            value: newBrief,
+            placeholder: "交代该成员负责的具体任务与完成标准…",
+            onChange: /* @__PURE__ */ __name((e) => setNewBrief(e.target.value), "onChange")
+          })
+        ),
+        h(
+          "div",
+          { className: "am-footer-bar" },
+          h(
+            "button",
+            {
+              type: "button",
+              className: "am-btn tiny primary",
+              disabled: Boolean(pending) || !effectiveAddAdapterId || !newBrief.trim(),
+              onClick: /* @__PURE__ */ __name(() => void spawnNewMember(), "onClick")
+            },
+            pending === "派发成员" ? "派发中…" : "立即派发"
+          )
+        )
+      ) : null,
+      ...orderedMembers.map(
+        (member) => h(SwarmMemberCard, {
+          key: member.name,
+          s,
+          swarmId: swarm.id,
+          member,
+          detail,
+          compact: false,
+          selected: inspectedMember?.name === member.name && tab === "activity",
+          pending,
+          run,
+          onInspect: inspectMember,
+          onOpenBoard: openMemberBoard,
+          onOpenDiff: openMemberDiff
+        })
+      ),
+      diffState.text ? h(
+        "div",
+        { style: { display: "flex", flexDirection: "column", gap: "4px" } },
+        h(
+          "div",
+          { className: "am-head-row" },
+          h("span", { className: "am-notice" }, `@${diffState.member} 工作树 Diff`),
+          h(
+            "button",
+            { type: "button", className: "am-btn tiny", onClick: /* @__PURE__ */ __name(() => setDiffState({ member: "", text: "" }), "onClick") },
+            "收起"
+          )
+        ),
+        h("pre", { className: "am-diff-box" }, diffState.text)
+      ) : null
+    );
+  }
+  __name(SwarmMembersTab, "SwarmMembersTab");
+
+  // packages/dsh-plugin-agent-mesh/ui/src/components/swarm.ts
+  function RightPaneSwarm(_props) {
+    const s = useMeshStore();
+    const [boardFilter, setBoardFilter] = React.useState("all");
+    const [boardMember, setBoardMember] = React.useState("");
+    const [boardQuery, setBoardQuery] = React.useState("");
+    const [postText, setPostText] = React.useState("");
+    const [postTarget, setPostTarget] = React.useState(SWARM_COORDINATOR);
+    const [pending, setPending] = React.useState("");
+    const [diffState, setDiffState] = React.useState({ member: "", text: "" });
+    const [addOpen, setAddOpen] = React.useState(false);
+    const [newAdapterId, setNewAdapterId] = React.useState("");
+    const [newName, setNewName] = React.useState("");
+    const [newModel, setNewModel] = React.useState("");
+    const [newEffort, setNewEffort] = React.useState("");
+    const [newPerm, setNewPerm] = React.useState("workspace_full");
+    const [newWs, setNewWs] = React.useState("worktree");
+    const [newBrief, setNewBrief] = React.useState("");
+    const [goalExpanded, setGoalExpanded] = React.useState(false);
+    React.useEffect(() => {
+      void s.refreshSwarms();
+    }, []);
+    const detail = s.swarms.find((entry) => entry.swarm.id === s.rightSwarmId) || s.swarms[0] || null;
+    const tab = s.rightSwarmTab || "graph";
+    const setTab = /* @__PURE__ */ __name((nextTab) => s.setRightPaneState({ tab: nextTab }), "setTab");
+    const orderedMembers = detail ? sortMembersTree(detail.members || []) : [];
+    const memberCwd = /* @__PURE__ */ __name((member) => {
+      const view = member.sessionId ? s.sessions.find((entry) => entry.session?.id === member.sessionId) : null;
+      if (view?.session?.cwd) return view.session.cwd;
+      if (member.worktreePath) return member.worktreePath;
+      return s.settings?.defaultCwd || "";
+    }, "memberCwd");
+    const alignWithSkill = /* @__PURE__ */ __name((member, skill) => {
+      const invoke = skillInvokeText(skill.rawName) || skill.displayName;
+      setPostTarget(member.name);
+      setPostText(`@${member.name} 先用 ${invoke} 与我确认目标与边界，确认后再按分工开始。`);
+      setTab("board");
+    }, "alignWithSkill");
+    const inspectedMember = orderedMembers.find((m) => m.name === s.rightInspectMember) || orderedMembers.find((m) => m.state === "working") || orderedMembers[0] || null;
+    React.useEffect(() => {
+      if (tab === "activity" && inspectedMember?.sessionId) {
+        void s.loadSessionHistory(inspectedMember.sessionId);
+      }
+    }, [tab, inspectedMember?.sessionId]);
+    const readyAdapters = s.adapters.filter((a) => a.found && a.enabled);
+    const effectiveAddAdapterId = newAdapterId || readyAdapters[0]?.id || "";
+    const addAdapter = readyAdapters.find((a) => a.id === effectiveAddAdapterId) || null;
+    const addCaps = extractCaps(addAdapter, null);
+    React.useEffect(() => {
+      if (addOpen && effectiveAddAdapterId) s.ensureProbed(effectiveAddAdapterId);
+    }, [addOpen, effectiveAddAdapterId]);
+    const run = /* @__PURE__ */ __name(async (label, action) => {
+      if (pending) return;
+      setPending(label);
+      try {
+        await action();
+      } catch (error) {
+        s.reportServerError(error, `${label}失败`);
+      } finally {
+        setPending("");
+      }
+    }, "run");
+    const inspectMember = /* @__PURE__ */ __name((memberName, nextTab = "activity") => {
+      s.setRightPaneState({ tab: nextTab, memberName });
+      const target = orderedMembers.find((m) => m.name === memberName);
+      if (target?.sessionId) void s.loadSessionHistory(target.sessionId);
+    }, "inspectMember");
+    const openMemberBoard = /* @__PURE__ */ __name((memberName) => {
+      setBoardMember(memberName);
+      setTab("board");
+    }, "openMemberBoard");
+    const openMemberDiff = /* @__PURE__ */ __name((member) => {
+      const memberSessionId = member.sessionId;
+      if (!memberSessionId) return;
+      void run("读取 Diff", async () => {
+        const text = await loadSessionDiff(memberSessionId);
+        setDiffState({ member: member.name, text });
+      });
+    }, "openMemberDiff");
+    if (!detail) {
+      const runningSessions = s.sessions.filter((v) => v.session?.status !== "closed");
+      const listSnap = getSessionsService()?.list?.getSnapshot?.();
+      const archivedIds = getArchivedDshSessionIds();
+      const closeRunningSession = /* @__PURE__ */ __name((view, linkedDshId) => void run("关闭会话", async () => {
+        await closeAcpSessionSafe(view.session.id, { worktree: Boolean(view.worktree) });
+        if (linkedDshId && s.bindings[linkedDshId]?.acpSessionId === view.session.id) {
+          await clearBindingAcpSession(linkedDshId, s.bindings[linkedDshId]);
+        }
+        if (s.sseState !== "open") await s.refreshState();
+      }), "closeRunningSession");
+      return h(
+        "div",
+        { className: "am-dock-body" },
+        h(
+          "div",
+          { className: "am-empty-card" },
+          "当前没有进行中的 Swarm 协同。在左侧聊天框点击「⚡ 协同」或输入 /swarm 任务目标 即可一键启动。"
+        ),
+        runningSessions.length > 0 ? h(
+          "div",
+          { style: { display: "flex", flexDirection: "column", gap: "8px" } },
+          h("div", { className: "am-group-title" }, `运行中的 Agent 会话 (${runningSessions.length})`),
+          ...runningSessions.map((view) => {
+            const linkedDshId = s.findDshSessionByAcpSession(view.session.id);
+            const canOpen = Boolean(
+              linkedDshId && isDshSessionOpenable(linkedDshId, listSnap, archivedIds)
+            );
+            const adapterTitle = displayAdapterName(view.session.adapterId);
+            const linkedTitle = canOpen ? listSnap?.byId?.[linkedDshId]?.displayTitle || listSnap?.byId?.[linkedDshId]?.title || s.bindings[linkedDshId]?.title || "" : "";
+            const locationText = view.worktree ? `工作树 ${view.worktree.branch}` : view.session.cwd;
+            const hintParts = [];
+            if (linkedTitle && linkedTitle !== adapterTitle) hintParts.push(linkedTitle);
+            if (locationText) hintParts.push(locationText);
+            if (!canOpen) hintParts.push("独立后台会话");
+            return h(
+              "div",
+              {
+                key: view.session.id,
+                className: "am-tree-row",
+                "data-clickable": canOpen ? "true" : void 0,
+                title: canOpen ? "点击跳转到关联对话" : "未关联到活跃对话窗口，可直接关闭",
+                onClick: canOpen ? () => openDshSession(linkedDshId, {
+                  adapterId: view.session.adapterId,
+                  acpSessionId: view.session.id
+                }) : void 0
+              },
+              h(
+                "div",
+                { className: "am-tree-row-head" },
+                h(
+                  "div",
+                  { className: "am-row-title" },
+                  h(AgentFace, { adapterId: view.session.adapterId, size: 16 }),
+                  adapterTitle,
+                  h(StatusPill, { status: view.session.status })
+                ),
+                h(
+                  "div",
+                  { className: "am-tree-row-actions" },
+                  canOpen ? h(
+                    "button",
+                    {
+                      type: "button",
+                      className: "am-btn tiny",
+                      onClick: /* @__PURE__ */ __name((e) => {
+                        e.stopPropagation();
+                        openDshSession(linkedDshId, {
+                          adapterId: view.session.adapterId,
+                          acpSessionId: view.session.id
+                        });
+                      }, "onClick")
+                    },
+                    "打开"
+                  ) : null,
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      className: "am-btn tiny danger",
+                      disabled: Boolean(pending),
+                      onClick: /* @__PURE__ */ __name((e) => {
+                        e.stopPropagation();
+                        closeRunningSession(view, linkedDshId);
+                      }, "onClick")
+                    },
+                    "关闭"
+                  )
+                )
+              ),
+              h("div", { className: "am-row-hint" }, hintParts.join(" · "))
+            );
+          })
+        ) : null
+      );
+    }
+    const swarm = detail.swarm;
+    const budget = detail.budget || { used: 0, limit: 0, remaining: 0 };
+    const percent = budget.limit > 0 ? Math.min(100, Math.round(budget.used / budget.limit * 100)) : 0;
+    const warnings = s.swarmWarnings.get(swarm.id) || [];
+    const restores = detail.pendingRestores || [];
+    const memberByName = new Map(orderedMembers.map((m) => [m.name, m]));
+    const sendPost = /* @__PURE__ */ __name((targetOverride) => run("发送留言", async () => {
+      const body = postText.trim();
+      if (!body) return;
+      const parsed = parseMentionedMembers(body, detail.members || []);
+      const mentions = parsed.length > 0 ? parsed : [targetOverride || postTarget || SWARM_COORDINATOR];
+      await s.swarmAction(swarm.id, "/send", { body, mentions });
+      setPostText("");
+    }), "sendPost");
+    const spawnNewMember = /* @__PURE__ */ __name(() => run("派发成员", async () => {
+      if (!effectiveAddAdapterId || !newBrief.trim()) return;
+      const res = await s.spawnSwarmMember(swarm.id, {
+        adapterId: effectiveAddAdapterId,
+        brief: newBrief.trim(),
+        ...newName.trim() ? { name: newName.trim() } : {},
+        ...newModel ? { model: newModel } : {},
+        ...newEffort ? { reasoningEffort: newEffort } : {},
+        permission: newPerm,
+        workspaceMode: newWs
+      });
+      setNewName("");
+      setNewBrief("");
+      setAddOpen(false);
+      if (res?.name) inspectMember(res.name, "activity");
+    }), "spawnNewMember");
+    const inspectedFeed = inspectedMember?.sessionId ? s.sessionFeedBySessionId.get(inspectedMember.sessionId) || [] : [];
+    const inspectedActivity = inspectedMember?.sessionId ? s.activityBySession.get(inspectedMember.sessionId) || null : null;
+    const inspectedPlan = inspectedActivity?.plan || [];
+    return h(
+      React.Fragment,
+      null,
+      h(
+        "div",
+        { className: "am-dock-head" },
+        h(
+          "div",
+          { className: "am-row-text" },
+          s.swarms.length > 1 ? h(
+            "select",
+            {
+              className: "am-select",
+              value: swarm.id,
+              style: { maxWidth: "100%" },
+              onChange: /* @__PURE__ */ __name((e) => s.setRightPaneState({ swarmId: e.target.value, memberName: null }), "onChange")
+            },
+            ...s.swarms.map(
+              (entry) => h(
+                "option",
+                { key: entry.swarm.id, value: entry.swarm.id },
+                shorten(entry.swarm.title || entry.swarm.goal || entry.swarm.id, 30)
+              )
+            )
+          ) : h(
+            "div",
+            { className: "am-row-title" },
+            shorten(swarm.title || swarm.goal || swarm.id, 26),
+            h(StatusPill, {
+              status: swarm.status,
+              title: swarm.attentionReason || STATUS_LABELS[swarm.status] || swarm.status
+            })
+          )
+        ),
+        h(
+          "div",
+          { className: "am-ctrl-group" },
+          h(
+            "span",
+            { className: "am-meter", title: `唤醒预算 ${budget.used}/${budget.limit}` },
+            h("span", { className: "am-meter-bar" }, h("span", { className: "am-meter-fill", style: { width: `${percent}%` } })),
+            h("span", null, `${budget.used}/${budget.limit}`)
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "am-btn tiny",
+              disabled: Boolean(pending),
+              onClick: /* @__PURE__ */ __name(() => void run("补充预算", async () => {
+                const res = await s.swarmAction(swarm.id, "/refill", {});
+                s.patchSwarm(swarm.id, { budget: res.budget, swarm: res.swarm || swarm });
+                s.notify();
+              }), "onClick")
+            },
+            "+20"
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "am-btn tiny danger",
+              disabled: Boolean(pending),
+              onClick: /* @__PURE__ */ __name(() => void run("关闭协同", async () => {
+                await s.swarmAction(swarm.id, "/shutdown", {});
+                s.swarms = s.swarms.filter((entry) => entry.swarm.id !== swarm.id);
+                const coordId = detail.coordinatorSessionId;
+                if (coordId) {
+                  const linkedDshId = s.findDshSessionByAcpSession(coordId);
+                  if (!linkedDshId || !isDshSessionOpenable(linkedDshId)) {
+                    await closeAcpSessionSafe(coordId, { worktree: false });
+                  }
+                }
+                s.notify();
+              }), "onClick")
+            },
+            "关闭"
+          )
+        )
+      ),
+      ...warnings.map(
+        (msg, i) => h("div", { key: i, className: "am-notice-row", "data-severity": "warning" }, msg)
+      ),
+      restores.length > 0 ? h(
+        "div",
+        { className: "am-restores", title: "关闭协同后自动恢复原默认模型/推理强度" },
+        `关闭时将自动恢复 ${restores.length} 项 CLI 持久化偏好`
+      ) : null,
+      h(
+        "div",
+        { className: "am-dock-tabs" },
+        h(
+          "button",
+          { type: "button", className: "am-tab", "data-active": String(tab === "graph"), onClick: /* @__PURE__ */ __name(() => setTab("graph"), "onClick") },
+          "协作图"
+        ),
+        h(
+          "button",
+          { type: "button", className: "am-tab", "data-active": String(tab === "board"), onClick: /* @__PURE__ */ __name(() => setTab("board"), "onClick") },
+          `看板 (${(detail.board || []).length})`
+        ),
+        h(
+          "button",
+          { type: "button", className: "am-tab", "data-active": String(tab === "members"), onClick: /* @__PURE__ */ __name(() => setTab("members"), "onClick") },
+          `成员 (${orderedMembers.length})`
+        ),
+        h(
+          "button",
+          { type: "button", className: "am-tab", "data-active": String(tab === "activity"), onClick: /* @__PURE__ */ __name(() => setTab("activity"), "onClick") },
+          "实时过程"
+        ),
+        h(
+          "button",
+          { type: "button", className: "am-tab", "data-active": String(tab === "skills"), onClick: /* @__PURE__ */ __name(() => setTab("skills"), "onClick") },
+          "技能"
+        )
+      ),
+      tab === "graph" ? h(SwarmGraphTab, {
+        swarm,
+        detail,
+        orderedMembers,
+        inspectedMember,
+        goalExpanded,
+        setGoalExpanded,
+        diffState,
+        setDiffState,
+        inspectMember
+      }) : null,
+      tab === "board" ? h(SwarmBoardTab, {
+        detail,
+        orderedMembers,
+        memberByName,
+        boardFilter,
+        setBoardFilter,
+        boardMember,
+        setBoardMember,
+        boardQuery,
+        setBoardQuery,
+        postText,
+        setPostText,
+        postTarget,
+        setPostTarget,
+        pending,
+        sendPost
+      }) : null,
+      tab === "skills" ? h(SkillBoardTab, {
+        members: orderedMembers,
+        cwdFor: memberCwd,
+        onAlign: alignWithSkill
+      }) : null,
+      tab === "members" ? h(SwarmMembersTab, {
+        s,
+        swarm,
+        detail,
+        orderedMembers,
+        inspectedMember,
+        tab,
+        pending,
+        run,
+        inspectMember,
+        openMemberBoard,
+        openMemberDiff,
+        addOpen,
+        setAddOpen,
+        setNewAdapterId,
+        newName,
+        setNewName,
+        newModel,
+        setNewModel,
+        newEffort,
+        setNewEffort,
+        newPerm,
+        setNewPerm,
+        newWs,
+        setNewWs,
+        newBrief,
+        setNewBrief,
+        readyAdapters,
+        effectiveAddAdapterId,
+        addCaps,
+        spawnNewMember,
+        diffState,
+        setDiffState
+      }) : null,
+      tab === "activity" ? h(SwarmActivityTab, {
+        orderedMembers,
+        inspectedMember,
+        inspectedFeed,
+        inspectedPlan,
+        postText,
+        setPostText,
+        pending,
+        sendPost,
+        inspectMember,
+        openMemberDiff,
+        diffState
+      }) : null
+    );
+  }
+  __name(RightPaneSwarm, "RightPaneSwarm");
 
   // packages/dsh-plugin-agent-mesh/ui/src/components/conversation.ts
   var MERGE_STRATEGIES = [
