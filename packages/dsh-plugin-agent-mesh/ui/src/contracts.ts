@@ -47,6 +47,7 @@ export type {
   SwarmPermission,
   SwarmPostKind,
   SwarmPriority,
+  SwarmProposalUpdateInput,
   SwarmRecord,
   SwarmSessionVersion,
   SwarmStatus,

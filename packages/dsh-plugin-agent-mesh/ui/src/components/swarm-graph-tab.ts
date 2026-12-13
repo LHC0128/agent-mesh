@@ -7,6 +7,7 @@ import { autonomyLabel } from '../swarm-shared.js';
 import { getSwarmTopology, TOPO_STATUS_META } from './topology.js';
 import { directedEdges } from '../swarm-signals.js';
 import { SwarmMemberCard } from './swarm-member-card.js';
+import { SwarmProposalCard } from './swarm-proposal-card.js';
 import { SwarmColdResumeNotice, SwarmWorktreeHealthRows } from './swarm-recovered.js';
 import type { SwarmGraphTabProps } from '../swarm-pane-types.js';
 
@@ -210,70 +211,15 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
                 })
               : null,
             ...proposedMembers.map((member) =>
-              h(
-                'div',
-                {
-                  key: member.name,
-                  className: 'am-proposal-card',
-                  'data-proposed': 'true',
-                },
-                h(
-                  'div',
-                  { className: 'am-row-title', style: { flexWrap: 'wrap' } },
-                  `@${member.name}`,
-                  h(StatusPill, { status: 'proposed' }),
-                  h(
-                    'span',
-                    { className: 'am-dim' },
-                    [
-                      displayAdapterName(member.adapterId),
-                      member.model,
-                      member.joinGroup ? `汇合 ${member.joinGroup}` : null,
-                    ]
-                      .filter(Boolean)
-                      .join(' · '),
-                  ),
-                ),
-                h(
-                  'div',
-                  { className: 'am-proposal-brief' },
-                  shorten(member.brief || member.scopeSummary || '（无任务说明）', 240),
-                ),
-                h(
-                  'div',
-                  { className: 'am-ctrl-group' },
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'am-btn tiny primary',
-                      disabled: Boolean(proposals.pending),
-                      onClick: () => proposals.approve([member.name], 'start'),
-                    },
-                    '批准启动',
-                  ),
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'am-btn tiny',
-                      disabled: Boolean(proposals.pending),
-                      onClick: () => proposals.approve([member.name], 'waiting'),
-                    },
-                    '停驻',
-                  ),
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'am-btn tiny danger',
-                      disabled: Boolean(proposals.pending),
-                      onClick: () => proposals.discard([member.name]),
-                    },
-                    '驳回',
-                  ),
-                ),
-              ),
+              h(SwarmProposalCard, {
+                key: member.name,
+                member,
+                adapters: proposals.proposalAdapters,
+                pending: proposals.pending,
+                onSave: proposals.updateProposal,
+                onDelete: proposals.deleteProposal,
+                onApprove: (name, mode) => proposals.approve([name], mode),
+              }),
             ),
             ...parkedMembers.map((member) =>
               h(

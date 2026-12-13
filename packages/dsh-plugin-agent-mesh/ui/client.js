@@ -799,6 +799,10 @@ body[data-ds-dark-theme]{
 .am-proposal-panel{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.42));border-radius:var(--am-radius-md);background:var(--am-fill-subtle)}
 .am-proposal-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .am-proposal-card{display:flex;flex-direction:column;gap:5px;padding:7px 9px;border:1px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.45));border-radius:var(--am-radius-sm);background:transparent}
+.am-proposal-card[data-editing="true"]{border-color:var(--dsw-alias-label-primary,#111827);background:var(--am-fill-subtle)}
+.am-proposal-card-head{display:flex;flex-direction:column;gap:5px;cursor:pointer;border-radius:var(--am-radius-xs)}
+.am-proposal-card-head:hover{background:var(--am-fill-subtle)}
+.am-proposal-editor{display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.38))}
 .am-recovered-card{display:flex;flex-direction:column;gap:5px;padding:8px 9px;border:0.5px dashed var(--am-warn);border-radius:var(--am-radius-sm);background:transparent}
 .am-topo-roster-item[data-health="missing"],.am-topo-roster-item[data-health="invalid"]{border:0.5px dashed var(--am-danger)}
 .am-proposal-brief{font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563);overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;white-space:pre-wrap}
@@ -2346,6 +2350,21 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
       if (this.sseState !== "open") await this.refreshSwarms();
       return result;
+    },
+    /** Persists one operator edit of a proposed ghost card (#4). */
+    async updateSwarmProposal(swarmId, memberName, patch) {
+      const data = await apiJson(
+        `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/members/${encodeURIComponent(memberName)}/proposal`,
+        { method: "PATCH", body: JSON.stringify(patch) }
+      );
+      return data.member;
+    },
+    /** Single-card delete of one proposed ghost; the endpoint is proposed-only by design. */
+    async deleteSwarmProposal(swarmId, memberName) {
+      return apiJson(
+        `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/members/${encodeURIComponent(memberName)}/proposal`,
+        { method: "DELETE" }
+      );
     },
     getSwarmDraft(sessionId) {
       return this.swarmDraftBySession.get(sessionId) || {
@@ -7773,6 +7792,328 @@ ${newText.slice(0, 4e3)}`);
   }
   __name(SwarmMemberCard, "SwarmMemberCard");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-proposal-card.ts
+  function draftOf(member) {
+    return {
+      adapterId: member.adapterId,
+      model: member.model || "",
+      reasoningEffort: member.reasoningEffort || "",
+      permission: member.permission,
+      workspaceMode: member.workspaceMode,
+      brief: member.brief || member.scopeSummary || ""
+    };
+  }
+  __name(draftOf, "draftOf");
+  function withCurrent(options, current) {
+    if (!current || options.some((option) => option.id === current)) return options;
+    return [{ id: current, label: current }, ...options];
+  }
+  __name(withCurrent, "withCurrent");
+  function adapterOptions(adapters, current) {
+    if (!current || adapters.some((adapter) => adapter.id === current)) return adapters;
+    return [
+      {
+        id: current,
+        title: current,
+        tier: "native-acp",
+        protocol: "acp",
+        primary: false,
+        found: true,
+        enabled: true,
+        command: "",
+        args: []
+      },
+      ...adapters
+    ];
+  }
+  __name(adapterOptions, "adapterOptions");
+  function SwarmProposalCard(props) {
+    const { member, adapters, pending } = props;
+    const [editing, setEditing] = React.useState(false);
+    const [draft, setDraft] = React.useState(() => draftOf(member));
+    const adapter = adapters.find((entry) => entry.id === draft.adapterId) || null;
+    const caps = extractCaps(adapter, null);
+    const modelOptions = withCurrent(caps.models?.options || [], draft.model);
+    const effortOptions = withCurrent(caps.efforts?.options || [], draft.reasoningEffort);
+    const update = /* @__PURE__ */ __name((patch) => setDraft((prev) => ({ ...prev, ...patch })), "update");
+    const openEditor = /* @__PURE__ */ __name(() => {
+      if (!editing) setDraft(draftOf(member));
+      setEditing((value) => !value);
+    }, "openEditor");
+    const save = /* @__PURE__ */ __name(() => {
+      if (!draft.brief.trim()) return;
+      const patch = {
+        adapterId: draft.adapterId,
+        model: draft.model.trim() || null,
+        reasoningEffort: draft.reasoningEffort.trim() || null,
+        permission: draft.permission,
+        workspaceMode: draft.workspaceMode,
+        brief: draft.brief.trim()
+      };
+      props.onSave(member.name, patch);
+    }, "save");
+    const disabled = Boolean(pending);
+    return h(
+      "div",
+      {
+        key: member.name,
+        className: "am-proposal-card",
+        "data-proposed": "true",
+        "data-editing": String(editing),
+        "data-role": "proposal-card"
+      },
+      h(
+        "div",
+        {
+          className: "am-proposal-card-head",
+          role: "button",
+          tabIndex: 0,
+          "data-role": "proposal-edit-toggle",
+          title: editing ? "收起内联编辑" : "点击灰卡展开内联编辑",
+          onClick: openEditor,
+          onKeyDown: /* @__PURE__ */ __name((event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              openEditor();
+            }
+          }, "onKeyDown")
+        },
+        h(
+          "div",
+          { className: "am-row-title", style: { flexWrap: "wrap" } },
+          h(AgentFace, { adapterId: member.adapterId, size: 16 }),
+          `@${member.name}`,
+          h(StatusPill, { status: "proposed" }),
+          h(
+            "span",
+            { className: "am-dim" },
+            [
+              displayAdapterName(member.adapterId),
+              member.model,
+              member.reasoningEffort ? `推理:${localizeOption(EFFORT_LABELS, member.reasoningEffort, member.reasoningEffort)}` : null,
+              member.permission === "read_only" ? "只读" : null,
+              member.workspaceMode === "worktree" ? "独立工作树" : null
+            ].filter(Boolean).join(" · ")
+          )
+        ),
+        h(
+          "div",
+          { className: "am-proposal-brief" },
+          member.brief || member.scopeSummary || "（无任务说明）"
+        ),
+        h(
+          "div",
+          { className: "am-dim", "data-role": "proposal-edit-hint" },
+          editing ? "▲ 收起内联编辑" : "▾ 点击展开内联编辑（适配器 / 模型 / 思考档位 / 权限 / 工作区 / 任务简报）"
+        )
+      ),
+      h(
+        "div",
+        { className: "am-ctrl-group" },
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny primary",
+            "data-action": "approve-proposal",
+            disabled,
+            onClick: /* @__PURE__ */ __name(() => props.onApprove(member.name, "start"), "onClick")
+          },
+          "批准启动"
+        ),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            "data-action": "park-proposal",
+            disabled,
+            onClick: /* @__PURE__ */ __name(() => props.onApprove(member.name, "waiting"), "onClick")
+          },
+          "停驻"
+        ),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            "data-action": "edit-proposal",
+            disabled,
+            onClick: openEditor
+          },
+          editing ? "收起" : "就地编辑"
+        ),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny danger",
+            "data-action": "delete-proposal",
+            disabled,
+            title: "只删除这一张待审灰卡，不影响同批其他提案",
+            onClick: /* @__PURE__ */ __name(() => props.onDelete(member.name), "onClick")
+          },
+          "删除"
+        )
+      ),
+      editing ? h(
+        "div",
+        { className: "am-proposal-editor", "data-role": "proposal-editor" },
+        h(
+          "div",
+          { className: "am-slot-grid" },
+          h(
+            "label",
+            { className: "am-field" },
+            "适配器",
+            h(
+              "select",
+              {
+                className: "am-select",
+                "data-field": "adapterId",
+                value: draft.adapterId,
+                onChange: /* @__PURE__ */ __name((event) => update({ adapterId: event.target.value }), "onChange")
+              },
+              ...adapterOptions(adapters, draft.adapterId).map(
+                (entry) => h("option", { key: entry.id, value: entry.id }, displayAdapterName(entry.id, entry.title))
+              )
+            )
+          ),
+          h(
+            "label",
+            { className: "am-field" },
+            "模型",
+            modelOptions.length > 0 ? h(
+              "select",
+              {
+                className: "am-select",
+                "data-field": "model",
+                value: draft.model,
+                onChange: /* @__PURE__ */ __name((event) => update({ model: event.target.value }), "onChange")
+              },
+              h("option", { value: "" }, "跟随默认模型"),
+              ...renderSelectOptions(modelOptions)
+            ) : h("input", {
+              className: "am-input",
+              "data-field": "model",
+              value: draft.model,
+              placeholder: "留空跟随默认模型",
+              onChange: /* @__PURE__ */ __name((event) => update({ model: event.target.value }), "onChange")
+            })
+          ),
+          h(
+            "label",
+            { className: "am-field" },
+            "思考档位",
+            effortOptions.length > 0 ? h(
+              "select",
+              {
+                className: "am-select",
+                "data-field": "reasoningEffort",
+                value: draft.reasoningEffort,
+                onChange: /* @__PURE__ */ __name((event) => update({ reasoningEffort: event.target.value }), "onChange")
+              },
+              h("option", { value: "" }, "跟随默认"),
+              ...effortOptions.map(
+                (option) => h(
+                  "option",
+                  { key: option.id, value: option.id },
+                  localizeOption(EFFORT_LABELS, option.id, option.label)
+                )
+              )
+            ) : h("input", {
+              className: "am-input",
+              "data-field": "reasoningEffort",
+              value: draft.reasoningEffort,
+              placeholder: "如 high（留空跟随默认）",
+              onChange: /* @__PURE__ */ __name((event) => update({ reasoningEffort: event.target.value }), "onChange")
+            })
+          ),
+          h(
+            "label",
+            { className: "am-field" },
+            "权限",
+            h(
+              "select",
+              {
+                className: "am-select",
+                "data-field": "permission",
+                value: draft.permission,
+                onChange: /* @__PURE__ */ __name((event) => update({ permission: event.target.value }), "onChange")
+              },
+              h("option", { value: "workspace_full" }, "完全访问权限"),
+              h("option", { value: "read_only" }, "仅只读")
+            )
+          ),
+          h(
+            "label",
+            { className: "am-field" },
+            "工作区",
+            h(
+              "select",
+              {
+                className: "am-select",
+                "data-field": "workspaceMode",
+                value: draft.workspaceMode,
+                onChange: /* @__PURE__ */ __name((event) => update({ workspaceMode: event.target.value }), "onChange")
+              },
+              h("option", { value: "worktree" }, "独立工作树"),
+              h("option", { value: "inherit" }, "当前目录")
+            )
+          )
+        ),
+        h(
+          "label",
+          { className: "am-field" },
+          "任务简报",
+          h("textarea", {
+            className: "am-input am-swarm-goal",
+            "data-field": "brief",
+            rows: 3,
+            value: draft.brief,
+            placeholder: "该成员负责的具体任务与完成标准…",
+            onChange: /* @__PURE__ */ __name((event) => update({ brief: event.target.value }), "onChange")
+          })
+        ),
+        h(
+          "div",
+          { className: "am-footer-bar" },
+          h(
+            "span",
+            { className: "am-dim" },
+            "保存后立即持久化；批准启动时按这里的配置创建会话与工作树。"
+          ),
+          h(
+            "div",
+            { className: "am-ctrl-group" },
+            h(
+              "button",
+              {
+                type: "button",
+                className: "am-btn tiny",
+                "data-action": "collapse-proposal",
+                onClick: /* @__PURE__ */ __name(() => setEditing(false), "onClick")
+              },
+              "取消"
+            ),
+            h(
+              "button",
+              {
+                type: "button",
+                className: "am-btn tiny primary",
+                "data-action": "save-proposal",
+                disabled: disabled || !draft.brief.trim(),
+                onClick: save
+              },
+              pending === "保存草案修改" ? "保存中…" : "保存修改"
+            )
+          )
+        )
+      ) : null
+    );
+  }
+  __name(SwarmProposalCard, "SwarmProposalCard");
+
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-recovered.ts
   function SwarmRecoveredList(props) {
     const items = props.recovered || [];
@@ -8046,68 +8387,15 @@ ${newText.slice(0, 4e3)}`);
             onChange: /* @__PURE__ */ __name((event) => proposals.setFeedback(event.target.value), "onChange")
           }) : null,
           ...proposedMembers.map(
-            (member) => h(
-              "div",
-              {
-                key: member.name,
-                className: "am-proposal-card",
-                "data-proposed": "true"
-              },
-              h(
-                "div",
-                { className: "am-row-title", style: { flexWrap: "wrap" } },
-                `@${member.name}`,
-                h(StatusPill, { status: "proposed" }),
-                h(
-                  "span",
-                  { className: "am-dim" },
-                  [
-                    displayAdapterName(member.adapterId),
-                    member.model,
-                    member.joinGroup ? `汇合 ${member.joinGroup}` : null
-                  ].filter(Boolean).join(" · ")
-                )
-              ),
-              h(
-                "div",
-                { className: "am-proposal-brief" },
-                shorten(member.brief || member.scopeSummary || "（无任务说明）", 240)
-              ),
-              h(
-                "div",
-                { className: "am-ctrl-group" },
-                h(
-                  "button",
-                  {
-                    type: "button",
-                    className: "am-btn tiny primary",
-                    disabled: Boolean(proposals.pending),
-                    onClick: /* @__PURE__ */ __name(() => proposals.approve([member.name], "start"), "onClick")
-                  },
-                  "批准启动"
-                ),
-                h(
-                  "button",
-                  {
-                    type: "button",
-                    className: "am-btn tiny",
-                    disabled: Boolean(proposals.pending),
-                    onClick: /* @__PURE__ */ __name(() => proposals.approve([member.name], "waiting"), "onClick")
-                  },
-                  "停驻"
-                ),
-                h(
-                  "button",
-                  {
-                    type: "button",
-                    className: "am-btn tiny danger",
-                    disabled: Boolean(proposals.pending),
-                    onClick: /* @__PURE__ */ __name(() => proposals.discard([member.name]), "onClick")
-                  },
-                  "驳回"
-                )
-              )
-            )
+            (member) => h(SwarmProposalCard, {
+              key: member.name,
+              member,
+              adapters: proposals.proposalAdapters,
+              pending: proposals.pending,
+              onSave: proposals.updateProposal,
+              onDelete: proposals.deleteProposal,
+              onApprove: /* @__PURE__ */ __name((name, mode) => proposals.approve([name], mode), "onApprove")
+            })
           ),
           ...parkedMembers.map(
             (member) => h(
@@ -8412,56 +8700,15 @@ ${newText.slice(0, 4e3)}`);
           )
         ),
         ...proposedMembers.map(
-          (member) => h(
-            "div",
-            { key: member.name, className: "am-proposal-card", "data-proposed": "true" },
-            h(
-              "div",
-              { className: "am-row-title", style: { flexWrap: "wrap" } },
-              `@${member.name}`,
-              h(StatusPill, { status: "proposed" }),
-              h("span", { className: "am-dim" }, displayAdapterName(member.adapterId))
-            ),
-            h(
-              "div",
-              { className: "am-proposal-brief" },
-              member.brief || member.scopeSummary || "（无任务说明）"
-            ),
-            h(
-              "div",
-              { className: "am-ctrl-group" },
-              h(
-                "button",
-                {
-                  type: "button",
-                  className: "am-btn tiny primary",
-                  disabled: Boolean(pending),
-                  onClick: /* @__PURE__ */ __name(() => proposals.approve([member.name], "start"), "onClick")
-                },
-                "批准启动"
-              ),
-              h(
-                "button",
-                {
-                  type: "button",
-                  className: "am-btn tiny",
-                  disabled: Boolean(pending),
-                  onClick: /* @__PURE__ */ __name(() => proposals.approve([member.name], "waiting"), "onClick")
-                },
-                "停驻"
-              ),
-              h(
-                "button",
-                {
-                  type: "button",
-                  className: "am-btn tiny danger",
-                  disabled: Boolean(pending),
-                  onClick: /* @__PURE__ */ __name(() => proposals.discard([member.name]), "onClick")
-                },
-                "驳回"
-              )
-            )
-          )
+          (member) => h(SwarmProposalCard, {
+            key: member.name,
+            member,
+            adapters: proposals.proposalAdapters,
+            pending: proposals.pending,
+            onSave: proposals.updateProposal,
+            onDelete: proposals.deleteProposal,
+            onApprove: /* @__PURE__ */ __name((name, mode) => proposals.approve([name], mode), "onApprove")
+          })
         ),
         ...parkedMembers.map(
           (member) => h(
@@ -8662,9 +8909,10 @@ ${newText.slice(0, 4e3)}`);
               type: "button",
               className: "am-btn tiny primary",
               disabled: Boolean(pending) || !effectiveAddAdapterId || !newBrief.trim(),
+              title: proposals.autonomyMode === "autonomous" ? "立即创建会话并开工" : "受控自主度下只落成待审灰卡，不创建会话或工作树",
               onClick: /* @__PURE__ */ __name(() => void spawnNewMember(), "onClick")
             },
-            pending === "派发成员" ? "派发中…" : "立即派发"
+            pending === "派发成员" ? "派发中…" : proposals.autonomyMode === "autonomous" ? "立即派发" : "提交草案"
           )
         )
       ) : null,
@@ -8966,6 +9214,7 @@ ${text}` });
       setFeedback: setProposalFeedback,
       proposedMembers,
       parkedMembers,
+      proposalAdapters: s.adapters || [],
       approve: /* @__PURE__ */ __name((names, mode) => {
         void run(mode === "start" ? "批准并启动" : "仅创建停驻", async () => {
           await s.swarmAction(swarm.id, "/proposals/approve", {
@@ -8986,6 +9235,20 @@ ${text}` });
           await s.refreshSwarms();
         });
       }, "discard"),
+      updateProposal: /* @__PURE__ */ __name((memberName, patch) => {
+        void run("保存草案修改", async () => {
+          const updated = await s.updateSwarmProposal(swarm.id, memberName, patch);
+          s.patchSwarmMember(swarm.id, updated);
+          s.notify();
+          await s.refreshSwarms();
+        });
+      }, "updateProposal"),
+      deleteProposal: /* @__PURE__ */ __name((memberName) => {
+        void run("删除草案", async () => {
+          await s.deleteSwarmProposal(swarm.id, memberName);
+          await s.refreshSwarms();
+        });
+      }, "deleteProposal"),
       startParked: /* @__PURE__ */ __name((memberName) => {
         void run("启动成员", async () => {
           await s.swarmAction(swarm.id, "/proposals/approve", {
@@ -12035,6 +12298,7 @@ ${text}` });
       buildSpawnPayload,
       SwarmStartForm,
       SwarmMemberCard,
+      SwarmProposalCard,
       SwarmTopology: getSwarmTopology(),
       memberSignals,
       directedEdges,

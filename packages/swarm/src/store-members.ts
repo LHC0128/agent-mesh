@@ -407,42 +407,52 @@ export class SwarmMemberOps {
         `Member "${name}" is not a pending proposal (state: ${member.state}).`,
       );
     }
+    if (Object.keys(patch).length === 0) {
+      throw new SwarmError('INVALID_REQUEST', 'A proposal patch requires at least one field.');
+    }
+    // Validate the complete patch before touching the record: a partially applied edit would be
+    // visible in memory even though the request failed and was never persisted.
+    let brief = member.brief ?? null;
+    let scopeSummary = member.scopeSummary ?? null;
     if (patch.brief !== undefined) {
       const body = assertPostBody(patch.brief);
-      member.brief = body;
-      member.scopeSummary = summarizeBriefScope(body) || null;
+      brief = body;
+      scopeSummary = summarizeBriefScope(body) || null;
     }
+    let adapterId = member.adapterId;
     if (patch.adapterId !== undefined) {
-      const adapterId = patch.adapterId.trim();
+      adapterId = patch.adapterId.trim();
       if (!adapterId) {
         throw new SwarmError('INVALID_REQUEST', 'Proposal adapterId must not be empty.');
       }
       if (!this.deps.swarm.allowedAdapters.includes(adapterId)) {
         throw new SwarmError(
-          'SCOPE_DENIED',
+          'INVALID_REQUEST',
           `Adapter "${adapterId}" is not in this swarm's allowed adapters: ${this.deps.swarm.allowedAdapters.join(', ')}.`,
         );
       }
-      member.adapterId = adapterId;
     }
+    let permission = member.permission;
     if (patch.permission !== undefined) {
       if (patch.permission !== 'read_only' && patch.permission !== 'workspace_full') {
         throw new SwarmError('INVALID_REQUEST', `Unknown permission "${String(patch.permission)}".`);
       }
-      const parent = member.spawnedBy
-        ? this.deps.membersByName.get(member.spawnedBy)
-        : undefined;
-      if (
-        (parent && permissionRank(patch.permission) > permissionRank(parent.permission)) ||
-        permissionRank(patch.permission) > permissionRank(this.deps.swarm.permissionCeiling)
-      ) {
-        throw new SwarmError(
-          'SCOPE_DENIED',
-          `Proposal permission "${patch.permission}" exceeds the parent or swarm ceiling.`,
-        );
-      }
-      member.permission = patch.permission;
+      permission = patch.permission;
     }
+    // The ceiling is a hard cap; the parent's permission and the swarm ceiling both apply.
+    const parent = member.spawnedBy
+      ? this.deps.membersByName.get(member.spawnedBy)
+      : undefined;
+    if (
+      (parent && permissionRank(permission) > permissionRank(parent.permission)) ||
+      permissionRank(permission) > permissionRank(this.deps.swarm.permissionCeiling)
+    ) {
+      throw new SwarmError(
+        'INVALID_REQUEST',
+        `Proposal permission "${permission}" exceeds the parent or swarm ceiling.`,
+      );
+    }
+    let workspaceMode = member.workspaceMode;
     if (patch.workspaceMode !== undefined) {
       if (patch.workspaceMode !== 'inherit' && patch.workspaceMode !== 'worktree') {
         throw new SwarmError(
@@ -450,20 +460,27 @@ export class SwarmMemberOps {
           `Unknown workspace mode "${String(patch.workspaceMode)}".`,
         );
       }
-      member.workspaceMode = patch.workspaceMode;
+      workspaceMode = patch.workspaceMode;
     }
-    if (member.workspaceMode === 'worktree' && member.permission === 'read_only') {
+    if (workspaceMode === 'worktree' && permission === 'read_only') {
       throw new SwarmError('INVALID_REQUEST', 'read_only members cannot use an isolated worktree.');
     }
+    let model = member.model;
     if (patch.model !== undefined) {
-      const model = patch.model === null ? '' : patch.model.trim();
-      member.model = model || null;
+      model = patch.model === null ? null : patch.model.trim() || null;
     }
+    let reasoningEffort = member.reasoningEffort;
     if (patch.reasoningEffort !== undefined) {
-      const effort =
-        patch.reasoningEffort === null ? '' : patch.reasoningEffort.trim();
-      member.reasoningEffort = effort || null;
+      reasoningEffort =
+        patch.reasoningEffort === null ? null : patch.reasoningEffort.trim() || null;
     }
+    member.brief = brief;
+    member.scopeSummary = scopeSummary;
+    member.adapterId = adapterId;
+    member.permission = permission;
+    member.workspaceMode = workspaceMode;
+    member.model = model;
+    member.reasoningEffort = reasoningEffort;
     member.updatedAt = this.deps.now().toISOString();
     this.deps.markDirty();
     await this.deps.persist();
@@ -616,6 +633,23 @@ export class SwarmMemberOps {
     this.deps.markDirty();
     await this.deps.persist();
     return { discarded, directiveMessage, plannedWakes, skipped };
+  }
+
+  /**
+   * Removes exactly one pending proposal. Unlike the batch discard (which also unparks a
+   * manual_step approval), this single-card action is proposed-only: any other state is a
+   * structured conflict so the UI can show why the ghost cannot be deleted.
+   */
+  async discardProposedMember(name: string): Promise<SwarmDiscardResult> {
+    this.deps.requireActive();
+    const member = this.deps.getMember(name);
+    if (member.state !== 'proposed') {
+      throw new SwarmError(
+        'STATE_CONFLICT',
+        `Member "${name}" is not a pending proposal (state: ${member.state}); only proposed drafts can be deleted individually.`,
+      );
+    }
+    return this.discardProposedMembers([name], null);
   }
 
   /** Switches the operator autonomy gate; existing members keep their current lifecycle. */

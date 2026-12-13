@@ -148,6 +148,23 @@ export async function discardProposals(
   return { ...result, discardedNames: result.discarded.map((member) => member.name) };
 }
 
+/**
+ * Deletes exactly one proposed ghost card. The targeted route is intentionally narrower than the
+ * batch discard: only 'proposed' members are eligible, so a parked or running member can never be
+ * removed by a stale single-card click.
+ */
+export async function discardProposal(
+  host: SwarmHost,
+  swarmId: string,
+  memberName: string,
+): Promise<SwarmDiscardProposalsResult> {
+  const rt = requireOpenRuntime(host, swarmId);
+  const result = await rt.store.discardProposedMember(memberName);
+  // The roster changed: refresh the read-only live board, coalesced with the other triggers (#9).
+  scheduleBoardRefresh(host, rt);
+  return { ...result, discardedNames: result.discarded.map((member) => member.name) };
+}
+
 /** Edits a still-unapproved proposal (brief, adapter, model, effort, permission, workspace). */
 export async function updateProposal(
   host: SwarmHost,

@@ -28,7 +28,11 @@ import { AUTONOMY_LABELS } from '../swarm-shared.js';
 import { SkillBoardTab } from './skill-board.js';
 import { skillInvokeText } from '../skill-catalog-state.js';
 import type { AmSkillCatalogSkill } from '../skill-catalog-state.js';
-import type { MeshSessionView, SwarmMemberRecord } from '../contracts.js';
+import type {
+  MeshSessionView,
+  SwarmMemberRecord,
+  SwarmProposalUpdateInput,
+} from '../contracts.js';
 import { SwarmActivityTab } from './swarm-activity-tab.js';
 import { SwarmBoardTab } from './swarm-board-tab.js';
 import { SwarmGraphTab } from './swarm-graph-tab.js';
@@ -370,6 +374,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     setFeedback: setProposalFeedback,
     proposedMembers,
     parkedMembers,
+    proposalAdapters: s.adapters || [],
     approve: (names: string[] | undefined, mode: 'start' | 'waiting') => {
       void run(mode === 'start' ? '批准并启动' : '仅创建停驻', async () => {
         await s.swarmAction(swarm.id, '/proposals/approve', {
@@ -387,6 +392,20 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
           ...(feedback ? { feedback } : {}),
         });
         setProposalFeedback('');
+        await s.refreshSwarms();
+      });
+    },
+    updateProposal: (memberName: string, patch: SwarmProposalUpdateInput) => {
+      void run('保存草案修改', async () => {
+        const updated = await s.updateSwarmProposal(swarm.id, memberName, patch);
+        s.patchSwarmMember(swarm.id, updated);
+        s.notify();
+        await s.refreshSwarms();
+      });
+    },
+    deleteProposal: (memberName: string) => {
+      void run('删除草案', async () => {
+        await s.deleteSwarmProposal(swarm.id, memberName);
         await s.refreshSwarms();
       });
     },

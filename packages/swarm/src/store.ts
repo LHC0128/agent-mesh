@@ -572,6 +572,11 @@ export class SwarmStore {
     return this.memberOps.discardProposedMembers(names, feedback);
   }
 
+  /** Removes one proposed member by name; every other state is a STATE_CONFLICT. */
+  async discardProposedMember(name: string): Promise<SwarmDiscardResult> {
+    return this.memberOps.discardProposedMember(name);
+  }
+
   async setAutonomyMode(mode: SwarmAutonomyMode): Promise<SwarmRecord> {
     return this.memberOps.setAutonomyMode(mode);
   }

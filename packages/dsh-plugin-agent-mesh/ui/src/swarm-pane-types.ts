@@ -10,6 +10,7 @@ import type {
   SwarmDetailView,
   SwarmMemberGate,
   SwarmMemberRecord,
+  SwarmProposalUpdateInput,
   SwarmRecord,
 } from './contracts.js';
 import type { MeshStore } from './ui-types.js';
@@ -32,9 +33,15 @@ export interface SwarmProposalActions {
   setFeedback: (next: string) => void;
   proposedMembers: SwarmMemberRecord[];
   parkedMembers: SwarmMemberRecord[];
+  /** Adapters the operator may pick inside a ghost card's inline editor. */
+  proposalAdapters: AdapterDetailView[];
   approve: (names: string[] | undefined, mode: 'start' | 'waiting') => void;
   discard: (names: string[] | undefined) => void;
   startParked: (name: string) => void;
+  /** PATCH one ghost card; the workbench owns refresh + error surfacing. */
+  updateProposal: (name: string, patch: SwarmProposalUpdateInput) => void;
+  /** DELETE exactly one ghost card (proposed-only). */
+  deleteProposal: (name: string) => void;
 }
 
 /**
