@@ -37,6 +37,10 @@ export interface SwarmGraphTabProps {
   proposals: SwarmProposalActions;
   orderedMembers: SwarmMemberRecord[];
   inspectedMember: SwarmMemberRecord | null;
+  /** True when this runtime was mounted by explicit cold resume. */
+  coldResumeEnabled: boolean;
+  /** Explicit operator continue on one parked recovered node (starts that member only). */
+  onResumeCold: (memberName: string) => void;
   goalExpanded: boolean;
   setGoalExpanded: (next: boolean | ((prev: boolean) => boolean)) => void;
   diffState: SwarmDiffState;
@@ -70,6 +74,10 @@ export interface SwarmMemberCardProps {
   compact: boolean;
   selected: boolean;
   pending: string;
+  /** True when this runtime was mounted by explicit cold resume. */
+  coldResumeEnabled: boolean;
+  /** Explicit operator continue on this parked recovered node. */
+  onResumeCold: (memberName: string) => void;
   /** Session version the operator is currently viewing (active or a pinned historical one). */
   selectedVersion: number;
   run: (label: string, action: () => Promise<void>) => Promise<void>;
@@ -86,6 +94,8 @@ export interface SwarmMembersTabProps {
   proposals: SwarmProposalActions;
   orderedMembers: SwarmMemberRecord[];
   inspectedMember: SwarmMemberRecord | null;
+  coldResumeEnabled: boolean;
+  onResumeCold: (memberName: string) => void;
   tab: string;
   pending: string;
   selectVersion: (memberName: string, version: number) => void;

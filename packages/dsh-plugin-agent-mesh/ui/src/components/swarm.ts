@@ -28,7 +28,9 @@ import { SwarmActivityTab } from './swarm-activity-tab.js';
 import { SwarmBoardTab } from './swarm-board-tab.js';
 import { SwarmGraphTab } from './swarm-graph-tab.js';
 import { SwarmMembersTab } from './swarm-members-tab.js';
+import { SwarmRecoveredList } from './swarm-recovered.js';
 import { buildHistoryFeed } from '../swarm-history.js';
+import type { RecoveredSwarmView } from '../contracts.js';
 
 interface RightPaneSwarmProps {
   sessionId?: string | null;
@@ -114,6 +116,14 @@ export function RightPaneSwarm(_props: RightPaneSwarmProps) {
     }
   };
 
+  // The read-only startup scan only lists interrupted files; this button is the explicit mount.
+  const recovered = s.recovered || [];
+  const resumeRecovered = (view: RecoveredSwarmView) => {
+    void run('恢复到工作图', async () => {
+      await s.resumeRecoveredSwarm(view.swarmId);
+    });
+  };
+
   const inspectMember = (memberName: string, nextTab = 'activity') => {
     s.setRightPaneState({ tab: nextTab, memberName });
     const target = orderedMembers.find((m) => m.name === memberName);
@@ -150,6 +160,7 @@ export function RightPaneSwarm(_props: RightPaneSwarmProps) {
     return h(
       'div',
       { className: 'am-dock-body' },
+      h(SwarmRecoveredList, { recovered, pending, onResume: resumeRecovered }),
       h(
         'div',
         { className: 'am-empty-card' },
@@ -261,6 +272,13 @@ export function RightPaneSwarm(_props: RightPaneSwarmProps) {
   );
   const activeMembers = orderedMembers.filter((member) => member.state !== 'proposed');
   const autonomyMode = swarm.autonomyMode || 'autonomous';
+  const coldResumeEnabled = Boolean(detail.coldResume);
+  const resumeCold = (memberName: string) => {
+    void run('继续协作', async () => {
+      await s.resumeColdMember(swarm.id, memberName);
+      await s.refreshSwarms();
+    });
+  };
 
   const proposals = {
     autonomyMode,
@@ -463,6 +481,7 @@ export function RightPaneSwarm(_props: RightPaneSwarmProps) {
         ),
       ),
     ),
+    h(SwarmRecoveredList, { recovered, pending, onResume: resumeRecovered }),
     ...warnings.map((msg, i) =>
       h('div', { key: i, className: 'am-notice-row', 'data-severity': 'warning' }, msg),
     ),
@@ -514,6 +533,8 @@ export function RightPaneSwarm(_props: RightPaneSwarmProps) {
           diffState,
           setDiffState,
           inspectMember,
+          coldResumeEnabled,
+          onResumeCold: resumeCold,
         })
       : null,
     tab === 'board'
@@ -578,6 +599,8 @@ export function RightPaneSwarm(_props: RightPaneSwarmProps) {
           spawnNewMember,
           diffState,
           setDiffState,
+          coldResumeEnabled,
+          onResumeCold: resumeCold,
         })
       : null,
     tab === 'activity'

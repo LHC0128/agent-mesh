@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { SwarmError, SwarmStore } from '@agent-mesh/swarm';
 import { AgentMeshService, SwarmService, apply } from '../dist/index.js';
 
+const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fakeAgent = path.join(here, 'fixtures', 'fake-swarm-agent.mjs');
 
@@ -18,6 +21,51 @@ const MISSING_ID = 'swarm_3333333333333333';
 
 async function createTempDir(prefix) {
   return fs.mkdtemp(path.join(os.tmpdir(), prefix));
+}
+
+async function git(cwd, args) {
+  const { stdout } = await execFileAsync('git', args, {
+    cwd,
+    windowsHide: true,
+    encoding: 'utf8',
+  });
+  return stdout.trim();
+}
+
+async function createTempRepo() {
+  const root = await createTempDir('agent-mesh-cold-resume-');
+  const repo = path.join(root, 'repo');
+  await fs.mkdir(repo, { recursive: true });
+  await git(repo, ['init', '-b', 'main']);
+  await git(repo, ['config', 'user.name', 'Cold Resume Test']);
+  await git(repo, ['config', 'user.email', 'cold-resume@agent-mesh.local']);
+  await fs.writeFile(path.join(repo, 'README.md'), '# Cold resume\n', 'utf8');
+  await git(repo, ['add', 'README.md']);
+  await git(repo, ['commit', '-m', 'init']);
+  return { root, repo };
+}
+
+/** Reads the fake ACP agent's per-process JSONL log (empty when no process ever started). */
+async function readAgentLog(logDir) {
+  const entries = await fs.readdir(logDir).catch(() => []);
+  const records = [];
+  for (const entry of entries) {
+    const text = await fs.readFile(path.join(logDir, entry), 'utf8');
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        records.push(JSON.parse(line));
+      } catch {
+        // ignore a line the fake agent is still flushing
+      }
+    }
+  }
+  records.sort((a, b) => a.at - b.at);
+  return records;
+}
+
+function norm(p) {
+  return path.resolve(p).replace(/\\/g, '/').toLowerCase();
 }
 
 /** Writes a realistic swarm state file; `closed: true` simulates an orderly shutdown. */
@@ -65,6 +113,7 @@ function createFakeWebHost() {
   const exact = new Map();
   const prefixes = new Map();
   const disposers = [];
+  const provided = new Map();
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
@@ -92,6 +141,9 @@ function createFakeWebHost() {
 
   const ctx = {
     webServer,
+    provide(name, value) {
+      provided.set(name, value);
+    },
     on(event, listener) {
       if (event === 'dispose') disposers.push(listener);
       return () => {};
@@ -102,7 +154,7 @@ function createFakeWebHost() {
     },
   };
 
-  return { server, ctx, disposers };
+  return { server, ctx, disposers, provided };
 }
 
 test('recovered scan lists only interrupted swarms, skips closed/corrupt files, and mutates nothing', async () => {
@@ -338,5 +390,342 @@ test('web API exposes read-only recovered swarms and their board with 200/400 st
       server.close(resolve);
     });
     await fs.rm(swarmDir, { recursive: true, force: true });
+  }
+});
+
+test('explicit cold resume mounts an interrupted swarm with zero ACP, archives old sessions and parks every member', async () => {
+  const { root, repo } = await createTempRepo();
+  const swarmDir = await createTempDir('agent-mesh-cold-state-');
+  const logDir = await createTempDir('agent-mesh-cold-log-');
+  process.env.FAKE_SWARM_LOG_DIR = logDir;
+
+  const worktreePath = path.join(root, 'wt-ok');
+  const worktreeBranch = 'agent-mesh/worker-ok';
+  await git(repo, ['worktree', 'add', '-b', worktreeBranch, worktreePath, 'HEAD']);
+  const headCommit = await git(worktreePath, ['rev-parse', 'HEAD']);
+  const missingWorktreePath = path.join(root, 'wt-gone');
+  const notARepoPath = path.join(root, 'not-a-repo');
+  await fs.mkdir(notARepoPath, { recursive: true });
+
+  // Crash fixture: a real open state file with three members whose ACP sessions died with the host.
+  const statePath = path.join(swarmDir, `${INTERRUPTED_ID}.json`);
+  const store = await SwarmStore.create(
+    { filePath: statePath },
+    {
+      id: INTERRUPTED_ID,
+      projectId: repo,
+      hostSessionId: 'host-session-crashed',
+      coordinatorAdapterId: 'coord',
+      goal: 'cold resume the crashed graph',
+      title: 'Cold resume fixture',
+      allowedAdapters: ['coord', 'worker'],
+    },
+  );
+  await store.setMemberSession('coordinator', { sessionId: 'sess-dead-coordinator' });
+  await store.setMemberState('coordinator', 'working');
+  await store.spawnMember({
+    caller: 'coordinator',
+    name: 'worker-ok',
+    brief: 'finish parser tokens',
+    adapterId: 'worker',
+    permission: 'workspace_full',
+    workspaceMode: 'worktree',
+  });
+  await store.setMemberSession('worker-ok', {
+    sessionId: 'sess-dead-worker',
+    worktreePath,
+    branch: worktreeBranch,
+  });
+  await store.setMemberState('worker-ok', 'working');
+  await store.spawnMember({
+    caller: 'coordinator',
+    name: 'worker-lost',
+    brief: 'work inside the deleted worktree',
+    adapterId: 'worker',
+    permission: 'workspace_full',
+    workspaceMode: 'worktree',
+  });
+  await store.setMemberSession('worker-lost', {
+    sessionId: 'sess-dead-lost',
+    worktreePath: missingWorktreePath,
+    branch: 'agent-mesh/worker-lost',
+  });
+  await store.setMemberState('worker-lost', 'queued');
+  await store.spawnMember({
+    caller: 'coordinator',
+    name: 'worker-invalid',
+    brief: 'work inside a directory that is not a Git worktree',
+    adapterId: 'worker',
+    permission: 'workspace_full',
+    workspaceMode: 'worktree',
+  });
+  await store.setMemberSession('worker-invalid', {
+    sessionId: 'sess-dead-invalid',
+    worktreePath: notARepoPath,
+    branch: 'agent-mesh/worker-invalid',
+  });
+  await store.setMemberState('worker-invalid', 'spawning');
+  await store.proposeMember({
+    caller: 'coordinator',
+    name: 'worker-proposal',
+    brief: 'proposed right before the crash',
+    adapterId: 'worker',
+    permission: 'workspace_full',
+    workspaceMode: 'inherit',
+  });
+  const crashed = store.snapshot();
+  const cursors = new Map(
+    crashed.members.map((member) => [
+      member.name,
+      [member.deliveredSeq, member.ackedSeq, member.pendingWakeSeq],
+    ]),
+  );
+  const boardHeadSeq = crashed.swarm.boardHeadSeq;
+  assert.ok(boardHeadSeq >= 2, 'the fixture must own a non-empty board');
+  // A crash never closes the store: the file stays open, which is what the recovery scan lists.
+  assert.equal(JSON.parse(await fs.readFile(statePath, 'utf8')).swarm.status, 'active');
+
+  const { server, ctx, disposers, provided } = createFakeWebHost();
+  const service = apply(ctx, {
+    configFile: null,
+    swarmDir,
+    customSpecs: {
+      coord: { id: 'coord', title: 'Fake Coordinator', tier: 'native-acp', command: process.execPath, args: [fakeAgent] },
+      worker: { id: 'worker', title: 'Fake Worker', tier: 'native-acp', command: process.execPath, args: [fakeAgent] },
+    },
+  });
+  const swarm = provided.get('agentMeshSwarm');
+  assert.ok(swarm instanceof SwarmService, 'apply must provide the swarm service');
+  const events = [];
+  const unsubscribe = swarm.subscribe((event) => events.push(event));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const postJson = (url, body = {}) =>
+    fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+  try {
+    // 1) The startup scan stays read-only: it lists the file and starts nothing.
+    const scan = await (await fetch(`${baseUrl}/agent-mesh/api/swarms`)).json();
+    assert.equal(scan.recovered.length, 1);
+    assert.equal(scan.recovered[0].swarmId, INTERRUPTED_ID);
+    assert.deepEqual(await readAgentLog(logDir), [], 'the scan must never start an ACP process');
+    assert.equal(service.listSessions().length, 0);
+
+    // 2) HTTP matrix before mount: malformed id is a caller error, unknown file is not found.
+    const badId = await postJson(`${baseUrl}/agent-mesh/api/swarms/recovered/not-a-swarm/resume`);
+    assert.equal(badId.status, 400);
+    assert.match((await badId.json()).error, /Invalid swarm id/);
+    const unknown = await postJson(
+      `${baseUrl}/agent-mesh/api/swarms/recovered/swarm_ffffffffffffffff/resume`,
+    );
+    assert.equal(unknown.status, 404);
+
+    // 3) Explicit mount: 200, zero ACP, zero prompts.
+    const resumeRes = await postJson(
+      `${baseUrl}/agent-mesh/api/swarms/recovered/${INTERRUPTED_ID}/resume`,
+    );
+    assert.equal(resumeRes.status, 200);
+    const detail = await resumeRes.json();
+    assert.equal(detail.swarm.id, INTERRUPTED_ID);
+    assert.equal(detail.swarm.status, 'active');
+    assert.equal(detail.coordinatorSessionId, '');
+    assert.equal(detail.filePath, statePath);
+    assert.equal(detail.coldResume.archivedSessions, 4);
+    assert.equal(typeof detail.coldResume.resumedAt, 'string');
+    assert.equal(detail.members.length, 5);
+    for (const member of detail.members) {
+      assert.equal(member.state, 'waiting', `member ${member.name} must be parked in waiting`);
+      assert.equal(member.sessionId, null, `member ${member.name} must not keep a dead session id`);
+      assert.equal(member.sessionTurnCount, 0);
+      assert.deepEqual(
+        [member.deliveredSeq, member.ackedSeq, member.pendingWakeSeq],
+        cursors.get(member.name),
+        `member ${member.name} must keep its board cursors`,
+      );
+      if (member.name === 'worker-proposal') continue;
+      assert.equal(member.sessionHistory.length, 1);
+      assert.equal(member.sessionHistory[0].reason, 'cold_resume');
+    }
+    const byName = new Map(detail.members.map((member) => [member.name, member]));
+    assert.equal(byName.get('coordinator').sessionHistory[0].sessionId, 'sess-dead-coordinator');
+    assert.equal(byName.get('worker-ok').sessionHistory[0].sessionId, 'sess-dead-worker');
+    assert.equal(byName.get('worker-ok').sessionHistory[0].worktreeCommit, headCommit);
+    assert.equal(byName.get('worker-lost').sessionHistory[0].sessionId, 'sess-dead-lost');
+    assert.equal(byName.get('worker-lost').sessionHistory[0].worktreeCommit, null);
+    const proposalAfterMount = byName.get('worker-proposal');
+    assert.equal(proposalAfterMount.state, 'waiting');
+    assert.equal(proposalAfterMount.brief, 'proposed right before the crash');
+    assert.deepEqual(proposalAfterMount.sessionHistory, []);
+    assert.equal(detail.worktreeHealth['worker-ok'].state, 'ok');
+    assert.equal(detail.worktreeHealth['worker-ok'].message, null);
+    assert.equal(detail.worktreeHealth['worker-lost'].state, 'missing');
+    assert.match(detail.worktreeHealth['worker-lost'].message, /no longer exists/);
+    assert.equal(detail.worktreeHealth['worker-invalid'].state, 'invalid');
+    assert.match(detail.worktreeHealth['worker-invalid'].message, /not a usable Git worktree/);
+    assert.equal(detail.worktreeHealth.coordinator, undefined);
+    assert.equal(detail.board.length, boardHeadSeq, 'the recovered board is readable through the detail');
+    assert.deepEqual(await readAgentLog(logDir), [], 'cold resume must start no ACP process');
+    assert.equal(service.listSessions().length, 0, 'cold resume must create no managed session');
+
+    const started = events.find(
+      (event) => event.type === 'swarm_started' && event.swarmId === INTERRUPTED_ID,
+    );
+    assert.ok(started, 'cold resume must be observable over SSE');
+    assert.equal(started.coldResume.archivedSessions, 4);
+    assert.equal(started.worktreeHealth['worker-lost'].state, 'missing');
+    assert.equal(started.members.find((member) => member.name === 'worker-ok').state, 'waiting');
+    assert.ok(
+      events.some(
+        (event) =>
+          event.type === 'swarm_warning' &&
+          event.swarmId === INTERRUPTED_ID &&
+          /worker-lost/.test(event.message),
+      ),
+      'a missing worktree must surface as a diagnostic warning',
+    );
+
+    const afterMount = await (await fetch(`${baseUrl}/agent-mesh/api/swarms`)).json();
+    assert.deepEqual(afterMount.recovered, [], 'a mounted swarm is no longer listed as interrupted');
+    assert.equal(afterMount.swarms.length, 1);
+    assert.equal(afterMount.swarms[0].swarm.id, INTERRUPTED_ID);
+
+    // A repeated mount is idempotent and still spawns nothing.
+    const again = await postJson(
+      `${baseUrl}/agent-mesh/api/swarms/recovered/${INTERRUPTED_ID}/resume`,
+    );
+    assert.equal(again.status, 200);
+    const againDetail = await again.json();
+    assert.equal(againDetail.members.find((member) => member.name === 'worker-ok').sessionHistory.length, 1);
+    assert.deepEqual(await readAgentLog(logDir), []);
+
+    // 4) Lazy member start: unknown member 404, broken worktree 409 (never a silent project-root run).
+    const ghost = await postJson(
+      `${baseUrl}/agent-mesh/api/swarms/${INTERRUPTED_ID}/members/ghost/resume`,
+    );
+    assert.equal(ghost.status, 404);
+    const lost = await postJson(
+      `${baseUrl}/agent-mesh/api/swarms/${INTERRUPTED_ID}/members/worker-lost/resume`,
+    );
+    assert.equal(lost.status, 409);
+    assert.match((await lost.json()).error, /worktree/i);
+    const invalid = await postJson(
+      `${baseUrl}/agent-mesh/api/swarms/${INTERRUPTED_ID}/members/worker-invalid/resume`,
+    );
+    assert.equal(invalid.status, 409);
+    assert.match((await invalid.json()).error, /not a usable Git worktree/);
+    const proposal = await postJson(
+      `${baseUrl}/agent-mesh/api/swarms/${INTERRUPTED_ID}/members/worker-proposal/resume`,
+    );
+    assert.equal(proposal.status, 409);
+    assert.match((await proposal.json()).error, /approve its proposal instead/);
+    assert.deepEqual(await readAgentLog(logDir), [], 'a broken worktree must not start a process');
+    assert.equal(service.listSessions().length, 0, 'a broken worktree must not fall back to the project root');
+
+    // 5) Explicit continue on a healthy node reuses its worktree and the retained board cursor.
+    const continueRes = await postJson(
+      `${baseUrl}/agent-mesh/api/swarms/${INTERRUPTED_ID}/members/worker-ok/resume`,
+    );
+    assert.equal(continueRes.status, 200);
+    const continued = await continueRes.json();
+    assert.equal(continued.swarmId, INTERRUPTED_ID);
+    assert.equal(continued.member.name, 'worker-ok');
+    assert.ok(continued.sessionId);
+    assert.equal(norm(continued.worktreePath), norm(worktreePath));
+    await swarm.idle(INTERRUPTED_ID);
+    const afterContinue = await readAgentLog(logDir);
+    const memberSessions = afterContinue.filter((record) => record.type === 'session_new');
+    assert.equal(memberSessions.length, 1, 'continue starts exactly one ACP session');
+    assert.equal(
+      norm(memberSessions[0].cwd),
+      norm(worktreePath),
+      'the recorded worktree is reused instead of creating a new one',
+    );
+    const memberPrompts = afterContinue.filter((record) => record.type === 'prompt');
+    assert.equal(memberPrompts.length, 1);
+    assert.match(memberPrompts[0].text, /finish parser tokens/, 'the pre-crash unread brief is delivered');
+    const workerAfter = swarm.detail(INTERRUPTED_ID).members.find((member) => member.name === 'worker-ok');
+    assert.ok(workerAfter.deliveredSeq > cursors.get('worker-ok')[0], 'the retained cursor advanced');
+    assert.equal(workerAfter.state, 'waiting');
+    assert.equal(workerAfter.sessionTurnCount, 1);
+    assert.equal(workerAfter.activeVersion, 2);
+    assert.equal(workerAfter.sessionHistory.length, 2);
+    assert.equal(workerAfter.sessionHistory[0].reason, 'cold_resume');
+
+    // 5b) A MODEL-origin mention must never force a parked node into a turn (or start a process).
+    const parkedBefore = swarm
+      .detail(INTERRUPTED_ID)
+      .members.find((entry) => entry.name === 'worker-lost');
+    await swarm.send(INTERRUPTED_ID, {
+      kind: 'directive',
+      body: 'SWARM_CALL@worker-ok:swarm_post:{"idempotency_key":"model-mention-parked","kind":"question","body":"ping the parked worker","mentions":["worker-lost"]}',
+      mentions: ['worker-ok'],
+    });
+    await swarm.idle(INTERRUPTED_ID);
+    const parkedAfter = swarm
+      .detail(INTERRUPTED_ID)
+      .members.find((entry) => entry.name === 'worker-lost');
+    assert.equal(parkedAfter.state, 'waiting', 'a model mention must not force a turn on a parked node');
+    assert.equal(parkedAfter.lastError, null);
+    assert.ok(
+      parkedAfter.pendingWakeSeq > parkedBefore.pendingWakeSeq,
+      'the model mention waits for the explicit operator resume',
+    );
+    assert.equal(
+      service.listSessions().filter((view) => view.session.status !== 'closed').length,
+      1,
+      'only the explicitly continued member owns an ACP session',
+    );
+
+    // 6) A message to a still-parked node is an explicit operator request: it lazily starts it.
+    const sendRes = await postJson(`${baseUrl}/agent-mesh/api/swarms/${INTERRUPTED_ID}/send`, {
+      body: 'operator says continue the coordinator',
+      mentions: ['coordinator'],
+    });
+    assert.equal(sendRes.status, 200);
+    await swarm.idle(INTERRUPTED_ID);
+    const afterSend = await readAgentLog(logDir);
+    const allSessions = afterSend.filter((record) => record.type === 'session_new');
+    assert.equal(allSessions.length, 2, 'the coordinator session is started on demand');
+    const coordinatorSession = allSessions.find((record) => norm(record.cwd) === norm(repo));
+    assert.ok(coordinatorSession, 'the recovered coordinator runs in the project root');
+    const coordinatorPrompts = afterSend.filter(
+      (record) => record.type === 'prompt' && record.sessionId === coordinatorSession.sessionId,
+    );
+    assert.equal(coordinatorPrompts.length, 1);
+    assert.match(coordinatorPrompts[0].text, /operator says continue the coordinator/);
+    assert.match(
+      coordinatorPrompts[0].text,
+      /<swarm_protocol/,
+      'a fresh recovered session still receives the protocol on its first turn',
+    );
+    assert.notEqual(swarm.detail(INTERRUPTED_ID).coordinatorSessionId, '');
+
+    // 7) The persisted sealed state reopens: sessionId null with activeVersion present is legal.
+    const persisted = JSON.parse(await fs.readFile(statePath, 'utf8'));
+    const persistedLost = persisted.members.find((member) => member.name === 'worker-lost');
+    assert.equal(persistedLost.sessionId, null);
+    const reopened = await SwarmStore.open({ filePath: statePath });
+    const sealedLost = reopened.getMember('worker-lost');
+    assert.equal(sealedLost.sessionId, null);
+    assert.equal(sealedLost.activeVersion, 1);
+    assert.equal(sealedLost.sessionHistory[0].reason, 'cold_resume');
+  } finally {
+    unsubscribe();
+    for (const dispose of disposers.splice(0)) {
+      await dispose();
+    }
+    await disposeQuietly(() => swarm.dispose());
+    await disposeQuietly(() => service.dispose());
+    await new Promise((resolve) => {
+      server.close(resolve);
+    });
+    delete process.env.FAKE_SWARM_LOG_DIR;
+    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(swarmDir, { recursive: true, force: true });
+    await fs.rm(logDir, { recursive: true, force: true });
   }
 });

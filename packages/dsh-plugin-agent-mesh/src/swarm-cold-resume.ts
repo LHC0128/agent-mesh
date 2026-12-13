@@ -1,0 +1,508 @@
+import * as fs from 'node:fs/promises';
+import path from 'node:path';
+import type { McpServer } from '@agent-mesh/acp-core';
+import {
+  SWARM_COORDINATOR_NAME,
+  SwarmError,
+  SwarmStore,
+  type SwarmMemberRecord,
+  type SwarmMemberState,
+  type SwarmPlannedWake,
+} from '@agent-mesh/swarm';
+import { inspectRepo, type ManagedWorktree } from '@agent-mesh/worktree-manager';
+
+import { toAcpPermission } from './permissions.js';
+import type { MeshSessionView } from './service.js';
+import { flushBoardRefresh, scheduleBoardRefresh, swarmBoardRelativePath } from './swarm-board-file.js';
+import { captureWorktreeCommit } from './swarm-history.js';
+import type { SwarmHost } from './swarm-host.js';
+import { bindMemberSession } from './swarm-members.js';
+import { createSwarmMcpServerEntry } from './swarm-mcp-gateway.js';
+import { assertRecoveredSwarmId } from './swarm-recovery.js';
+import { issueMemberToken, unbindToken } from './swarm-tokens.js';
+import { emitBudgetIfChanged, emitMember, scheduleWake } from './swarm-turns.js';
+import type {
+  SwarmColdMemberResumeResult,
+  SwarmDetailView,
+  SwarmRuntime,
+  SwarmWorktreeHealth,
+} from './swarm-types.js';
+import { errorMessage } from './swarm-util.js';
+import { DEFAULT_GATE_TIMEOUT_MS } from './worktree-gate.js';
+
+/**
+ * Explicit cold resume: mount an interrupted swarm state file back into an active runtime
+ * WITHOUT starting any ACP process or sending any model prompt. Every non-terminal member is
+ * normalized to `waiting`, old ACP attempts are archived into `sessionHistory`, each worktree is
+ * verified and reported as `worktreeHealth`, and a member session is only created later, when the
+ * operator explicitly clicks resume or sends that member a message.
+ */
+
+/** States a crash may have interrupted; they all become `waiting` on resume. */
+const NON_TERMINAL_MEMBER_STATES: ReadonlySet<SwarmMemberState> = new Set<SwarmMemberState>([
+  'spawning',
+  'queued',
+  'working',
+  'waiting',
+  'stopped',
+  'proposed',
+]);
+
+function isDirectoryStat(stat: Awaited<ReturnType<typeof fs.stat>>): boolean {
+  return stat.isDirectory();
+}
+
+/**
+ * Validates one member's recorded worktree without touching it: a missing directory or a path that
+ * is no longer a usable Git worktree on the expected branch is reported instead of silently
+ * falling back to the project root. `null` means the member does not use a worktree at all.
+ */
+async function inspectWorktreeHealth(
+  member: SwarmMemberRecord,
+  projectRoot: string,
+): Promise<SwarmWorktreeHealth | null> {
+  if (member.workspaceMode !== 'worktree') return null;
+  const worktreePath = member.worktreePath?.trim() ?? '';
+  if (!worktreePath) {
+    return {
+      state: 'missing',
+      message: 'the state file records no worktree path for a worktree-mode member',
+    };
+  }
+  // A worktree member must never silently run in the project root: that is exactly the
+  // fallback this guard exists to refuse.
+  if (path.resolve(worktreePath) === path.resolve(projectRoot)) {
+    return {
+      state: 'invalid',
+      message: `worktree path ${worktreePath} is the project root, not an isolated worktree`,
+    };
+  }
+  if (!member.branch) {
+    return {
+      state: 'invalid',
+      message: 'the state file records no branch for a worktree-mode member; refusing to create a replacement worktree',
+    };
+  }
+  let stat: Awaited<ReturnType<typeof fs.stat>>;
+  try {
+    stat = await fs.stat(worktreePath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { state: 'missing', message: `worktree directory ${worktreePath} no longer exists` };
+    }
+    return {
+      state: 'invalid',
+      message: `cannot inspect worktree ${worktreePath}: ${errorMessage(error)}`,
+    };
+  }
+  if (!isDirectoryStat(stat)) {
+    return { state: 'invalid', message: `worktree path ${worktreePath} is not a directory` };
+  }
+  try {
+    const inspection = await inspectRepo(worktreePath);
+    if (member.branch && inspection.currentBranch !== member.branch) {
+      return {
+        state: 'invalid',
+        message:
+          `worktree ${worktreePath} is on branch "${inspection.currentBranch}", ` +
+          `expected "${member.branch}"`,
+      };
+    }
+    return { state: 'ok', message: null };
+  } catch (error) {
+    return {
+      state: 'invalid',
+      message: `worktree ${worktreePath} is not a usable Git worktree: ${errorMessage(error)}`,
+    };
+  }
+}
+
+function worktreeWarning(memberName: string, health: SwarmWorktreeHealth): string {
+  const detail = health.message ?? 'no diagnostic';
+  return `Worktree of member "${memberName}" is ${health.state}: ${detail}`;
+}
+
+/** The existing worktree of a member, shaped for `spawnSession` so no new worktree is created. */
+function existingWorktree(rt: SwarmRuntime, member: SwarmMemberRecord): ManagedWorktree | undefined {
+  if (member.workspaceMode !== 'worktree') return undefined;
+  if (!member.worktreePath || !member.branch) return undefined;
+  return {
+    id: path.basename(member.worktreePath),
+    repoRoot: rt.projectRoot,
+    worktreePath: member.worktreePath,
+    branch: member.branch,
+    baseCommit: 'HEAD',
+    createdAt: member.createdAt,
+  };
+}
+
+/**
+ * Mounts an interrupted swarm into an active runtime. Validates the file name/id shape, requires
+ * the recorded project root to still be a directory, archives every old ACP attempt into
+ * `sessionHistory`, parks every non-terminal member in `waiting` and records per-worktree health.
+ * Zero ACP side effects: no prewarm, no coordinator attach, no spawn, no prompt.
+ */
+export async function mountRecoveredSwarm(
+  host: SwarmHost,
+  swarmId: string,
+): Promise<SwarmDetailView> {
+  if (host.isDisposed()) throw new SwarmError('STATE_CONFLICT', 'SwarmService has been disposed.');
+  const id = assertRecoveredSwarmId(swarmId);
+  const live = host.runtimes.get(id);
+  if (live) {
+    if (live.coldResumedAt) return host.detail(id);
+    throw new SwarmError(
+      'STATE_CONFLICT',
+      `Swarm ${id} is already running; explicit cold resume only mounts interrupted state files.`,
+    );
+  }
+
+  const filePath = path.join(host.swarmDir, `${id}.json`);
+  let store: SwarmStore;
+  try {
+    store = await SwarmStore.open({ filePath, now: host.now });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new SwarmError('NOT_FOUND', `No interrupted swarm state file at ${filePath}.`);
+    }
+    throw error;
+  }
+
+  const record = store.readSwarmRecord();
+  if (record.id !== id) {
+    throw new SwarmError(
+      'STATE_CONFLICT',
+      `State file ${filePath} belongs to swarm "${record.id}", not "${id}"; refusing to mount it under another id.`,
+    );
+  }
+  if (record.status === 'closed') {
+    throw new SwarmError(
+      'STATE_CONFLICT',
+      `Swarm ${id} was closed on disk; only an interrupted (never closed) swarm can be resumed.`,
+    );
+  }
+  const projectRoot = record.projectId?.trim() ?? '';
+  if (!projectRoot) {
+    throw new SwarmError('STATE_CONFLICT', `Swarm ${id} records no project root; refusing to mount it.`);
+  }
+  let projectStat: Awaited<ReturnType<typeof fs.stat>>;
+  try {
+    projectStat = await fs.stat(projectRoot);
+  } catch (error) {
+    throw new SwarmError(
+      'STATE_CONFLICT',
+      `Project root ${projectRoot} of swarm ${id} is not reachable: ${errorMessage(error)}`,
+    );
+  }
+  if (!isDirectoryStat(projectStat)) {
+    throw new SwarmError(
+      'STATE_CONFLICT',
+      `Project root ${projectRoot} of swarm ${id} is not a directory; refusing to mount it.`,
+    );
+  }
+
+  const rt: SwarmRuntime = {
+    id,
+    filePath,
+    store,
+    projectRoot,
+    // The previous coordinator ACP session died with the host; only an explicit operator action
+    // may open a new one, so the runtime starts without a coordinator session.
+    coordinatorSessionId: '',
+    verifyCommands: [],
+    verifyTimeoutMs: DEFAULT_GATE_TIMEOUT_MS,
+    gateIntents: new Map(),
+    boardRelativePath: swarmBoardRelativePath(id),
+    protocolSentSessions: new Set(),
+    pendingHandoffs: new Map(),
+    slotPreferences: [],
+    tokens: new Set(),
+    memberSessions: new Map(),
+    warmSlots: new Map(),
+    timers: new Map(),
+    spawningMembers: new Set(),
+    inFlight: new Set(),
+    waitingToolCalls: new Map(),
+    nativeSubagentSpawns: new Map(),
+    nativeSubagentBalance: new Map(),
+    turnNativeSubagentSpawns: new Map(),
+    unblockingWait: new Set(),
+    turns: new Set(),
+    restores: [],
+    lastBudgetKey: '',
+    closing: false,
+    coldResumedMembers: new Set(),
+    coldResumeParkedProposals: new Set(),
+    worktreeHealth: new Map(),
+  };
+
+  let archivedSessions = 0;
+  for (const member of store.listMembers()) {
+    const previousState = member.state;
+    const health = await inspectWorktreeHealth(member, projectRoot);
+    if (health) {
+      rt.worktreeHealth?.set(member.name, health);
+      if (health.state !== 'ok') host.emitWarning(id, worktreeWarning(member.name, health));
+    }
+    if (member.sessionId) {
+      // The ACP process is gone with the host: archive the attempt before clearing the pointer,
+      // so the transcript metadata stays addressable and no dead session id is revived.
+      const worktreeCommit = await captureWorktreeCommit(host, rt, member, member.worktreePath);
+      const sealed = await store.archiveActiveSession(member.name, {
+        worktreeCommit,
+        reason: 'cold_resume',
+      });
+      if (sealed) archivedSessions += 1;
+    }
+    if (NON_TERMINAL_MEMBER_STATES.has(previousState)) {
+      await store.setMemberState(member.name, 'waiting');
+      // A pending proposal keeps the proposal path (the operator approves its brief); every
+      // other parked member may be started by the explicit per-member resume action.
+      if (previousState === 'proposed') {
+        rt.coldResumeParkedProposals?.add(member.name);
+      } else {
+        rt.coldResumedMembers?.add(member.name);
+      }
+    }
+  }
+
+  rt.coldResumedAt = host.timestamp();
+  rt.coldResumeArchivedSessions = archivedSessions;
+  host.runtimes.set(id, rt);
+
+  const worktreeHealth = Object.fromEntries(rt.worktreeHealth ?? []);
+  host.emit({
+    type: 'swarm_started',
+    swarmId: id,
+    swarm: store.readSwarmRecord(),
+    members: store.listMembers(),
+    budget: store.readBudget(),
+    coordinatorSessionId: '',
+    ...(Object.keys(worktreeHealth).length > 0 ? { worktreeHealth } : {}),
+    coldResume: { resumedAt: rt.coldResumedAt, archivedSessions },
+    timestamp: host.timestamp(),
+  });
+  scheduleBoardRefresh(host, rt);
+  // Flush now so the operator sees the parked roster on disk immediately, not after the debounce.
+  await flushBoardRefresh(host, rt);
+  if (record.status !== 'active') {
+    host.emitWarning(
+      id,
+      `Swarm ${id} was ${record.status} on disk; its roster is mounted but new work stays blocked until it is reactivated.`,
+    );
+  }
+  return host.detail(id);
+}
+
+/** Releases the ACP side of a failed lazy start and keeps the member parked for a retry. */
+async function releaseFailedResume(
+  host: SwarmHost,
+  rt: SwarmRuntime,
+  memberName: string,
+  view: MeshSessionView | null,
+  token: string,
+  error: unknown,
+): Promise<void> {
+  const message = errorMessage(error);
+  host.emitWarning(
+    rt.id,
+    `Resume of member "${memberName}" failed; it stays parked and no session stays bound: ${message}`,
+  );
+  unbindToken(host, token);
+  const sessionId = view?.session.id ?? rt.memberSessions.get(memberName) ?? null;
+  rt.memberSessions.delete(memberName);
+  if (memberName === SWARM_COORDINATOR_NAME) rt.coordinatorSessionId = '';
+  if (sessionId) {
+    host.sessionTokens.delete(sessionId);
+    await host.service
+      .closeSession(sessionId)
+      .catch((cleanupError) =>
+        host.service.reportCleanupFailure('close-failed-cold-resume-session', cleanupError),
+      );
+  }
+  // Never leave a dead session id behind: the next operator resume starts from a clean slot.
+  try {
+    const current = rt.store.getMember(memberName);
+    if (current.sessionId) await rt.store.setMemberSession(memberName, { sessionId: null });
+    const parked = await rt.store.setMemberState(memberName, 'waiting', message);
+    emitMember(host, rt, parked);
+  } catch (cleanupError) {
+    host.service.reportCleanupFailure('reset-failed-cold-resume-member', cleanupError);
+  }
+}
+
+/**
+ * Starts the ACP session of ONE cold-resumed member, reusing its existing worktree (never creating
+ * a new one) and binding the swarm MCP token. Refuses rather than falling back to the project root
+ * when the worktree is missing/invalid. Only an explicit operator action reaches this function.
+ */
+async function resumeColdMember(
+  host: SwarmHost,
+  rt: SwarmRuntime,
+  memberName: string,
+): Promise<SwarmColdMemberResumeResult> {
+  if (rt.closing || host.isDisposed()) {
+    throw new SwarmError('STATE_CONFLICT', `Swarm ${rt.id} is closing.`);
+  }
+  if (!rt.coldResumedAt) {
+    throw new SwarmError(
+      'STATE_CONFLICT',
+      `Swarm ${rt.id} was not mounted by cold resume; nothing was parked to resume.`,
+    );
+  }
+  if (!rt.coldResumedMembers?.has(memberName)) {
+    const known = rt.store.readRoster().some((entry) => entry.name === memberName);
+    if (!known) {
+      throw new SwarmError('NOT_FOUND', `Unknown member "${memberName}" in swarm ${rt.id}.`);
+    }
+    throw new SwarmError(
+      'STATE_CONFLICT',
+      `Member "${memberName}" is not a cold-resumed member; approve its proposal instead.`,
+    );
+  }
+  if (rt.spawningMembers.has(memberName)) {
+    throw new SwarmError('STATE_CONFLICT', `Member "${memberName}" is already starting a session.`);
+  }
+  const member = rt.store.getMember(memberName);
+  if (member.sessionId || rt.memberSessions.has(memberName)) {
+    throw new SwarmError('STATE_CONFLICT', `Member "${memberName}" already has a live session.`);
+  }
+  if (member.state !== 'waiting') {
+    throw new SwarmError(
+      'STATE_CONFLICT',
+      `Member "${memberName}" is ${member.state}; only a parked (waiting) member can be resumed.`,
+    );
+  }
+  const health = await inspectWorktreeHealth(member, rt.projectRoot);
+  if (health) {
+    rt.worktreeHealth?.set(memberName, health);
+    if (health.state !== 'ok') {
+      host.emitWarning(rt.id, worktreeWarning(memberName, health));
+      throw new SwarmError(
+        'STATE_CONFLICT',
+        `Refusing to start "${memberName}": ${health.message ?? 'its worktree is not usable'}. ` +
+          'Repair the worktree; a missing one is never silently replaced by the project root.',
+      );
+    }
+  }
+
+  const worktree = existingWorktree(rt, member);
+  if (member.workspaceMode === 'worktree' && !worktree) {
+    // Never let spawnSession create a fresh worktree here: the recovered member owns this one.
+    throw new SwarmError(
+      'STATE_CONFLICT',
+      `Refusing to start "${memberName}": its worktree is not usable, and a replacement is never created automatically.`,
+    );
+  }
+  let baseUrl: string;
+  try {
+    baseUrl = await host.ensureGateway();
+  } catch (error) {
+    throw new SwarmError(
+      'STATE_CONFLICT',
+      `Cannot resume "${memberName}": the swarm MCP gateway is unavailable: ${errorMessage(error)}`,
+    );
+  }
+  const token = issueMemberToken(host, rt, memberName);
+  let view: MeshSessionView | null = null;
+  rt.spawningMembers.add(memberName);
+  try {
+    view = await host.service.spawnSession({
+      adapterId: member.adapterId,
+      cwd: rt.projectRoot,
+      workspaceMode: member.workspaceMode,
+      ...(worktree ? { worktree } : {}),
+      label: `swarm-${member.name}`,
+      permissionPolicy: toAcpPermission(member.permission),
+      mcpServers: [createSwarmMcpServerEntry({ baseUrl, token }) as unknown as McpServer],
+      metadata: { swarmId: rt.id, memberName: member.name, coldResume: true },
+      // Model / reasoning effort are applied by the swarm itself, exactly like a rollover.
+      applySessionPreferences: false,
+    });
+    const bound = await bindMemberSession(host, rt, member.name, { view, token });
+    if (member.role === SWARM_COORDINATOR_NAME) rt.coordinatorSessionId = view.session.id;
+    emitMember(host, rt, bound);
+    scheduleBoardRefresh(host, rt);
+    emitBudgetIfChanged(host, rt);
+    // Release the start guard first: scheduleWake defers while a member is still spawning.
+    rt.spawningMembers.delete(memberName);
+    // The board cursor was retained by the cold resume: only the unread tail is delivered.
+    if (bound.pendingWakeSeq > bound.deliveredSeq) scheduleWake(host, rt, member.name, 0);
+    host.notifyIdleChanged();
+    return {
+      swarmId: rt.id,
+      member: bound,
+      sessionId: view.session.id,
+      worktreePath: bound.worktreePath,
+      branch: bound.branch,
+    };
+  } catch (error) {
+    await releaseFailedResume(host, rt, memberName, view, token, error);
+    throw new SwarmError(
+      'STATE_CONFLICT',
+      `Failed to resume member "${memberName}": ${errorMessage(error)}`,
+    );
+  } finally {
+    rt.spawningMembers.delete(memberName);
+  }
+}
+
+/** Explicit per-member continue: the only path that may start a recovered member's ACP session. */
+export async function resumeRecoveredMember(
+  host: SwarmHost,
+  swarmId: string,
+  memberName: string,
+): Promise<SwarmColdMemberResumeResult> {
+  const rt = host.runtimes.get(swarmId);
+  if (!rt) throw new SwarmError('NOT_FOUND', `Unknown swarm: ${swarmId}`);
+  return resumeColdMember(host, rt, memberName);
+}
+
+/**
+ * Lazily starts sessions for cold-resumed members that an operator message just woke. Model
+ * posts never reach here (only the host `send` channel calls it), so a recovered swarm can never
+ * spawn a process because one of its agents mentioned a parked member.
+ */
+export async function resumeRecoveredTargets(
+  host: SwarmHost,
+  rt: SwarmRuntime,
+  wakes: SwarmPlannedWake[],
+): Promise<SwarmPlannedWake[]> {
+  const eligible = rt.coldResumedMembers;
+  if (!eligible || eligible.size === 0) return wakes;
+  const kept: SwarmPlannedWake[] = [];
+  const attempted = new Set<string>();
+  const failed = new Set<string>();
+  for (const wake of wakes) {
+    const name = wake.memberName;
+    if (!eligible.has(name)) {
+      kept.push(wake);
+      continue;
+    }
+    if (failed.has(name)) continue;
+    const member = rt.store.readRoster().find((entry) => entry.name === name);
+    if (!member || member.sessionId || rt.memberSessions.has(name)) {
+      kept.push(wake);
+      continue;
+    }
+    if (attempted.has(name)) {
+      kept.push(wake);
+      continue;
+    }
+    attempted.add(name);
+    try {
+      await resumeColdMember(host, rt, name);
+      kept.push(wake);
+    } catch (error) {
+      // The board message stays unread (pendingWakeSeq advanced by the post), so the next
+      // explicit resume of this member delivers it; no turn is scheduled without a session.
+      failed.add(name);
+      host.emitWarning(
+        rt.id,
+        `Wake for "${name}" was deferred because its session could not start: ${errorMessage(error)}`,
+      );
+    }
+  }
+  return kept;
+}
+

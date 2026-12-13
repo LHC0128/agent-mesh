@@ -14,7 +14,7 @@ import { appCtx } from './host.js';
 import { displayAdapterName } from './marks.js';
 import { React } from './runtime.js';
 import { bindSkillCatalogNotifier } from './skill-catalog-state.js';
-import type { ManagedAcpSession, MeshSessionView, SessionBindingRecord, SwarmDetailView, SwarmMemberRecord } from './contracts.js';
+import type { ManagedAcpSession, MeshSessionView, RecoveredSwarmView, SessionBindingRecord, SwarmColdMemberResumeResult, SwarmDetailView, SwarmMemberRecord } from './contracts.js';
 
 function memberVersionKey(swarmId: string, memberName: string): string {
   return `${swarmId}:${memberName}`;
@@ -89,6 +89,7 @@ export const store: MeshStore = {
   transcriptsLoaded: false,
   transcriptsLoading: null,
   swarms: [],
+  recovered: [],
   swarmWarnings: new Map(),
   activityBySession: new Map(),
   listeners: new Set(),
@@ -263,6 +264,7 @@ export const store: MeshStore = {
       this.sessionsLoaded = true;
     }
     if (Array.isArray(data.pendingApprovals)) this.pendingApprovals = data.pendingApprovals;
+    if (Array.isArray(data.recovered)) this.recovered = data.recovered;
     if (data.bindings) {
       this.bindings = data.bindings;
       for (const id of [...this.targetBySession.keys()]) {
@@ -352,6 +354,7 @@ export const store: MeshStore = {
     try {
       const data = await apiJson<AmSwarmsResponse>('/agent-mesh/api/swarms');
       this.swarms = data.swarms || [];
+      this.recovered = data.recovered || [];
       this.notify();
     } catch (error) {
       this.reportError(error, '读取协同失败');
@@ -366,6 +369,33 @@ export const store: MeshStore = {
     this.upsertSwarm(detail);
     this.notify();
     return detail;
+  },
+
+  /**
+   * Explicit cold resume of one interrupted swarm. The POST is the only thing that mounts it:
+   * the scan itself never starts a process, and the returned detail replaces the recovered row.
+   */
+  async resumeRecoveredSwarm(swarmId) {
+    const detail = await apiJson<SwarmDetailView>(
+      `/agent-mesh/api/swarms/recovered/${encodeURIComponent(swarmId)}/resume`,
+      { method: 'POST', body: JSON.stringify({}) },
+    );
+    this.recovered = this.recovered.filter((entry) => entry.swarmId !== swarmId);
+    this.upsertSwarm(detail);
+    this.setRightPaneState({ mode: 'swarm', swarmId: detail.swarm.id, tab: 'graph', memberName: null });
+    this.notify();
+    return detail;
+  },
+
+  /** Operator "continue" on one recovered node: starts exactly that member's ACP session. */
+  async resumeColdMember(swarmId, memberName) {
+    const result = await apiJson<SwarmColdMemberResumeResult>(
+      `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/members/${encodeURIComponent(memberName)}/resume`,
+      { method: 'POST', body: JSON.stringify({}) },
+    );
+    if (result?.member) this.patchSwarmMember(swarmId, result.member);
+    this.notify();
+    return result;
   },
 
   async swarmAction(swarmId, suffix, payload) {
@@ -738,6 +768,10 @@ export const store: MeshStore = {
     const swarmId = ev.swarmId;
     const entry = this.swarms.find((item) => item.swarm.id === swarmId);
     if (ev.type === 'swarm_started') {
+      // A cold-resumed mount carries its worktree diagnostics and zero-ACP marker; never drop
+      // them when the roster event replaces the inlined detail.
+      const coldResume = ev.coldResume ?? entry?.coldResume;
+      const worktreeHealth = ev.worktreeHealth ?? entry?.worktreeHealth;
       this.upsertSwarm({
         swarm: ev.swarm,
         members: ev.members || [],
@@ -748,6 +782,8 @@ export const store: MeshStore = {
         joinGroups: entry?.joinGroups || [],
         coordinatorSessionId: ev.coordinatorSessionId,
         filePath: entry?.filePath || '',
+        ...(coldResume ? { coldResume } : {}),
+        ...(worktreeHealth ? { worktreeHealth } : {}),
       });
       this.scheduleNotify();
       return true;

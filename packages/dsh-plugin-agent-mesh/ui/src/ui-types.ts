@@ -3,7 +3,7 @@
  * the MeshStore contract the panel is built on.
  * Backend DTOs are re-exported from ./contracts.js, never copied.
  */
-import type { AcpPermissionPolicy, AdapterCapabilitySnapshot, AdapterDetailView, AgentMeshSettings, ManagedAcpSession, ManagedAcpSessionStatus, MeshSessionView, PendingPermissionView, RecoveredSwarmView, SessionBindingSummary, SwarmBudget, SwarmPermission, SwarmWorkspaceMode, SwarmDetailView, SwarmMemberRecord, SwarmRecord } from './contracts.js';
+import type { AcpPermissionPolicy, AdapterCapabilitySnapshot, AdapterDetailView, AgentMeshSettings, ManagedAcpSession, ManagedAcpSessionStatus, MeshSessionView, PendingPermissionView, RecoveredSwarmView, SessionBindingSummary, SwarmBudget, SwarmColdMemberResumeResult, SwarmPermission, SwarmWorkspaceMode, SwarmDetailView, SwarmMemberRecord, SwarmRecord } from './contracts.js';
 import type { AmChatMessage, AmDisplayAttachment, AmFeedItem, AmMessageSegment, AmNotice, AmQueueItem, AmRightPanePatch, AmSessionActivity, AmSwarmDraft, AmSwarmDraftSlot } from './ui-composer-types.js';
 import type { AgentMeshAdapterOverride, AmAvailableCommand, AmMemberHistoryView, AmMemberVersionTranscript, AmPairStats, AmPlanEntry, AmProbeReport, AmPromptContent, AmSkillSyncInspectionReport, AmStateSnapshot, AmSwarmEvent, AmSwarmStartInput, AmTokenTotals, AmTurnEvent, AmUsageSnapshot } from './ui-models.js';
 
@@ -580,6 +580,8 @@ export interface MeshStore {
   transcriptsLoaded: boolean;
   transcriptsLoading: Promise<void> | null;
   swarms: SwarmDetailView[];
+  /** Interrupted swarm files the host scanned at startup; mounting one is always explicit. */
+  recovered: RecoveredSwarmView[];
   swarmWarnings: Map<string, string[]>;
   activityBySession: Map<string, AmSessionActivity>;
   listeners: Set<() => void>;
@@ -613,6 +615,8 @@ export interface MeshStore {
   refreshState(): Promise<void>;
   refreshSwarms(): Promise<void>;
   startSwarm(input: AmSwarmStartInput): Promise<SwarmDetailView>;
+  resumeRecoveredSwarm(swarmId: string): Promise<SwarmDetailView>;
+  resumeColdMember(swarmId: string, memberName: string): Promise<SwarmColdMemberResumeResult>;
   swarmAction(swarmId: string, suffix: string, payload?: unknown): Promise<AmSwarmActionResponse>;
   spawnSwarmMember(swarmId: string, payload: AmDict): Promise<AmSwarmSpawnResult>;
   getSwarmDraft(sessionId: string): AmSwarmDraft;

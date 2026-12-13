@@ -13,6 +13,7 @@ import { AgentSlotPopover, SwarmComposerBar } from './components/swarm-composer.
 import { RightPaneSwarm, directedEdges, memberSignals } from './components/swarm.js';
 import { SwarmGraphTab } from './components/swarm-graph-tab.js';
 import { SwarmMembersTab } from './components/swarm-members-tab.js';
+import { SwarmColdResumeNotice, SwarmRecoveredList, SwarmWorktreeHealthRows } from './components/swarm-recovered.js';
 import { AgentSwitch, ModelConfigSwitch, PermissionSwitch, WorktreeToggle } from './components/switches.js';
 import { ExecutionLog, TranscriptView, groupTranscriptItems, groupTranscriptTurns } from './components/transcript.js';
 import { getSwarmTopology } from './components/topology.js';
@@ -81,6 +82,9 @@ function buildTestables(): Record<string, unknown> {
     RightPaneSwarm,
     SwarmGraphTab,
     SwarmMembersTab,
+    SwarmRecoveredList,
+    SwarmWorktreeHealthRows,
+    SwarmColdResumeNotice,
     SkillBoardTab,
     RightPaneConversation,
     SwarmComposerBar,

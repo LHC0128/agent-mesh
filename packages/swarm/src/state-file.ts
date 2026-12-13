@@ -122,6 +122,15 @@ export function assertStateFileV2(value: unknown, filePath: string): asserts val
     if (!STATE_MEMBER_STATES.includes(member.state as SwarmMemberState)) {
       throw corruptState(filePath, `members[${index}].state is not a known member state`);
     }
+    // Null is a valid, intentional state: a cold-resumed member keeps its last attempt as
+    // `activeVersion` while owning no live session until the operator explicitly resumes it.
+    if (
+      member.sessionId !== undefined &&
+      member.sessionId !== null &&
+      (typeof member.sessionId !== 'string' || member.sessionId.length === 0)
+    ) {
+      throw corruptState(filePath, `members[${index}].sessionId must be null or a non-empty string`);
+    }
     if (member.lastSummary !== undefined && member.lastSummary !== null && typeof member.lastSummary !== 'string') {
       throw corruptState(filePath, `members[${index}].lastSummary must be a string or null`);
     }
@@ -263,6 +272,8 @@ function validateSessionHistory(
           `${label}.sessionId does not match activeVersion ${String(member.activeVersion)}`,
         );
       }
+      // `sessionId === null` is legal on purpose: a sealed attempt (cold resume) keeps
+      // `activeVersion` as the last history row while the slot has no live ACP session.
     }
   }
 }

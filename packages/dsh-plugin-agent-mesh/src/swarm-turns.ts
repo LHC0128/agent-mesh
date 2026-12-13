@@ -312,6 +312,16 @@ export function scheduleWake(
     return;
   }
   if (member.state === 'killed') return;
+  // Cold resume: a parked node has no session until the operator explicitly starts it. A
+  // model-origin mention must not force a turn (that would fail with "no ACP session"); the
+  // retained board cursor keeps the message for the explicit resume instead.
+  if (
+    (rt.coldResumedMembers?.has(memberName) || rt.coldResumeParkedProposals?.has(memberName)) &&
+    !member.sessionId &&
+    !rt.memberSessions.has(memberName)
+  ) {
+    return;
+  }
   // Defer wakes while a newly spawned worker is still creating its ACP session / applying
   // preferences; memberSpawn schedules the wake as soon as the session is bound and ready.
   if (
