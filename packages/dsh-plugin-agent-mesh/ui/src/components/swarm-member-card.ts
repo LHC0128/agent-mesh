@@ -1,0 +1,141 @@
+/** One member row: its live signals, depth label and the per-member actions. */
+import { h } from '../runtime.js';
+import { AgentFace, displayAdapterName } from '../marks.js';
+import { StatusPill } from './common.js';
+import { EFFORT_LABELS } from '../theme.js';
+import { localizeOption } from '../config.js';
+import { depthLabel } from '../swarm-shared.js';
+import { memberSignals } from '../swarm-signals.js';
+import type { SwarmMemberCardProps } from '../swarm-pane-types.js';
+
+export function SwarmMemberCard(props: SwarmMemberCardProps) {
+  const { s, swarmId, member, detail, compact, selected, pending, run, onInspect, onOpenBoard, onOpenDiff } =
+    props;
+  const signals = memberSignals(member, detail, s);
+  const lines: Array<[string, string]> = [];
+  if (signals.doing) lines.push(['doing', `在做：${signals.doing}`]);
+  if (signals.plan) lines.push(['plan', `计划：${signals.plan}`]);
+  if (signals.blocked) lines.push(['blocked', signals.blocked]);
+  if (signals.waitingFor) lines.push(['waiting', `等 @${signals.waitingFor}`]);
+  if (member.lastError) lines.push(['blocked', `错误：${member.lastError}`]);
+
+  return h(
+    'div',
+    {
+      key: member.name,
+      className: 'am-tree-row',
+      'data-depth': String(Math.min(2, Number(member.depth) || 0)),
+      'data-selected': String(selected),
+    },
+    h(
+      'div',
+      { className: 'am-row-main', style: { gap: '8px' } },
+      h(AgentFace, { adapterId: member.adapterId, size: 18 }),
+      h(
+        'div',
+        { className: 'am-row-text' },
+        h(
+          'div',
+          { className: 'am-row-title', style: { flexWrap: 'wrap' } },
+          `@${member.name}`,
+          h('span', { className: 'am-tag' }, depthLabel(member.depth)),
+          h(StatusPill, { status: member.state }),
+        ),
+        h(
+          'div',
+          { className: 'am-row-hint' },
+          [
+            displayAdapterName(member.adapterId),
+            member.model || null,
+            member.reasoningEffort
+              ? `推理:${localizeOption(EFFORT_LABELS, member.reasoningEffort, member.reasoningEffort)}`
+              : null,
+            member.spawnedBy ? `由 @${member.spawnedBy} 分发` : null,
+            member.branch ? `工作树 ${member.branch}` : null,
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        ),
+      ),
+    ),
+    ...lines.map(([kind, text], idx) =>
+      h('div', { key: idx, className: 'am-line', 'data-kind': kind, title: text }, text),
+    ),
+    h(
+      'div',
+      { className: 'am-ctrl-group', style: { marginTop: '2px' } },
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'am-btn tiny',
+          onClick: () => onInspect(member.name, 'activity'),
+        },
+        '实时过程',
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'am-btn tiny',
+          onClick: () => onOpenBoard(member.name),
+        },
+        '看板',
+      ),
+      member.branch && member.sessionId
+        ? h(
+            'button',
+            {
+              type: 'button',
+              className: 'am-btn tiny',
+              disabled: Boolean(pending),
+              onClick: () => onOpenDiff(member),
+            },
+            'Diff',
+          )
+        : null,
+      !compact && member.role !== 'coordinator' && member.state !== 'killed'
+        ? h(
+            'button',
+            {
+              type: 'button',
+              className: 'am-btn tiny',
+              disabled: Boolean(pending),
+              title: '保留工作树并轮换到全新上下文会话',
+              onClick: () =>
+                void run('轮换会话', async () => {
+                  await s.swarmAction(
+                    swarmId,
+                    `/members/${encodeURIComponent(member.name)}/rollover`,
+                    {},
+                  );
+                  await s.refreshSwarms();
+                }),
+            },
+            '轮换',
+          )
+        : null,
+      !compact && member.role !== 'coordinator' && member.state !== 'killed'
+        ? h(
+            'button',
+            {
+              type: 'button',
+              className: 'am-btn tiny danger',
+              disabled: Boolean(pending),
+              title: '停止该成员及其分发的子 Agent（保留工作树）',
+              onClick: () =>
+                void run('移除成员', async () => {
+                  await s.swarmAction(
+                    swarmId,
+                    `/members/${encodeURIComponent(member.name)}/retire`,
+                    {},
+                  );
+                  await s.refreshSwarms();
+                }),
+            },
+            '移除',
+          )
+        : null,
+    ),
+  );
+}

@@ -1,11 +1,8 @@
 import { readFile, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { AcpPermissionPolicy, AcpPromptContent } from '@agent-mesh/acp-core';
 import type { CordisLikeContext } from './dsh-bridge.js';
-import { isAcpPermissionPolicy } from './permissions.js';
 import { readBuildInfo } from './build-info.js';
 import {
-  normalizePromptContent,
   type AgentMeshPluginConfig,
   type AgentMeshService,
   type MeshEvent,
@@ -13,8 +10,8 @@ import {
   type PermissionResolution,
 } from './service.js';
 import { buildSkillCatalogPayload } from './skill-catalog-view.js';
-import type { SwarmService, SwarmSlotPreference } from './swarm-service.js';
-import { SwarmError, type SwarmPostKind } from '@agent-mesh/swarm';
+import type { SwarmService } from './swarm-service.js';
+import { SwarmError } from '@agent-mesh/swarm';
 import {
   inspectSkillSync,
   readCatalogEntry,
@@ -22,8 +19,21 @@ import {
   syncSkills,
   type SkillSyncScope,
 } from '@agent-mesh/skill-sync';
+import {
+  extractHostName,
+  HttpError,
+  optionalBoolean,
+  optionalString,
+  parsePromptContent,
+  permissionPolicyFrom,
+  readJsonBody,
+  readPromptText,
+  requiredString,
+  sendJson,
+  sendStatic,
+} from './web-http.js';
+import { handleSwarmRoutes } from './web-swarm-routes.js';
 
-const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const SSE_HEARTBEAT_MS = 25_000;
 const SSE_DELTA_COALESCE_MS = 16;
 /**
@@ -34,134 +44,6 @@ const SSE_DELTA_COALESCE_MS = 16;
  * (~4 bytes/minute) keeps the connection provably active and costs nothing.
  */
 const ASK_HEARTBEAT_MS = 15_000;
-
-class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
-  const buf = Buffer.from(JSON.stringify(body), 'utf8');
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'content-length': buf.byteLength,
-    'cache-control': 'no-store',
-  });
-  res.end(buf);
-}
-
-function sendStatic(
-  req: IncomingMessage,
-  res: ServerResponse,
-  contentType: string,
-  body: Buffer,
-  etag: string,
-): void {
-  if (req.headers['if-none-match'] === etag) {
-    res.writeHead(304, { etag, 'cache-control': 'no-cache' });
-    res.end();
-    return;
-  }
-  res.writeHead(200, {
-    'content-type': contentType,
-    'content-length': body.byteLength,
-    etag,
-    'cache-control': 'no-cache',
-  });
-  res.end(body);
-}
-
-function extractHostName(rawHost: string | string[] | undefined): string {
-  const value = Array.isArray(rawHost) ? rawHost[0] ?? '' : rawHost ?? '';
-  const trimmed = value.trim().toLowerCase();
-  if (trimmed.startsWith('[')) {
-    const end = trimmed.indexOf(']');
-    if (end > 0) return trimmed.slice(1, end);
-  }
-  return trimmed.replace(/:\d+$/, '');
-}
-
-async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    total += buf.length;
-    if (total > MAX_BODY_BYTES) {
-      throw new HttpError(413, 'Request body too large.');
-    }
-    chunks.push(buf);
-  }
-  const raw = Buffer.concat(chunks).toString('utf8').trim();
-  if (!raw) return {};
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    throw new HttpError(400, 'Request body must be valid JSON.');
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new HttpError(400, 'Request body must be a JSON object.');
-  }
-  return parsed as Record<string, unknown>;
-}
-
-function requiredString(obj: Record<string, unknown>, key: string): string {
-  const val = obj[key];
-  if (typeof val !== 'string' || !val.trim()) {
-    throw new HttpError(400, `Missing required string field '${key}'.`);
-  }
-  return val;
-}
-
-function optionalString(obj: Record<string, unknown>, key: string): string | undefined {
-  const val = obj[key];
-  return typeof val === 'string' && val.trim() ? val : undefined;
-}
-
-/**
- * Destructive flags are never coerced: Boolean("false") is true, which would turn a
- * safety check into a real merge/force-delete. Missing values use the safe default.
- */
-function optionalBoolean(obj: Record<string, unknown>, key: string, fallback: boolean): boolean {
-  const val = obj[key];
-  if (val === undefined) return fallback;
-  if (typeof val !== 'boolean') {
-    throw new HttpError(400, `Field '${key}' must be a boolean.`);
-  }
-  return val;
-}
-
-function permissionPolicyFrom(service: AgentMeshService, value: unknown): AcpPermissionPolicy {
-  if (value === undefined) return service.getSettings().defaultPermissionPolicy;
-  if (!isAcpPermissionPolicy(value)) {
-    throw new HttpError(
-      400,
-      "Field 'permissionPolicy' must be one of 'ask_user', 'auto_allow', 'read_only', 'deny_all'.",
-    );
-  }
-  return value;
-}
-
-function parsePromptContent(body: Record<string, unknown>): AcpPromptContent[] {
-  try {
-    return normalizePromptContent(body.content);
-  } catch (error) {
-    throw new HttpError(400, error instanceof Error ? error.message : String(error));
-  }
-}
-
-function readPromptText(body: Record<string, unknown>, content: AcpPromptContent[]): string {
-  const prompt = typeof body.prompt === 'string' ? body.prompt : '';
-  if (!prompt.trim() && content.length === 0) {
-    throw new HttpError(400, "Missing required string field 'prompt'.");
-  }
-  return prompt;
-}
 
 /** Drops `recentEvents`; everything else on the session stays exactly as it is. */
 function liteSessionView(view: MeshSessionView): Record<string, unknown> {
@@ -200,52 +82,6 @@ function withSessionView(service: AgentMeshService, event: unknown): unknown {
   const view = service.getSession(sessionId, { includeEvents: false });
   return view ? { ...(event as object), view: liteSessionView(view) } : event;
 }
-
-function stringList(value: unknown): string[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const out = value.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()));
-  return out.length > 0 ? out : undefined;
-}
-
-/**
- * verifyCommands are executed by the host gate, so empty/shell-looking entries must reach the
- * validator instead of being silently dropped here; it fails closed with a 400.
- */
-function verifyCommandList(value: unknown): string[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  return value.filter((item): item is string => typeof item === 'string');
-}
-
-function parseSwarmSlots(value: unknown): SwarmSlotPreference[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const out: SwarmSlotPreference[] = [];
-  for (const item of value) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-    const rec = item as Record<string, unknown>;
-    const adapterId = optionalString(rec, 'adapterId');
-    if (!adapterId) continue;
-    const permission =
-      rec.permission === 'read_only' || rec.permission === 'workspace_full'
-        ? rec.permission
-        : undefined;
-    const workspaceMode =
-      rec.workspaceMode === 'inherit' || rec.workspaceMode === 'worktree'
-        ? rec.workspaceMode
-        : undefined;
-    out.push({
-      adapterId,
-      ...(optionalString(rec, 'name') ? { name: optionalString(rec, 'name') } : {}),
-      ...(optionalString(rec, 'model') ? { model: optionalString(rec, 'model') } : {}),
-      ...(optionalString(rec, 'reasoningEffort')
-        ? { reasoningEffort: optionalString(rec, 'reasoningEffort') }
-        : {}),
-      ...(permission ? { permission } : {}),
-      ...(workspaceMode ? { workspaceMode } : {}),
-    });
-  }
-  return out.length > 0 ? out : undefined;
-}
-
 
 export function registerDshWebPanel(
   ctx: CordisLikeContext,
@@ -875,239 +711,7 @@ export function registerDshWebPanel(
         return;
       }
 
-      if (pathname === '/agent-mesh/api/swarms') {
-        if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
-        if (method === 'GET') {
-          // Detail is inlined so a client renders every swarm with one request instead of N+1.
-          // Recovered swarms are read-only crash forensics: display only, never auto-resumed.
-          sendJson(res, 200, {
-            swarms: swarmService.listDetails(),
-            recovered: await swarmService.listRecoveredSwarms(),
-          });
-          return;
-        }
-        if (method === 'POST') {
-          const body = await readJsonBody(req);
-          const permissionCeiling =
-            body.permissionCeiling === 'read_only' || body.permissionCeiling === 'workspace_full'
-              ? body.permissionCeiling
-              : undefined;
-          const verifyTimeoutMs =
-            typeof body.verifyTimeoutMs === 'number' &&
-            Number.isFinite(body.verifyTimeoutMs) &&
-            body.verifyTimeoutMs > 0
-              ? body.verifyTimeoutMs
-              : undefined;
-          const loopPolicyRaw =
-            body.loopPolicy && typeof body.loopPolicy === 'object' && !Array.isArray(body.loopPolicy)
-              ? (body.loopPolicy as Record<string, unknown>)
-              : undefined;
-          const posIntOpt = (value: unknown): number | undefined =>
-            typeof value === 'number' && Number.isFinite(value) && value >= 1
-              ? Math.floor(value)
-              : undefined;
-          const loopPolicy = loopPolicyRaw
-            ? {
-                ...(posIntOpt(loopPolicyRaw.textOnlySoftWarnHops) !== undefined
-                  ? { textOnlySoftWarnHops: posIntOpt(loopPolicyRaw.textOnlySoftWarnHops) }
-                  : {}),
-                ...(posIntOpt(loopPolicyRaw.textOnlyHardPauseHops) !== undefined
-                  ? { textOnlyHardPauseHops: posIntOpt(loopPolicyRaw.textOnlyHardPauseHops) }
-                  : {}),
-                ...(posIntOpt(loopPolicyRaw.pairHardCap) !== undefined
-                  ? { pairHardCap: posIntOpt(loopPolicyRaw.pairHardCap) }
-                  : {}),
-                ...(posIntOpt(loopPolicyRaw.maxReviewRoundsPerPair) !== undefined
-                  ? { maxReviewRoundsPerPair: posIntOpt(loopPolicyRaw.maxReviewRoundsPerPair) }
-                  : {}),
-              }
-            : undefined;
-          const coordinatorSessionId = optionalString(body, 'coordinatorSessionId');
-          const coordinatorAdapterId = optionalString(body, 'coordinatorAdapterId');
-          if (!coordinatorSessionId && !coordinatorAdapterId) {
-            throw new HttpError(
-              400,
-              "Missing required string field 'coordinatorSessionId' or 'coordinatorAdapterId'.",
-            );
-          }
-          const coordinatorPermissionPolicy =
-            body.coordinatorPermissionPolicy === 'auto_allow' ||
-            body.coordinatorPermissionPolicy === 'read_only' ||
-            body.coordinatorPermissionPolicy === 'deny_all' ||
-            body.coordinatorPermissionPolicy === 'ask_user'
-              ? body.coordinatorPermissionPolicy
-              : undefined;
-          const slots = parseSwarmSlots(body.slots);
-          const started = await swarmService.start({
-            ...(coordinatorSessionId ? { coordinatorSessionId } : {}),
-            ...(coordinatorAdapterId ? { coordinatorAdapterId } : {}),
-            ...(optionalString(body, 'cwd') ? { cwd: optionalString(body, 'cwd') } : {}),
-            ...(optionalString(body, 'coordinatorModelId')
-              ? { coordinatorModelId: optionalString(body, 'coordinatorModelId') }
-              : {}),
-            ...(optionalString(body, 'coordinatorReasoningEffort')
-              ? { coordinatorReasoningEffort: optionalString(body, 'coordinatorReasoningEffort') }
-              : {}),
-            ...(optionalString(body, 'coordinatorModeId')
-              ? { coordinatorModeId: optionalString(body, 'coordinatorModeId') }
-              : {}),
-            ...(coordinatorPermissionPolicy ? { coordinatorPermissionPolicy } : {}),
-            goal: requiredString(body, 'goal'),
-            ...(optionalString(body, 'charter') ? { charter: optionalString(body, 'charter') } : {}),
-            ...(optionalString(body, 'title') ? { title: optionalString(body, 'title') } : {}),
-            ...(stringList(body.allowedAdapters) ? { allowedAdapters: stringList(body.allowedAdapters) } : {}),
-            ...(slots ? { slots } : {}),
-            ...(permissionCeiling ? { permissionCeiling } : {}),
-            ...(verifyCommandList(body.verifyCommands)
-              ? { verifyCommands: verifyCommandList(body.verifyCommands) }
-              : {}),
-            ...(verifyTimeoutMs !== undefined ? { verifyTimeoutMs } : {}),
-            ...(loopPolicy && Object.keys(loopPolicy).length > 0 ? { loopPolicy } : {}),
-          });
-          sendJson(res, 201, started);
-          return;
-        }
-      }
-
-      const recoveredBoardMatch =
-        /^\/agent-mesh\/api\/swarms\/recovered\/([^/]+)\/board$/.exec(pathname);
-      if (recoveredBoardMatch && method === 'GET') {
-        if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
-        const swarmId = decodeURIComponent(recoveredBoardMatch[1]);
-        const fromSeqRaw = Number(url.searchParams.get('fromSeq'));
-        const limitRaw = Number(url.searchParams.get('limit'));
-        // Read-only: invalid ids throw SwarmError(INVALID_REQUEST) and map to 400 below.
-        const messages = await swarmService.readRecoveredBoard(swarmId, {
-          ...(Number.isFinite(fromSeqRaw) && fromSeqRaw >= 1
-            ? { fromSeq: Math.floor(fromSeqRaw) }
-            : {}),
-          ...(Number.isFinite(limitRaw) && limitRaw >= 1 ? { limit: Math.floor(limitRaw) } : {}),
-        });
-        sendJson(res, 200, { swarmId, messages });
-        return;
-      }
-
-      const swarmDetailMatch = /^\/agent-mesh\/api\/swarms\/([^/]+)$/.exec(pathname);
-      if (swarmDetailMatch && method === 'GET') {
-        if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
-        const swarmId = decodeURIComponent(swarmDetailMatch[1]);
-        let detail;
-        try {
-          detail = swarmService.detail(swarmId);
-        } catch (error) {
-          throw new HttpError(404, error instanceof Error ? error.message : String(error));
-        }
-        sendJson(res, 200, detail);
-        return;
-      }
-
-      const swarmSendMatch = /^\/agent-mesh\/api\/swarms\/([^/]+)\/send$/.exec(pathname);
-      if (swarmSendMatch && method === 'POST') {
-        if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
-        const swarmId = decodeURIComponent(swarmSendMatch[1]);
-        const body = await readJsonBody(req);
-        const kind = optionalString(body, 'kind');
-        const priority = optionalString(body, 'priority');
-        const slots = parseSwarmSlots(body.slots);
-        const result = await swarmService.send(swarmId, {
-          body: requiredString(body, 'body'),
-          ...(kind ? { kind: kind as SwarmPostKind } : {}),
-          ...(stringList(body.mentions) ? { mentions: stringList(body.mentions) } : {}),
-          ...(priority === 'normal' || priority === 'urgent' ? { priority } : {}),
-          ...(typeof body.replyToSeq === 'number' ? { replyToSeq: body.replyToSeq } : {}),
-          ...(optionalString(body, 'idempotencyKey')
-            ? { idempotencyKey: optionalString(body, 'idempotencyKey') }
-            : {}),
-          ...(slots ? { slots } : {}),
-        });
-        sendJson(res, 200, {
-          seq: result.message.seq,
-          plannedWakes: result.plannedWakes,
-          skipped: result.skipped,
-          warnings: result.warnings,
-          breakers: result.breakers,
-        });
-        return;
-      }
-
-      const swarmRefillMatch = /^\/agent-mesh\/api\/swarms\/([^/]+)\/refill$/.exec(pathname);
-      if (swarmRefillMatch && method === 'POST') {
-        if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
-        const swarmId = decodeURIComponent(swarmRefillMatch[1]);
-        const body = await readJsonBody(req);
-        const extra = typeof body.extra === 'number' && Number.isFinite(body.extra) ? body.extra : undefined;
-        const snapshot = await swarmService.refill(swarmId, extra);
-        sendJson(res, 200, { swarm: snapshot.swarm, budget: snapshot.budget });
-        return;
-      }
-
-      const swarmShutdownMatch = /^\/agent-mesh\/api\/swarms\/([^/]+)\/shutdown$/.exec(pathname);
-      if (swarmShutdownMatch && method === 'POST') {
-        if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
-        const swarmId = decodeURIComponent(swarmShutdownMatch[1]);
-        const result = await swarmService.shutdown(swarmId);
-        sendJson(res, 200, result);
-        return;
-      }
-
-      const swarmSpawnMemberMatch = /^\/agent-mesh\/api\/swarms\/([^/]+)\/members$/.exec(pathname);
-      if (swarmSpawnMemberMatch && method === 'POST') {
-        if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
-        const swarmId = decodeURIComponent(swarmSpawnMemberMatch[1]);
-        const body = await readJsonBody(req);
-        const permission =
-          body.permission === 'read_only' || body.permission === 'workspace_full'
-            ? body.permission
-            : undefined;
-        const workspaceMode =
-          body.workspaceMode === 'inherit' || body.workspaceMode === 'worktree'
-            ? body.workspaceMode
-            : undefined;
-        const spawned = await swarmService.spawnMember(swarmId, {
-          adapterId: requiredString(body, 'adapterId'),
-          brief: requiredString(body, 'brief'),
-          ...(optionalString(body, 'name') ? { name: optionalString(body, 'name') } : {}),
-          ...(optionalString(body, 'model') ? { model: optionalString(body, 'model') } : {}),
-          ...(optionalString(body, 'reasoningEffort')
-            ? { reasoningEffort: optionalString(body, 'reasoningEffort') }
-            : {}),
-          ...(permission ? { permission } : {}),
-          ...(workspaceMode ? { workspaceMode } : {}),
-          ...(optionalString(body, 'idempotencyKey')
-            ? { idempotencyKey: optionalString(body, 'idempotencyKey') }
-            : {}),
-        });
-        sendJson(res, 201, spawned);
-        return;
-      }
-
-      const swarmRolloverMatch = /^\/agent-mesh\/api\/swarms\/([^/]+)\/members\/([^/]+)\/rollover$/.exec(
-        pathname,
-      );
-      if (swarmRolloverMatch && method === 'POST') {
-        if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
-        const swarmId = decodeURIComponent(swarmRolloverMatch[1]);
-        const memberName = decodeURIComponent(swarmRolloverMatch[2]);
-        const body = await readJsonBody(req);
-        const result = await swarmService.rolloverMember(swarmId, memberName, {
-          ...(optionalString(body, 'handoff') ? { handoff: optionalString(body, 'handoff') } : {}),
-          ...(optionalString(body, 'resumePrompt')
-            ? { resumePrompt: optionalString(body, 'resumePrompt') }
-            : {}),
-        });
-        sendJson(res, 200, result);
-        return;
-      }
-
-      const swarmRetireMatch = /^\/agent-mesh\/api\/swarms\/([^/]+)\/members\/([^/]+)\/retire$/.exec(
-        pathname,
-      );
-      if (swarmRetireMatch && method === 'POST') {
-        if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
-        const swarmId = decodeURIComponent(swarmRetireMatch[1]);
-        const memberName = decodeURIComponent(swarmRetireMatch[2]);
-        const result = await swarmService.retireMember(swarmId, memberName);
-        sendJson(res, 200, result);
+      if (await handleSwarmRoutes(req, res, url, method, swarmService)) {
         return;
       }
 
