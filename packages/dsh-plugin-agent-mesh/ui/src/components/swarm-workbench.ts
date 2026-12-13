@@ -84,6 +84,11 @@ function memberFromResponse(value: unknown): SwarmMemberRecord | null {
 export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   const s = useMeshStore();
   const full = props.variant === 'full';
+  // The dock carries its DSH session; the full board page falls back to the host's current one.
+  const dshSessionId =
+    props.sessionId ||
+    s.splitSessionId ||
+    String(getSessionsService()?.list?.getSnapshot?.()?.current || '');
   const [boardFilter, setBoardFilter] = React.useState('all');
   const [boardMember, setBoardMember] = React.useState<string | null>('');
   const [boardQuery, setBoardQuery] = React.useState('');
@@ -129,8 +134,16 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     setPostText(`@${member.name} 先用 ${invoke} 与我确认目标与边界，确认后再按分工开始。`);
     setTab('board');
   };
+  // The left main conversation owns the focus; the graph and roster highlight the same member.
+  const focusMemberName = dshSessionId ? s.focusedMemberName(dshSessionId) : '';
+  const focusMember = focusMemberName
+    ? orderedMembers.find((member) => member.name === focusMemberName) || null
+    : null;
+  const focusDrivesHighlight = Boolean(focusMember && focusMember.role !== 'coordinator');
   const inspectedMember =
-    orderedMembers.find((m) => m.name === s.rightInspectMember) ||
+    (focusDrivesHighlight
+      ? focusMember
+      : orderedMembers.find((m) => m.name === s.rightInspectMember) || focusMember) ||
     orderedMembers.find((m) => m.state === 'working') ||
     orderedMembers[0] ||
     null;
@@ -171,6 +184,8 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   };
 
   const inspectMember = (memberName: string, nextTab = 'activity') => {
+    // A graph/roster click is what switches the left main conversation to that member.
+    if (dshSessionId) s.focusSwarmMember(dshSessionId, memberName);
     s.setRightPaneState({ tab: nextTab, memberName });
     const target = orderedMembers.find((m) => m.name === memberName);
     if (target?.sessionId) void s.loadSessionHistory(target.sessionId);

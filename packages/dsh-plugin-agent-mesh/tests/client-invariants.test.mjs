@@ -3487,6 +3487,482 @@ test('member card and activity tab switch session versions in read-only mode wit
   }
 });
 
+
+/** Flattens every string a rendered element would paint, including nested components. */
+function deepText(node) {
+  if (node === null || node === undefined || node === false) return '';
+  if (typeof node === 'string') return node;
+  if (Array.isArray(node)) return node.map(deepText).join('');
+  if (typeof node === 'object' && Array.isArray(node.children)) {
+    return node.children.map(deepText).join('');
+  }
+  return '';
+}
+
+
+function graphNode(elements, memberName) {
+  return elements.find(
+    (element) =>
+      element.props.className === 'am-topo-node' &&
+      element.children.some(
+        (child) => child && child.type === 'title' && deepText(child).includes('@' + memberName),
+      ),
+  );
+}
+
+
+/** The shared fixture plus a worktree branch, which is what exposes the Diff entry. */
+function focusedSwarmDetail() {
+  const detail = swarmDetail();
+  const workerA = detail.members.find((member) => member.name === 'worker-a');
+  workerA.branch = 'mesh/worker-a';
+  workerA.worktreePath = 'D:/repo/.worktrees/worker-a';
+  return detail;
+}
+
+
+test('clicking a graph node focuses that member in the main conversation and highlights the same node', async () => {
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const { store, RightPaneSwarm, MeshConversation } = moduleExports.__testables;
+  seedStore(store);
+  store.swarms = [focusedSwarmDetail()];
+
+  const fetcher = stubFetch((url) => {
+    if (url === '/agent-mesh/api/sessions/acp-1') {
+      return jsonResponse({
+        session: {
+          id: 'acp-1',
+          adapterId: 'qoder',
+          status: 'idle',
+          recentEvents: [
+            { type: 'text_delta', sessionId: 'acp-1', text: '历史轨迹：已完成 lexer' },
+            {
+              type: 'tool_call',
+              sessionId: 'acp-1',
+              toolCallId: 'history-tool',
+              title: 'Read src/parser.ts',
+              status: 'completed',
+            },
+          ],
+        },
+      });
+    }
+    if (url === '/agent-mesh/api/sessions/acp-2') {
+      return jsonResponse({
+        session: { id: 'acp-2', adapterId: 'antigravity', status: 'idle', recentEvents: [] },
+      });
+    }
+    return jsonResponse({ ok: true });
+  });
+  try {
+    store.setRightPaneState({ mode: 'swarm', swarmId: 'swarm_1', tab: 'graph', memberName: null });
+    const pane = renderTree(RightPaneSwarm, { sessionId: 'dsh-1' });
+    const workerNode = graphNode(pane, 'worker-a');
+    assert.ok(workerNode, 'the collaboration graph must draw a clickable @worker-a node');
+    assert.equal(typeof workerNode.props.onClick, 'function');
+    workerNode.props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    assert.equal(store.focusedMemberName('dsh-1'), 'worker-a');
+    assert.equal(store.rightInspectMember, 'worker-a', 'the right pane inspects what it focused');
+    assert.equal(store.rightSwarmTab, 'activity');
+    assert.ok(
+      fetcher.calls.some((call) => call.url === '/agent-mesh/api/sessions/acp-1'),
+      'focusing a member that owns a session must load its history',
+    );
+    const feed = store.sessionFeedBySessionId.get('acp-1') || [];
+    assert.equal(feed.length, 2);
+    assert.ok(feed.some((entry) => entry.text.includes('历史轨迹：已完成 lexer')));
+
+    store.setRightPaneState({ tab: 'graph' });
+    const highlighted = renderTree(RightPaneSwarm, { sessionId: 'dsh-1' });
+    const selectedNodes = highlighted.filter(
+      (element) =>
+        element.props.className === 'am-topo-node' && element.props['data-selected'] === 'true',
+    );
+    assert.equal(selectedNodes.length, 1, 'exactly one graph node is the focused member');
+    assert.ok(deepText(selectedNodes[0]).includes('@worker-a'));
+    const selectedRoster = highlighted.filter(
+      (element) =>
+        element.props.className === 'am-topo-roster-item' &&
+        element.props['data-selected'] === 'true',
+    );
+    assert.equal(selectedRoster.length, 1, 'the member roster highlights the same focus');
+    assert.ok(deepText(selectedRoster[0]).includes('@worker-a'));
+
+    const left = renderTree(MeshConversation, { sessionId: 'dsh-1' });
+    const focusBar = left.find((element) => element.props['data-role'] === 'member-focus-bar');
+    assert.ok(focusBar, 'a focused worker renders its focus banner above the transcript');
+    assert.equal(focusBar.props['data-member'], 'worker-a');
+    assert.equal(focusBar.props['data-adapter'], 'qoder');
+    const focusText = left.map(deepText).join('');
+    for (const marker of ['@worker-a', 'Qoder CLI', '待命', 'mmodel_latest', 'mesh/worker-a']) {
+      assert.ok(focusText.includes(marker), 'focus banner must show ' + marker + ': ' + focusText);
+    }
+    assert.ok(
+      left.map(deepText).join('').includes('历史轨迹：已完成 lexer'),
+      'the left pane renders the focused member session history',
+    );
+
+    store.appendTurnEvent('acp-1', { type: 'text_delta', sessionId: 'acp-1', text: '实时增量片段' });
+    const streamingLeft = renderTree(MeshConversation, { sessionId: 'dsh-1' });
+    assert.ok(
+      streamingLeft.map(deepText).join('').includes('实时增量片段'),
+      'the focused view keeps receiving the live member feed',
+    );
+
+    store.setRightPaneState({ tab: 'graph' });
+    const coordinatorNode = graphNode(
+      renderTree(RightPaneSwarm, { sessionId: 'dsh-1' }),
+      'coordinator',
+    );
+    assert.ok(coordinatorNode);
+    coordinatorNode.props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(
+      store.focusedMemberName('dsh-1'),
+      'coordinator',
+      'clicking the coordinator returns focus to the main conversation',
+    );
+    const backLeft = renderTree(MeshConversation, { sessionId: 'dsh-1' });
+    assert.equal(
+      backLeft.some((element) => element.props['data-role'] === 'member-focus-bar'),
+      false,
+      'coordinator focus removes the worker banner',
+    );
+    assert.ok(
+      backLeft.some((element) => typeof element.type === 'function' && element.type.name === 'MeshComposer'),
+      'the coordinator main composer is back',
+    );
+
+    assert.equal(store.swarms[0].coordinatorSessionId, 'acp-2', 'focus never rewrites the coordinator session');
+    assert.equal(store.bindings['dsh-1'].acpSessionId, 'acp-1', 'focus never rewrites the saved binding');
+    assert.equal(
+      fetcher.calls.some((call) => call.url.includes('/bindings')),
+      false,
+      'focus is pure view state: no binding read or write',
+    );
+    assert.equal(fetcher.calls.some((call) => call.url.includes('/ask')), false);
+  } finally {
+    fetcher.restore();
+  }
+});
+
+
+test('a focused worker banner offers Diff and returns to the coordinator without touching routing or bindings', async () => {
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const { store, MeshConversation, SwarmMemberFocusView } = moduleExports.__testables;
+  seedStore(store);
+  store.swarms = [focusedSwarmDetail()];
+  const fetcher = stubFetch((url) => {
+    if (url === '/agent-mesh/api/sessions/acp-1/diff') {
+      return jsonResponse({
+        branch: 'mesh/worker-a',
+        diffText: 'diff --git a/src/parser.ts b/src/parser.ts\n+const lexer = 1;',
+      });
+    }
+    if (url === '/agent-mesh/api/sessions/acp-1') {
+      return jsonResponse({ session: { id: 'acp-1', recentEvents: [] } });
+    }
+    return jsonResponse({ ok: true });
+  });
+  try {
+    assert.equal(store.focusSwarmMember('dsh-1', 'worker-a'), true);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const member = store.swarms[0].members.find((entry) => entry.name === 'worker-a');
+    createdElements.length = 0;
+    hookIndex = 0;
+    hookState.length = 0;
+    SwarmMemberFocusView({ member, onBack() {} });
+    const focusView = createdElements.slice();
+    const diffButton = findElement(
+      focusView,
+      (element) => element.props['data-role'] === 'member-focus-diff',
+    );
+    assert.ok(diffButton, 'a member with a worktree exposes the Diff entry');
+    diffButton.props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.ok(
+      fetcher.calls.some((call) => call.url === '/agent-mesh/api/sessions/acp-1/diff'),
+      'Diff reuses the existing session diff endpoint',
+    );
+    createdElements.length = 0;
+    hookIndex = 0; // same hookState: this is a re-render of the same mounted focus pane
+    SwarmMemberFocusView({ member, onBack() {} });
+    const withDiff = createdElements.slice();
+    const diffBox = findElement(withDiff, (element) => element.props.className === 'am-diff-box');
+    assert.ok(diffBox && deepText(diffBox).includes('+const lexer = 1;'));
+
+    const note = withDiff.find((element) => element.props.className === 'am-focus-note');
+    assert.ok(note, 'the focused worker composer explains the routing limit');
+    const noteText = deepText(note);
+    assert.ok(noteText.includes('后续票'));
+    assert.ok(noteText.includes('返回协调者'));
+    const disabledInput = withDiff.find(
+      (element) =>
+        element.type === 'input' &&
+        element.props.disabled === true &&
+        String(element.props['aria-label'] || '').includes('发送已禁用'),
+    );
+    assert.ok(
+      disabledInput,
+      'the input must be disabled rather than silently sending messages to the coordinator',
+    );
+    assert.ok(
+      withDiff.every(
+        (element) => !(typeof element.type === 'function' && element.type.name === 'MeshComposer'),
+      ),
+      'no routing composer may be mounted while a worker is focused',
+    );
+
+    const wired = renderTree(MeshConversation, { sessionId: 'dsh-1' });
+    const back = wired.find((element) => element.props['data-role'] === 'member-focus-back');
+    assert.ok(back);
+    assert.equal(deepText(back), '返回协调者');
+    back.props.onClick();
+    assert.equal(store.memberFocusBySession.size, 0);
+    assert.equal(store.rightInspectMember, null);
+    assert.equal(store.focusedMemberName('dsh-1'), 'coordinator');
+    const after = renderTree(MeshConversation, { sessionId: 'dsh-1' });
+    assert.equal(after.some((element) => element.props['data-role'] === 'member-focus-bar'), false);
+    assert.ok(
+      after.some((element) => typeof element.type === 'function' && element.type.name === 'MeshComposer'),
+    );
+
+    assert.equal(store.swarms[0].coordinatorSessionId, 'acp-2');
+    assert.equal(store.bindings['dsh-1'].acpSessionId, 'acp-1');
+    assert.equal(fetcher.calls.some((call) => call.url.includes('/bindings')), false);
+  } finally {
+    fetcher.restore();
+  }
+});
+
+
+test('member focus falls back to the coordinator on a vanished member, another DSH session, or a closed swarm', () => {
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const { store, MeshConversation } = moduleExports.__testables;
+  seedStore(store);
+  // Bind the DSH session to the coordinator's session, so the swarm stays resolvable after a worker vanishes.
+  store.boundSessionByPair.set('dsh-1:qoder', 'acp-2');
+  const fetcher = stubFetch(() => jsonResponse({ session: { recentEvents: [] } }));
+  try {
+    assert.equal(store.focusSwarmMember('dsh-1', 'worker-a'), true);
+    assert.equal(store.focusedMemberName('dsh-1'), 'worker-a');
+
+    // 1. The focused member disappears from the swarm: the pin is pruned, the view falls back.
+    store.swarms = [
+      {
+        ...store.swarms[0],
+        members: store.swarms[0].members.filter((member) => member.name !== 'worker-a'),
+      },
+    ];
+    assert.equal(store.pruneSwarmFocus(), true);
+    assert.equal(store.memberFocusBySession.size, 0);
+    assert.equal(store.focusedMemberName('dsh-1'), 'coordinator');
+    assert.equal(
+      renderTree(MeshConversation, { sessionId: 'dsh-1' }).some(
+        (element) => element.props['data-role'] === 'member-focus-bar',
+      ),
+      false,
+    );
+
+    // 2. Focus is per DSH session, so another session keeps its own default (coordinator).
+    store.swarms = [swarmDetail()];
+    assert.equal(store.focusSwarmMember('dsh-1', 'worker-b'), true);
+    assert.equal(store.focusedMemberName('dsh-1'), 'worker-b');
+    assert.equal(store.focusedMemberName('dsh-2'), '');
+    assert.equal(
+      renderTree(MeshConversation, { sessionId: 'dsh-2' }).some(
+        (element) => element.props['data-role'] === 'member-focus-bar',
+      ),
+      false,
+    );
+
+    // 3. A pin left over from another swarm never leaks into the new swarm.
+    store.memberFocusBySession.set('dsh-1', { swarmId: 'swarm_other', memberName: 'worker-b' });
+    assert.equal(store.focusedMemberName('dsh-1'), 'coordinator');
+
+    // 4. Closing the swarm releases the pin and the takeover returns to the coordinator.
+    store.focusSwarmMember('dsh-1', 'worker-b');
+    store.applySwarmEvent({ type: 'swarm_shutdown', swarmId: 'swarm_1' });
+    assert.equal(store.swarms.length, 0);
+    assert.equal(store.memberFocusBySession.size, 0);
+    assert.equal(store.focusedMemberName('dsh-1'), '');
+    assert.equal(
+      renderTree(MeshConversation, { sessionId: 'dsh-1' }).some(
+        (element) => element.props['data-role'] === 'member-focus-bar',
+      ),
+      false,
+    );
+    assert.equal(store.bindings['dsh-1'].acpSessionId, 'acp-1', 'falling back never clears the saved binding');
+    assert.equal(fetcher.calls.some((call) => call.url.includes('/bindings')), false);
+  } finally {
+    fetcher.restore();
+  }
+});
+
+
+test('system prompt wrappers fold into compact cards and expand to the untouched original text', () => {
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const { store, TranscriptView, SystemWrapperCard, splitSystemWrappers, summarizeSystemWrapper } =
+    moduleExports.__testables;
+
+  const rawProtocol = [
+    '<swarm_protocol role="worker" name="worker-a">',
+    'You are a member of an Agent Mesh swarm.',
+    'Never call wait_agent.',
+    '</swarm_protocol>',
+  ].join('\n');
+  const rawCharter = '\u003cswarm_charter\u003e\nShared contract / boundaries:\nkeep edits scoped.\n\u003c/swarm_charter\u003e';
+  const rawDelta = [
+    '\u003cswarm_board_delta from_seq="1" to_seq="3"\u003e',
+    'The messages below were posted since your last turn.',
+    '#2 · coordinator · directive · worker-a',
+    '继续实现 parser',
+    '\u003c/swarm_board_delta\u003e',
+  ].join('\n');
+  const rawHandoff = [
+    '\u003crollover_handoff member="worker-a" branch="mesh/worker-a"\u003e',
+    'Your ACP session was rotated to a fresh context window.',
+    '\u003c/rollover_handoff\u003e',
+  ].join('\n');
+
+  const segments = splitSystemWrappers(
+    '前言\n\n' + rawProtocol + '\n\n中间说明\n\n' + rawCharter + '\n\n' + rawDelta + '\n\n' + rawHandoff + '\n\n最终结论',
+  );
+  assert.deepEqual(
+    segments.map((segment) => segment.kind),
+    ['text', 'wrapper', 'text', 'wrapper', 'wrapper', 'wrapper', 'text'],
+    'every closed wrapper becomes its own segment, surrounding prose stays visible',
+  );
+  assert.equal(segments[1].tag, 'swarm_protocol');
+  assert.equal(segments[1].raw, rawProtocol, 'the raw wrapper is preserved byte for byte');
+  assert.equal(segments[1].body.includes('\u003cswarm_protocol'), false);
+  assert.equal(
+    summarizeSystemWrapper('swarm_board_delta', ' from_seq="1" to_seq="3"', '#1 a\n#2 b'),
+    '看板增量 #1-#3 · 2 行',
+  );
+  assert.equal(
+    summarizeSystemWrapper('swarm_protocol', ' role="worker" name="worker-a"', 'x'),
+    '协作协议 · worker-a · 1 行',
+  );
+  assert.deepEqual(
+    splitSystemWrappers('\u003cswarm_protocol role="worker"\u003estill streaming'),
+    [{ kind: 'text', text: '\u003cswarm_protocol role="worker"\u003estill streaming' }],
+    'an unclosed wrapper stays plain text instead of swallowing the rest of the answer',
+  );
+
+  const messages = [
+    { id: 'u-wrap', role: 'user', text: '把任务做完\n\n' + rawProtocol },
+    {
+      id: 'a-wrap',
+      role: 'assistant',
+      text:
+        rawCharter +
+        '\n\n中间说明\n\n' +
+        rawDelta +
+        '\n\n' +
+        rawHandoff +
+        '\n\n最终结论：已完成',
+    },
+  ];
+  const before = JSON.stringify(messages);
+  const fetcher = stubFetch(() => {
+    throw new Error('folding system wrappers must stay a pure render');
+  });
+  const notifications = [];
+  const originalNotify = store.notify;
+  store.notify = () => {
+    notifications.push(1);
+  };
+  try {
+    const tree = renderTree(TranscriptView, { messages, adapterId: 'qoder' });
+    const cards = tree.filter((element) => element.props.className === 'am-sys-wrap');
+    assert.equal(cards.length, 4, 'each injected wrapper folds into one compact card');
+    assert.deepEqual(cards.map((card) => card.props['data-open']), ['false', 'false', 'false', 'false']);
+    assert.equal(
+      tree.filter((element) => element.props.className === 'am-sys-wrap-raw').length,
+      0,
+      'a folded wrapper must not mount its raw text at all',
+    );
+    const painted = tree.map(deepText).join('');
+    assert.ok(painted.includes('最终结论：已完成'), 'the human answer stays readable');
+    assert.ok(painted.includes('中间说明'), 'prose around the wrappers stays visible');
+    assert.equal(painted.includes('You are a member of an Agent Mesh swarm.'), false);
+    assert.equal(painted.includes('Shared contract / boundaries:'), false);
+    assert.ok(painted.includes('系统注入 · 协作协议'));
+    assert.ok(painted.includes('看板增量'));
+    const userBubble = tree.find((element) => element.props.className === 'am-msg user');
+    assert.ok(userBubble, 'the injected prompt stays in the transcript');
+    assert.ok(
+      userBubble.children.some((child) => child && child.props && child.props.tag === 'swarm_protocol'),
+      'the injected wrapper stays inside the prompt bubble as a folded card',
+    );
+    assert.equal(JSON.stringify(messages), before, 'rendering never rewrites the message data');
+    assert.equal(fetcher.calls.length, 0);
+    assert.equal(notifications.length, 0);
+
+    createdElements.length = 0;
+    hookIndex = 0;
+    hookState.length = 0;
+    SystemWrapperCard({
+      tag: 'swarm_protocol',
+      attrs: ' role="worker" name="worker-a"',
+      body: 'You are a member of an Agent Mesh swarm.',
+      raw: rawProtocol,
+    });
+    assert.equal(
+      findElement(createdElements, (element) => element.props.className === 'am-sys-wrap')
+        .props['data-open'],
+      'false',
+      'a wrapper card starts folded',
+    );
+    const toggle = findElement(
+      createdElements,
+      (element) => element.props.className === 'am-sys-wrap-toggle',
+    );
+    assert.equal(toggle.props['aria-expanded'], 'false');
+    toggle.props.onClick();
+    createdElements.length = 0;
+    hookIndex = 0;
+    SystemWrapperCard({
+      tag: 'swarm_protocol',
+      attrs: ' role="worker" name="worker-a"',
+      body: 'You are a member of an Agent Mesh swarm.',
+      raw: rawProtocol,
+    });
+    assert.equal(
+      findElement(createdElements, (element) => element.props.className === 'am-sys-wrap')
+        .props['data-open'],
+      'true',
+    );
+    const expandedRaw = findElement(
+      createdElements,
+      (element) => element.props.className === 'am-sys-wrap-raw',
+    );
+    assert.ok(expandedRaw, 'expanding mounts the original wrapper text');
+    assert.equal(textOf(expandedRaw), rawProtocol, 'expansion shows the untouched original, tags included');
+    assert.equal(fetcher.calls.length, 0, 'expanding never touches the backend');
+    assert.equal(notifications.length, 0, 'expanding never touches the store');
+  } finally {
+    store.notify = originalNotify;
+    fetcher.restore();
+  }
+
+  const css = extractCssTemplate(readFileSync(path.join(uiDir, 'client.js'), 'utf8'));
+  assert.match(ruleBody(css, '.am-sys-wrap'), /border:0\.5px dashed/);
+  assert.match(ruleBody(css, '.am-sys-wrap-toggle'), /cursor:pointer/);
+  assert.match(ruleBody(css, '.am-sys-wrap-raw'), /overflow:auto/);
+  assert.match(ruleBody(css, '.am-focus-bar'), /--am-accent-tint/);
+  assert.match(ruleBody(css, '.am-focus-composer'), /dashed/);
+  assert.match(ruleBody(css, '.am-focus-input:disabled'), /cursor:not-allowed/);
+});
+
+
 test('the work graph lists interrupted swarms, mounts one only on click and offers 继续 per parked node', async () => {
   const moduleExports = loadClientModule();
   const ctx = createFakeCtx(SESSION_SERVICES);

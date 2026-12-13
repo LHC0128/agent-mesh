@@ -14,6 +14,7 @@ import { appCtx } from './host.js';
 import { displayAdapterName } from './marks.js';
 import { React } from './runtime.js';
 import { bindSkillCatalogNotifier } from './skill-catalog-state.js';
+import { SWARM_COORDINATOR } from './swarm-shared.js';
 import type { ManagedAcpSession, MeshSessionView, RecoveredSwarmView, SessionBindingRecord, SwarmDetailView, SwarmMemberRecord } from './contracts.js';
 
 function memberVersionKey(swarmId: string, memberName: string): string {
@@ -31,6 +32,16 @@ function findSwarmMember(
 ): SwarmMemberRecord | null {
   const detail = swarms.find((entry) => entry.swarm.id === swarmId);
   return detail?.members.find((member) => member.name === memberName) ?? null;
+}
+
+
+/** The swarm coordinator row: the default left-pane focus of its DSH session. */
+function findSwarmCoordinator(detail: SwarmDetailView): SwarmMemberRecord | null {
+  return (
+    detail.members.find((member) => member.role === 'coordinator') ??
+    detail.members.find((member) => member.name === SWARM_COORDINATOR) ??
+    null
+  );
 }
 
 export const store: MeshStore = {
@@ -77,6 +88,7 @@ export const store: MeshStore = {
   rightSwarmId: null,
   rightSwarmTab: 'graph',
   rightInspectMember: null,
+  memberFocusBySession: new Map(),
   swarmDraftBySession: new Map(),
   composerDrafts: new Map(),
   heroAnchors: new Map(),
@@ -355,6 +367,7 @@ export const store: MeshStore = {
       const data = await apiJson<AmSwarmsResponse>('/agent-mesh/api/swarms');
       this.swarms = data.swarms || [];
       this.recovered = data.recovered || [];
+      this.pruneSwarmFocus();
       this.notify();
     } catch (error) {
       this.reportError(error, '读取协同失败');
@@ -498,6 +511,61 @@ export const store: MeshStore = {
           (entry.members || []).some((m) => m.sessionId && candidateIds.has(m.sessionId)),
       ) || null
     );
+  },
+
+  focusedSwarmMember(dshSessionId) {
+    const detail = this.findSwarmForSession(dshSessionId);
+    if (!detail) return null;
+    const coordinator = findSwarmCoordinator(detail);
+    const focus = this.memberFocusBySession.get(dshSessionId);
+    // A pin from another swarm, or one whose member vanished, falls back to the coordinator.
+    if (!focus || focus.swarmId !== detail.swarm.id) return coordinator;
+    const member = detail.members.find((item) => item.name === focus.memberName);
+    if (!member || member.role === 'coordinator' || member.name === SWARM_COORDINATOR) {
+      return coordinator;
+    }
+    return member;
+  },
+
+  focusedMemberName(dshSessionId) {
+    return this.focusedSwarmMember(dshSessionId)?.name || '';
+  },
+
+  focusSwarmMember(dshSessionId, memberName) {
+    const detail = this.findSwarmForSession(dshSessionId);
+    if (!detail || !memberName) return false;
+    const member = detail.members.find((item) => item.name === memberName);
+    if (!member) return false;
+    const isCoordinator = member.role === 'coordinator' || member.name === SWARM_COORDINATOR;
+    if (isCoordinator) {
+      this.memberFocusBySession.delete(dshSessionId);
+    } else {
+      this.memberFocusBySession.set(dshSessionId, {
+        swarmId: detail.swarm.id,
+        memberName: member.name,
+      });
+    }
+    // Focus is pure view state: the binding and the swarm's coordinator session stay untouched.
+    this.notify();
+    if (!isCoordinator && member.sessionId) void this.loadSessionHistory(member.sessionId);
+    return true;
+  },
+
+  clearSwarmFocus(dshSessionId) {
+    if (this.memberFocusBySession.delete(dshSessionId)) this.notify();
+  },
+
+  pruneSwarmFocus() {
+    let changed = false;
+    for (const [dshSessionId, focus] of [...this.memberFocusBySession.entries()]) {
+      const detail = this.swarms.find((entry) => entry.swarm.id === focus.swarmId);
+      const member = detail?.members.find((item) => item.name === focus.memberName);
+      if (!detail || !member || member.role === 'coordinator' || member.name === SWARM_COORDINATOR) {
+        this.memberFocusBySession.delete(dshSessionId);
+        changed = true;
+      }
+    }
+    return changed;
   },
 
   setRightPaneState(patch) {
@@ -815,6 +883,8 @@ export const store: MeshStore = {
       this.swarms = this.swarms.filter((item) => item.swarm.id !== swarmId);
       this.swarmWarnings.delete(swarmId);
     }
+    // A closed swarm or a vanished member must release the left pane back to the coordinator.
+    this.pruneSwarmFocus();
     this.scheduleNotify();
     return true;
   },
