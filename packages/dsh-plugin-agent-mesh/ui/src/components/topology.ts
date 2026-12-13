@@ -28,6 +28,7 @@ export const TOPO_STATUS_META: Record<string, { label: string; color: string }> 
   waiting: { label: '待命中', color: '#22c55e' },
   queued: { label: '等待中', color: '#6b7280' },
   spawning: { label: '启动中', color: '#f59e0b' },
+  proposed: { label: '提案待审', color: '#9ca3af' },
   failed: { label: '失败', color: '#dc2626' },
   killed: { label: '已终止', color: '#9ca3af' },
 };

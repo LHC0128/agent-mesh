@@ -14,9 +14,27 @@ export interface SwarmDiffState {
   text: string;
 }
 
+/**
+ * Batch proposal controls shared by the graph and members tabs. The pane owns the feedback
+ * state and the HTTP actions; tabs stay pure render functions (no new hooks).
+ */
+export interface SwarmProposalActions {
+  autonomyMode: string;
+  setAutonomyMode: (mode: string) => void;
+  pending: string;
+  feedback: string;
+  setFeedback: (next: string) => void;
+  proposedMembers: SwarmMemberRecord[];
+  parkedMembers: SwarmMemberRecord[];
+  approve: (names: string[] | undefined, mode: 'start' | 'waiting') => void;
+  discard: (names: string[] | undefined) => void;
+  startParked: (name: string) => void;
+}
+
 export interface SwarmGraphTabProps {
   swarm: SwarmRecord;
   detail: SwarmDetailView;
+  proposals: SwarmProposalActions;
   orderedMembers: SwarmMemberRecord[];
   inspectedMember: SwarmMemberRecord | null;
   goalExpanded: boolean;
@@ -62,6 +80,7 @@ export interface SwarmMembersTabProps {
   s: MeshStore;
   swarm: SwarmRecord;
   detail: SwarmDetailView;
+  proposals: SwarmProposalActions;
   orderedMembers: SwarmMemberRecord[];
   inspectedMember: SwarmMemberRecord | null;
   tab: string;

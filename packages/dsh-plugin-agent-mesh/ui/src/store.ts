@@ -673,6 +673,8 @@ export const store: MeshStore = {
         board: [...entry.board, ...added],
         swarm: { ...entry.swarm, boardHeadSeq: ev.boardHeadSeq ?? entry.swarm.boardHeadSeq },
       });
+    } else if (ev.type === 'swarm_autonomy') {
+      this.patchSwarm(swarmId, { swarm: ev.swarm });
     } else if (ev.type === 'swarm_budget') {
       this.patchSwarm(swarmId, {
         budget: ev.budget,
