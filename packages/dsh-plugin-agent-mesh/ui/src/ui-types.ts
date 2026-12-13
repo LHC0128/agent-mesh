@@ -5,7 +5,7 @@
  */
 import type { AcpPermissionPolicy, AdapterCapabilitySnapshot, AdapterDetailView, AgentMeshSettings, ManagedAcpSession, ManagedAcpSessionStatus, MeshSessionView, PendingPermissionView, RecoveredSwarmView, SessionBindingSummary, SwarmBudget, SwarmPermission, SwarmWorkspaceMode, SwarmDetailView, SwarmMemberRecord, SwarmRecord } from './contracts.js';
 import type { AmChatMessage, AmDisplayAttachment, AmFeedItem, AmMessageSegment, AmNotice, AmQueueItem, AmRightPanePatch, AmSessionActivity, AmSwarmDraft, AmSwarmDraftSlot } from './ui-composer-types.js';
-import type { AgentMeshAdapterOverride, AmAvailableCommand, AmPairStats, AmPlanEntry, AmProbeReport, AmPromptContent, AmSkillSyncInspectionReport, AmStateSnapshot, AmSwarmEvent, AmSwarmStartInput, AmTokenTotals, AmTurnEvent, AmUsageSnapshot } from './ui-models.js';
+import type { AgentMeshAdapterOverride, AmAvailableCommand, AmMemberHistoryView, AmMemberVersionTranscript, AmPairStats, AmPlanEntry, AmProbeReport, AmPromptContent, AmSkillSyncInspectionReport, AmStateSnapshot, AmSwarmEvent, AmSwarmStartInput, AmTokenTotals, AmTurnEvent, AmUsageSnapshot } from './ui-models.js';
 
 /* ------------------------------------------------------------------ */
 /* Small shared utility types                                          */
@@ -570,6 +570,12 @@ export interface MeshStore {
   heroAnchors: Map<string, { top: number; height: number }>;
   sessionFeedBySessionId: Map<string, AmFeedItem[]>;
   hydratedFeedSessions: Set<string>;
+  /** Historical session version selected per `${swarmId}:${memberName}`; absent means active. */
+  memberVersionSelection: Map<string, number>;
+  /** Fetched read-only transcripts per `${swarmId}:${memberName}:${version}`. */
+  memberVersionTranscripts: Map<string, AmMemberVersionTranscript>;
+  memberVersionLoading: Set<string>;
+  memberVersionErrors: Map<string, string>;
   /** True once GET /api/bindings answered: a pair still empty afterwards has no saved history. */
   transcriptsLoaded: boolean;
   transcriptsLoading: Promise<void> | null;
@@ -624,6 +630,10 @@ export interface MeshStore {
   hydrateTranscripts(): Promise<void>;
   ensureTranscript(pair: string): void;
   loadSessionHistory(sessionId: string): Promise<void>;
+  selectedMemberVersion(swarmId: string, memberName: string): number;
+  selectMemberVersion(swarmId: string, memberName: string, version: number): void;
+  memberHistoryView(swarmId: string, memberName: string): AmMemberHistoryView | null;
+  loadMemberVersion(swarmId: string, memberName: string, version: number): Promise<void>;
   upsertSwarm(detail: SwarmDetailView): void;
   patchSwarm(swarmId: string, patch: Partial<SwarmDetailView>): boolean;
   patchSwarmMember(swarmId: string, member: SwarmMemberRecord): boolean;

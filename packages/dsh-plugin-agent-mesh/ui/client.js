@@ -1925,6 +1925,19 @@ button.am-board-pill:hover{filter:brightness(.96)}
   __name(skillCatalogStatusNode, "skillCatalogStatusNode");
 
   // packages/dsh-plugin-agent-mesh/ui/src/store.ts
+  function memberVersionKey(swarmId, memberName) {
+    return `${swarmId}:${memberName}`;
+  }
+  __name(memberVersionKey, "memberVersionKey");
+  function memberVersionTranscriptKey(swarmId, memberName, version) {
+    return `${memberVersionKey(swarmId, memberName)}:${version}`;
+  }
+  __name(memberVersionTranscriptKey, "memberVersionTranscriptKey");
+  function findSwarmMember(swarms, swarmId, memberName) {
+    const detail = swarms.find((entry) => entry.swarm.id === swarmId);
+    return detail?.members.find((member) => member.name === memberName) ?? null;
+  }
+  __name(findSwarmMember, "findSwarmMember");
   var store = {
     adapters: [],
     settings: null,
@@ -1974,6 +1987,10 @@ button.am-board-pill:hover{filter:brightness(.96)}
     heroAnchors: /* @__PURE__ */ new Map(),
     sessionFeedBySessionId: /* @__PURE__ */ new Map(),
     hydratedFeedSessions: /* @__PURE__ */ new Set(),
+    memberVersionSelection: /* @__PURE__ */ new Map(),
+    memberVersionTranscripts: /* @__PURE__ */ new Map(),
+    memberVersionLoading: /* @__PURE__ */ new Set(),
+    memberVersionErrors: /* @__PURE__ */ new Map(),
     transcriptsLoaded: false,
     transcriptsLoading: null,
     swarms: [],
@@ -2421,6 +2438,69 @@ button.am-board-pill:hover{filter:brightness(.96)}
         this.hydratedFeedSessions.delete(sessionId);
       }
     },
+    /** Selected historical version, or the member's active version when none is pinned. */
+    selectedMemberVersion(swarmId, memberName) {
+      const member = findSwarmMember(this.swarms, swarmId, memberName);
+      return this.memberVersionSelection.get(memberVersionKey(swarmId, memberName)) ?? member?.activeVersion ?? 1;
+    },
+    /**
+     * Pins the read-only view of one member to a historical version. Selecting the active version
+     * clears the pin and restores the live feed; no ACP call is ever made from this path.
+     */
+    selectMemberVersion(swarmId, memberName, version) {
+      const member = findSwarmMember(this.swarms, swarmId, memberName);
+      if (!member || !Number.isInteger(version) || version < 1) return;
+      const activeVersion = member.activeVersion ?? 1;
+      if (!(member.sessionHistory ?? []).some((entry) => entry.version === version)) return;
+      const key = memberVersionKey(swarmId, memberName);
+      if (version === activeVersion) this.memberVersionSelection.delete(key);
+      else this.memberVersionSelection.set(key, version);
+      this.notify();
+      if (version !== activeVersion) {
+        void this.loadMemberVersion(swarmId, memberName, version);
+      } else if (member.sessionId) {
+        void this.loadSessionHistory(member.sessionId);
+      }
+    },
+    /** Read-only projection for the activity tab; null while the active (live) version is selected. */
+    memberHistoryView(swarmId, memberName) {
+      const member = findSwarmMember(this.swarms, swarmId, memberName);
+      if (!member) return null;
+      const selectedVersion = this.selectedMemberVersion(swarmId, memberName);
+      if (selectedVersion === (member.activeVersion ?? 1)) return null;
+      const meta = (member.sessionHistory ?? []).find((entry) => entry.version === selectedVersion);
+      if (!meta) return null;
+      const key = memberVersionTranscriptKey(swarmId, memberName, selectedVersion);
+      const transcript = this.memberVersionTranscripts.get(key);
+      return {
+        version: selectedVersion,
+        sessionId: transcript?.sessionId ?? meta.sessionId,
+        worktreeCommit: transcript?.worktreeCommit ?? meta.worktreeCommit,
+        reason: transcript?.reason ?? meta.reason,
+        createdAt: transcript?.createdAt ?? meta.createdAt,
+        loading: this.memberVersionLoading.has(key),
+        error: this.memberVersionErrors.get(key) || "",
+        events: transcript?.events ?? []
+      };
+    },
+    async loadMemberVersion(swarmId, memberName, version) {
+      const key = memberVersionTranscriptKey(swarmId, memberName, version);
+      if (this.memberVersionTranscripts.has(key) || this.memberVersionLoading.has(key)) return;
+      this.memberVersionLoading.add(key);
+      this.memberVersionErrors.delete(key);
+      this.notify();
+      try {
+        const data = await apiJson(
+          `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/members/${encodeURIComponent(memberName)}/versions/${version}`
+        );
+        this.memberVersionTranscripts.set(key, data);
+      } catch (error) {
+        this.memberVersionErrors.set(key, describeError(error, "读取历史版本失败"));
+      } finally {
+        this.memberVersionLoading.delete(key);
+        this.notify();
+      }
+    },
     /**
      * Every state snapshot is lite, and lite strips binding messages. A page that was reloaded or
      * reopened therefore starts with no transcript in memory while the conversation still sits on
@@ -2503,6 +2583,13 @@ button.am-board-pill:hover{filter:brightness(.96)}
       if (!entry) return false;
       if (ev.type === "swarm_member_state") {
         if (!this.patchSwarmMember(swarmId, ev.member)) return false;
+      } else if (ev.type === "swarm_member_rollover") {
+        if (!this.patchSwarmMember(swarmId, ev.member)) return false;
+        const key = memberVersionKey(swarmId, ev.member.name);
+        this.memberVersionSelection.delete(key);
+        for (const transcriptKey of Array.from(this.memberVersionTranscripts.keys())) {
+          if (transcriptKey.startsWith(`${key}:`)) this.memberVersionTranscripts.delete(transcriptKey);
+        }
       } else if (ev.type === "swarm_board_posted") {
         const seen = new Set(entry.board.map((post) => post.seq));
         const added = [ev.message, ...ev.breakerMessages || []].filter(
@@ -7026,6 +7113,67 @@ ${newText.slice(0, 4e3)}`);
   }
   __name(SkillBoardTab, "SkillBoardTab");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/swarm-history.ts
+  function buildHistoryFeed(events, sessionId) {
+    const feed = [];
+    let seq = 0;
+    const nextId = /* @__PURE__ */ __name(() => `history-${sessionId}-${++seq}`, "nextId");
+    const appendText = /* @__PURE__ */ __name((role, text) => {
+      const last = feed[feed.length - 1];
+      if (last && last.role === role) {
+        feed[feed.length - 1] = { ...last, text: last.text + text };
+        return;
+      }
+      feed.push({ id: nextId(), role, text });
+    }, "appendText");
+    for (const event of events) {
+      switch (event.type) {
+        case "thought_delta":
+          appendText("thought", event.text);
+          break;
+        case "text_delta":
+          appendText("assistant", event.text);
+          break;
+        case "tool_call":
+          feed.push({
+            id: event.toolCallId || nextId(),
+            role: "tool",
+            text: event.title || event.kind || "工具调用",
+            toolCallId: event.toolCallId,
+            ...event.status ? { status: event.status } : {},
+            ...event.kind ? { kind: event.kind } : {},
+            ...event.content ? { content: event.content } : {}
+          });
+          break;
+        case "tool_update": {
+          const index = feed.findIndex(
+            (message) => message.role === "tool" && message.toolCallId === event.toolCallId
+          );
+          if (index >= 0) {
+            feed[index] = {
+              ...feed[index],
+              ...event.title ? { text: event.title } : {},
+              ...event.status ? { status: event.status } : {},
+              ...event.content ? { content: event.content } : {}
+            };
+          }
+          break;
+        }
+        case "permission_requested":
+          feed.push({ id: nextId(), role: "tool", text: `等待授权：${event.title}`, status: "pending" });
+          break;
+        default:
+          break;
+      }
+    }
+    return feed;
+  }
+  __name(buildHistoryFeed, "buildHistoryFeed");
+  function shortCommit(commit) {
+    return commit ? commit.slice(0, 12) : "未捕获";
+  }
+  __name(shortCommit, "shortCommit");
+
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-activity-tab.ts
   function SwarmActivityTab(props) {
     const {
@@ -7036,11 +7184,19 @@ ${newText.slice(0, 4e3)}`);
       postText,
       setPostText,
       pending,
+      selectedVersion,
+      versionView,
+      versionFeed,
+      onSelectVersion,
       sendPost,
       inspectMember,
       openMemberDiff,
       diffState
     } = props;
+    const versions = inspectedMember?.sessionHistory ?? [];
+    const activeVersion = inspectedMember?.activeVersion ?? 1;
+    const viewedVersion = versions.some((entry) => entry.version === selectedVersion) ? selectedVersion : activeVersion;
+    const history = versionView;
     return h(
       "div",
       { className: "am-dock-body" },
@@ -7079,17 +7235,39 @@ ${newText.slice(0, 4e3)}`);
               h(AgentFace, { adapterId: inspectedMember.adapterId, size: 18 }),
               `@${inspectedMember.name}`,
               h("span", { className: "am-tag" }, depthLabel(inspectedMember.depth)),
-              h(StatusPill, { status: inspectedMember.state })
+              h(StatusPill, { status: inspectedMember.state }),
+              history ? h("span", { className: "am-tag" }, `只读 v${history.version}`) : null
             ),
-            inspectedMember.branch && inspectedMember.sessionId ? h(
-              "button",
-              {
-                type: "button",
-                className: "am-btn tiny",
-                onClick: /* @__PURE__ */ __name(() => openMemberDiff(inspectedMember), "onClick")
-              },
-              "Diff"
-            ) : null
+            h(
+              "div",
+              { className: "am-ctrl-group", style: { flexWrap: "nowrap" } },
+              versions.length > 0 ? h(
+                "select",
+                {
+                  className: "am-select am-version-select",
+                  style: { maxWidth: "150px" },
+                  title: "切换会话版本：历史版本只读回看，不触发任何 ACP 调用",
+                  value: String(viewedVersion),
+                  onChange: /* @__PURE__ */ __name((e) => onSelectVersion(inspectedMember.name, Number(e.target.value)), "onChange")
+                },
+                ...versions.map(
+                  (entry) => h(
+                    "option",
+                    { key: entry.version, value: String(entry.version) },
+                    `v${entry.version}${entry.version === activeVersion ? " · 当前" : " · 只读"}`
+                  )
+                )
+              ) : null,
+              !history && inspectedMember.branch && inspectedMember.sessionId ? h(
+                "button",
+                {
+                  type: "button",
+                  className: "am-btn tiny",
+                  onClick: /* @__PURE__ */ __name(() => openMemberDiff(inspectedMember), "onClick")
+                },
+                "Diff"
+              ) : null
+            )
           ),
           h(
             "div",
@@ -7103,44 +7281,64 @@ ${newText.slice(0, 4e3)}`);
             ].filter(Boolean).join(" · ")
           )
         ),
-        inspectedPlan.length > 0 ? h(PlanBlock, { entries: inspectedPlan }) : null,
-        diffState.member === inspectedMember.name && diffState.text ? h("pre", { className: "am-diff-box" }, diffState.text) : null,
-        inspectedFeed.length > 0 ? h(TranscriptView, {
-          messages: inspectedFeed,
-          adapterId: inspectedMember.adapterId,
-          pair: inspectedMember.sessionId || inspectedMember.name,
-          streamScope: inspectedMember.sessionId ? `feed:${inspectedMember.sessionId}` : void 0,
-          className: "am-mesh-body"
-        }) : h(
-          "div",
-          { className: "am-empty-card" },
-          inspectedMember.sessionId ? "暂无实时输出记录，成员开始工作后会在这里实时流式展示工具调用与回复。" : "该成员尚未建立活动会话。"
-        ),
-        h(
-          "div",
-          { className: "am-ctrl-group", style: { flexWrap: "nowrap", flex: "none" } },
-          h("input", {
-            className: "am-input",
-            style: { flex: "1", minWidth: "100px", height: "28px" },
-            value: postText,
-            placeholder: `直接 @${inspectedMember.name} 追加指令…`,
-            onChange: /* @__PURE__ */ __name((e) => setPostText(e.target.value), "onChange"),
-            onKeyDown: /* @__PURE__ */ __name((e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent?.isComposing) {
-                e.preventDefault();
-                if (postText.trim()) void sendPost(inspectedMember.name);
-              }
-            }, "onKeyDown")
-          }),
+        history ? h(
+          React.Fragment,
+          null,
           h(
-            "button",
-            {
-              type: "button",
-              className: "am-btn tiny primary",
-              disabled: Boolean(pending) || !postText.trim(),
-              onClick: /* @__PURE__ */ __name(() => void sendPost(inspectedMember.name), "onClick")
-            },
-            "发送"
+            "div",
+            { className: "am-history-banner", style: { padding: "6px 8px" } },
+            `只读回看 v${history.version} · commit ${shortCommit(history.worktreeCommit)}`,
+            history.reason ? ` · 原因：${history.reason}` : "",
+            ` · ${history.createdAt}`
+          ),
+          history.loading ? h("div", { className: "am-empty-card" }, "正在读取历史对话记录…") : history.error ? h("div", { className: "am-empty-card" }, `无法读取历史记录：${history.error}`) : versionFeed.length > 0 ? h(TranscriptView, {
+            messages: versionFeed,
+            adapterId: inspectedMember.adapterId,
+            pair: `history:${history.sessionId}`,
+            className: "am-mesh-body"
+          }) : h("div", { className: "am-empty-card" }, "该版本没有已保存的对话记录。")
+        ) : h(
+          React.Fragment,
+          null,
+          inspectedPlan.length > 0 ? h(PlanBlock, { entries: inspectedPlan }) : null,
+          diffState.member === inspectedMember.name && diffState.text ? h("pre", { className: "am-diff-box" }, diffState.text) : null,
+          inspectedFeed.length > 0 ? h(TranscriptView, {
+            messages: inspectedFeed,
+            adapterId: inspectedMember.adapterId,
+            pair: inspectedMember.sessionId || inspectedMember.name,
+            ...inspectedMember.sessionId ? { streamScope: `feed:${inspectedMember.sessionId}` } : {},
+            className: "am-mesh-body"
+          }) : h(
+            "div",
+            { className: "am-empty-card" },
+            inspectedMember.sessionId ? "暂无实时输出记录，成员开始工作后会在这里实时流式展示工具调用与回复。" : "该成员尚未建立活动会话。"
+          ),
+          h(
+            "div",
+            { className: "am-ctrl-group", style: { flexWrap: "nowrap", flex: "none" } },
+            h("input", {
+              className: "am-input",
+              style: { flex: "1", minWidth: "100px", height: "28px" },
+              value: postText,
+              placeholder: `直接 @${inspectedMember.name} 追加指令…`,
+              onChange: /* @__PURE__ */ __name((e) => setPostText(e.target.value), "onChange"),
+              onKeyDown: /* @__PURE__ */ __name((e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent?.isComposing) {
+                  e.preventDefault();
+                  if (postText.trim()) void sendPost(inspectedMember.name);
+                }
+              }, "onKeyDown")
+            }),
+            h(
+              "button",
+              {
+                type: "button",
+                className: "am-btn tiny primary",
+                disabled: Boolean(pending) || !postText.trim(),
+                onClick: /* @__PURE__ */ __name(() => void sendPost(inspectedMember.name), "onClick")
+              },
+              "发送"
+            )
           )
         )
       ) : null
@@ -7515,14 +7713,38 @@ ${newText.slice(0, 4e3)}`);
 
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-member-card.ts
   function SwarmMemberCard(props) {
-    const { s, swarmId, member, detail, compact, selected, pending, run, onInspect, onOpenBoard, onOpenDiff } = props;
+    const {
+      s,
+      swarmId,
+      member,
+      detail,
+      compact,
+      selected,
+      pending,
+      selectedVersion,
+      run,
+      onInspect,
+      onOpenBoard,
+      onOpenDiff,
+      onSelectVersion
+    } = props;
     const signals = memberSignals(member, detail, s);
+    const versions = member.sessionHistory ?? [];
+    const activeVersion = member.activeVersion ?? 1;
+    const viewedVersion = versions.some((entry) => entry.version === selectedVersion) ? selectedVersion : activeVersion;
+    const viewed = versions.find((entry) => entry.version === viewedVersion);
     const lines = [];
     if (signals.doing) lines.push(["doing", `在做：${signals.doing}`]);
     if (signals.plan) lines.push(["plan", `计划：${signals.plan}`]);
     if (signals.blocked) lines.push(["blocked", signals.blocked]);
     if (signals.waitingFor) lines.push(["waiting", `等 @${signals.waitingFor}`]);
     if (member.lastError) lines.push(["blocked", `错误：${member.lastError}`]);
+    if (viewed && viewed.version !== activeVersion) {
+      lines.push([
+        "history",
+        `只读回看 v${viewed.version} · commit ${shortCommit(viewed.worktreeCommit)}`
+      ]);
+    }
     return h(
       "div",
       {
@@ -7564,6 +7786,23 @@ ${newText.slice(0, 4e3)}`);
       h(
         "div",
         { className: "am-ctrl-group", style: { marginTop: "2px" } },
+        versions.length > 0 ? h(
+          "select",
+          {
+            className: "am-select am-version-select",
+            style: { maxWidth: "132px", height: "24px" },
+            title: "切换会话版本（历史版本只读回看）",
+            value: String(viewedVersion),
+            onChange: /* @__PURE__ */ __name((e) => onSelectVersion(member.name, Number(e.target.value)), "onChange")
+          },
+          ...versions.map(
+            (entry) => h(
+              "option",
+              { key: entry.version, value: String(entry.version) },
+              `v${entry.version}${entry.version === activeVersion ? " · 当前" : " · 只读"}`
+            )
+          )
+        ) : null,
         h(
           "button",
           {
@@ -7643,6 +7882,7 @@ ${newText.slice(0, 4e3)}`);
       inspectedMember,
       tab,
       pending,
+      selectVersion,
       run,
       inspectMember,
       openMemberBoard,
@@ -7833,10 +8073,12 @@ ${newText.slice(0, 4e3)}`);
           compact: false,
           selected: inspectedMember?.name === member.name && tab === "activity",
           pending,
+          selectedVersion: s.selectedMemberVersion(swarm.id, member.name),
           run,
           onInspect: inspectMember,
           onOpenBoard: openMemberBoard,
-          onOpenDiff: openMemberDiff
+          onOpenDiff: openMemberDiff,
+          onSelectVersion: selectVersion
         })
       ),
       diffState.text ? h(
@@ -8039,6 +8281,13 @@ ${newText.slice(0, 4e3)}`);
     const warnings = s.swarmWarnings.get(swarm.id) || [];
     const restores = detail.pendingRestores || [];
     const memberByName = new Map(orderedMembers.map((m) => [m.name, m]));
+    const selectedMemberVersion = inspectedMember ? s.selectedMemberVersion(swarm.id, inspectedMember.name) : 1;
+    const versionView = inspectedMember ? s.memberHistoryView(swarm.id, inspectedMember.name) : null;
+    const versionFeed = versionView ? buildHistoryFeed(versionView.events, versionView.sessionId) : [];
+    const selectVersion = /* @__PURE__ */ __name((memberName, version) => {
+      s.selectMemberVersion(swarm.id, memberName, version);
+      s.setRightPaneState({ tab: "activity", memberName });
+    }, "selectVersion");
     const sendPost = /* @__PURE__ */ __name((targetOverride) => run("发送留言", async () => {
       const body = postText.trim();
       if (!body) return;
@@ -8224,6 +8473,7 @@ ${newText.slice(0, 4e3)}`);
         inspectedMember,
         tab,
         pending,
+        selectVersion,
         run,
         inspectMember,
         openMemberBoard,
@@ -8258,6 +8508,10 @@ ${newText.slice(0, 4e3)}`);
         postText,
         setPostText,
         pending,
+        selectedVersion: selectedMemberVersion,
+        versionView,
+        versionFeed,
+        onSelectVersion: selectVersion,
         sendPost,
         inspectMember,
         openMemberDiff,

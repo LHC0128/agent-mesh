@@ -5,19 +5,45 @@ import { StatusPill } from './common.js';
 import { EFFORT_LABELS } from '../theme.js';
 import { localizeOption } from '../config.js';
 import { depthLabel } from '../swarm-shared.js';
+import { shortCommit } from '../swarm-history.js';
 import { memberSignals } from '../swarm-signals.js';
 import type { SwarmMemberCardProps } from '../swarm-pane-types.js';
 
 export function SwarmMemberCard(props: SwarmMemberCardProps) {
-  const { s, swarmId, member, detail, compact, selected, pending, run, onInspect, onOpenBoard, onOpenDiff } =
-    props;
+  const {
+    s,
+    swarmId,
+    member,
+    detail,
+    compact,
+    selected,
+    pending,
+    selectedVersion,
+    run,
+    onInspect,
+    onOpenBoard,
+    onOpenDiff,
+    onSelectVersion,
+  } = props;
   const signals = memberSignals(member, detail, s);
+  const versions = member.sessionHistory ?? [];
+  const activeVersion = member.activeVersion ?? 1;
+  const viewedVersion = versions.some((entry) => entry.version === selectedVersion)
+    ? selectedVersion
+    : activeVersion;
+  const viewed = versions.find((entry) => entry.version === viewedVersion);
   const lines: Array<[string, string]> = [];
   if (signals.doing) lines.push(['doing', `在做：${signals.doing}`]);
   if (signals.plan) lines.push(['plan', `计划：${signals.plan}`]);
   if (signals.blocked) lines.push(['blocked', signals.blocked]);
   if (signals.waitingFor) lines.push(['waiting', `等 @${signals.waitingFor}`]);
   if (member.lastError) lines.push(['blocked', `错误：${member.lastError}`]);
+  if (viewed && viewed.version !== activeVersion) {
+    lines.push([
+      'history',
+      `只读回看 v${viewed.version} · commit ${shortCommit(viewed.worktreeCommit)}`,
+    ]);
+  }
 
   return h(
     'div',
@@ -64,6 +90,25 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
     h(
       'div',
       { className: 'am-ctrl-group', style: { marginTop: '2px' } },
+      versions.length > 0
+        ? h(
+            'select',
+            {
+              className: 'am-select am-version-select',
+              style: { maxWidth: '132px', height: '24px' },
+              title: '切换会话版本（历史版本只读回看）',
+              value: String(viewedVersion),
+              onChange: (e) => onSelectVersion(member.name, Number(e.target.value)),
+            },
+            ...versions.map((entry) =>
+              h(
+                'option',
+                { key: entry.version, value: String(entry.version) },
+                `v${entry.version}${entry.version === activeVersion ? ' · 当前' : ' · 只读'}`,
+              ),
+            ),
+          )
+        : null,
       h(
         'button',
         {

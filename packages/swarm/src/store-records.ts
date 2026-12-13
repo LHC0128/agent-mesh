@@ -15,6 +15,7 @@ import {
   type SwarmPlannedWake,
   type SwarmRecord,
   type SwarmRosterEntry,
+  type SwarmSessionVersion,
   type SwarmSkippedWake,
 } from './contracts.js';
 
@@ -22,8 +23,18 @@ export function cloneMessage(message: SwarmBoardMessage): SwarmBoardMessage {
   return { ...message, mentions: message.mentions.slice() };
 }
 
+export function cloneSessionVersion(version: SwarmSessionVersion): SwarmSessionVersion {
+  return { ...version };
+}
+
 export function cloneMember(member: SwarmMemberRecord): SwarmMemberRecord {
-  return { ...member, recentWakeAt: member.recentWakeAt.slice() };
+  return {
+    ...member,
+    recentWakeAt: member.recentWakeAt.slice(),
+    ...(member.sessionHistory
+      ? { sessionHistory: member.sessionHistory.map(cloneSessionVersion) }
+      : {}),
+  };
 }
 
 export function normalizeLoopPolicy(policy: SwarmLoopPolicy | undefined): SwarmLoopPolicy | undefined {
@@ -133,6 +144,11 @@ export function buildCoordinatorMember(
     lastTurnHadExternalEvidence: true,
     sessionTurnCount: 0,
     scopeSummary: null,
+    activeVersion: 1,
+    // The coordinator's managed session id is only known when the host attaches it; the first
+    // setMemberSession call records version 1, so a crash between create and attach never leaves
+    // a history row pointing at the ACP id instead of the managed session id.
+    sessionHistory: [],
     lastError: null,
     createdAt: iso,
     updatedAt: iso,
