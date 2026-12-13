@@ -427,8 +427,22 @@ export async function refreshCatalog(
       extraWarnings: scan.warnings,
     },
     (existing) => {
+      // A clean scan is authoritative for everything the scanner proved: a skill that was
+      // matched to a scan layer and is no longer there was deleted, so its advertisement
+      // must expire instead of staying "confirmed" forever.
+      const authoritativeScan = options.scan !== false && scan.warnings.length === 0;
+      const scannedNames = new Set(scan.skills.map((skill) => skill.displayName));
       const advertised =
-        existing?.skills.filter((skill) => skill.confidence !== 'scan-only') ?? [];
+        existing?.skills
+          .filter((skill) => skill.confidence !== 'scan-only')
+          .filter(
+            (skill) =>
+              !authoritativeScan ||
+              // Built-ins and CLI-native commands were never matched to a scanned
+              // directory; the scanner cannot prove anything about them.
+              skill.originScope === undefined ||
+              scannedNames.has(skill.displayName),
+          ) ?? [];
       const cachedScan =
         existing?.skills.filter((skill) => skill.confidence === 'scan-only') ?? [];
       // A scan with warnings is incomplete; keep cached scan rows instead of deleting them.

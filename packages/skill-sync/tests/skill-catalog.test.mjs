@@ -298,3 +298,65 @@ test('refreshCatalog rescans, preserves cached advertisements, and rewrites one 
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+test('a clean scan expires advertised skills that were deleted from disk', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-catalog-expire-'));
+  const homeDir = path.join(root, 'home');
+  const cwd = path.join(root, 'repo');
+  try {
+    await createSkill(path.join(cwd, '.agents', 'skills'), 'legacy-skill', {
+      declaredName: 'legacy-skill',
+      description: 'Ships with the repo.',
+    });
+    await upsertCatalogSkills({
+      adapterId: 'codex',
+      cwd,
+      homeDir,
+      evidence: 'session',
+      skills: [
+        { name: 'legacy-skill', description: 'Ships with the repo.' },
+        // A CLI built-in never matches a scanned directory, so the scanner must not judge it.
+        { name: 'plan', description: 'Built-in.' },
+      ],
+    });
+
+    const first = await refreshCatalog('codex', cwd, { homeDir });
+    const legacy = first.skills.find((skill) => skill.displayName === 'legacy-skill');
+    assert.equal(legacy.confidence, 'confirmed');
+    assert.equal(legacy.originScope, 'project');
+
+    await fs.rm(path.join(cwd, '.agents', 'skills', 'legacy-skill'), {
+      recursive: true,
+      force: true,
+    });
+    const afterRemoval = await refreshCatalog('codex', cwd, { homeDir });
+    const names = afterRemoval.skills.map((skill) => skill.displayName);
+    assert.equal(names.includes('legacy-skill'), false);
+    assert.equal(names.includes('plan'), true, 'built-ins survive because no scan can prove them');
+
+    // An incomplete scan must not delete anything: keep the advertisement until the next clean run.
+    await createSkill(path.join(cwd, '.agents', 'skills'), 'flaky-skill', {
+      declaredName: 'flaky-skill',
+      description: 'Temporarily unreadable.',
+    });
+    await upsertCatalogSkills({
+      adapterId: 'codex',
+      cwd,
+      homeDir,
+      evidence: 'session',
+      skills: [{ name: 'flaky-skill', description: 'Temporarily unreadable.' }],
+    });
+    await refreshCatalog('codex', cwd, { homeDir });
+    const cached = await refreshCatalog('codex', cwd, {
+      homeDir,
+      scan: false,
+    });
+    assert.equal(
+      cached.skills.some((skill) => skill.displayName === 'flaky-skill'),
+      true,
+      'a scan that did not run must not expire anything',
+    );
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
