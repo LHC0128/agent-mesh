@@ -963,7 +963,7 @@ export class AgentMeshService {
     return {
       session,
       workspaceMode: meta.workspaceMode,
-      worktree: meta.worktree,
+      ...(meta.worktree ? { worktree: meta.worktree } : {}),
     };
   }
 
@@ -973,7 +973,7 @@ export class AgentMeshService {
       return {
         session,
         workspaceMode: meta.workspaceMode,
-        worktree: meta.worktree,
+        ...(meta.worktree ? { worktree: meta.worktree } : {}),
       };
     });
   }

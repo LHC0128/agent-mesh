@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { Readable, Writable } from 'node:stream';
 import {
   ClientSideConnection,
@@ -12,6 +13,14 @@ import {
   type SessionNotification,
 } from '@agentclientprotocol/sdk';
 import { reportDiagnostic } from './diagnostics.js';
+
+/**
+ * Product version reported to ACP peers in initialize. Read from this package's manifest so the
+ * wire value can never drift from what DSH and the profile report for the installed bundle.
+ */
+export const AGENT_MESH_VERSION: string = (
+  createRequire(import.meta.url)('../package.json') as { version: string }
+).version;
 import { normalizeSessionUpdate, type AcpTurnEvent } from './events.js';
 import { spawnAcpProcess, type AcpChildProcess } from './process.js';
 import type {
@@ -270,7 +279,9 @@ export class AcpConnection {
     this.requestTimeoutMs = ms;
   }
 
-  async initialize(clientInfo = { name: 'agent-mesh', version: '0.1.0' }): Promise<InitializeResponse> {
+  async initialize(
+    clientInfo = { name: 'agent-mesh', version: AGENT_MESH_VERSION },
+  ): Promise<InitializeResponse> {
     const response = await withTimeout(
       this.conn.initialize({
         protocolVersion: PROTOCOL_VERSION,

@@ -96,6 +96,11 @@ test('full DSH plugin orchestration: subagents, parallel worktrees, diff, merge,
     assert.ok(registeredTools.has('agent_merge'));
     assert.ok(registeredTools.has('agent_close'));
 
+    // 1b. DSH rejects tool output that is not lossless JSON; agent_list must survive a round trip.
+    const listTool = registeredTools.get('agent_list');
+    const listOutput = await listTool.execute({}, { signal: new AbortController().signal });
+    assert.deepEqual(JSON.parse(JSON.stringify(listOutput)), listOutput);
+
     // 2. Verify one-shot DSH subagent provider path
     const acpProvider = registeredProviders.get('acp:worker-a');
     const oneShot = await acpProvider.start({

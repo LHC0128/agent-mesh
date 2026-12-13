@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import {
   SWARM_MCP_TOOLS,
@@ -6,6 +7,11 @@ import {
   type SwarmMcpBackend,
   type SwarmMcpMemberContext,
 } from '@agent-mesh/swarm-mcp';
+
+/** Reported in initialize; sourced from the plugin manifest so it tracks the released build. */
+const SWARM_MCP_VERSION: string = (
+  createRequire(import.meta.url)('../package.json') as { version: string }
+).version;
 
 export interface SwarmMcpJsonRpcMessage {
   jsonrpc?: string;
@@ -110,7 +116,7 @@ function dispatchIdle(message: SwarmMcpJsonRpcMessage): Record<string, unknown> 
           protocolVersion:
             typeof params.protocolVersion === 'string' ? params.protocolVersion : '2025-06-18',
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: 'agent-mesh-swarm', version: '0.1.0' },
+          serverInfo: { name: 'agent-mesh-swarm', version: SWARM_MCP_VERSION },
         },
       };
     case 'ping':
@@ -204,7 +210,7 @@ export function createSwarmMcpDispatcher(backend: SwarmMcpBackend): SwarmMcpDisp
             protocolVersion:
               typeof params.protocolVersion === 'string' ? params.protocolVersion : '2025-06-18',
             capabilities: { tools: { listChanged: false } },
-            serverInfo: { name: 'agent-mesh-swarm', version: '0.1.0' },
+            serverInfo: { name: 'agent-mesh-swarm', version: SWARM_MCP_VERSION },
           },
         };
       case 'ping':

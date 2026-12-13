@@ -221,6 +221,31 @@ export function registerDshSubagentProviders(
   return disposers;
 }
 
+/**
+ * DSH validates tool output as lossless JSON: a single undefined own property fails the whole call.
+ * Views legitimately carry optional fields (an inherit-mode session has no worktree), so every tool
+ * result is filtered through here before it reaches the host.
+ */
+export function toLosslessJson(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => toLosslessJson(item));
+  }
+  if (value instanceof Date) {
+    return value.toISOString();
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (value && typeof value === 'object') {
+    const plain: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      if (item !== undefined) plain[key] = toLosslessJson(item);
+    }
+    return plain;
+  }
+  return value;
+}
+
 const genericOutput = {
   schema: { type: 'object', additionalProperties: true },
   render(_args: unknown, value: unknown): Array<{ type: 'text'; text: string }> {
@@ -531,6 +556,9 @@ export function registerDshMeshTools(
   return definitions.map((def) =>
     ctx.tools!.register({
       ...def,
+      async execute(args, exec) {
+        return toLosslessJson(await def.execute(args, exec));
+      },
       presentCall: (args: unknown) => ({
         card: 'generic',
         title: def.name,

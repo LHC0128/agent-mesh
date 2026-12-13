@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { after, before, describe, it } from 'node:test';
 import { SWARM_MCP_TOOLS, SwarmMcpHttpServer } from '../dist/index.js';
+
+const manifestVersion = JSON.parse(
+  readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+).version;
 
 const members = new Map([
   ['tok-coord', { swarmId: 's1', memberName: 'coordinator', role: 'coordinator', depth: 0 }],
@@ -85,6 +90,7 @@ describe('swarm mcp transport', () => {
     assert.equal(res.status, 200);
     assert.equal(res.body.result.protocolVersion, '2025-06-18');
     assert.equal(res.body.result.serverInfo.name, 'agent-mesh-swarm');
+    assert.equal(res.body.result.serverInfo.version, manifestVersion);
   });
 
   it('accepts notifications without a response body', async () => {

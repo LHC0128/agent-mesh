@@ -1,5 +1,11 @@
 import http from 'node:http';
+import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
+
+/** Reported in initialize; sourced from the manifest so it tracks the released build. */
+const SWARM_MCP_VERSION: string = (
+  createRequire(import.meta.url)('../package.json') as { version: string }
+).version;
 
 export interface SwarmMcpMemberContext {
   swarmId: string;
@@ -364,7 +370,7 @@ export class SwarmMcpHttpServer {
             protocolVersion:
               typeof params.protocolVersion === 'string' ? params.protocolVersion : '2025-06-18',
             capabilities: { tools: { listChanged: false } },
-            serverInfo: { name: 'agent-mesh-swarm', version: '0.1.0' },
+            serverInfo: { name: 'agent-mesh-swarm', version: SWARM_MCP_VERSION },
           },
         };
       case 'ping':
