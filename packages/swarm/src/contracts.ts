@@ -543,6 +543,22 @@ export function normalizeAutonomyMode(value: unknown): SwarmAutonomyMode {
   return value === 'supervised' || value === 'manual_step' ? value : 'autonomous';
 }
 
+/**
+ * Concurrency ceiling gate: an explicit value must be a positive integer, while an absent one
+ * (state files written before the hard guardrail, or a caller that omits it) keeps the historical
+ * default instead of turning the cap off.
+ */
+export function normalizeMaxActiveWorkers(value: unknown): number {
+  if (value === undefined) return SWARM_DEFAULT_MAX_ACTIVE_WORKERS;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+    throw new SwarmError(
+      'INVALID_REQUEST',
+      `maxActiveWorkers must be a positive integer (got ${JSON.stringify(value)}).`,
+    );
+  }
+  return value;
+}
+
 export function assertJoinGroupId(id: string): string {
   const trimmed = id.trim();
   if (!JOIN_GROUP_RE.test(trimmed)) {

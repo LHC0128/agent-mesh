@@ -339,6 +339,14 @@ export class SwarmStore {
     return projectRoster(this.members);
   }
 
+  /**
+   * Narrow read: the same active-worker definition the spawn/approval guardrail uses, so the
+   * status projection can never drift from the enforced ceiling (#12).
+   */
+  readActiveWorkerCount(): number {
+    return this.memberOps.readActiveWorkerCount();
+  }
+
   /** Narrow read: one member, cloned. */
   readMember(name: string): SwarmMemberRecord {
     return cloneMember(this.getMember(name));

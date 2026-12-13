@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import {
   SWARM_COORDINATOR_NAME,
-  SWARM_DEFAULT_MAX_ACTIVE_WORKERS,
   SWARM_STRUCTURE_EVENT_KINDS,
   assertCharter,
   computeEpochWakeLimit,
   normalizeAutonomyMode,
+  normalizeMaxActiveWorkers,
   type SwarmBoardMessage,
   type SwarmBreaker,
   type SwarmCreateInput,
@@ -115,7 +115,7 @@ export function buildSwarmRecord(input: SwarmCreateInput, iso: string): SwarmRec
     epoch: 1,
     epochWakeCount: 0,
     epochWakeLimit: computeEpochWakeLimit(0),
-    maxActiveWorkers: input.maxActiveWorkers ?? SWARM_DEFAULT_MAX_ACTIVE_WORKERS,
+    maxActiveWorkers: normalizeMaxActiveWorkers(input.maxActiveWorkers),
     boardHeadSeq: 0,
     structureSeq: 0,
     structureEvents: [],

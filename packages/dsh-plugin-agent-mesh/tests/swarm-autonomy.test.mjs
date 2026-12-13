@@ -253,6 +253,7 @@ async function createHarness(options = {}) {
     goal: 'autonomy goal NATIVE_TOOL@coordinator',
     allowedAdapters: ['coord', 'worker'],
     autonomyMode: options.autonomyMode ?? 'autonomous',
+    ...(options.maxActiveWorkers ? { maxActiveWorkers: options.maxActiveWorkers } : {}),
   });
   assert.equal(startRes.status, 201, JSON.stringify(startRes.body));
   const swarmId = startRes.body.swarm.id;
@@ -686,6 +687,94 @@ test('autonomy can switch mid-run, validates enums fail-closed and keeps autonom
       list.body.result.tools.map((tool) => tool.name),
       ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn'],
     );
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('enforces the active worker quota across swarm_status, swarm_spawn, replay and retire', async () => {
+  const harness = await createHarness({ maxActiveWorkers: 1 });
+  try {
+    const entry = await harness.coordinatorEntry();
+
+    const initial = await mcpTool(entry, 'swarm_status', {});
+    assert.equal(initial.isError, false, initial.text);
+    assert.equal(initial.json.maxActiveWorkers, 1);
+    assert.equal(initial.json.activeWorkerCount, 0);
+    assert.match(initial.json.workerQuotaHint, /0\/1 active workers/);
+
+    const spawnArgs = {
+      idempotency_key: 'quota-w1',
+      name: 'w1',
+      brief: 'quota work',
+      adapter_id: 'worker',
+      permission: 'workspace_full',
+      workspace_mode: 'worktree',
+    };
+    const first = await mcpTool(entry, 'swarm_spawn', spawnArgs);
+    assert.equal(first.isError, false, first.text);
+    await harness.swarm.idle(harness.swarmId);
+
+    const full = await mcpTool(entry, 'swarm_status', {});
+    assert.equal(full.json.activeWorkerCount, 1);
+    const w1 = harness.swarm.detail(harness.swarmId).members.find((member) => member.name === 'w1');
+    assert.ok(w1?.sessionId, 'the first worker owns a real ACP session');
+    const sessionsBeforeReplay = (await harness.logs()).filter(
+      (record) => record.type === 'session_new',
+    ).length;
+
+    const rejected = await mcpTool(entry, 'swarm_spawn', {
+      ...spawnArgs,
+      idempotency_key: 'quota-w2',
+      name: 'w2',
+      brief: 'second worker',
+    });
+    assert.equal(rejected.isError, true, 'an over-quota spawn must be rejected');
+    assert.match(rejected.text, /1\/1 active workers/);
+    assert.match(rejected.text, /Retire a worker/);
+    assert.equal(
+      harness.swarm.detail(harness.swarmId).members.some((member) => member.name === 'w2'),
+      false,
+      'the rejected spawn created no member',
+    );
+    assert.equal(
+      (await harness.logs()).filter((record) => record.type === 'session_new').length,
+      sessionsBeforeReplay,
+      'the rejected spawn created no ACP session',
+    );
+
+    const replay = await mcpTool(entry, 'swarm_spawn', spawnArgs);
+    assert.equal(replay.isError, false, replay.text);
+    assert.equal(replay.json.replayed, true);
+    assert.equal(replay.json.name, 'w1');
+    assert.equal((await mcpTool(entry, 'swarm_status', {})).json.activeWorkerCount, 1);
+    assert.equal(
+      (await harness.logs()).filter((record) => record.type === 'session_new').length,
+      sessionsBeforeReplay,
+      'an idempotent replay must not create a second ACP session',
+    );
+    assert.equal(
+      harness.swarm.detail(harness.swarmId).members.filter((member) => member.name === 'w1').length,
+      1,
+    );
+
+    const retired = await harness.api(
+      'POST',
+      `/agent-mesh/api/swarms/${harness.swarmId}/members/w1/retire`,
+    );
+    assert.equal(retired.status, 200, JSON.stringify(retired.body));
+    assert.deepEqual(retired.body.retired, ['w1']);
+    const released = await mcpTool(entry, 'swarm_status', {});
+    assert.equal(released.json.activeWorkerCount, 0, 'retire releases the worker slot');
+
+    const w2 = await mcpTool(entry, 'swarm_spawn', {
+      ...spawnArgs,
+      idempotency_key: 'quota-w2',
+      name: 'w2',
+      brief: 'second worker',
+    });
+    assert.equal(w2.isError, false, w2.text);
+    assert.equal(w2.json.name, 'w2');
   } finally {
     await harness.dispose();
   }

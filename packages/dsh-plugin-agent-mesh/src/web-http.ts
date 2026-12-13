@@ -99,6 +99,19 @@ export function optionalString(obj: Record<string, unknown>, key: string): strin
   return typeof val === 'string' && val.trim() ? val : undefined;
 }
 
+/** A configured positive integer is validated, never coerced: present-but-invalid is a 400. */
+export function optionalPositiveInt(
+  obj: Record<string, unknown>,
+  key: string,
+): number | undefined {
+  const val = obj[key];
+  if (val === undefined) return undefined;
+  if (typeof val !== 'number' || !Number.isSafeInteger(val) || val < 1) {
+    throw new HttpError(400, `Field '${key}' must be a positive integer.`);
+  }
+  return val;
+}
+
 /**
  * Destructive flags are never coerced: Boolean("false") is true, which would turn a
  * safety check into a real merge/force-delete. Missing values use the safe default.
@@ -183,4 +196,3 @@ export function readPromptText(body: Record<string, unknown>, content: AcpPrompt
   }
   return prompt;
 }
-

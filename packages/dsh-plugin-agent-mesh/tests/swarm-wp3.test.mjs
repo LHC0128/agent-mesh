@@ -360,7 +360,7 @@ test('shutdown closes member sessions in parallel', async () => {
   }
 });
 
-test('a duplicate member name still fails with CONFLICT and creates no second session', async () => {
+test('a duplicate member name with a new idempotency key still fails with CONFLICT and creates no second session', async () => {
   const harness = await createHarness();
   try {
     const { swarmId, entry } = await startSwarm(harness);
@@ -368,7 +368,12 @@ test('a duplicate member name still fails with CONFLICT and creates no second se
     assert.equal(first.isError, false, first.text);
 
     const sessionsBefore = harness.service.listSessions().length;
-    const replay = await mcpTool(entry, 'swarm_spawn', spawnArgs('w1'));
+    // #12: the identical key+payload is an idempotent replay; a fresh key is what still conflicts.
+    const replay = await mcpTool(
+      entry,
+      'swarm_spawn',
+      spawnArgs('w1', { idempotency_key: 'spawn-w1-again' }),
+    );
     assert.equal(replay.isError, true, 'a second spawn of the same name must fail');
     assert.match(replay.text, /already exists/);
 
