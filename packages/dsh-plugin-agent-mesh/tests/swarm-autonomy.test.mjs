@@ -227,6 +227,14 @@ async function createHarness(options = {}) {
         command: process.execPath,
         args: [fakeSwarmAgent],
       },
+      broken: {
+        id: 'broken',
+        title: 'Broken Worker',
+        tier: 'native-acp',
+        // Deterministic session-creation failure: the process exits before the ACP handshake.
+        command: process.execPath,
+        args: ['-e', 'process.exit(1)'],
+      },
     },
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -251,9 +259,10 @@ async function createHarness(options = {}) {
   const startRes = await api('POST', '/agent-mesh/api/swarms', {
     coordinatorSessionId: coordinator.session.id,
     goal: 'autonomy goal NATIVE_TOOL@coordinator',
-    allowedAdapters: ['coord', 'worker'],
+    allowedAdapters: options.allowedAdapters ?? ['coord', 'worker'],
     autonomyMode: options.autonomyMode ?? 'autonomous',
     ...(options.permissionCeiling ? { permissionCeiling: options.permissionCeiling } : {}),
+    ...(options.maxActiveWorkers ? { maxActiveWorkers: options.maxActiveWorkers } : {}),
   });
   assert.equal(startRes.status, 201, JSON.stringify(startRes.body));
   const swarmId = startRes.body.swarm.id;
@@ -1018,6 +1027,190 @@ test('autonomy can switch mid-run, validates enums fail-closed and keeps autonom
     assert.deepEqual(
       list.body.result.tools.map((tool) => tool.name),
       ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn'],
+    );
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('enforces the active worker quota across swarm_status, swarm_spawn, replay and retire', async () => {
+  const harness = await createHarness({ maxActiveWorkers: 1 });
+  try {
+    const entry = await harness.coordinatorEntry();
+
+    const initial = await mcpTool(entry, 'swarm_status', {});
+    assert.equal(initial.isError, false, initial.text);
+    assert.equal(initial.json.maxActiveWorkers, 1);
+    assert.equal(initial.json.activeWorkerCount, 0);
+    assert.match(initial.json.workerQuotaHint, /0\/1 active workers/);
+
+    const spawnArgs = {
+      idempotency_key: 'quota-w1',
+      name: 'w1',
+      brief: 'quota work',
+      adapter_id: 'worker',
+      permission: 'workspace_full',
+      workspace_mode: 'worktree',
+    };
+    const first = await mcpTool(entry, 'swarm_spawn', spawnArgs);
+    assert.equal(first.isError, false, first.text);
+    await harness.swarm.idle(harness.swarmId);
+
+    const full = await mcpTool(entry, 'swarm_status', {});
+    assert.equal(full.json.activeWorkerCount, 1);
+    const w1 = harness.swarm.detail(harness.swarmId).members.find((member) => member.name === 'w1');
+    assert.ok(w1?.sessionId, 'the first worker owns a real ACP session');
+    const sessionsBeforeReplay = (await harness.logs()).filter(
+      (record) => record.type === 'session_new',
+    ).length;
+
+    const rejected = await mcpTool(entry, 'swarm_spawn', {
+      ...spawnArgs,
+      idempotency_key: 'quota-w2',
+      name: 'w2',
+      brief: 'second worker',
+    });
+    assert.equal(rejected.isError, true, 'an over-quota spawn must be rejected');
+    assert.match(rejected.text, /1\/1 active workers/);
+    assert.match(rejected.text, /Retire a worker/);
+    assert.equal(
+      harness.swarm.detail(harness.swarmId).members.some((member) => member.name === 'w2'),
+      false,
+      'the rejected spawn created no member',
+    );
+    assert.equal(
+      (await harness.logs()).filter((record) => record.type === 'session_new').length,
+      sessionsBeforeReplay,
+      'the rejected spawn created no ACP session',
+    );
+
+    const replay = await mcpTool(entry, 'swarm_spawn', spawnArgs);
+    assert.equal(replay.isError, false, replay.text);
+    assert.equal(replay.json.replayed, true);
+    assert.equal(replay.json.name, 'w1');
+    assert.equal((await mcpTool(entry, 'swarm_status', {})).json.activeWorkerCount, 1);
+    assert.equal(
+      (await harness.logs()).filter((record) => record.type === 'session_new').length,
+      sessionsBeforeReplay,
+      'an idempotent replay must not create a second ACP session',
+    );
+    assert.equal(
+      harness.swarm.detail(harness.swarmId).members.filter((member) => member.name === 'w1').length,
+      1,
+    );
+
+    const retired = await harness.api(
+      'POST',
+      `/agent-mesh/api/swarms/${harness.swarmId}/members/w1/retire`,
+    );
+    assert.equal(retired.status, 200, JSON.stringify(retired.body));
+    assert.deepEqual(retired.body.retired, ['w1']);
+    const released = await mcpTool(entry, 'swarm_status', {});
+    assert.equal(released.json.activeWorkerCount, 0, 'retire releases the worker slot');
+
+    const w2 = await mcpTool(entry, 'swarm_spawn', {
+      ...spawnArgs,
+      idempotency_key: 'quota-w2',
+      name: 'w2',
+      brief: 'second worker',
+    });
+    assert.equal(w2.isError, false, w2.text);
+    assert.equal(w2.json.name, 'w2');
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('two concurrent swarm_spawn calls with the same key create exactly one session', async () => {
+  const harness = await createHarness();
+  try {
+    const entry = await harness.coordinatorEntry();
+    const sessionsBefore = (await harness.logs()).filter(
+      (record) => record.type === 'session_new',
+    ).length;
+    const args = {
+      idempotency_key: 'same-key-race',
+      name: 'race',
+      brief: 'race work',
+      adapter_id: 'worker',
+      permission: 'workspace_full',
+      // No warm inherit slot exists, so a correct first call must cold-start exactly one session.
+      workspace_mode: 'inherit',
+    };
+
+    const [first, second] = await Promise.all([
+      mcpTool(entry, 'swarm_spawn', args),
+      mcpTool(entry, 'swarm_spawn', args),
+    ]);
+    assert.equal(first.isError, false, first.text);
+    assert.equal(second.isError, false, second.text);
+    assert.equal(
+      [first, second].filter((result) => result.json.replayed === true).length,
+      1,
+      'exactly one concurrent call is the idempotent replay',
+    );
+    await harness.swarm.idle(harness.swarmId);
+
+    const sessionsAfter = (await harness.logs()).filter(
+      (record) => record.type === 'session_new',
+    ).length;
+    assert.equal(sessionsAfter, sessionsBefore + 1, 'only one ACP session was created');
+    const members = harness.swarm
+      .detail(harness.swarmId)
+      .members.filter((member) => member.name === 'race');
+    assert.equal(members.length, 1, 'only one member exists');
+    assert.ok(members[0].sessionId, 'the single member owns the single session');
+    const acpSessionId = harness.service.getSession(members[0].sessionId).session.acpSessionId;
+    assert.equal(
+      (await harness.logs()).filter(
+        (record) => record.type === 'session_new' && record.sessionId === acpSessionId,
+      ).length,
+      1,
+      'the member session was created once',
+    );
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('an idempotent replay of a failed spawn never retries the ACP session', async () => {
+  const harness = await createHarness({ allowedAdapters: ['coord', 'worker', 'broken'] });
+  try {
+    const entry = await harness.coordinatorEntry();
+    const args = {
+      idempotency_key: 'broken-replay',
+      name: 'b1',
+      brief: 'this adapter always fails to start',
+      adapter_id: 'broken',
+      permission: 'workspace_full',
+      workspace_mode: 'inherit',
+    };
+
+    const failed = await mcpTool(entry, 'swarm_spawn', args);
+    assert.equal(failed.isError, true, 'the broken adapter must fail the first spawn');
+    const failedMember = harness.swarm
+      .detail(harness.swarmId)
+      .members.find((member) => member.name === 'b1');
+    assert.ok(failedMember);
+    assert.equal(failedMember.state, 'failed');
+    assert.equal(failedMember.sessionId, null);
+
+    const sessionsBefore = (await harness.logs()).filter(
+      (record) => record.type === 'session_new',
+    ).length;
+    const replay = await mcpTool(entry, 'swarm_spawn', args);
+    assert.equal(replay.isError, false, replay.text);
+    assert.equal(replay.json.replayed, true);
+    assert.equal(replay.json.state, 'failed');
+    assert.equal(
+      (await harness.logs()).filter((record) => record.type === 'session_new').length,
+      sessionsBefore,
+      'the replay must not pull a new ACP session',
+    );
+    assert.equal(
+      harness.swarm.detail(harness.swarmId).members.filter((member) => member.name === 'b1')
+        .length,
+      1,
     );
   } finally {
     await harness.dispose();

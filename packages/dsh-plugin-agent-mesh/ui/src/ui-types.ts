@@ -489,6 +489,13 @@ export interface AmMemberSignals {
 }
 
 
+/** The member the left main conversation shows for one DSH session; absent means the coordinator. */
+export interface AmSwarmMemberFocus {
+  swarmId: string;
+  memberName: string;
+}
+
+
 /* ------------------------------------------------------------------ */
 /* Server-sent event envelope                                         */
 /* ------------------------------------------------------------------ */
@@ -563,6 +570,8 @@ export interface MeshStore {
   rightSwarmId: string | null;
   rightSwarmTab: string;
   rightInspectMember: string | null;
+  /** Left main conversation focus per DSH session; an entry only ever names a non-coordinator member. */
+  memberFocusBySession: Map<string, AmSwarmMemberFocus>;
   swarmDraftBySession: Map<string, AmSwarmDraft>;
   /** Draft text each DSH session's composer holds; a composer swap reads and writes it. */
   composerDrafts: Map<string, string>;
@@ -636,6 +645,15 @@ export interface MeshStore {
   updateSwarmSlot(sessionId: string, slotId: string, patch: Partial<AmSwarmDraftSlot>): void;
   removeSwarmSlot(sessionId: string, slotId: string): void;
   findSwarmForSession(dshSessionId: string): SwarmDetailView | null;
+  /** Resolved left-pane focus: the pinned member, else the swarm coordinator, else null. */
+  focusedSwarmMember(dshSessionId: string): SwarmMemberRecord | null;
+  /** Name the right graph/roster highlights: the focused member or the coordinator. */
+  focusedMemberName(dshSessionId: string): string;
+  /** Pins the left main conversation to one member; the coordinator clears the pin. */
+  focusSwarmMember(dshSessionId: string, memberName: string): boolean;
+  clearSwarmFocus(dshSessionId: string): void;
+  /** Drops pins whose swarm or member disappeared (closed swarm, retired member). */
+  pruneSwarmFocus(): boolean;
   setRightPaneState(patch: AmRightPanePatch): void;
   appendSessionFeed(sessionId: string, te: AmTurnEvent): void;
   hydrateTranscripts(): Promise<void>;

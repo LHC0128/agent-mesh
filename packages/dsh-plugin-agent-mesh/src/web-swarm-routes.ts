@@ -10,6 +10,7 @@ import type { SwarmService } from './swarm-service.js';
 import {
   HttpError,
   optionalString,
+  optionalPositiveInt,
   parseSwarmSlots,
   readJsonBody,
   requiredString,
@@ -203,6 +204,7 @@ export async function handleSwarmRoutes(
           : undefined;
       const slots = parseSwarmSlots(body.slots);
       const autonomyMode = readAutonomyMode(body, 'autonomyMode');
+      const maxActiveWorkers = optionalPositiveInt(body, 'maxActiveWorkers');
       const started = await swarmService.start({
         ...(coordinatorSessionId ? { coordinatorSessionId } : {}),
         ...(coordinatorAdapterId ? { coordinatorAdapterId } : {}),
@@ -222,6 +224,7 @@ export async function handleSwarmRoutes(
         ...(optionalString(body, 'title') ? { title: optionalString(body, 'title') } : {}),
         ...(stringList(body.allowedAdapters) ? { allowedAdapters: stringList(body.allowedAdapters) } : {}),
         ...(slots ? { slots } : {}),
+        ...(maxActiveWorkers !== undefined ? { maxActiveWorkers } : {}),
         ...(autonomyMode ? { autonomyMode } : {}),
         ...(permissionCeiling ? { permissionCeiling } : {}),
         ...(verifyCommandList(body.verifyCommands)

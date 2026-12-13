@@ -22,6 +22,7 @@ import { ErrorRow, NoticeRows, shorten, StatusPill, UsageMeter } from './common.
 import { ApprovalQueueRows, PlanBlock, TranscriptView } from './transcript.js';
 import { MeshComposer } from './composer.js';
 import { RightPaneSwarm } from './swarm.js';
+import { SwarmMemberFocusView } from './swarm-focus.js';
 import type { AcpPermissionPolicy, AdapterDetailView } from '../contracts.js';
 
 const MERGE_STRATEGIES = [
@@ -172,6 +173,9 @@ export function MeshConversation(props: MeshConversationProps) {
   const liveBoundSessionId =
     boundSessionId && liveView && liveView.session?.status !== 'closed' ? boundSessionId : '';
   const activeSwarm = s.findSwarmForSession(sessionId);
+  // The left pane shows the focused member's own session while a swarm worker holds focus.
+  const focusedMember = activeSwarm ? s.focusedSwarmMember(sessionId) : null;
+  const focusedWorker = focusedMember && focusedMember.role !== 'coordinator' ? focusedMember : null;
   const swarmDraft = s.getSwarmDraft(sessionId);
   const swarmMode = Boolean(activeSwarm || swarmDraft.active);
   const [swarmBusy, setSwarmBusy] = React.useState(false);
@@ -206,6 +210,11 @@ export function MeshConversation(props: MeshConversationProps) {
       s.prewarmAgent(active, cwd);
     }
   }, [active, liveBoundSessionId, wsMode, cwd]);
+
+  // Restoring a persisted focus (pane remount or DSH session switch) also pulls its history once.
+  React.useEffect(() => {
+    if (focusedWorker?.sessionId) void s.loadSessionHistory(focusedWorker.sessionId);
+  }, [focusedWorker?.sessionId]);
 
   const currentModelId =
     s.selectedModelByPair.get(pair) || adapter?.defaultModelId || caps.models?.currentId || '';
@@ -356,6 +365,18 @@ export function MeshConversation(props: MeshConversationProps) {
     observer.observe(card);
     return () => observer.disconnect();
   }, [blankComposer, sessionId, messages.length]);
+
+  // Every hook above already ran, so swapping the whole takeover body for a member view is safe.
+  if (focusedWorker) {
+    return h(SwarmMemberFocusView, {
+      member: focusedWorker,
+      onBack: () => {
+        // Pure view state: no ACP call, no binding write, the coordinator session is untouched.
+        s.clearSwarmFocus(sessionId);
+        s.setRightPaneState({ memberName: null });
+      },
+    });
+  }
 
   const pickAgent = (adapterId: string) => {
     if (adapterId === active) return;

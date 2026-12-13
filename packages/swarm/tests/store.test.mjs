@@ -183,7 +183,7 @@ describe('swarm store idempotency', () => {
     assert.equal(JSON.stringify(line.intent).includes('must not be duplicated'), false);
   });
 
-  it('keeps the duplicate-name conflict ahead of the spawn idempotency check', async () => {
+  it('replays a spawn before the duplicate-name check and rejects a different payload', async () => {
     const { store } = await makeStore();
     const input = {
       caller: SWARM_COORDINATOR_NAME,
@@ -197,11 +197,21 @@ describe('swarm store idempotency', () => {
     const first = await store.spawnMember(input);
     assert.equal(first.member.name, 'w1');
 
-    // The duplicate-name check runs before the idempotency lookup, so a repeated spawn still
-    // conflicts. This is the pre-existing behaviour and is pinned here on purpose.
+    // #12: the idempotency replay now wins over the duplicate-name conflict, so a retried spawn
+    // returns its original result instead of colliding with the member it already created.
+    const replay = await store.spawnMember(input);
+    assert.deepEqual(replay, first);
+    assert.equal(store.listMembers().length, 2);
+
+    // A different key for the same name is still a duplicate, and a different payload on the
+    // original key is still a conflict: widening replay must not weaken either check.
     await assert.rejects(
-      () => store.spawnMember(input),
+      () => store.spawnMember({ ...input, idempotencyKey: 'spawn-2' }),
       (error) => error.code === 'CONFLICT' && /already exists/.test(error.message),
+    );
+    await assert.rejects(
+      () => store.spawnMember({ ...input, brief: 'different brief' }),
+      (error) => error.code === 'CONFLICT' && /different payload/.test(error.message),
     );
     assert.equal(store.listMembers().length, 2);
   });
