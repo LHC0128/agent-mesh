@@ -1,0 +1,692 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import * as fs from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { apply } from '../dist/index.js';
+
+const execFileAsync = promisify(execFile);
+const here = path.dirname(fileURLToPath(import.meta.url));
+const fakeSwarmAgent = path.join(here, 'fixtures', 'fake-swarm-agent.mjs');
+
+async function git(cwd, args) {
+  // Prewarm creates/removes worktrees concurrently; git can report a transient lock race.
+  let lastError;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      const { stdout } = await execFileAsync('git', args, {
+        cwd,
+        windowsHide: true,
+        encoding: 'utf8',
+      });
+      return stdout.trim();
+    } catch (error) {
+      lastError = error;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+  throw lastError;
+}
+
+async function createTempRepo() {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-autonomy-'));
+  const repo = path.join(root, 'repo');
+  await fs.mkdir(repo, { recursive: true });
+  await git(repo, ['init', '-b', 'main']);
+  await git(repo, ['config', 'user.name', 'Autonomy Test']);
+  await git(repo, ['config', 'user.email', 'autonomy@agent-mesh.local']);
+  await fs.writeFile(path.join(repo, 'README.md'), '# Autonomy\n', 'utf8');
+  await git(repo, ['add', 'README.md']);
+  await git(repo, ['commit', '-m', 'init']);
+  return { root, repo };
+}
+
+async function readLog(logDir) {
+  const entries = await fs.readdir(logDir).catch(() => []);
+  const records = [];
+  for (const entry of entries) {
+    const text = await fs.readFile(path.join(logDir, entry), 'utf8');
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        records.push(JSON.parse(line));
+      } catch (error) {
+        // A child may be mid-write; only complete JSONL rows are evidence.
+        assert.ok(error instanceof Error);
+      }
+    }
+  }
+  records.sort((a, b) => a.at - b.at);
+  return records;
+}
+
+function swarmEntry(record) {
+  return (record.mcpServers ?? []).find((entry) => entry?.name === 'agent-mesh-swarm') ?? null;
+}
+
+function authHeader(entry) {
+  const header = (entry.headers ?? []).find((h) => String(h.name).toLowerCase() === 'authorization');
+  return header?.value ?? '';
+}
+
+async function mcpRpc(entry, method, params = {}) {
+  const res = await fetch(entry.url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: authHeader(entry) },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+  });
+  const text = await res.text();
+  return { status: res.status, body: text ? JSON.parse(text) : null };
+}
+
+async function mcpTool(entry, name, args) {
+  const res = await mcpRpc(entry, 'tools/call', { name, arguments: args });
+  const result = res.body?.result;
+  return {
+    isError: Boolean(result?.isError),
+    text: result?.content?.[0]?.text ?? '',
+    json: result && !result.isError ? JSON.parse(result.content[0].text) : null,
+  };
+}
+
+async function waitFor(predicate, { timeoutMs = 20_000, intervalMs = 25, label = 'condition' } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await predicate();
+    if (value) return value;
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+}
+
+function openSse(url) {
+  const controller = new AbortController();
+  let buffer = '';
+  let failure = '';
+  const ready = (async () => {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { accept: 'text/event-stream' },
+    });
+    assert.equal(res.status, 200);
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    void (async () => {
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+        }
+      } catch (error) {
+        // Aborting the stream at dispose is expected; anything else stays visible.
+        if (error instanceof Error) failure = error.message;
+      }
+    })();
+    return res;
+  })();
+  return {
+    ready,
+    text: () => buffer,
+    failure: () => failure,
+    close: () => controller.abort(),
+  };
+}
+
+async function stableRepoEvidence(repo, harness) {
+  // Prewarm is fire-and-forget at start: wait until worktrees and session/new stop changing.
+  let previousKey = '';
+  let settled = 0;
+  let snapshot = { worktrees: '', sessions: 0 };
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    const worktrees = await git(repo, ['worktree', 'list', '--porcelain']);
+    const sessions = (await harness.logs()).filter((record) => record.type === 'session_new').length;
+    const key = `${worktrees}\u0000${sessions}`;
+    snapshot = { worktrees, sessions };
+    if (key === previousKey) {
+      settled += 1;
+      if (settled >= 2) return snapshot;
+    } else {
+      settled = 0;
+    }
+    previousKey = key;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  return snapshot;
+}
+
+async function createHarness(options = {}) {
+  const { root, repo } = await createTempRepo();
+  const logDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-autonomy-log-'));
+  const swarmDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-autonomy-state-'));
+  process.env.FAKE_SWARM_LOG_DIR = logDir;
+
+  const exact = new Map();
+  const prefixes = new Map();
+  const disposers = [];
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const exactRoute = exact.get(url.pathname);
+    if (exactRoute) {
+      await exactRoute.handler(req, res);
+      return;
+    }
+    for (const [prefix, route] of prefixes) {
+      if (url.pathname.startsWith(prefix)) {
+        await route.handler(req, res);
+        return;
+      }
+    }
+    res.writeHead(404).end('not found');
+  });
+
+  const webServer = {
+    register(route) {
+      const table = route.kind === 'exact' ? exact : prefixes;
+      table.set(route.path, route);
+      return () => table.delete(route.path);
+    },
+  };
+
+  let swarmServiceRef;
+  const ctx = {
+    webServer,
+    provide(name, value) {
+      if (name === 'agentMeshSwarm') swarmServiceRef = value;
+    },
+    on(event, listener) {
+      if (event === 'dispose') disposers.push(listener);
+      return () => {};
+    },
+    inject(deps, cb) {
+      if (deps.includes('webServer')) cb({ webServer, on: ctx.on });
+      return () => {};
+    },
+  };
+
+  const service = apply(ctx, {
+    configFile: null,
+    swarmDir,
+    customSpecs: {
+      coord: {
+        id: 'coord',
+        title: 'Fake Coordinator',
+        tier: 'native-acp',
+        command: process.execPath,
+        args: [fakeSwarmAgent],
+      },
+      worker: {
+        id: 'worker',
+        title: 'Fake Worker',
+        tier: 'native-acp',
+        command: process.execPath,
+        args: [fakeSwarmAgent],
+      },
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  const api = async (method, pathname, body) => {
+    const res = await fetch(`${baseUrl}${pathname}`, {
+      method,
+      ...(body === undefined
+        ? {}
+        : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+    });
+    const text = await res.text();
+    return { status: res.status, body: text ? JSON.parse(text) : null };
+  };
+
+  const coordinator = await service.spawnSession({
+    adapterId: 'coord',
+    cwd: repo,
+    permissionPolicy: 'auto_allow',
+  });
+  const startRes = await api('POST', '/agent-mesh/api/swarms', {
+    coordinatorSessionId: coordinator.session.id,
+    goal: 'autonomy goal NATIVE_TOOL@coordinator',
+    allowedAdapters: ['coord', 'worker'],
+    autonomyMode: options.autonomyMode ?? 'autonomous',
+  });
+  assert.equal(startRes.status, 201, JSON.stringify(startRes.body));
+  const swarmId = startRes.body.swarm.id;
+  await swarmServiceRef.idle(swarmId);
+
+  const logs = () => readLog(logDir);
+  // Both allowed adapters prewarm a worktree session; wait for that fire-and-forget work so the
+  // zero-worktree/zero-session assertions compare against a settled baseline.
+  await waitFor(
+    async () => (await logs()).filter((record) => record.type === 'session_new').length >= 3,
+    { label: 'prewarm sessions', timeoutMs: 30_000 },
+  );
+  async function coordinatorEntry() {
+    return waitFor(
+      async () => {
+        const record = (await logs()).find(
+          (entry) => entry.type === 'session_new' && entry.sessionId === coordinator.session.acpSessionId,
+        );
+        return record ? swarmEntry(record) : null;
+      },
+      { label: 'coordinator session_new with swarm MCP entry' },
+    );
+  }
+
+  return {
+    root,
+    repo,
+    logDir,
+    service,
+    swarm: swarmServiceRef,
+    swarmId,
+    coordinator,
+    api,
+    sseUrl: `${baseUrl}/agent-mesh/api/events?lite=1`,
+    logs,
+    coordinatorEntry,
+    async dispose(sse) {
+      sse?.close();
+      for (const dispose of disposers) await dispose();
+      await service.dispose().catch(() => {});
+      await new Promise((resolve) => {
+        server.closeAllConnections?.();
+        server.close(resolve);
+      });
+      delete process.env.FAKE_SWARM_LOG_DIR;
+      await fs.rm(root, { recursive: true, force: true }).catch(() => {});
+      await fs.rm(logDir, { recursive: true, force: true }).catch(() => {});
+      await fs.rm(swarmDir, { recursive: true, force: true }).catch(() => {});
+    },
+  };
+}
+
+test('supervised swarm_spawn only records a proposed ghost member: no session, worktree, wake or extra tool', async () => {
+  const harness = await createHarness({ autonomyMode: 'supervised' });
+  const sse = openSse(harness.sseUrl);
+  try {
+    await sse.ready;
+    const entry = await harness.coordinatorEntry();
+    const beforeEvidence = await stableRepoEvidence(harness.repo, harness);
+    const beforeBoardLength = harness.swarm.detail(harness.swarmId).board.length;
+
+    const spawnArgs = {
+      idempotency_key: 'ghost-1',
+      name: 'ghost',
+      brief: 'draft the migration plan',
+      adapter_id: 'worker',
+      permission: 'workspace_full',
+      workspace_mode: 'worktree',
+      join_group: 'batch-1',
+    };
+    const send = await harness.api('POST', `/agent-mesh/api/swarms/${harness.swarmId}/send`, {
+      body: `SWARM_CALL@coordinator:swarm_spawn:${JSON.stringify(spawnArgs)}`,
+      mentions: ['coordinator'],
+    });
+    assert.equal(send.status, 200);
+    await harness.swarm.idle(harness.swarmId);
+
+    const logs = await harness.logs();
+    const call = logs.find((record) => record.type === 'swarm_call' && record.tool === 'swarm_spawn');
+    assert.ok(call, 'the fake coordinator must have called swarm_spawn through its own MCP endpoint');
+    assert.equal(call.isError, false, call.text);
+    assert.deepEqual(call.toolNames, ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn']);
+    const toolResult = JSON.parse(call.text);
+    assert.equal(toolResult.state, 'proposed');
+    assert.equal(toolResult.proposed, true);
+    assert.equal(toolResult.joinGroup, 'batch-1');
+    assert.equal(toolResult.worktreePath, undefined);
+    assert.equal(toolResult.briefSeq, undefined);
+
+    const detail = harness.swarm.detail(harness.swarmId);
+    const ghost = detail.members.find((member) => member.name === 'ghost');
+    assert.ok(ghost);
+    assert.equal(ghost.state, 'proposed');
+    assert.equal(ghost.sessionId, null);
+    assert.equal(ghost.worktreePath, null);
+    assert.equal(ghost.branch, null);
+    assert.equal(ghost.brief, 'draft the migration plan');
+    assert.equal(ghost.joinGroup, 'batch-1');
+    assert.equal(
+      detail.board.filter((message) => message.mentions.includes('ghost')).length,
+      0,
+      'proposing must not append a brief to the board',
+    );
+    assert.equal(
+      detail.board.length,
+      beforeBoardLength + 1,
+      'only the coordinator directive itself lands on the board',
+    );
+    assert.equal(detail.joinGroups.length, 0, 'the Fork-Join barrier is only registered on approval');
+
+    const afterEvidence = await stableRepoEvidence(harness.repo, harness);
+    assert.equal(afterEvidence.worktrees, beforeEvidence.worktrees, 'no worktree may be created for a proposal');
+    assert.equal(afterEvidence.sessions, beforeEvidence.sessions, 'no ACP session may be created for a proposal');
+    assert.equal(
+      logs.filter(
+        (record) =>
+          record.type === 'prompt' &&
+          String(record.text).includes('<swarm_protocol role="worker" name="ghost"'),
+      ).length,
+      0,
+      'a proposal must never be woken or run a first turn',
+    );
+    const list = await mcpRpc(entry, 'tools/list');
+    assert.deepEqual(
+      list.body.result.tools.map((tool) => tool.name),
+      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn'],
+      'the MCP tool surface stays exactly four tools in supervised mode',
+    );
+
+    await waitFor(() => sse.text().includes('"state":"proposed"'), {
+      label: 'the proposed member_state SSE frame',
+    });
+    assert.equal(sse.failure(), '');
+  } finally {
+    await harness.dispose(sse);
+  }
+});
+
+test('approving a batch starts every proposal, binds the shared join_group and wakes the coordinator once', async () => {
+  const harness = await createHarness({ autonomyMode: 'supervised' });
+  try {
+    const entry = await harness.coordinatorEntry();
+    const propose = async (name, brief) => {
+      const result = await mcpTool(entry, 'swarm_spawn', {
+        idempotency_key: `propose-${name}`,
+        name,
+        brief,
+        adapter_id: 'worker',
+        permission: 'workspace_full',
+        workspace_mode: 'worktree',
+        join_group: 'batch-1',
+      });
+      assert.equal(result.isError, false, result.text);
+      assert.equal(result.json.state, 'proposed');
+    };
+    await propose(
+      'w1',
+      'parser work SWARM_CALL@w1:swarm_post:{"idempotency_key":"r1","kind":"result","body":"parser done","mentions":["coordinator"]}',
+    );
+    await propose(
+      'w2',
+      'lexer work SWARM_CALL@w2:swarm_post:{"idempotency_key":"r2","kind":"result","body":"lexer done","mentions":["coordinator"]}',
+    );
+
+    const approved = await harness.api(
+      'POST',
+      `/agent-mesh/api/swarms/${harness.swarmId}/proposals/approve`,
+      { names: ['w1', 'w2'], mode: 'start' },
+    );
+    assert.equal(approved.status, 200, JSON.stringify(approved.body));
+    assert.deepEqual(approved.body.joinGroupIds, ['batch-1']);
+    assert.equal(approved.body.failed.length, 0, JSON.stringify(approved.body.failed));
+    assert.equal(approved.body.briefMessages.length, 2);
+    await harness.swarm.idle(harness.swarmId);
+
+    const detail = harness.swarm.detail(harness.swarmId);
+    for (const name of ['w1', 'w2']) {
+      const member = detail.members.find((item) => item.name === name);
+      assert.ok(member.sessionId, `${name} must own a real ACP session after approval`);
+      assert.ok(member.worktreePath, `${name} must run in a real worktree after approval`);
+      const stat = await fs.stat(member.worktreePath);
+      assert.ok(stat.isDirectory());
+      const acpSessionId = harness.service.getSession(member.sessionId).session.acpSessionId;
+      const prompts = (await harness.logs()).filter(
+        (record) => record.type === 'prompt' && record.sessionId === acpSessionId,
+      );
+      assert.equal(prompts.length, 1, `${name} must run exactly its first turn`);
+      assert.ok(prompts[0].text.includes(`<swarm_protocol role="worker" name="${name}"`));
+    }
+    assert.equal(detail.joinGroups.length, 0, 'the barrier is released once both members completed');
+
+    const coordinatorPrompts = (await harness.logs()).filter(
+      (record) =>
+        record.type === 'prompt' && record.sessionId === harness.coordinator.session.acpSessionId,
+    );
+    assert.equal(
+      coordinatorPrompts.length,
+      2,
+      'start turn plus exactly one join wake: the barrier must not wake the coordinator per member',
+    );
+    const joined = coordinatorPrompts[1].text;
+    assert.ok(joined.includes('parser done'));
+    assert.ok(joined.includes('lexer done'));
+    assert.equal(joined.match(/<swarm_board_delta[^>]*>/g).length, 1, 'both results arrive in one delta');
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('manual_step approval parks the member in waiting with no session and no first turn', async () => {
+  const harness = await createHarness({ autonomyMode: 'manual_step' });
+  try {
+    const entry = await harness.coordinatorEntry();
+    const before = await stableRepoEvidence(harness.repo, harness);
+    const proposed = await mcpTool(entry, 'swarm_spawn', {
+      idempotency_key: 'park-me',
+      name: 'parked',
+      brief: 'hold until the operator steps',
+      adapter_id: 'worker',
+      permission: 'workspace_full',
+      workspace_mode: 'worktree',
+    });
+    assert.equal(proposed.json.state, 'proposed');
+
+    const parked = await harness.api(
+      'POST',
+      `/agent-mesh/api/swarms/${harness.swarmId}/proposals/approve`,
+      { names: ['parked'], mode: 'waiting' },
+    );
+    assert.equal(parked.status, 200, JSON.stringify(parked.body));
+    assert.equal(parked.body.members[0].state, 'waiting');
+    assert.equal(parked.body.members[0].sessionId, null);
+    assert.equal(parked.body.briefMessages.length, 0);
+
+    const afterPark = await stableRepoEvidence(harness.repo, harness);
+    assert.equal(afterPark.sessions, before.sessions, 'parking must not create an ACP session');
+    assert.equal(afterPark.worktrees, before.worktrees, 'parking must not create a worktree');
+    assert.equal(
+      (await harness.logs()).filter(
+        (record) =>
+          record.type === 'prompt' &&
+          String(record.text).includes('<swarm_protocol role="worker" name="parked"'),
+      ).length,
+      0,
+      'parking must not trigger the first turn',
+    );
+
+    const started = await harness.api(
+      'POST',
+      `/agent-mesh/api/swarms/${harness.swarmId}/proposals/approve`,
+      { names: ['parked'], mode: 'start' },
+    );
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    await harness.swarm.idle(harness.swarmId);
+    const member = harness.swarm.detail(harness.swarmId).members.find((item) => item.name === 'parked');
+    assert.ok(member.sessionId, 'a parked member starts on a later explicit start approval');
+    assert.ok(member.worktreePath);
+    const acpSessionId = harness.service.getSession(member.sessionId).session.acpSessionId;
+    const prompts = (await harness.logs()).filter(
+      (record) => record.type === 'prompt' && record.sessionId === acpSessionId,
+    );
+    assert.equal(prompts.length, 1);
+    assert.ok(prompts[0].text.includes('hold until the operator steps'));
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('discarding a proposal removes it atomically and re-plans the coordinator with the operator feedback', async () => {
+  const harness = await createHarness({ autonomyMode: 'supervised' });
+  try {
+    const entry = await harness.coordinatorEntry();
+    const before = await stableRepoEvidence(harness.repo, harness);
+    await mcpTool(entry, 'swarm_spawn', {
+      idempotency_key: 'discard-me',
+      name: 'draft',
+      brief: 'one giant refactor',
+      adapter_id: 'worker',
+      permission: 'workspace_full',
+      workspace_mode: 'worktree',
+      join_group: 'batch-x',
+    });
+    const promptsBefore = (await harness.logs()).filter(
+      (record) =>
+        record.type === 'prompt' && record.sessionId === harness.coordinator.session.acpSessionId,
+    ).length;
+    const feedback = '拆成三个可独立验收的小任务后再提案';
+    const discarded = await harness.api(
+      'POST',
+      `/agent-mesh/api/swarms/${harness.swarmId}/proposals/discard`,
+      { names: ['draft'], feedback },
+    );
+    assert.equal(discarded.status, 200, JSON.stringify(discarded.body));
+    assert.deepEqual(discarded.body.discardedNames, ['draft']);
+    assert.ok(discarded.body.directiveMessage);
+    assert.deepEqual(discarded.body.directiveMessage.mentions, ['coordinator']);
+    assert.ok(discarded.body.directiveMessage.body.includes(feedback));
+    await harness.swarm.idle(harness.swarmId);
+
+    const detail = harness.swarm.detail(harness.swarmId);
+    assert.equal(detail.members.some((member) => member.name === 'draft'), false);
+    assert.equal(detail.joinGroups.length, 0);
+    const prompts = (await harness.logs()).filter(
+      (record) =>
+        record.type === 'prompt' && record.sessionId === harness.coordinator.session.acpSessionId,
+    );
+    assert.equal(prompts.length, promptsBefore + 1, 'the feedback directive must wake the proposer');
+    assert.ok(prompts[prompts.length - 1].text.includes(feedback));
+    const after = await stableRepoEvidence(harness.repo, harness);
+    assert.equal(after.sessions, before.sessions);
+    assert.equal(after.worktrees, before.worktrees);
+
+    const ghost = await harness.api(
+      'POST',
+      `/agent-mesh/api/swarms/${harness.swarmId}/proposals/discard`,
+      { names: ['missing'] },
+    );
+    assert.equal(ghost.status, 404);
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('autonomy can switch mid-run, validates enums fail-closed and keeps autonomous spawns unchanged', async () => {
+  const harness = await createHarness({ autonomyMode: 'autonomous' });
+  try {
+    const entry = await harness.coordinatorEntry();
+    const switched = await harness.api(
+      'POST',
+      `/agent-mesh/api/swarms/${harness.swarmId}/autonomy`,
+      { mode: 'supervised' },
+    );
+    assert.equal(switched.status, 200, JSON.stringify(switched.body));
+    assert.equal(switched.body.autonomyMode, 'supervised');
+    const detail = harness.swarm.detail(harness.swarmId);
+    assert.equal(detail.swarm.autonomyMode, 'supervised');
+
+    const badMode = await harness.api(
+      'POST',
+      `/agent-mesh/api/swarms/${harness.swarmId}/autonomy`,
+      { mode: 'yolo' },
+    );
+    assert.equal(badMode.status, 400);
+    const missingMode = await harness.api(
+      'POST',
+      `/agent-mesh/api/swarms/${harness.swarmId}/autonomy`,
+      {},
+    );
+    assert.equal(missingMode.status, 400);
+
+    const proposed = await mcpTool(entry, 'swarm_spawn', {
+      idempotency_key: 'switch-1',
+      name: 'edited',
+      brief: 'initial brief',
+      adapter_id: 'worker',
+      permission: 'workspace_full',
+      workspace_mode: 'worktree',
+    });
+    assert.equal(proposed.json.state, 'proposed');
+
+    const patched = await harness.api(
+      'PATCH',
+      `/agent-mesh/api/swarms/${harness.swarmId}/members/edited/proposal`,
+      { brief: 'revised brief', permission: 'read_only', workspaceMode: 'inherit' },
+    );
+    assert.equal(patched.status, 200, JSON.stringify(patched.body));
+    assert.equal(patched.body.member.brief, 'revised brief');
+    assert.equal(patched.body.member.permission, 'read_only');
+    const badPermission = await harness.api(
+      'PATCH',
+      `/agent-mesh/api/swarms/${harness.swarmId}/members/edited/proposal`,
+      { permission: 'root' },
+    );
+    assert.equal(badPermission.status, 400);
+    const notProposal = await harness.api(
+      'PATCH',
+      `/agent-mesh/api/swarms/${harness.swarmId}/members/coordinator/proposal`,
+      { brief: 'nope' },
+    );
+    assert.equal(notProposal.status, 409);
+    const emptyPatch = await harness.api(
+      'PATCH',
+      `/agent-mesh/api/swarms/${harness.swarmId}/members/edited/proposal`,
+      {},
+    );
+    assert.equal(emptyPatch.status, 400);
+
+    const badApprove = await harness.api(
+      'POST',
+      `/agent-mesh/api/swarms/${harness.swarmId}/proposals/approve`,
+      { mode: 'maybe' },
+    );
+    assert.equal(badApprove.status, 400);
+    const emptyDiscard = await harness.api(
+      'POST',
+      `/agent-mesh/api/swarms/${harness.swarmId}/proposals/discard`,
+      { names: [] },
+    );
+    assert.equal(emptyDiscard.status, 400);
+
+    const backToAuto = await harness.api(
+      'POST',
+      `/agent-mesh/api/swarms/${harness.swarmId}/autonomy`,
+      { mode: 'autonomous' },
+    );
+    assert.equal(backToAuto.status, 200);
+    const direct = await mcpTool(entry, 'swarm_spawn', {
+      idempotency_key: 'switch-2',
+      name: 'direct',
+      brief: 'run immediately',
+      adapter_id: 'worker',
+      permission: 'workspace_full',
+      workspace_mode: 'worktree',
+    });
+    assert.equal(direct.isError, false, direct.text);
+    assert.notEqual(direct.json.state, 'proposed');
+    assert.ok(direct.json.worktreePath, 'autonomous spawn must still create its worktree immediately');
+    await harness.swarm.idle(harness.swarmId);
+
+    const started = harness.swarm
+      .detail(harness.swarmId)
+      .members.find((member) => member.name === 'direct');
+    assert.ok(started.sessionId);
+    const acpSessionId = harness.service.getSession(started.sessionId).session.acpSessionId;
+    const prompts = (await harness.logs()).filter(
+      (record) => record.type === 'prompt' && record.sessionId === acpSessionId,
+    );
+    assert.equal(prompts.length, 1);
+    const list = await mcpRpc(entry, 'tools/list');
+    assert.deepEqual(
+      list.body.result.tools.map((tool) => tool.name),
+      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn'],
+    );
+  } finally {
+    await harness.dispose();
+  }
+});

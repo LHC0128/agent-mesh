@@ -4,7 +4,7 @@
  * and the error -> HTTP status mapping; this module owns only the request shape of these routes.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { SwarmPostKind } from '@agent-mesh/swarm';
+import type { SwarmAutonomyMode, SwarmPostKind, SwarmProposalUpdateInput } from '@agent-mesh/swarm';
 import type { SwarmService } from './swarm-service.js';
 import {
   HttpError,
@@ -16,6 +16,39 @@ import {
   stringList,
   verifyCommandList,
 } from './web-http.js';
+
+const AUTONOMY_HINT = 'autonomous, supervised, manual_step';
+
+/** Enum gate: an unknown/malformed autonomy value is a 400, never a silent default. */
+function readAutonomyMode(
+  body: Record<string, unknown>,
+  key: string,
+): SwarmAutonomyMode | undefined {
+  const value = body[key];
+  if (value === undefined) return undefined;
+  if (value === 'autonomous' || value === 'supervised' || value === 'manual_step') return value;
+  throw new HttpError(400, `Field '${key}' must be one of ${AUTONOMY_HINT}.`);
+}
+
+/** Batch names are validated as a list of non-empty strings; an empty list is fail-closed. */
+function readMemberNameList(body: Record<string, unknown>): string[] | undefined {
+  const value = body.names;
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) {
+    throw new HttpError(400, "Field 'names' must be an array of member names.");
+  }
+  const names: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string' || !item.trim()) {
+      throw new HttpError(400, "Field 'names' must contain only non-empty strings.");
+    }
+    names.push(item.trim());
+  }
+  if (names.length === 0) {
+    throw new HttpError(400, "Field 'names' must not be an empty list.");
+  }
+  return names;
+}
 
 /** decodeURIComponent throws URIError on a malformed `%` escape; that is a 400, not a 500. */
 function decodePathSegment(value: string, label: string): string {
@@ -101,6 +134,7 @@ export async function handleSwarmRoutes(
           ? body.coordinatorPermissionPolicy
           : undefined;
       const slots = parseSwarmSlots(body.slots);
+      const autonomyMode = readAutonomyMode(body, 'autonomyMode');
       const started = await swarmService.start({
         ...(coordinatorSessionId ? { coordinatorSessionId } : {}),
         ...(coordinatorAdapterId ? { coordinatorAdapterId } : {}),
@@ -120,6 +154,7 @@ export async function handleSwarmRoutes(
         ...(optionalString(body, 'title') ? { title: optionalString(body, 'title') } : {}),
         ...(stringList(body.allowedAdapters) ? { allowedAdapters: stringList(body.allowedAdapters) } : {}),
         ...(slots ? { slots } : {}),
+        ...(autonomyMode ? { autonomyMode } : {}),
         ...(permissionCeiling ? { permissionCeiling } : {}),
         ...(verifyCommandList(body.verifyCommands)
           ? { verifyCommands: verifyCommandList(body.verifyCommands) }
@@ -201,6 +236,106 @@ export async function handleSwarmRoutes(
     const extra = typeof body.extra === 'number' && Number.isFinite(body.extra) ? body.extra : undefined;
     const snapshot = await swarmService.refill(swarmId, extra);
     sendJson(res, 200, { swarm: snapshot.swarm, budget: snapshot.budget });
+    return true;
+  }
+
+  const swarmAutonomyMatch = /^\/agent-mesh\/api\/swarms\/([^/]+)\/autonomy$/.exec(pathname);
+  if (swarmAutonomyMatch && method === 'POST') {
+    if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
+    const swarmId = decodeURIComponent(swarmAutonomyMatch[1]);
+    const body = await readJsonBody(req);
+    const mode = readAutonomyMode(body, 'mode') ?? readAutonomyMode(body, 'autonomyMode');
+    if (!mode) {
+      throw new HttpError(400, `Missing required field 'mode' (${AUTONOMY_HINT}).`);
+    }
+    const swarm = await swarmService.setAutonomyMode(swarmId, mode);
+    sendJson(res, 200, { swarm, autonomyMode: swarm.autonomyMode ?? 'autonomous' });
+    return true;
+  }
+
+  const swarmProposalMatch =
+    /^\/agent-mesh\/api\/swarms\/([^/]+)\/members\/([^/]+)\/proposal$/.exec(pathname);
+  if (swarmProposalMatch && method === 'PATCH') {
+    if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
+    const swarmId = decodeURIComponent(swarmProposalMatch[1]);
+    const memberName = decodeURIComponent(swarmProposalMatch[2]);
+    const body = await readJsonBody(req);
+    const patch: SwarmProposalUpdateInput = {};
+    let touched = false;
+    if ('brief' in body) {
+      patch.brief = requiredString(body, 'brief');
+      touched = true;
+    }
+    if ('adapterId' in body) {
+      patch.adapterId = requiredString(body, 'adapterId');
+      touched = true;
+    }
+    if ('model' in body) {
+      patch.model = body.model === null ? null : requiredString(body, 'model');
+      touched = true;
+    }
+    if ('reasoningEffort' in body) {
+      patch.reasoningEffort =
+        body.reasoningEffort === null ? null : requiredString(body, 'reasoningEffort');
+      touched = true;
+    }
+    if ('permission' in body && body.permission !== undefined) {
+      if (body.permission !== 'read_only' && body.permission !== 'workspace_full') {
+        throw new HttpError(400, "Field 'permission' must be read_only or workspace_full.");
+      }
+      patch.permission = body.permission;
+      touched = true;
+    }
+    if ('workspaceMode' in body && body.workspaceMode !== undefined) {
+      if (body.workspaceMode !== 'inherit' && body.workspaceMode !== 'worktree') {
+        throw new HttpError(400, "Field 'workspaceMode' must be inherit or worktree.");
+      }
+      patch.workspaceMode = body.workspaceMode;
+      touched = true;
+    }
+    if (!touched) {
+      throw new HttpError(400, 'A proposal patch requires at least one editable field.');
+    }
+    const member = await swarmService.updateProposal(swarmId, memberName, patch);
+    sendJson(res, 200, { member });
+    return true;
+  }
+
+  const swarmApproveMatch =
+    /^\/agent-mesh\/api\/swarms\/([^/]+)\/proposals\/approve$/.exec(pathname);
+  if (swarmApproveMatch && method === 'POST') {
+    if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
+    const swarmId = decodeURIComponent(swarmApproveMatch[1]);
+    const body = await readJsonBody(req);
+    const modeRaw = body.mode;
+    if (modeRaw !== undefined && modeRaw !== 'start' && modeRaw !== 'waiting') {
+      throw new HttpError(400, "Field 'mode' must be 'start' or 'waiting'.");
+    }
+    const names = readMemberNameList(body);
+    const result = await swarmService.approveProposals(swarmId, {
+      ...(names ? { names } : {}),
+      mode: modeRaw === 'waiting' ? 'waiting' : 'start',
+    });
+    sendJson(res, 200, result);
+    return true;
+  }
+
+  const swarmDiscardMatch =
+    /^\/agent-mesh\/api\/swarms\/([^/]+)\/proposals\/discard$/.exec(pathname);
+  if (swarmDiscardMatch && method === 'POST') {
+    if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
+    const swarmId = decodeURIComponent(swarmDiscardMatch[1]);
+    const body = await readJsonBody(req);
+    const feedbackRaw = body.feedback;
+    if (feedbackRaw !== undefined && feedbackRaw !== null && typeof feedbackRaw !== 'string') {
+      throw new HttpError(400, "Field 'feedback' must be a string when present.");
+    }
+    const names = readMemberNameList(body);
+    const result = await swarmService.discardProposals(swarmId, {
+      ...(names ? { names } : {}),
+      ...(typeof feedbackRaw === 'string' ? { feedback: feedbackRaw } : {}),
+    });
+    sendJson(res, 200, result);
     return true;
   }
 

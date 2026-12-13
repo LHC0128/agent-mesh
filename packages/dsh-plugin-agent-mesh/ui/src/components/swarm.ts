@@ -19,6 +19,7 @@ import {
 import { AgentFace, displayAdapterName } from '../marks.js';
 import { shorten, StatusPill } from './common.js';
 import { STATUS_LABELS } from '../theme.js';
+import { AUTONOMY_LABELS } from '../swarm-shared.js';
 import { SkillBoardTab } from './skill-board.js';
 import { skillInvokeText } from '../skill-catalog-state.js';
 import type { AmSkillCatalogSkill } from '../skill-catalog-state.js';
@@ -52,6 +53,7 @@ export function RightPaneSwarm(_props: RightPaneSwarmProps) {
   const [newWs, setNewWs] = React.useState('worktree');
   const [newBrief, setNewBrief] = React.useState('');
   const [goalExpanded, setGoalExpanded] = React.useState(false);
+  const [proposalFeedback, setProposalFeedback] = React.useState('');
 
   React.useEffect(() => {
     void s.refreshSwarms();
@@ -252,6 +254,59 @@ export function RightPaneSwarm(_props: RightPaneSwarmProps) {
   const warnings = s.swarmWarnings.get(swarm.id) || [];
   const restores = detail.pendingRestores || [];
   const memberByName = new Map(orderedMembers.map((m) => [m.name, m]));
+  const proposedMembers = orderedMembers.filter((member) => member.state === 'proposed');
+  const parkedMembers = orderedMembers.filter(
+    (member) =>
+      member.state === 'waiting' && !member.sessionId && Boolean(member.brief),
+  );
+  const activeMembers = orderedMembers.filter((member) => member.state !== 'proposed');
+  const autonomyMode = swarm.autonomyMode || 'autonomous';
+
+  const proposals = {
+    autonomyMode,
+    setAutonomyMode: (mode: string) => {
+      void run('切换自主度', async () => {
+        const res = await s.swarmAction(swarm.id, '/autonomy', { mode });
+        s.patchSwarm(swarm.id, { swarm: res.swarm || swarm });
+        s.notify();
+      });
+    },
+    pending,
+    feedback: proposalFeedback,
+    setFeedback: setProposalFeedback,
+    proposedMembers,
+    parkedMembers,
+    approve: (names: string[] | undefined, mode: 'start' | 'waiting') => {
+      void run(mode === 'start' ? '批准并启动' : '仅创建停驻', async () => {
+        await s.swarmAction(swarm.id, '/proposals/approve', {
+          ...(names ? { names } : {}),
+          mode,
+        });
+        await s.refreshSwarms();
+      });
+    },
+    discard: (names: string[] | undefined) => {
+      void run('驳回提案', async () => {
+        const feedback = proposalFeedback.trim();
+        await s.swarmAction(swarm.id, '/proposals/discard', {
+          ...(names ? { names } : {}),
+          ...(feedback ? { feedback } : {}),
+        });
+        setProposalFeedback('');
+        await s.refreshSwarms();
+      });
+    },
+    startParked: (memberName: string) => {
+      void run('启动成员', async () => {
+        await s.swarmAction(swarm.id, '/proposals/approve', {
+          names: [memberName],
+          mode: 'start',
+        });
+        await s.refreshSwarms();
+      });
+    },
+  };
+
   const selectedMemberVersion = inspectedMember
     ? s.selectedMemberVersion(swarm.id, inspectedMember.name)
     : 1;
@@ -295,7 +350,12 @@ export function RightPaneSwarm(_props: RightPaneSwarmProps) {
       setNewName('');
       setNewBrief('');
       setAddOpen(false);
-      if (res?.name) inspectMember(res.name, 'activity');
+      if (res?.state === 'proposed') {
+        // A proposal has no session yet, so the activity inspector would be empty.
+        setTab('graph');
+      } else if (res?.name) {
+        inspectMember(res.name, 'activity');
+      }
     });
 
   const inspectedFeed = inspectedMember?.sessionId
@@ -345,6 +405,19 @@ export function RightPaneSwarm(_props: RightPaneSwarmProps) {
       h(
         'div',
         { className: 'am-ctrl-group' },
+        h(
+          'select',
+          {
+            className: 'am-select',
+            'data-role': 'autonomy',
+            value: autonomyMode,
+            title: '自主度：全自动直接开工；受控/手动先落成待审提案',
+            onChange: (event) => proposals.setAutonomyMode(event.target.value),
+          },
+          h('option', { value: 'autonomous' }, AUTONOMY_LABELS.autonomous),
+          h('option', { value: 'supervised' }, AUTONOMY_LABELS.supervised),
+          h('option', { value: 'manual_step' }, AUTONOMY_LABELS.manual_step),
+        ),
         h(
           'span',
           { className: 'am-meter', title: `唤醒预算 ${budget.used}/${budget.limit}` },
@@ -416,7 +489,7 @@ export function RightPaneSwarm(_props: RightPaneSwarmProps) {
       h(
         'button',
         { type: 'button', className: 'am-tab', 'data-active': String(tab === 'members'), onClick: () => setTab('members') },
-        `成员 (${orderedMembers.length})`,
+        `成员 (${activeMembers.length})`,
       ),
       h(
         'button',
@@ -433,6 +506,7 @@ export function RightPaneSwarm(_props: RightPaneSwarmProps) {
       ? h(SwarmGraphTab, {
           swarm,
           detail,
+          proposals,
           orderedMembers,
           inspectedMember,
           goalExpanded,
@@ -473,6 +547,7 @@ export function RightPaneSwarm(_props: RightPaneSwarmProps) {
           s,
           swarm,
           detail,
+          proposals,
           orderedMembers,
           inspectedMember,
           tab,

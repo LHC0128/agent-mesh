@@ -38,6 +38,7 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
   if (signals.blocked) lines.push(['blocked', signals.blocked]);
   if (signals.waitingFor) lines.push(['waiting', `等 @${signals.waitingFor}`]);
   if (member.lastError) lines.push(['blocked', `错误：${member.lastError}`]);
+  if (member.state === 'proposed') lines.push(['plan', `提案：${member.brief || member.scopeSummary || '待审'}`]);
   if (viewed && viewed.version !== activeVersion) {
     lines.push([
       'history',
@@ -52,6 +53,7 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
       className: 'am-tree-row',
       'data-depth': String(Math.min(2, Number(member.depth) || 0)),
       'data-selected': String(selected),
+      'data-proposed': String(member.state === 'proposed'),
     },
     h(
       'div',
@@ -139,7 +141,10 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
             'Diff',
           )
         : null,
-      !compact && member.role !== 'coordinator' && member.state !== 'killed'
+      !compact &&
+      member.role !== 'coordinator' &&
+      member.state !== 'killed' &&
+      member.state !== 'proposed'
         ? h(
             'button',
             {
@@ -160,7 +165,10 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
             '轮换',
           )
         : null,
-      !compact && member.role !== 'coordinator' && member.state !== 'killed'
+      !compact &&
+      member.role !== 'coordinator' &&
+      member.state !== 'killed' &&
+      member.state !== 'proposed'
         ? h(
             'button',
             {

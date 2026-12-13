@@ -11,6 +11,8 @@ import { matchMentionTrigger, parseMentionedMembers, resolveSwarmSlots, sortMemb
 import { ActiveSessionsSection, AgentProfileCard, AgentRoster } from './components/settings.js';
 import { AgentSlotPopover, SwarmComposerBar } from './components/swarm-composer.js';
 import { RightPaneSwarm, directedEdges, memberSignals } from './components/swarm.js';
+import { SwarmGraphTab } from './components/swarm-graph-tab.js';
+import { SwarmMembersTab } from './components/swarm-members-tab.js';
 import { AgentSwitch, ModelConfigSwitch, PermissionSwitch, WorktreeToggle } from './components/switches.js';
 import { ExecutionLog, TranscriptView, groupTranscriptItems, groupTranscriptTurns } from './components/transcript.js';
 import { getSwarmTopology } from './components/topology.js';
@@ -77,6 +79,8 @@ function buildTestables(): Record<string, unknown> {
     MeshConversation,
     MeshComposer,
     RightPaneSwarm,
+    SwarmGraphTab,
+    SwarmMembersTab,
     SkillBoardTab,
     RightPaneConversation,
     SwarmComposerBar,

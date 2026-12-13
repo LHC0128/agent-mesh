@@ -3,7 +3,7 @@
  * the API payloads the panel renders.
  * Backend DTOs are re-exported from ./contracts.js, never copied.
  */
-import type { AcpPermissionPolicy, AcpTurnEvent, AcpUsageSnapshot, AdapterDetailView, AgentMeshSettings, MeshSessionView, PendingPermissionView, PermissionResolution, RecoveredSwarmView, SessionBindingSummary, SwarmBoardMessage, SwarmBudget, SwarmDetailView, SwarmEvent, SwarmMemberRecord, SwarmPendingRestore, SwarmPostKind, SwarmRecord, SwarmSessionVersion, SwarmStatus } from './contracts.js';
+import type { AcpPermissionPolicy, AcpTurnEvent, AcpUsageSnapshot, AdapterDetailView, AgentMeshSettings, MeshSessionView, PendingPermissionView, PermissionResolution, RecoveredSwarmView, SessionBindingSummary, SwarmAutonomyMode, SwarmBoardMessage, SwarmBudget, SwarmDetailView, SwarmEvent, SwarmMemberRecord, SwarmPendingRestore, SwarmPostKind, SwarmRecord, SwarmSessionVersion, SwarmStatus } from './contracts.js';
 import type { AmCost, AmDict, AmSwarmPermission, AmWorkspaceMode } from './ui-types.js';
 
 
@@ -190,6 +190,7 @@ export interface AmSwarmStartInput {
   coordinatorModeId?: string;
   coordinatorPermissionPolicy?: AcpPermissionPolicy;
   goal: string;
+  autonomyMode?: SwarmAutonomyMode;
   charter?: string;
   title?: string;
   allowedAdapters?: string[];

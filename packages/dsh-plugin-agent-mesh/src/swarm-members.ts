@@ -7,7 +7,8 @@ import { toAcpPermission } from './permissions.js';
 import type { MeshSessionView } from './service.js';
 import type { SwarmHost } from './swarm-host.js';
 import { createSwarmMcpServerEntry } from './swarm-mcp-gateway.js';
-import { bindSessionToken, issueMemberToken } from './swarm-tokens.js';
+import { bindSessionToken, issueMemberToken, unbindToken } from './swarm-tokens.js';
+import { emitMember, scheduleWakes } from './swarm-turns.js';
 import type {
   SwarmPendingRestore,
   SwarmRestoreFailure,
@@ -217,6 +218,68 @@ export async function createMemberSession(
     applySessionPreferences: false,
   });
   return { view, token, slot: null };
+}
+
+/**
+ * Binds a freshly created ACP session to its member (token, worktree, preferences) and settles
+ * the member into its first ready state. Callers keep ownership of the spawn try/catch.
+ */
+export async function bindMemberSession(
+  host: SwarmHost,
+  rt: SwarmRuntime,
+  memberName: string,
+  created: { view: MeshSessionView; token: string },
+  options: ApplyMemberPreferenceOptions = {},
+): Promise<SwarmMemberRecord> {
+  const { view, token } = created;
+  host.sessionTokens.set(view.session.id, token);
+  const record = host.tokens.get(token);
+  if (record) record.sessionId = view.session.id;
+  // Register before the store write so a persist failure can still close the live session.
+  rt.memberSessions.set(memberName, view.session.id);
+  await rt.store.setMemberSession(memberName, {
+    sessionId: view.session.id,
+    worktreePath: view.worktree?.worktreePath ?? null,
+    branch: view.worktree?.branch ?? null,
+  });
+  await applyMemberPreferences(host, rt, memberName, view.session.id, options);
+  const state = rt.store.getMember(memberName);
+  const readyState = state.pendingWakeSeq > state.deliveredSeq ? 'queued' : 'waiting';
+  return rt.store.setMemberState(memberName, readyState);
+}
+
+/**
+ * Releases the ACP side of a member whose session could not be created, then records the
+ * failure and settles it out of any Fork-Join barrier so an owner wake is never lost.
+ */
+export async function failMemberSession(
+  host: SwarmHost,
+  rt: SwarmRuntime,
+  memberName: string,
+  message: string,
+): Promise<void> {
+  const sessionId = rt.memberSessions.get(memberName);
+  if (sessionId) {
+    rt.memberSessions.delete(memberName);
+    await host.service
+      .closeSession(sessionId)
+      .catch((error) => host.service.reportCleanupFailure('close-failed-spawn-session', error));
+  }
+  for (const token of Array.from(rt.tokens)) {
+    const record = host.tokens.get(token);
+    if (record?.memberName === memberName) unbindToken(host, token);
+  }
+  const failed = await rt.store.setMemberState(memberName, 'failed', message).catch((error) => {
+    host.service.reportCleanupFailure('mark-member-failed', error);
+    return null;
+  });
+  if (failed) emitMember(host, rt, failed);
+  const released = await rt.store.settleMemberJoinGroups(memberName).catch((error) => {
+    host.service.reportCleanupFailure('release-join-groups', error);
+    return [];
+  });
+  if (released.length > 0) scheduleWakes(host, rt, released);
+  host.notifyIdleChanged();
 }
 
 export interface ApplyMemberPreferenceOptions {

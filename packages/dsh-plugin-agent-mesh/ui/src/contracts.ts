@@ -32,6 +32,7 @@ export type {
   SwarmStartInput,
 } from '../../src/swarm-types.js';
 export type {
+  SwarmAutonomyMode,
   SwarmBoardMessage,
   SwarmBudget,
   SwarmJoinGroup,

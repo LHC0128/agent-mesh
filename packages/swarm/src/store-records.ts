@@ -4,6 +4,7 @@ import {
   SWARM_DEFAULT_MAX_ACTIVE_WORKERS,
   assertCharter,
   computeEpochWakeLimit,
+  normalizeAutonomyMode,
   type SwarmBoardMessage,
   type SwarmBreaker,
   type SwarmCreateInput,
@@ -104,6 +105,7 @@ export function buildSwarmRecord(input: SwarmCreateInput, iso: string): SwarmRec
     attentionReason: null,
     permissionCeiling,
     allowedAdapters,
+    autonomyMode: normalizeAutonomyMode(input.autonomyMode),
     ...(loopPolicy ? { loopPolicy } : {}),
     epoch: 1,
     epochWakeCount: 0,
@@ -208,6 +210,10 @@ export function projectRoster(members: SwarmMemberRecord[]): SwarmRosterEntry[] 
     pendingWakeSeq: member.pendingWakeSeq,
     sessionTurnCount: member.sessionTurnCount ?? 0,
     scopeSummary: member.scopeSummary ?? null,
+    ...(member.brief !== undefined && member.brief !== null ? { brief: member.brief } : {}),
+    ...(member.joinGroup !== undefined && member.joinGroup !== null
+      ? { joinGroup: member.joinGroup }
+      : {}),
     lastError: member.lastError,
     updatedAt: member.updatedAt,
   }));

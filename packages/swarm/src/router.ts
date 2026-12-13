@@ -152,6 +152,11 @@ export function routePost(input: SwarmRouteInput): SwarmRouteResult {
   const limits = resolveLoopPolicy(swarm);
 
   for (const target of targets) {
+    if (target.state === 'proposed') {
+      // A proposal owns no session and must never be woken before the operator approves it.
+      skipped.push({ memberName: target.name, reason: 'proposed' });
+      continue;
+    }
     if (target.state === 'killed') {
       skipped.push({ memberName: target.name, reason: 'killed' });
       continue;

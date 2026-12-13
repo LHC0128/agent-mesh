@@ -1,8 +1,9 @@
 /** Graph tab: goal/charter overview, topology map and the roster with per-member scope. */
 import { h } from '../runtime.js';
 import { displayAdapterName } from '../marks.js';
-import { shorten } from './common.js';
+import { shorten, StatusPill } from './common.js';
 import { STATUS_LABELS } from '../theme.js';
+import { autonomyLabel } from '../swarm-shared.js';
 import { getSwarmTopology, TOPO_STATUS_META } from './topology.js';
 import { directedEdges } from '../swarm-signals.js';
 import type { SwarmGraphTabProps } from '../swarm-pane-types.js';
@@ -18,7 +19,10 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
     diffState,
     setDiffState,
     inspectMember,
+    proposals,
   } = props;
+  const proposedMembers = proposals.proposedMembers;
+  const parkedMembers = proposals.parkedMembers;
 
   const goalText = String(swarm.goal || '').trim();
   const charterText = String(swarm.charter || '').trim();
@@ -115,7 +119,189 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
               `需关注：${swarm.attentionReason}`,
             )
           : null,
+        h(
+          'span',
+          {
+            className: 'am-topo-chip',
+            'data-role': 'autonomy-chip',
+            'data-tone': proposals.autonomyMode === 'autonomous' ? 'ok' : 'warn',
+            title: '自主度：决定 swarm_spawn 是直接开工，还是先落成待审提案',
+          },
+          `自主度：${autonomyLabel(proposals.autonomyMode)}`,
+        ),
       ),
+      proposedMembers.length + parkedMembers.length > 0
+        ? h(
+            'div',
+            { className: 'am-proposal-panel', 'data-role': 'proposals' },
+            h(
+              'div',
+              { className: 'am-proposal-head' },
+              h(
+                'span',
+                { className: 'am-topo-label' },
+                `待审提案 ${proposedMembers.length} · 已停驻 ${parkedMembers.length}`,
+              ),
+              h(
+                'div',
+                { className: 'am-ctrl-group' },
+                proposedMembers.length > 0
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'am-btn tiny primary',
+                        disabled: Boolean(proposals.pending),
+                        onClick: () => proposals.approve(undefined, 'start'),
+                      },
+                      proposals.pending === '批准并启动' ? '启动中…' : '批准并启动',
+                    )
+                  : null,
+                proposedMembers.length > 0
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'am-btn tiny',
+                        disabled: Boolean(proposals.pending),
+                        onClick: () => proposals.approve(undefined, 'waiting'),
+                      },
+                      '仅创建停驻',
+                    )
+                  : null,
+                proposedMembers.length > 0
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'am-btn tiny danger',
+                        disabled: Boolean(proposals.pending),
+                        onClick: () => proposals.discard(undefined),
+                      },
+                      '驳回并反馈',
+                    )
+                  : null,
+              ),
+            ),
+            proposedMembers.length > 0
+              ? h('input', {
+                  className: 'am-input',
+                  'data-role': 'proposal-feedback',
+                  value: proposals.feedback,
+                  placeholder: '驳回修改意见（可选，将回投给发起者重新规划）',
+                  onChange: (event) => proposals.setFeedback(event.target.value),
+                })
+              : null,
+            ...proposedMembers.map((member) =>
+              h(
+                'div',
+                {
+                  key: member.name,
+                  className: 'am-proposal-card',
+                  'data-proposed': 'true',
+                },
+                h(
+                  'div',
+                  { className: 'am-row-title', style: { flexWrap: 'wrap' } },
+                  `@${member.name}`,
+                  h(StatusPill, { status: 'proposed' }),
+                  h(
+                    'span',
+                    { className: 'am-dim' },
+                    [
+                      displayAdapterName(member.adapterId),
+                      member.model,
+                      member.joinGroup ? `汇合 ${member.joinGroup}` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · '),
+                  ),
+                ),
+                h(
+                  'div',
+                  { className: 'am-proposal-brief' },
+                  shorten(member.brief || member.scopeSummary || '（无任务说明）', 240),
+                ),
+                h(
+                  'div',
+                  { className: 'am-ctrl-group' },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'am-btn tiny primary',
+                      disabled: Boolean(proposals.pending),
+                      onClick: () => proposals.approve([member.name], 'start'),
+                    },
+                    '批准启动',
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'am-btn tiny',
+                      disabled: Boolean(proposals.pending),
+                      onClick: () => proposals.approve([member.name], 'waiting'),
+                    },
+                    '停驻',
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'am-btn tiny danger',
+                      disabled: Boolean(proposals.pending),
+                      onClick: () => proposals.discard([member.name]),
+                    },
+                    '驳回',
+                  ),
+                ),
+              ),
+            ),
+            ...parkedMembers.map((member) =>
+              h(
+                'div',
+                { key: member.name, className: 'am-proposal-card', 'data-parked': 'true' },
+                h(
+                  'div',
+                  { className: 'am-row-title' },
+                  `@${member.name}`,
+                  h(StatusPill, { status: 'waiting' }),
+                  h('span', { className: 'am-dim' }, '已批准 · 停驻中（无会话）'),
+                ),
+                h(
+                  'div',
+                  { className: 'am-proposal-brief' },
+                  shorten(member.brief || '', 240),
+                ),
+                h(
+                  'div',
+                  { className: 'am-ctrl-group' },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'am-btn tiny primary',
+                      disabled: Boolean(proposals.pending),
+                      onClick: () => proposals.startParked(member.name),
+                    },
+                    '启动',
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'am-btn tiny danger',
+                      disabled: Boolean(proposals.pending),
+                      onClick: () => proposals.discard([member.name]),
+                    },
+                    '驳回',
+                  ),
+                ),
+              ),
+            ),
+          )
+        : null,
     ),
     h(
       'div',
@@ -154,6 +340,7 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
                   type: 'button',
                   className: 'am-topo-roster-item',
                   'data-selected': String(inspectedMember?.name === member.name),
+                  'data-proposed': String(member.state === 'proposed'),
                   title: scopeText,
                   onClick: () => inspectMember(member.name, 'activity'),
                 },

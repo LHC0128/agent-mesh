@@ -7,6 +7,7 @@ import {
   type SwarmBoardMessage,
   type SwarmMemberRecord,
   type SwarmPermission,
+  type SwarmProposalUpdateInput,
   type SwarmPostResult,
   type SwarmRecord,
   type SwarmSnapshot,
@@ -25,6 +26,12 @@ import {
 } from './swarm-mcp-gateway.js';
 import type { SwarmHost } from './swarm-host.js';
 import { memberPost, memberReadBoard, memberSpawn, memberStatus, resolveMemberToken } from './swarm-member-tools.js';
+import {
+  approveProposals,
+  discardProposals,
+  setAutonomyMode,
+  updateProposal,
+} from './swarm-proposals.js';
 import { SwarmRecoveryIndex } from './swarm-recovery.js';
 import {
   buildMemberVersionsView,
@@ -47,7 +54,11 @@ import {
   SWARM_MCP_SERVER_NAME,
   type RecoveredSwarmBoardOptions,
   type RecoveredSwarmView,
+  type SwarmApproveProposalsInput,
+  type SwarmApproveProposalsResult,
   type SwarmDetailView,
+  type SwarmDiscardProposalsInput,
+  type SwarmDiscardProposalsResult,
   type SwarmEvent,
   type SwarmHostPostInput,
   type SwarmHostSpawnInput,
@@ -70,6 +81,10 @@ export { resolveSwarmDir } from './swarm-util.js';
 export type {
   RecoveredSwarmBoardOptions,
   RecoveredSwarmView,
+  SwarmApproveProposalsInput,
+  SwarmApproveProposalsResult,
+  SwarmDiscardProposalsInput,
+  SwarmDiscardProposalsResult,
   SwarmDetailView,
   SwarmEvent,
   SwarmHostPostInput,
@@ -453,6 +468,35 @@ export class SwarmService implements SessionMcpProvider {
         idempotency_key: input.idempotencyKey?.trim() || `host-spawn-${randomUUID()}`,
       },
     );
+  }
+
+  /** Switches the operator autonomy gate; later swarm_spawn calls honour the new mode. */
+  async setAutonomyMode(swarmId: string, mode: unknown): Promise<SwarmRecord> {
+    return setAutonomyMode(this.host, swarmId, mode);
+  }
+
+  async updateProposal(
+    swarmId: string,
+    memberName: string,
+    patch: SwarmProposalUpdateInput,
+  ): Promise<SwarmMemberRecord> {
+    return updateProposal(this.host, swarmId, memberName, patch);
+  }
+
+  /** Approves pending proposals: start creates sessions/worktrees, waiting parks them. */
+  async approveProposals(
+    swarmId: string,
+    input: SwarmApproveProposalsInput,
+  ): Promise<SwarmApproveProposalsResult> {
+    return approveProposals(this.host, swarmId, input);
+  }
+
+  /** Atomically discards proposals; attached feedback wakes the proposer with a directive. */
+  async discardProposals(
+    swarmId: string,
+    input: SwarmDiscardProposalsInput,
+  ): Promise<SwarmDiscardProposalsResult> {
+    return discardProposals(this.host, swarmId, input);
   }
 
   async refill(swarmId: string, extra: number = SWARM_BUDGET_REFILL_DEFAULT): Promise<SwarmSnapshot> {

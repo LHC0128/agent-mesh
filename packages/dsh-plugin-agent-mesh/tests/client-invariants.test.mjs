@@ -706,14 +706,20 @@ test('starting a swarm defaults to the current session, discovered adapters and 
   const selects = elements.filter((element) => element.type === 'select');
   assert.equal(
     selects.length,
-    1,
-    'the coordinator is the only choice left; a permission ceiling control is a step the default removes',
+    2,
+    'coordinator plus autonomy; a permission ceiling control is a step the default removes',
   );
   assert.equal(
     selects[0].props.value,
     'acp-1',
     'the coordinator must default to the mesh session bound to the current DSH session',
   );
+  assert.equal(
+    selects[1].props['data-role'],
+    'autonomy',
+    'the start form must expose the operator autonomy gate',
+  );
+  assert.equal(selects[1].props.value, 'autonomous', 'autonomous stays the default (zero regression)');
 
   const chips = elements.filter((element) => element.props.className === 'am-chip-toggle');
   assert.deepEqual(
@@ -753,6 +759,7 @@ test('starting a swarm defaults to the current session, discovered adapters and 
         coordinatorSessionId: 'acp-1',
         goal: '把 parser 拆成三个模块',
         allowedAdapters: ['qoder', 'antigravity', 'dsh'],
+        autonomyMode: 'autonomous',
       },
       'one click sends the defaults; a permission ceiling or title in the body is a step the user never took',
     );
@@ -1353,9 +1360,14 @@ test('SwarmStartForm allows starting a swarm with any discovered adapter even wh
     .filter((el) => el.type === 'option')
     .map((el) => el.props.value);
   assert.deepEqual(
-    optionValues,
+    optionValues.filter((value) => String(value).startsWith('adapter:')),
     ['adapter:qoder', 'adapter:antigravity', 'adapter:dsh'],
     'every ready adapter must be selectable as a fresh Swarm coordinator',
+  );
+  assert.deepEqual(
+    optionValues.filter((value) => !String(value).startsWith('adapter:')),
+    ['autonomous', 'supervised', 'manual_step'],
+    'the start form must offer all three autonomy modes',
   );
   assert.equal(select.props.value, 'adapter:qoder');
 
@@ -1376,6 +1388,7 @@ test('SwarmStartForm allows starting a swarm with any discovered adapter even wh
       cwd: 'D:/repo',
       goal: '并行排查构建问题',
       allowedAdapters: ['qoder', 'antigravity', 'dsh'],
+      autonomyMode: 'autonomous',
     });
   } finally {
     fetcher.restore();
@@ -3009,6 +3022,169 @@ test('the streaming scroller follows only its own element and reserves its gutte
     source,
     /el\.scrollTop = el\.scrollHeight/,
     'sticky scrolling writes the transcript scroller directly, not every host ancestor',
+  );
+});
+
+test('the work graph and member roster render dashed proposals with batch approve, park and discard actions', async () => {
+  const source = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
+  const css = extractCssTemplate(source);
+  assert.match(
+    ruleBody(css, '.am-proposal-card'),
+    /border:1px dashed/,
+    'a proposal card must be visually distinct from an active member card',
+  );
+  assert.match(ruleBody(css, '.am-tree-row[data-proposed="true"]'), /dashed/);
+  assert.match(
+    ruleBody(css, '.am-topo-node[data-state=proposed] .am-topo-avatar-bg'),
+    /stroke-dasharray:4 3/,
+    'the topology must draw a proposed member as a dashed ghost node',
+  );
+
+  const { SwarmGraphTab, SwarmMembersTab } = loadClientModule().__testables;
+  const detail = swarmDetail();
+  const proposed = {
+    name: 'ghost',
+    memberId: 'm9',
+    role: 'worker',
+    depth: 1,
+    spawnedBy: 'coordinator',
+    adapterId: 'qoder',
+    model: null,
+    reasoningEffort: null,
+    permission: 'workspace_full',
+    workspaceMode: 'worktree',
+    sessionId: null,
+    worktreePath: null,
+    branch: null,
+    state: 'proposed',
+    deliveredSeq: 2,
+    ackedSeq: 2,
+    pendingWakeSeq: 2,
+    brief: '起草迁移方案',
+    joinGroup: 'batch-1',
+    lastError: null,
+    updatedAt: '2026-12-11T00:04:00.000Z',
+  };
+  const parked = {
+    ...proposed,
+    name: 'parked',
+    memberId: 'm10',
+    state: 'waiting',
+    joinGroup: null,
+    brief: '停驻待启动',
+  };
+  detail.members.push(proposed, parked);
+
+  const actions = [];
+  const proposals = {
+    autonomyMode: 'supervised',
+    setAutonomyMode: (mode) => actions.push(['autonomy', mode]),
+    pending: '',
+    feedback: '请拆成两个小任务',
+    setFeedback: (next) => actions.push(['feedback', next]),
+    proposedMembers: [proposed],
+    parkedMembers: [parked],
+    approve: (names, mode) => actions.push(['approve', names, mode]),
+    discard: (names) => actions.push(['discard', names]),
+    startParked: (name) => actions.push(['startParked', name]),
+  };
+  const graphElements = renderTree(SwarmGraphTab, {
+    swarm: detail.swarm,
+    detail,
+    proposals,
+    orderedMembers: detail.members,
+    inspectedMember: null,
+    goalExpanded: false,
+    setGoalExpanded() {},
+    diffState: { member: '', text: '' },
+    setDiffState() {},
+    inspectMember() {},
+  });
+
+  const proposedCard = findElement(
+    graphElements,
+    (el) => el.props.className === 'am-proposal-card' && el.props['data-proposed'] === 'true',
+  );
+  assert.ok(proposedCard, 'the graph must render a dashed proposal card');
+  assert.ok(
+    graphElements.some(
+      (el) => el.props.className === 'am-row-title' && textOf(el).includes('@ghost'),
+    ),
+    'the proposal card must name the proposed member',
+  );
+  assert.ok(
+    graphElements.some((el) => el.type === 'g' && el.props['data-state'] === 'proposed'),
+    'the topology keeps the proposal visible as a ghost node',
+  );
+  const buttonByText = (text) =>
+    findElement(graphElements, (el) => el.type === 'button' && textOf(el) === text);
+
+  buttonByText('批准并启动').props.onClick();
+  assert.deepEqual(actions.pop(), ['approve', undefined, 'start']);
+  buttonByText('仅创建停驻').props.onClick();
+  assert.deepEqual(actions.pop(), ['approve', undefined, 'waiting']);
+  buttonByText('驳回并反馈').props.onClick();
+  assert.deepEqual(actions.pop(), ['discard', undefined]);
+  buttonByText('启动').props.onClick();
+  assert.deepEqual(actions.pop(), ['startParked', 'parked']);
+
+  const feedback = findElement(
+    graphElements,
+    (el) => el.type === 'input' && el.props['data-role'] === 'proposal-feedback',
+  );
+  assert.equal(feedback.props.value, '请拆成两个小任务');
+  feedback.props.onChange({ target: { value: '范围再小一点' } });
+  assert.deepEqual(actions.pop(), ['feedback', '范围再小一点']);
+
+  const membersElements = renderTree(SwarmMembersTab, {
+    s: {
+      activityBySession: new Map(),
+      pendingApprovals: [],
+      swarmWarnings: new Map(),
+      selectedMemberVersion: () => 1,
+    },
+    swarm: detail.swarm,
+    detail,
+    proposals,
+    orderedMembers: detail.members,
+    inspectedMember: null,
+    tab: 'members',
+    pending: '',
+    run: async () => {},
+    inspectMember() {},
+    openMemberBoard() {},
+    openMemberDiff() {},
+    addOpen: false,
+    setAddOpen() {},
+    setNewAdapterId() {},
+    newName: '',
+    setNewName() {},
+    newModel: '',
+    setNewModel() {},
+    newEffort: '',
+    setNewEffort() {},
+    newPerm: 'workspace_full',
+    setNewPerm() {},
+    newWs: 'worktree',
+    setNewWs() {},
+    newBrief: '',
+    setNewBrief() {},
+    readyAdapters: ADAPTERS.filter((adapter) => adapter.found),
+    effectiveAddAdapterId: 'qoder',
+    addCaps: { models: null, efforts: null },
+    spawnNewMember() {},
+    diffState: { member: '', text: '' },
+    setDiffState() {},
+  });
+  assert.ok(
+    membersElements.some(
+      (el) => el.props.className === 'am-proposal-card' && el.props['data-proposed'] === 'true',
+    ),
+    'the members tab must also surface pending proposals',
+  );
+  assert.ok(
+    membersElements.some((el) => el.type === 'button' && textOf(el) === '仅创建停驻'),
+    'the batch park action must be reachable from the member roster',
   );
 });
 

@@ -106,7 +106,7 @@ export class SwarmBoardReads {
   }
 
   replaySpawn(record: SwarmIntentRecord): SwarmSpawnResult {
-    if (!record.member) {
+    if (record.kind !== 'spawn' || !record.member) {
       throw new SwarmError(
         'CONFLICT',
         `Idempotency key "${record.key}" cannot be replayed: the spawn record is incomplete.`,
