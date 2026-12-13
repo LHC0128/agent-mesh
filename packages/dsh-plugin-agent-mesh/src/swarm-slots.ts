@@ -61,8 +61,47 @@ export function resolveSlotDefaults(
   };
 }
 
+/**
+ * Prompt rule for a vendor + parameter capsule: one @Agent pill is a template for any number of
+ * homogeneous workers, not a one-worker cap. The first worker adopts a prewarmed slot; later
+ * same-adapter workers cold-start in parallel and inherit the capsule's parameters.
+ */
+const FAN_OUT_RULE =
+  'Dispatch rule (vendor + parameter preference, NOT a headcount cap): spawn as many homogeneous workers as the task needs by calling swarm_spawn repeatedly with the same adapter_id, distinct lowercase member names (e.g. worker-1, worker-2) and one shared join_group id so you are woken once after all finish; issue those calls together when your host supports parallel tool calls. This also applies when adapter_id matches your own adapter (e.g. dsh -> dsh). The first worker adopts the prewarmed slot when one exists; every later worker of this adapter cold-starts independently and inherits the capsule\'s model, reasoning_effort, permission and workspace_mode. Keep passing the capsule\'s permission on every swarm_spawn call (it is required); omit model or reasoning_effort only when this capsule should supply them.';
+
+/**
+ * Prompt rule for several distinct configured slots: each entry maps to exactly one worker, so a
+ * same-vendor list with different names/models/permissions must never be collapsed into one
+ * template or cross-assigned between workers.
+ */
+const ONE_TO_ONE_RULE =
+  'Dispatch rule (distinct configured slots, one worker per entry): each entry above maps to exactly one worker. Spawn one worker per entry with its adapter_id and suggested_name (or a distinct lowercase name when the entry has none), passing that entry\'s model, reasoning_effort, permission and workspace_mode; never merge two entries into one worker or reuse another entry\'s parameters. When dispatching these entries as one batch, give every worker the same join_group id so you are woken once after all finish; do not spawn extra homogeneous workers beyond the listed entries unless the task explicitly needs them.';
+
+/** One slot signature, used only to tell duplicate vendor preferences from distinct slots. */
+function slotPreferenceSignature(slot: SwarmSlotPreference): string {
+  return JSON.stringify([
+    slot.adapterId.trim(),
+    slot.model ?? '',
+    slot.reasoningEffort ?? '',
+    slot.permission ?? '',
+    slot.workspaceMode ?? '',
+  ]);
+}
+
+/**
+ * A single @Agent capsule (or several identical unnamed entries of the same adapter) is a vendor
+ * + parameter preference that may fan out. Several entries are distinct slots as soon as a
+ * suggested name or any agent parameter differs: then each entry maps to exactly one worker.
+ */
+function isFanOutSlotPreference(slots: SwarmSlotPreference[]): boolean {
+  if (slots.length === 1) return true;
+  if (slots.some((slot) => Boolean(slot.name?.trim()))) return false;
+  return new Set(slots.map(slotPreferenceSignature)).size === 1;
+}
+
 function formatSlotPreferencesBlock(slots: SwarmSlotPreference[] | undefined): string {
   if (!slots || slots.length === 0) return '';
+  const fanOut = isFanOutSlotPreference(slots);
   const lines = [
     '<user_assigned_agents>',
     'The user requested the following collaborator preferences when dispatching tasks via swarm_spawn:',
@@ -76,9 +115,7 @@ function formatSlotPreferencesBlock(slots: SwarmSlotPreference[] | undefined): s
     if (slot.workspaceMode) parts.push(`workspace_mode="${slot.workspaceMode}"`);
     lines.push(`- ${parts.join(' ')}`);
   }
-  lines.push(
-    'Spawn a separate worker via swarm_spawn for each entry above (including when adapter_id matches your own adapter, e.g. dsh -> dsh), using distinct member names.',
-  );
+  lines.push(fanOut ? FAN_OUT_RULE : ONE_TO_ONE_RULE);
   lines.push('</user_assigned_agents>');
   return lines.join('\n');
 }
