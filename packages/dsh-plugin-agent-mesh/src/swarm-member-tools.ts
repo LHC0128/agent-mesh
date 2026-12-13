@@ -21,7 +21,7 @@ import { matchSlotPreference, resolveMemberDefaults } from './swarm-slots.js';
 import type { SwarmHost } from './swarm-host.js';
 import { afterPost, emitBudgetIfChanged, emitMember, scheduleWake, scheduleWakes } from './swarm-turns.js';
 import type { SwarmGateIntentCache, SwarmRuntime, SwarmWarmSlot } from './swarm-types.js';
-import { errorMessage } from './swarm-util.js';
+import { errorMessage, trimToUndefined } from './swarm-util.js';
 import {
   formatGateEvidenceBlock,
   formatGateFailureBlocker,
@@ -359,8 +359,10 @@ export async function memberSpawn(
   // model/effort/workspace means the adapter override (or the workspace setting), never
   // "whatever this CLI happens to start with".
   const defaults = resolveMemberDefaults(host.service.getSettings(), input.adapter_id);
-  const requestedEffort = input.reasoning_effort ?? pref?.reasoningEffort ?? undefined;
-  const effectiveModel = input.model ?? pref?.model ?? defaults.modelId ?? null;
+  const requestedEffort =
+    trimToUndefined(input.reasoning_effort) ?? trimToUndefined(pref?.reasoningEffort);
+  const effectiveModel =
+    trimToUndefined(input.model) ?? trimToUndefined(pref?.model) ?? defaults.modelId ?? null;
   const effectiveEffort = requestedEffort ?? defaults.reasoningEffort ?? null;
   const prefWorkspaceMode = input.workspace_mode ? undefined : pref?.workspaceMode;
   const effectiveWorkspaceMode: SwarmWorkspaceMode =

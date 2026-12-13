@@ -28,6 +28,16 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * Trims a caller-supplied value and maps ""/whitespace to "not specified", so `??` fallbacks
+ * reach the configured default instead of stopping at an empty string.
+ */
+export function trimToUndefined(value: string | null | undefined): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
 export function requireRuntime(
   runtimes: Map<string, SwarmRuntime>,
   swarmId: string,

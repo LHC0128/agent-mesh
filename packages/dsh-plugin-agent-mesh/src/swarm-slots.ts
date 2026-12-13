@@ -8,6 +8,7 @@ import {
 import type { AgentMeshSettings } from './config-store.js';
 import { toSwarmPermission } from './permissions.js';
 import type { SwarmSlotPreference, TrackedSlotPreference } from './swarm-types.js';
+import { trimToUndefined } from './swarm-util.js';
 
 /** User @Agent slot preferences: rendering into prompts and one-shot claiming per spawn. */
 
@@ -44,8 +45,9 @@ export function resolveMemberDefaults(
 /**
  * Fills the fields that must be concrete before a swarm starts (prompt block, prewarm target and
  * the runtime all have to agree on permission/workspace). Model and reasoning effort stay empty on
- * purpose: an empty value still means "follow the global default" and is resolved at spawn time,
- * which keeps the explicit/default distinction available for error reporting.
+ * purpose: empty or whitespace-only values are normalized away and mean "follow the global
+ * default", resolved at spawn time; that keeps the explicit/default distinction available for
+ * error reporting.
  */
 export function resolveSlotDefaults(
   settings: AgentMeshSettings | undefined,
@@ -53,8 +55,13 @@ export function resolveSlotDefaults(
 ): SwarmSlotPreference {
   const defaults = resolveMemberDefaults(settings, slot.adapterId?.trim() ?? '');
   const permission = slot.permission ?? defaults.permission;
+  const { model: rawModel, reasoningEffort: rawEffort, ...rest } = slot;
+  const model = trimToUndefined(rawModel);
+  const reasoningEffort = trimToUndefined(rawEffort);
   return {
-    ...slot,
+    ...rest,
+    ...(model ? { model } : {}),
+    ...(reasoningEffort ? { reasoningEffort } : {}),
     permission,
     workspaceMode:
       permission === 'read_only' ? 'inherit' : slot.workspaceMode ?? defaults.workspaceMode,

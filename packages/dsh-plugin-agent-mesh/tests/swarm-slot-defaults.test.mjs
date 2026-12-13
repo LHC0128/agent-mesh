@@ -196,3 +196,18 @@ test('appendSlotBlock keeps the XML block and honours the body length cap', () =
   assert.equal(appendSlotBlock('goal', []), 'goal');
   assert.equal(appendSlotBlock('goal', undefined), 'goal');
 });
+
+test('resolveSlotDefaults treats empty or whitespace model/effort as "follow global"', () => {
+  const empty = resolveSlotDefaults(settings, {
+    adapterId: 'dsh',
+    model: '',
+    reasoningEffort: '   ',
+  });
+  assert.equal(empty.model, undefined);
+  assert.equal(empty.reasoningEffort, undefined);
+  assert.equal(empty.permission, 'workspace_full');
+  assert.equal(empty.workspaceMode, 'worktree');
+
+  const padded = resolveSlotDefaults(settings, { adapterId: 'dsh', model: '  model-explicit  ' });
+  assert.equal(padded.model, 'model-explicit');
+});
