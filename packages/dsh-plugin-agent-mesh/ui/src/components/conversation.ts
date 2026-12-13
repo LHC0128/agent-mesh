@@ -12,6 +12,7 @@ import { closeAcpSessionSafe, openRightPane, persistBinding, resolveSessionCwd, 
 import { appCtx } from '../host.js';
 import type { AmMessageSegment } from '../ui-composer-types.js';
 import { parseMentionedMembers, resolveSwarmSlots } from './editor.js';
+import { skillComposerCommands, useSkillCatalog } from '../skill-catalog-state.js';
 import { AgentFace, AgentMeshNavIcon, BranchIcon, displayAdapterName } from '../marks.js';
 import { EFFORT_LABELS } from '../theme.js';
 import { SWARM_COORDINATOR } from './board.js';
@@ -181,7 +182,9 @@ export function MeshConversation(props: MeshConversationProps) {
   const messages = s.messagesByPair.get(pair) || [];
   const cwd = liveView?.session?.cwd || resolveSessionCwd(appCtx, sessionId);
   const promptCaps = liveView?.session?.agentCapabilities?.promptCapabilities ?? null;
-  const commands = boundSessionId ? s.commandsBySession.get(boundSessionId) || [] : [];
+  // Catalog first (it exists before any session), live-session commands as the fallback.
+  const catalog = useSkillCatalog(active, cwd || s.settings?.defaultCwd || '');
+  const commands = skillComposerCommands(catalog, boundSessionId ? s.commandsBySession.get(boundSessionId) || [] : []);
   const queue = s.queueByPair.get(pair) || [];
   const plan = s.planByPair.get(pair) || [];
   const notices = s.noticesByPair.get(pair) || [];

@@ -39,6 +39,9 @@ export function discoverAdapter(
     searchedPaths: result.searchedPaths,
     ...(result.notes ?? definition.notes ? { notes: result.notes ?? definition.notes } : {}),
     ...(definition.quirks ? { quirks: definition.quirks } : {}),
+    ...(definition.advertisesSkillCommands !== undefined
+      ? { advertisesSkillCommands: definition.advertisesSkillCommands }
+      : {}),
   };
 }
 

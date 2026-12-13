@@ -12,9 +12,16 @@ import {
   type MeshSessionView,
   type PermissionResolution,
 } from './service.js';
+import { buildSkillCatalogPayload } from './skill-catalog-view.js';
 import type { SwarmService, SwarmSlotPreference } from './swarm-service.js';
 import { SwarmError, type SwarmPostKind } from '@agent-mesh/swarm';
-import { inspectSkillSync, syncSkills, type SkillSyncScope } from '@agent-mesh/skill-sync';
+import {
+  inspectSkillSync,
+  readCatalogEntry,
+  refreshCatalog,
+  syncSkills,
+  type SkillSyncScope,
+} from '@agent-mesh/skill-sync';
 
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const SSE_HEARTBEAT_MS = 25_000;
@@ -239,6 +246,7 @@ function parseSwarmSlots(value: unknown): SwarmSlotPreference[] | undefined {
   return out.length > 0 ? out : undefined;
 }
 
+
 export function registerDshWebPanel(
   ctx: CordisLikeContext,
   service: AgentMeshService,
@@ -263,6 +271,11 @@ export function registerDshWebPanel(
     string,
     { mtimeMs: number; size: number; etag: string; body: Buffer }
   >();
+
+  /** Cache warnings (corrupted file, unreadable skill dir) must stay visible, not be dropped. */
+  const reportCatalogWarning = (message: string): void => {
+    ctx.logger?.warn?.('[agent-mesh] skill catalog:', message);
+  };
 
   // Shared SSE broadcaster with 16ms delta coalescing: serializes each event ONCE for all
   // clients and merges rapid text_delta / thought_delta chunks while keeping strict ordering.
@@ -838,6 +851,27 @@ export function registerDshWebPanel(
           includeOptional: optionalBoolean(body, 'includeOptional', false),
         });
         sendJson(res, 200, result);
+        return;
+      }
+
+      if (pathname === '/agent-mesh/api/skills/catalog' && method === 'GET') {
+        const adapterId = (url.searchParams.get('adapterId') ?? '').trim();
+        if (!adapterId) throw new HttpError(400, "Missing required query parameter 'adapterId'.");
+        const cwd = (url.searchParams.get('cwd') ?? '').trim();
+        if (!cwd) throw new HttpError(400, "Missing required query parameter 'cwd'.");
+        // Read-only: a cache miss must not spawn an agent or rescan skill directories.
+        const entry = await readCatalogEntry(adapterId, cwd, { onWarning: reportCatalogWarning });
+        sendJson(res, 200, buildSkillCatalogPayload(adapterId, cwd, service.adapterAdvertisesSkillCommands(adapterId), entry));
+        return;
+      }
+
+      if (pathname === '/agent-mesh/api/skills/catalog/refresh' && method === 'POST') {
+        const body = await readJsonBody(req);
+        const adapterId = requiredString(body, 'adapterId');
+        const cwd = requiredString(body, 'cwd');
+        // skill-sync owns scan + merge + the single write; orchestration stays out of the route.
+        const entry = await refreshCatalog(adapterId, cwd, { onWarning: reportCatalogWarning });
+        sendJson(res, 200, buildSkillCatalogPayload(adapterId, cwd, service.adapterAdvertisesSkillCommands(adapterId), entry));
         return;
       }
 

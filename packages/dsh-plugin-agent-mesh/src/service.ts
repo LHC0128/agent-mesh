@@ -84,6 +84,7 @@ import {
   listProjectFiles,
   type ProjectFileEntry,
 } from './project-file-index.js';
+import { SkillCatalogCapture } from './skill-catalog-capture.js';
 
 export type { AdapterCapabilitySnapshot };
 export {
@@ -131,6 +132,9 @@ export class AgentMeshService {
    * before its ACP session id is known to the caller, so the key (not the session) is the handle.
    */
   private readonly pendingAsks = new Map<string, AbortController>();
+  private readonly skillCatalog = new SkillCatalogCapture({
+    reportCleanupFailure: (scope, error) => this.reportCleanupFailure(scope, error),
+  });
   private readonly capabilities: CapabilityCache;
   private readonly unsubManager: () => void;
   private settings: AgentMeshSettings;
@@ -160,6 +164,9 @@ export class AgentMeshService {
       }
     }
     this.unsubManager = this.sessionManager.onEvent((event) => {
+      this.skillCatalog.captureEvent(event, (sessionId) =>
+        this.sessionManager.get(sessionId, { includeEvents: false }),
+      );
       this.emitEvent(event);
     });
     this.interactiveWarm = new InteractiveWarmCoordinator({
@@ -467,8 +474,19 @@ export class AgentMeshService {
     return listAdapterDetails(options, this.settings, this.customSpecs, this.capabilities);
   }
 
+  /**
+   * Adapter-declared announce capability. Only a measured `false` hides slash commands; an
+   * absent declaration stays true so an unprobed adapter never hides skills it does have.
+   */
+  adapterAdvertisesSkillCommands(adapterId: string): boolean {
+    return this.skillCatalog.advertises(adapterId);
+  }
+
   async probeAdapter(id: string, cwd?: string): Promise<AcpProbeReport> {
     this.assertNotDisposed();
+    // Probe in the directory a real session would use. Without this the announce is filed under
+    // whatever cwd the CLI happened to inherit, so the cache gains a key no project ever reads.
+    const probeCwd = cwd?.trim() || this.settings.defaultCwd.trim() || process.cwd();
     if (this.settings.adapters[id]?.enabled === false) {
       return {
         id,
@@ -517,7 +535,7 @@ export class AgentMeshService {
       };
     }
     const report = await probeAcpAgent(spec, {
-      ...(cwd ? { cwd } : {}),
+      cwd: probeCwd,
       onDiagnostic: (event) => this.reportAcpDiagnostic(event),
     });
     if (report.ok) {
@@ -526,6 +544,11 @@ export class AgentMeshService {
         models: report.models ?? null,
         configOptions: report.configOptions ?? null,
       });
+      if (report.availableCommands) {
+        // A measured announce (even an empty one) is the strongest evidence the probe tier
+        // can produce; a cache failure must not replace the report it was derived from.
+        await this.skillCatalog.captureProbe(id, report.cwd, report.availableCommands);
+      }
     }
     return report;
   }
@@ -664,6 +687,9 @@ export class AgentMeshService {
         models: session.models,
         configOptions: session.configOptions,
       });
+      // An announce that arrived before the manager attached its listeners is stored on the
+      // snapshot and never replayed as a live turn event.
+      this.skillCatalog.captureSession(session);
       if (options.applySessionPreferences !== false) {
         await this.applySessionPreferences(session.id, {
           modeId: options.modeId ?? override?.defaultModeId,
@@ -1084,6 +1110,8 @@ export class AgentMeshService {
     this.pendingAsks.clear();
     this.interactiveWarm.disposeAll();
     this.unsubManager();
+    // Let an in-flight catalog write settle; the chain never rejects.
+    await this.skillCatalog.dispose();
     this.meshListeners.clear();
     this.sessionMcpProviders.clear();
     await this.warmPool.drain();

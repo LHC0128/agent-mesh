@@ -17,6 +17,8 @@ export interface DiscoveredSkill {
   declaredName?: string;
   /** False when SKILL.md has no frontmatter `description`; some CLIs then never list the skill. */
   hasDescription: boolean;
+  /** Frontmatter `description` text when present (catalog discovery uses it; link decisions do not). */
+  description?: string;
 }
 
 /** Source-side problems that make a skill invisible to at least one CLI (measured in probes). */
@@ -389,6 +391,7 @@ export async function discoverSourceSkills(
       sourcePath: candidateDir,
       realPath: await resolveSourceRealpath(candidateDir, hooks, warnings),
       hasDescription: frontmatter.description !== undefined,
+      ...(frontmatter.description !== undefined ? { description: frontmatter.description } : {}),
       ...(frontmatter.declaredName && frontmatter.declaredName !== entry.name
         ? { declaredName: frontmatter.declaredName }
         : {}),
