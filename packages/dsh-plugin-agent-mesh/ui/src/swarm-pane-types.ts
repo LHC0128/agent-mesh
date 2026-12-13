@@ -5,7 +5,13 @@
  */
 import type { AmCaps, AmMemberHistoryView, AmPlanEntry } from './ui-models.js';
 import type { AmChatMessage } from './ui-composer-types.js';
-import type { AdapterDetailView, SwarmDetailView, SwarmMemberRecord, SwarmRecord } from './contracts.js';
+import type {
+  AdapterDetailView,
+  SwarmDetailView,
+  SwarmMemberGate,
+  SwarmMemberRecord,
+  SwarmRecord,
+} from './contracts.js';
 import type { MeshStore } from './ui-types.js';
 
 /** Working-tree diff preview state shared by the graph, members and activity tabs. */
@@ -31,7 +37,23 @@ export interface SwarmProposalActions {
   startParked: (name: string) => void;
 }
 
-export interface SwarmGraphTabProps {
+/**
+ * In-place direct manipulation of one active node (#5). Every handler is optional so a tab can
+ * still render for a read-only context (and so tests can render one view in isolation); the pane
+ * always passes the real actions.
+ */
+export interface SwarmMemberNodeActions {
+  /** Pause: cancel the running ACP turn, then park the member as stopped. */
+  onPause?: (memberName: string) => void;
+  /** Resume: back to waiting and push the suspended backlog once. */
+  onResume?: (memberName: string) => void;
+  /** "+ 子节点": prefill the spawn form with this member as the parent. */
+  onAddChild?: (memberName: string) => void;
+  /** Green-gate shortcut: worktree diff + a conservative (dry-run) merge precheck. */
+  onDiffMerge?: (member: SwarmMemberRecord) => void;
+}
+
+export interface SwarmGraphTabProps extends SwarmMemberNodeActions {
   swarm: SwarmRecord;
   detail: SwarmDetailView;
   proposals: SwarmProposalActions;
@@ -42,6 +64,14 @@ export interface SwarmGraphTabProps {
   diffState: SwarmDiffState;
   setDiffState: (next: SwarmDiffState) => void;
   inspectMember: (memberName: string, nextTab?: string) => void;
+  /** Live store for member signals; absent renders the cards without live activity. */
+  s?: MeshStore;
+  pending?: string;
+  run?: (label: string, action: () => Promise<void>) => Promise<void>;
+  selectedVersionOf?: (memberName: string) => number;
+  onOpenBoard?: (memberName: string) => void;
+  onOpenDiff?: (member: SwarmMemberRecord) => void;
+  onSelectVersion?: (memberName: string, version: number) => void;
 }
 
 export interface SwarmBoardTabProps {
@@ -62,8 +92,8 @@ export interface SwarmBoardTabProps {
   sendPost: (targetOverride?: string) => void;
 }
 
-export interface SwarmMemberCardProps {
-  s: MeshStore;
+export interface SwarmMemberCardProps extends SwarmMemberNodeActions {
+  s: MeshStore | null;
   swarmId: string;
   member: SwarmMemberRecord;
   detail: SwarmDetailView;
@@ -72,6 +102,8 @@ export interface SwarmMemberCardProps {
   pending: string;
   /** Session version the operator is currently viewing (active or a pinned historical one). */
   selectedVersion: number;
+  /** Optional explicit gate evidence; defaults to `detail.gates[member.name]` from the backend. */
+  gate?: SwarmMemberGate | null;
   run: (label: string, action: () => Promise<void>) => Promise<void>;
   onInspect: (memberName: string, nextTab?: string) => void;
   onOpenBoard: (memberName: string) => void;
@@ -79,7 +111,7 @@ export interface SwarmMemberCardProps {
   onSelectVersion: (memberName: string, version: number) => void;
 }
 
-export interface SwarmMembersTabProps {
+export interface SwarmMembersTabProps extends SwarmMemberNodeActions {
   s: MeshStore;
   swarm: SwarmRecord;
   detail: SwarmDetailView;
@@ -108,6 +140,9 @@ export interface SwarmMembersTabProps {
   setNewWs: (next: string) => void;
   newBrief: string;
   setNewBrief: (next: string) => void;
+  /** Parent node of the member being dispatched ("+ 子节点" prefills it). */
+  newParent?: string;
+  setNewParent?: (next: string) => void;
   readyAdapters: AdapterDetailView[];
   effectiveAddAdapterId: string;
   addCaps: AmCaps;

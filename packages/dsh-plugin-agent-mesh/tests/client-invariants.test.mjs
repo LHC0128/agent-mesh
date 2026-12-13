@@ -768,11 +768,11 @@ test('starting a swarm defaults to the current session, discovered adapters and 
   }
 });
 
-test('the swarm card shows signal direction, urgency and what every member is blocked on', () => {
+test('the shared work graph shows signal direction, urgency and what every member is blocked on', () => {
   const moduleExports = loadClientModule();
   const ctx = createFakeCtx(SESSION_SERVICES);
   moduleExports.apply(ctx);
-  const { store, SwarmCard, directedEdges, memberSignals } = moduleExports.__testables;
+  const { store, SwarmWorkbench, directedEdges, memberSignals } = moduleExports.__testables;
   seedStore(store);
   const detail = store.swarms[0];
 
@@ -795,13 +795,17 @@ test('the swarm card shows signal direction, urgency and what every member is bl
   assert.equal(coordinatorSignals.doing, 'Read src/parser.ts');
   assert.equal(coordinatorSignals.plan, '拆分 lexer');
 
-  const elements = renderTree(SwarmCard, { detail });
+  // The full-canvas page now hosts the same workbench as the right dock: the graph tab is the
+  // topology plus in-place node cards, the board tab is the message list.
+  store.rightSwarmId = detail.swarm.id;
+  store.rightSwarmTab = 'graph';
+  const graphElements = renderTree(SwarmWorkbench, { variant: 'full' });
 
-  const svg = findElement(elements, (element) => element.type === 'svg');
+  const svg = findElement(graphElements, (element) => element.type === 'svg');
   assert.ok(svg, 'the topology must be drawn, not described');
-  const nodes = elements.filter((element) => element.props.className === 'am-topo-node');
+  const nodes = graphElements.filter((element) => element.props.className === 'am-topo-node');
   assert.equal(nodes.length, 3);
-  const edgeEls = elements.filter((element) =>
+  const edgeEls = graphElements.filter((element) =>
     String(element.props.className || '').includes('am-topo-edge'),
   );
   assert.equal(edgeEls.length, 2);
@@ -818,18 +822,21 @@ test('the swarm card shows signal direction, urgency and what every member is bl
     'a paused pair must be visible in the topology',
   );
 
-  const urgent = elements.filter(
+  store.rightSwarmTab = 'board';
+  const boardElements = renderTree(SwarmWorkbench, { variant: 'full' });
+  const urgent = boardElements.filter(
     (element) => element.props.className === 'am-post' && element.props['data-urgent'] === 'true',
   );
   assert.equal(urgent.length, 1);
-  const urgentPill = elements.find(
+  const urgentPill = boardElements.find(
     (element) =>
       String(element.props.className || '').startsWith('am-pill') && textOf(element) === '紧急',
   );
   assert.ok(urgentPill, 'an urgent post must be marked with the shared status badge');
 
-  const arrows = elements.filter((element) => textOf(element) === '→');
+  const arrows = boardElements.filter((element) => textOf(element) === '→');
   assert.equal(arrows.length, 4, 'every visible post shows sender → mentions');
+  store.rightSwarmTab = 'graph';
 });
 
 test('swarm events and session views merge in place instead of refetching', () => {
@@ -3189,6 +3196,173 @@ test('the work graph and member roster render dashed proposals with batch approv
 });
 
 
+
+
+/** Detail fixture for the #5 direct-manipulation surface: one working node, one paused node, one depth-2 child. */
+function pausableDetail() {
+  const detail = swarmDetail();
+  detail.swarm.autonomyMode = 'autonomous';
+  detail.gates = {
+    'worker-a': {
+      kind: 'result',
+      passed: true,
+      durationMs: 42,
+      failedCommand: null,
+      changedFiles: 2,
+      unmerged: true,
+      at: '2026-12-11T00:05:00.000Z',
+    },
+  };
+  detail.members[0].state = 'working';
+  detail.members[1].state = 'working';
+  detail.members[1].worktreePath = 'D:/repo/.agent-mesh-worktrees/repo/worker-a';
+  detail.members[1].branch = 'agent-mesh/worker-a';
+  detail.members[2].state = 'stopped';
+  detail.members.push({
+    name: 'sub-lint',
+    memberId: 'm3',
+    role: 'worker',
+    depth: 2,
+    spawnedBy: 'worker-a',
+    adapterId: 'dsh',
+    model: null,
+    reasoningEffort: null,
+    permission: 'read_only',
+    workspaceMode: 'inherit',
+    sessionId: 'acp-sub-1',
+    worktreePath: null,
+    branch: null,
+    state: 'waiting',
+    deliveredSeq: 3,
+    ackedSeq: 3,
+    pendingWakeSeq: 3,
+    lastError: null,
+  });
+  return detail;
+}
+
+test('active node cards expose pause/resume, + 子节点 and the green gate Diff & Merge shortcut', () => {
+  const moduleExports = loadClientModule();
+  const ctx = createFakeCtx(SESSION_SERVICES);
+  moduleExports.apply(ctx);
+  const { store, SwarmMemberCard } = moduleExports.__testables;
+  seedStore(store);
+  const detail = pausableDetail();
+  store.swarms = [detail];
+  store.rightSwarmId = detail.swarm.id;
+
+  const calls = [];
+  const card = (member) =>
+    renderTree(SwarmMemberCard, {
+      s: store,
+      swarmId: detail.swarm.id,
+      member,
+      detail,
+      compact: false,
+      selected: false,
+      pending: '',
+      selectedVersion: member.activeVersion ?? 1,
+      run: async () => {},
+      onInspect: (name) => calls.push(['inspect', name]),
+      onOpenBoard: (name) => calls.push(['board', name]),
+      onOpenDiff: (target) => calls.push(['diff', target.name]),
+      onSelectVersion: (name, version) => calls.push(['version', name, version]),
+      onPause: (name) => calls.push(['pause', name]),
+      onResume: (name) => calls.push(['resume', name]),
+      onAddChild: (name) => calls.push(['child', name]),
+      onDiffMerge: (target) => calls.push(['diffMerge', target.name]),
+    });
+
+  const workerA = card(detail.members[1]);
+  const pauseBtn = findElement(
+    workerA,
+    (el) => el.type === 'button' && el.props['data-role'] === 'pause',
+  );
+  assert.ok(pauseBtn, 'a working node card must offer 暂停');
+  assert.equal(textOf(pauseBtn), '暂停');
+  pauseBtn.props.onClick();
+  assert.deepEqual(calls.pop(), ['pause', 'worker-a']);
+
+  const childBtn = findElement(
+    workerA,
+    (el) => el.type === 'button' && el.props['data-role'] === 'add-child',
+  );
+  assert.ok(childBtn, 'a depth-1 card must offer + 子节点');
+  assert.equal(textOf(childBtn), '+ 子节点');
+  childBtn.props.onClick();
+  assert.deepEqual(calls.pop(), ['child', 'worker-a']);
+
+  // Green gate badge + one-click Diff & Merge, both derived from the runtime gate evidence.
+  const badge = findElement(workerA, (el) => el.props['data-role'] === 'gate');
+  assert.ok(badge, 'a passed gate with unmerged work must show the green badge');
+  assert.equal(textOf(badge), '门禁通过');
+  const diffMerge = findElement(
+    workerA,
+    (el) => el.type === 'button' && el.props['data-role'] === 'diff-merge',
+  );
+  assert.ok(diffMerge, 'the green gate must expose the Diff & Merge shortcut');
+  diffMerge.props.onClick();
+  assert.deepEqual(calls.pop(), ['diffMerge', 'worker-a']);
+  assert.ok(
+    workerA.some((el) => el.props.className === 'am-row-hint' && textOf(el).includes('Worktree 状态')),
+    'the card must surface the member worktree state',
+  );
+
+  // A paused member can be resumed and never shows the green gate shortcut again.
+  const workerB = card(detail.members[2]);
+  const resumeBtn = findElement(
+    workerB,
+    (el) => el.type === 'button' && el.props['data-role'] === 'resume',
+  );
+  assert.ok(resumeBtn, 'a stopped member must offer 继续');
+  assert.equal(textOf(resumeBtn), '继续');
+  resumeBtn.props.onClick();
+  assert.deepEqual(calls.pop(), ['resume', 'worker-b']);
+  assert.equal(
+    workerB.some((el) => el.props['data-role'] === 'gate'),
+    false,
+    'a member without gate evidence must not show the badge',
+  );
+  const pausedRow = findElement(
+    workerB,
+    (el) => el.props.className === 'am-tree-row',
+  );
+  assert.equal(pausedRow.props['data-paused'], 'true', 'a paused node is visibly marked');
+
+  // Depth 2 is the ceiling: no + 子节点; the coordinator is never pausable.
+  const subLint = card(detail.members[3]);
+  assert.equal(
+    subLint.some((el) => el.type === 'button' && el.props['data-role'] === 'add-child'),
+    false,
+    'a depth-2 node must not offer + 子节点',
+  );
+  const coordinator = card(detail.members[0]);
+  assert.equal(
+    coordinator.some(
+      (el) => el.type === 'button' && (el.props['data-role'] === 'pause' || el.props['data-role'] === 'resume'),
+    ),
+    false,
+    'the coordinator must never be pausable from a card',
+  );
+
+  // A failed gate or a clean worktree is not a green gate.
+  detail.gates['worker-a'] = { ...detail.gates['worker-a'], unmerged: false };
+  const cleanA = card(detail.members[1]);
+  assert.equal(cleanA.some((el) => el.props['data-role'] === 'gate'), false);
+  assert.equal(
+    cleanA.some((el) => el.type === 'button' && el.props['data-role'] === 'diff-merge'),
+    false,
+    'nothing left to merge must hide the shortcut',
+  );
+  detail.gates['worker-a'] = { ...detail.gates['worker-a'], passed: false, unmerged: true };
+  const failedA = card(detail.members[1]);
+  assert.equal(failedA.some((el) => el.props['data-role'] === 'gate'), false);
+  assert.ok(
+    failedA.some((el) => el.props['data-kind'] === 'gate' && textOf(el).includes('门禁未通过')),
+    'a failed gate must stay visible as a normal hint line',
+  );
+});
+
 test('member card and activity tab switch session versions in read-only mode without ACP calls', async () => {
   const moduleExports = loadClientModule();
   const ctx = createFakeCtx(SESSION_SERVICES);
@@ -3308,6 +3482,272 @@ test('member card and activity tab switch session versions in read-only mode wit
       ),
       'the live input returns with the active version',
     );
+  } finally {
+    fetcher.restore();
+  }
+});
+
+
+test('the work graph pauses members over HTTP, prefills + 子节点 and reuses one workbench at both scales', async () => {
+  const moduleExports = loadClientModule();
+  const panels = [];
+  const ctx = createFakeCtx({
+    ...SESSION_SERVICES,
+    layout: { selectPanel: (panel) => panels.push(panel) },
+  });
+  moduleExports.apply(ctx);
+  const {
+    store,
+    RightPaneSwarm,
+    SwarmSection,
+    SwarmWorkbench,
+    SwarmMembersTab,
+    buildSpawnPayload,
+  } = moduleExports.__testables;
+  seedStore(store);
+  const detail = pausableDetail();
+  // One pausable working node, one depth-2 child and the coordinator: enough to disambiguate.
+  detail.members = detail.members.filter((member) => member.name !== 'worker-b');
+  store.swarms = [detail];
+  store.rightSwarmId = detail.swarm.id;
+  store.rightInspectMember = 'worker-a';
+  store.rightSwarmTab = 'members';
+
+  const fetcher = stubFetch((url, options = {}) => {
+    if (url.endsWith('/members/worker-a/pause')) {
+      return jsonResponse({
+        swarmId: detail.swarm.id,
+        member: { ...detail.members[1], state: 'stopped' },
+        cancelledTurn: true,
+        wakeScheduled: false,
+      });
+    }
+    if (url.endsWith('/members/worker-a/resume')) {
+      return jsonResponse({
+        swarmId: detail.swarm.id,
+        member: { ...detail.members[1], state: 'waiting' },
+        cancelledTurn: false,
+        wakeScheduled: true,
+      });
+    }
+    if (url.endsWith('/diff')) {
+      return jsonResponse({ branch: 'agent-mesh/worker-a', diffText: '+const x = 1;' });
+    }
+    if (url.endsWith('/merge') && options.method === 'POST') {
+      return jsonResponse({ ok: true, merged: false, targetBranch: 'main' });
+    }
+    return jsonResponse({});
+  });
+  try {
+    // 1. 暂停/继续 drive the real HTTP routes and patch the roster in place.
+    const pauseTree = renderTree(RightPaneSwarm, { sessionId: 'dsh-1' });
+    const pauseBtn = findElement(
+      pauseTree,
+      (el) => el.type === 'button' && el.props['data-role'] === 'pause',
+    );
+    assert.ok(pauseBtn, 'the dock work graph must expose 暂停 on the active node card');
+    pauseBtn.props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.ok(
+      fetcher.calls.some((call) => call.url.endsWith('/members/worker-a/pause')),
+      '暂停 must POST the member pause route',
+    );
+    assert.equal(
+      store.swarms[0].members.find((member) => member.name === 'worker-a').state,
+      'stopped',
+      'the pause response patches the roster without refetching the swarm',
+    );
+
+    const resumeTree = renderTree(RightPaneSwarm, { sessionId: 'dsh-1' });
+    const resumeBtn = findElement(
+      resumeTree,
+      (el) => el.type === 'button' && el.props['data-role'] === 'resume',
+    );
+    assert.ok(resumeBtn, 'a stopped node must render 继续');
+    resumeBtn.props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.ok(fetcher.calls.some((call) => call.url.endsWith('/members/worker-a/resume')));
+    assert.equal(
+      store.swarms[0].members.find((member) => member.name === 'worker-a').state,
+      'waiting',
+    );
+
+    // 2. The green gate shortcut reads the diff and runs a dry-run merge only.
+    const gateTree = renderTree(RightPaneSwarm, { sessionId: 'dsh-1' });
+    const diffMerge = findElement(
+      gateTree,
+      (el) => el.type === 'button' && el.props['data-role'] === 'diff-merge',
+    );
+    assert.ok(diffMerge, 'a passed gate with unmerged work must expose Diff & 合并');
+    diffMerge.props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.ok(fetcher.calls.some((call) => call.url.endsWith('/sessions/acp-1/diff')));
+    const mergeCall = fetcher.calls.find(
+      (call) => call.url.endsWith('/sessions/acp-1/merge') && call.options.method === 'POST',
+    );
+    assert.ok(mergeCall, 'the shortcut must run the merge precheck');
+    assert.equal(
+      JSON.parse(mergeCall.options.body).dryRun,
+      true,
+      'the destructive merge keeps its conservative default: precheck only',
+    );
+
+    // 3. "+ 子节点" opens the existing dispatch form with this node preselected as the parent.
+    const addChildTree = renderTree(RightPaneSwarm, { sessionId: 'dsh-1' });
+    const addChild = findElement(
+      addChildTree,
+      (el) => el.type === 'button' && el.props['data-role'] === 'add-child',
+    );
+    assert.ok(addChild, 'the active node card must offer + 子节点');
+    addChild.props.onClick();
+    assert.equal(store.rightSwarmTab, 'members', 'the child prefill lands on the member form');
+
+    const parentValues = [];
+    const spawnCalls = [];
+    const memberForm = renderTree(SwarmMembersTab, {
+      s: store,
+      swarm: detail.swarm,
+      detail,
+      proposals: {
+        autonomyMode: 'autonomous',
+        setAutonomyMode() {},
+        pending: '',
+        feedback: '',
+        setFeedback() {},
+        proposedMembers: [],
+        parkedMembers: [],
+        approve() {},
+        discard() {},
+        startParked() {},
+      },
+      orderedMembers: detail.members,
+      inspectedMember: detail.members[1],
+      tab: 'members',
+      pending: '',
+      selectVersion() {},
+      run: async () => {},
+      inspectMember() {},
+      openMemberBoard() {},
+      openMemberDiff() {},
+      addOpen: true,
+      setAddOpen() {},
+      setNewAdapterId() {},
+      newName: '',
+      setNewName() {},
+      newModel: '',
+      setNewModel() {},
+      newEffort: '',
+      setNewEffort() {},
+      newPerm: 'workspace_full',
+      setNewPerm() {},
+      newWs: 'worktree',
+      setNewWs() {},
+      newBrief: 'child work',
+      setNewBrief() {},
+      newParent: 'worker-a',
+      setNewParent: (next) => parentValues.push(next),
+      readyAdapters: ADAPTERS.filter((adapter) => adapter.found),
+      effectiveAddAdapterId: 'qoder',
+      addCaps: { models: null, efforts: null },
+      spawnNewMember: () => spawnCalls.push('spawn'),
+      diffState: { member: '', text: '' },
+      setDiffState() {},
+    });
+    const parentSelect = findElement(
+      memberForm,
+      (el) => el.type === 'select' && el.props['data-role'] === 'spawn-parent',
+    );
+    assert.ok(parentSelect, 'the dispatch form must expose the parent node');
+    assert.equal(parentSelect.props.value, 'worker-a', '+ 子节点 prefills the parent node');
+    assert.deepEqual(
+      parentSelect.children
+        .filter((el) => el.type === 'option')
+        .map((el) => el.props.value),
+      ['coordinator', 'worker-a'],
+      'only nodes below the depth ceiling can be parents',
+    );
+    const dispatch = findElement(memberForm, (el) => el.type === 'button' && textOf(el) === '立即派发');
+    assert.ok(dispatch);
+    dispatch.props.onClick();
+    assert.deepEqual(spawnCalls, ['spawn']);
+    assert.equal(
+      buildSpawnPayload({
+        adapterId: 'qoder',
+        brief: 'child work',
+        parent: 'worker-a',
+        permission: 'workspace_full',
+        workspaceMode: 'worktree',
+      }).spawnedBy,
+      'worker-a',
+      'the dispatch body must carry the prefilled parent',
+    );
+    assert.equal(
+      buildSpawnPayload({
+        adapterId: 'qoder',
+        brief: 'top level work',
+        parent: '',
+        permission: 'workspace_full',
+        workspaceMode: 'worktree',
+      }).spawnedBy,
+      'coordinator',
+      'an empty parent falls back to the coordinator',
+    );
+
+    // 4. Both scales mount the *same* workbench and share the selected node.
+    store.rightSwarmTab = 'graph';
+    store.rightInspectMember = 'worker-a';
+    const dockTree = renderTree(RightPaneSwarm, { sessionId: 'dsh-1' });
+    const fullTree = renderTree(SwarmSection, {});
+    assert.ok(
+      dockTree.some((el) => el.type === SwarmWorkbench),
+      'the right dock must host the shared workbench',
+    );
+    assert.ok(
+      fullTree.some((el) => el.type === SwarmWorkbench),
+      'the full-canvas page must host the same workbench, not a second shell',
+    );
+    assert.equal(
+      dockTree.filter((el) => el.type === 'svg' && el.props.className === 'am-topo').length,
+      1,
+      'the dock renders exactly one topology',
+    );
+    assert.equal(
+      fullTree.filter((el) => el.type === 'svg' && el.props.className === 'am-topo').length,
+      1,
+      'the full page renders exactly one topology',
+    );
+    const selectedNodeName = (tree) => {
+      const node = tree.find(
+        (el) =>
+          el.type === 'g' &&
+          el.props.className === 'am-topo-node' &&
+          el.props['data-selected'] === 'true',
+      );
+      if (!node) return null;
+      const title = node.children.find((child) => child && child.type === 'title');
+      return title ? textOf(title) : null;
+    };
+    assert.match(String(selectedNodeName(dockTree)), /@worker-a/, 'the dock marks the selected node');
+    assert.match(String(selectedNodeName(fullTree)), /@worker-a/, 'the full page marks the same node');
+
+    store.rightInspectMember = 'coordinator';
+    const dockTree2 = renderTree(RightPaneSwarm, { sessionId: 'dsh-1' });
+    const fullTree2 = renderTree(SwarmSection, {});
+    assert.match(String(selectedNodeName(dockTree2)), /@coordinator/);
+    assert.match(String(selectedNodeName(fullTree2)), /@coordinator/);
+
+    // 5. 放大 asks the host for the full-canvas page; the full page has no 放大 button of its own.
+    assert.ok(
+      dockTree2.some((el) => el.props['data-role'] === 'expand'),
+      'the dock must offer 放大',
+    );
+    assert.equal(
+      fullTree2.some((el) => el.props['data-role'] === 'expand'),
+      false,
+      'the full page must not recurse into another 放大',
+    );
+    findElement(dockTree2, (el) => el.props['data-role'] === 'expand').props.onClick();
+    assert.deepEqual(panels, ['agent-mesh'], '放大 opens the registered full-canvas page');
   } finally {
     fetcher.restore();
   }
