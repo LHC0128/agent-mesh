@@ -14,7 +14,6 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
     detail,
     orderedMembers,
     inspectedMember,
-    tab,
     pending,
     selectVersion,
     run,
@@ -365,7 +364,8 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
         member,
         detail,
         compact: false,
-        selected: inspectedMember?.name === member.name && tab === 'activity',
+        // Focus owns the highlight: the roster marks the same member the left pane shows.
+        selected: inspectedMember?.name === member.name,
         pending,
         selectedVersion: s.selectedMemberVersion(swarm.id, member.name),
         run,

@@ -35,8 +35,9 @@ interface RightPaneSwarmProps {
 }
 
 
-export function RightPaneSwarm(_props: RightPaneSwarmProps) {
+export function RightPaneSwarm(props: RightPaneSwarmProps) {
   const s = useMeshStore();
+  const dshSessionId = props.sessionId || s.splitSessionId || '';
   const [boardFilter, setBoardFilter] = React.useState('all');
   const [boardMember, setBoardMember] = React.useState<string | null>('');
   const [boardQuery, setBoardQuery] = React.useState('');
@@ -65,6 +66,12 @@ export function RightPaneSwarm(_props: RightPaneSwarmProps) {
   const setTab = (nextTab: string) => s.setRightPaneState({ tab: nextTab });
 
   const orderedMembers = detail ? sortMembersTree(detail.members || []) : [];
+  // The left main conversation owns the focus; the graph and roster highlight the same member.
+  const focusMemberName = dshSessionId ? s.focusedMemberName(dshSessionId) : '';
+  const focusMember = focusMemberName
+    ? orderedMembers.find((member) => member.name === focusMemberName) || null
+    : null;
+  const focusDrivesHighlight = Boolean(focusMember && focusMember.role !== 'coordinator');
   // A member's catalog is keyed by adapter plus the directory that CLI actually runs in.
   const memberCwd = (member: SwarmMemberRecord): string => {
     const view = member.sessionId
@@ -82,7 +89,9 @@ export function RightPaneSwarm(_props: RightPaneSwarmProps) {
     setTab('board');
   };
   const inspectedMember =
-    orderedMembers.find((m) => m.name === s.rightInspectMember) ||
+    (focusDrivesHighlight
+      ? focusMember
+      : orderedMembers.find((m) => m.name === s.rightInspectMember) || focusMember) ||
     orderedMembers.find((m) => m.state === 'working') ||
     orderedMembers[0] ||
     null;
@@ -115,6 +124,8 @@ export function RightPaneSwarm(_props: RightPaneSwarmProps) {
   };
 
   const inspectMember = (memberName: string, nextTab = 'activity') => {
+    // A graph/roster click is what switches the left main conversation to that member.
+    if (dshSessionId) s.focusSwarmMember(dshSessionId, memberName);
     s.setRightPaneState({ tab: nextTab, memberName });
     const target = orderedMembers.find((m) => m.name === memberName);
     if (target?.sessionId) void s.loadSessionHistory(target.sessionId);
