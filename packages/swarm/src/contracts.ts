@@ -67,11 +67,21 @@ export type SwarmPermission = 'read_only' | 'workspace_full';
 export type SwarmWorkspaceMode = 'inherit' | 'worktree';
 export type SwarmPriority = 'normal' | 'urgent';
 
+/**
+ * How much the operator gate-keeps new workers:
+ * - autonomous: swarm_spawn starts work immediately (the historical behaviour);
+ * - supervised: swarm_spawn only records a proposed member; the operator approves start;
+ * - manual_step: same proposal gate, and approval parks the member in waiting (no first turn).
+ */
+export const SWARM_AUTONOMY_MODES = ['autonomous', 'supervised', 'manual_step'] as const;
+export type SwarmAutonomyMode = (typeof SWARM_AUTONOMY_MODES)[number];
+
 export type SwarmMemberState =
   | 'spawning'
   | 'queued'
   | 'working'
   | 'waiting'
+  | 'proposed'
   | 'stopped'
   | 'failed'
   | 'killed';
@@ -105,6 +115,10 @@ export interface SwarmMemberRecord {
   sessionTurnCount?: number;
   /** Compact one-line summary of the member's brief, used in shared `<swarm_charter>` division maps. */
   scopeSummary?: string | null;
+  /** Full assignment brief kept on a proposal until the operator approves (and it is posted). */
+  brief?: string | null;
+  /** Fork-Join barrier id carried by a proposal, registered on approval. */
+  joinGroup?: string | null;
   lastError: string | null;
   createdAt: string;
   updatedAt: string;
@@ -168,6 +182,8 @@ export interface SwarmRecord {
   attentionReason: string | null;
   permissionCeiling: SwarmPermission;
   allowedAdapters: string[];
+  /** Operator autonomy gate; absent in state files written before autonomy modes existed. */
+  autonomyMode?: SwarmAutonomyMode;
   loopPolicy?: SwarmLoopPolicy;
   epoch: number;
   epochWakeCount: number;
@@ -213,6 +229,8 @@ export interface SwarmRosterEntry {
   pendingWakeSeq: number;
   sessionTurnCount?: number;
   scopeSummary?: string | null;
+  brief?: string | null;
+  joinGroup?: string | null;
   lastError: string | null;
   updatedAt: string;
 }
@@ -249,6 +267,7 @@ export interface SwarmCreateInput {
   permissionCeiling?: SwarmPermission;
   allowedAdapters?: string[];
   maxActiveWorkers?: number;
+  autonomyMode?: SwarmAutonomyMode;
   loopPolicy?: SwarmLoopPolicy;
 }
 
@@ -294,7 +313,8 @@ export interface SwarmSkippedWake {
     | 'pair_hard_cap'
     | 'text_only_hard_pause'
     | 'review_round_cap'
-    | 'join_barrier';
+    | 'join_barrier'
+    | 'proposed';
 }
 
 export interface SwarmBreaker {
@@ -315,6 +335,57 @@ export interface SwarmPostResult {
 export interface SwarmSpawnResult {
   member: SwarmMemberRecord;
   briefMessage: SwarmBoardMessage;
+  plannedWakes: SwarmPlannedWake[];
+  skipped: SwarmSkippedWake[];
+}
+
+/**
+ * Result of recording a proposal in supervised / manual_step mode. Nothing is posted, no session
+ * is created and no wake is planned; the brief stays on the member until approval.
+ */
+export interface SwarmProposalResult {
+  member: SwarmMemberRecord;
+  /** Fork-Join barrier id carried by the proposal, registered only on approval. */
+  joinGroup: string | null;
+}
+
+/** Operator edit of a still-unapproved proposal (the approve round extends this). */
+export interface SwarmProposalUpdateInput {
+  brief?: string;
+  adapterId?: string;
+  model?: string | null;
+  reasoningEffort?: string | null;
+  permission?: SwarmPermission;
+  workspaceMode?: SwarmWorkspaceMode;
+}
+
+export interface SwarmApproveInput {
+  /** Proposed member names; omitted approves every pending proposal. */
+  names?: string[];
+  /** start creates sessions and posts the briefs immediately; waiting parks the members. */
+  mode: 'start' | 'waiting';
+}
+
+export interface SwarmApproveResult {
+  approved: SwarmMemberRecord[];
+  /** Briefs posted by this approval (only start posts; parked members keep their brief). */
+  briefMessages: SwarmBoardMessage[];
+  plannedWakes: SwarmPlannedWake[];
+  skipped: SwarmSkippedWake[];
+  joinGroupIds: string[];
+}
+
+export interface SwarmDiscardInput {
+  /** Proposed (or parked) member names; omitted discards every pending proposal. */
+  names?: string[];
+  /** Optional operator feedback delivered to the proposer as a directive so it can re-plan. */
+  feedback?: string | null;
+}
+
+export interface SwarmDiscardResult {
+  discarded: SwarmMemberRecord[];
+  /** Directive posted back to the proposer; null when no feedback was attached. */
+  directiveMessage: SwarmBoardMessage | null;
   plannedWakes: SwarmPlannedWake[];
   skipped: SwarmSkippedWake[];
 }
@@ -358,6 +429,24 @@ export function assertMemberName(name: string): void {
       `Member name must match ${MEMBER_NAME_RE.source} (got "${name}").`,
     );
   }
+}
+
+/** Input gate: an unknown autonomy mode is rejected instead of silently becoming autonomous. */
+export function assertAutonomyMode(value: unknown): SwarmAutonomyMode {
+  if (value === 'autonomous' || value === 'supervised' || value === 'manual_step') return value;
+  throw new SwarmError(
+    'INVALID_REQUEST',
+    'autonomyMode must be one of ' +
+      SWARM_AUTONOMY_MODES.join(', ') +
+      ' (got ' +
+      JSON.stringify(value) +
+      ').',
+  );
+}
+
+/** State-file gate: snapshots written before autonomy modes existed load as autonomous. */
+export function normalizeAutonomyMode(value: unknown): SwarmAutonomyMode {
+  return value === 'supervised' || value === 'manual_step' ? value : 'autonomous';
 }
 
 export function assertJoinGroupId(id: string): string {

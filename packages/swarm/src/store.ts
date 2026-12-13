@@ -11,11 +11,15 @@ import {
   SwarmError,
   assertJoinGroupId,
   assertPostBody,
+  normalizeAutonomyMode,
+  type SwarmApproveResult,
+  type SwarmAutonomyMode,
   type SwarmBoardMessage,
   type SwarmBoardQuery,
   type SwarmBoardStats,
   type SwarmBudget,
   type SwarmCreateInput,
+  type SwarmDiscardResult,
   type SwarmJoinGroup,
   type SwarmLoopEdge,
   type SwarmMemberRecord,
@@ -23,6 +27,8 @@ import {
   type SwarmMemberStatus,
   type SwarmPlannedWake,
   type SwarmPostInput,
+  type SwarmProposalResult,
+  type SwarmProposalUpdateInput,
   type SwarmPostResult,
   type SwarmRecord,
   type SwarmRosterEntry,
@@ -211,6 +217,8 @@ export class SwarmStore {
     const state = parsed;
     const store = new SwarmStore(options.filePath, options.now ?? (() => new Date()), options);
     store.swarm = state.swarm;
+    // Snapshots written before autonomy modes existed carry no field and load as autonomous.
+    store.swarm.autonomyMode = normalizeAutonomyMode(store.swarm.autonomyMode);
     store.setMembers(state.members ?? []);
     store.edges = state.edges ?? [];
     store.joinGroups = (state.joinGroups ?? []).map(cloneJoinGroup);
@@ -228,6 +236,7 @@ export class SwarmStore {
   ): Promise<SwarmStore> {
     const store = new SwarmStore(options.filePath, options.now ?? (() => new Date()), options);
     store.swarm = legacy.swarm;
+    store.swarm.autonomyMode = normalizeAutonomyMode(store.swarm.autonomyMode);
     store.setMembers(legacy.members ?? []);
     store.edges = legacy.edges ?? [];
     store.joinGroups = [];
@@ -495,6 +504,36 @@ export class SwarmStore {
 
   async spawnMember(input: SwarmSpawnInput): Promise<SwarmSpawnResult> {
     return this.memberOps.spawnMember(input);
+  }
+
+  /** Records a proposed member without creating a session, worktree, warm-slot claim or wake. */
+  async proposeMember(input: SwarmSpawnInput): Promise<SwarmProposalResult> {
+    return this.memberOps.proposeMember(input);
+  }
+
+  async updateProposedMember(
+    name: string,
+    patch: SwarmProposalUpdateInput,
+  ): Promise<SwarmMemberRecord> {
+    return this.memberOps.updateProposedMember(name, patch);
+  }
+
+  async approveProposedMembers(
+    names: string[] | undefined,
+    mode: 'start' | 'waiting',
+  ): Promise<SwarmApproveResult> {
+    return this.memberOps.approveProposedMembers(names, mode);
+  }
+
+  async discardProposedMembers(
+    names: string[] | undefined,
+    feedback: string | null | undefined,
+  ): Promise<SwarmDiscardResult> {
+    return this.memberOps.discardProposedMembers(names, feedback);
+  }
+
+  async setAutonomyMode(mode: SwarmAutonomyMode): Promise<SwarmRecord> {
+    return this.memberOps.setAutonomyMode(mode);
   }
 
   async beginTurn(name: string): Promise<SwarmTurnEnvelope | null> {

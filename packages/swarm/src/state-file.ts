@@ -1,6 +1,8 @@
 import {
+  SWARM_AUTONOMY_MODES,
   SWARM_COORDINATOR_NAME,
   SwarmError,
+  type SwarmAutonomyMode,
   type SwarmMemberState,
   type SwarmStatus,
 } from './contracts.js';
@@ -13,6 +15,7 @@ const STATE_MEMBER_STATES: readonly SwarmMemberState[] = [
   'queued',
   'working',
   'waiting',
+  'proposed',
   'stopped',
   'failed',
   'killed',
@@ -59,6 +62,13 @@ export function assertStateFileV2(value: unknown, filePath: string): asserts val
   if (typeof swarm.updatedAt !== 'string') {
     throw corruptState(filePath, 'swarm.updatedAt must be a string');
   }
+  // Missing means a snapshot from before autonomy modes; present-but-unknown cannot be trusted.
+  if (
+    swarm.autonomyMode !== undefined &&
+    !SWARM_AUTONOMY_MODES.includes(swarm.autonomyMode as SwarmAutonomyMode)
+  ) {
+    throw corruptState(filePath, `swarm.autonomyMode must be one of ${SWARM_AUTONOMY_MODES.join(', ')}`);
+  }
 
   if (!Array.isArray(root.members)) {
     throw corruptState(filePath, 'members must be an array');
@@ -84,6 +94,33 @@ export function assertStateFileV2(value: unknown, filePath: string): asserts val
     }
     if (!STATE_MEMBER_STATES.includes(member.state as SwarmMemberState)) {
       throw corruptState(filePath, `members[${index}].state is not a known member state`);
+    }
+    if (
+      member.brief !== undefined &&
+      member.brief !== null &&
+      typeof member.brief !== 'string'
+    ) {
+      throw corruptState(filePath, `members[${index}].brief must be a string when present`);
+    }
+    if (
+      member.joinGroup !== undefined &&
+      member.joinGroup !== null &&
+      typeof member.joinGroup !== 'string'
+    ) {
+      throw corruptState(filePath, `members[${index}].joinGroup must be a string when present`);
+    }
+    if (
+      member.state === 'proposed' &&
+      member.sessionId !== null &&
+      member.sessionId !== undefined
+    ) {
+      throw corruptState(filePath, `members[${index}] is proposed but already owns a session`);
+    }
+    if (
+      member.state === 'proposed' &&
+      (typeof member.brief !== 'string' || member.brief.trim().length === 0)
+    ) {
+      throw corruptState(filePath, `members[${index}] is proposed without a brief`);
     }
     stateSequence(member.deliveredSeq, `members[${index}].deliveredSeq`, filePath);
     stateSequence(member.ackedSeq, `members[${index}].ackedSeq`, filePath);
