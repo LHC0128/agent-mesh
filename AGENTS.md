@@ -1,6 +1,6 @@
 # AGENTS.md — Agent Mesh
 
-唯一验证入口：`pnpm check`（构建+类型+红线扫描+界面产物+全量测试）。规则正文与 why/fix 只在 `tools/guardrails/engine.mjs`：新增错误类别 = 新增规则 + selftest 负例。
+唯一验证入口：`pnpm check`。规则 why/fix 只在 `tools/guardrails/engine.mjs`：新增错误类别 = 新增规则 + selftest 负例。
 
 ## 只能靠人判断的底线
 1. **控制面，不代工**：只做原生 ACP 编排；绝不代理文件读写/命令执行，绝不阉割目标 Agent。守卫被绕过就修守卫，不放宽底线。
@@ -17,6 +17,7 @@
 | 吞错与逃生舱：空 catch、`.catch(()=>{})`、`any`、`@ts-ignore` | `hygiene/*`、`ui/no-any-escape-hatch` |
 | 越界：深导入、未声明依赖、自造 spawn/shell/杀树、破坏性参数强转、权限 fail-open | `boundary/*`、`process/*`、`api/*` |
 | 回潮：上帝文件、手改 `ui/client.js`、测旧 dist | `structure/*`、`check-ui`、`tests/pretest-build` |
+| 装机没生效喊重启：不分安装/构建/运行态 | `pnpm desktop` + tools 测试 |
 
 ## 本机环境事实
 - Windows 进程树必须 `taskkill /PID /T /F` 强杀（约 380–450ms，可靠性优先）；关闭会话要并行。

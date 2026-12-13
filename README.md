@@ -119,6 +119,15 @@ pnpm check   # 构建 + 类型/死代码 + 架构红线扫描 + 全部测试
 
 安装依赖后运行 `pnpm run hooks:install` 启用提交前护栏，CI 见 .github/workflows/check.yml。
 
+### 桌面版联调（改完插件后）
+
+```powershell
+pnpm desktop --check   # 分别核对：安装态 / 产物 / 磁盘加载 / 运行态
+pnpm desktop           # 需要时先构建，再给出刷新、热重载或完全重启的结论
+```
+
+跨包新增导出后必须完全重启；插件页「关闭再启用」不会替换进程里已缓存的依赖模块。
+
 ### 只读检测主力 ACP CLI（零模型推理）
 
 ```powershell
