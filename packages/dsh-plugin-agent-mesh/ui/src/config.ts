@@ -1,0 +1,166 @@
+/**
+ * adapter capability flattening and permission-policy helpers.
+ * Moved verbatim from the former single-file panel client; behaviour is unchanged.
+ */
+import type { AmNode, AmSwarmPermission } from './ui-types.js';
+import type { AmCapOption, AmCaps, AmConfigOptionEntry, AmEffortCaps, AmModeCaps, AmModelCaps } from './ui-models.js';
+import { h } from './runtime.js';
+import type { AcpPermissionPolicy, AdapterDetailView, ManagedAcpSession } from './contracts.js';
+
+export function localizeOption(map: Record<string, string>, id: unknown, fallback?: string | null): string {
+  const key = String(id || '');
+  return map[key] || map[key.toLowerCase()] || fallback || key;
+}
+
+
+/** The swarm only has read_only / workspace_full: unknown ACP policies must stay read-only. */
+/** Host metadata is Record<string, unknown>; policy fields must be narrowed, never trusted. */
+export function asPermissionPolicy(value: unknown): AcpPermissionPolicy | undefined {
+  return value === 'auto_allow' || value === 'read_only' || value === 'deny_all' || value === 'ask_user'
+    ? value
+    : undefined;
+}
+
+
+export function swarmPermissionFromPolicy(policy?: AcpPermissionPolicy | null): AmSwarmPermission {
+  return policy === 'read_only' || policy === 'deny_all' ? 'read_only' : 'workspace_full';
+}
+
+
+/** Handles both flat ACP config options and grouped `{ group, name, options }` lists. */
+function flattenConfigOptions(rawOptions: unknown): AmCapOption[] {
+  if (!Array.isArray(rawOptions)) return [];
+  const out: AmCapOption[] = [];
+  for (const entry of rawOptions) {
+    if (!entry || typeof entry !== 'object') continue;
+    if (Array.isArray(entry.options)) {
+      const groupLabel = entry.name || entry.group || '';
+      for (const child of entry.options) {
+        if (!child || typeof child !== 'object' || child.value === undefined) continue;
+        out.push({
+          id: String(child.value),
+          label: child.name || String(child.value),
+          ...(groupLabel ? { group: groupLabel } : {}),
+          ...(child.description ? { description: child.description } : {}),
+        });
+      }
+      continue;
+    }
+    if (entry.value === undefined) continue;
+    out.push({
+      id: String(entry.value),
+      label: entry.name || String(entry.value),
+      ...(entry.description ? { description: entry.description } : {}),
+    });
+  }
+  return out;
+}
+
+
+export function renderSelectOptions(options: AmCapOption[]): AmNode[] {
+  const hasGroups = options.some((opt) => opt.group);
+  if (!hasGroups) {
+    return options.map((opt) =>
+      h('option', { key: opt.id, value: opt.id, title: opt.description || undefined }, opt.label),
+    );
+  }
+  const groups: Array<[string, AmCapOption[]]> = [];
+  const byGroup = new Map<string, AmCapOption[]>();
+  for (const opt of options) {
+    const key = opt.group || '';
+    if (!byGroup.has(key)) {
+      const bucket: AmCapOption[] = [];
+      byGroup.set(key, bucket);
+      groups.push([key, bucket]);
+    }
+    byGroup.get(key)!.push(opt);
+  }
+  return groups.map(([groupLabel, items]) =>
+    groupLabel
+      ? h(
+          'optgroup',
+          { key: groupLabel, label: groupLabel },
+          ...items.map((opt) =>
+            h('option', { key: opt.id, value: opt.id, title: opt.description || undefined }, opt.label),
+          ),
+        )
+      : items.map((opt) =>
+          h('option', { key: opt.id, value: opt.id, title: opt.description || undefined }, opt.label),
+        ),
+  );
+}
+
+
+/** The panel renders ACP config options by field name; flattenConfigOptions re-validates each entry. */
+function configOptionsOf(
+  caps: { configOptions?: readonly unknown[] | null } | null | undefined,
+): AmConfigOptionEntry[] {
+  return (caps?.configOptions || []) as AmConfigOptionEntry[];
+}
+
+export function extractCaps(
+  adapter: AdapterDetailView | null | undefined,
+  liveSession: ManagedAcpSession | null | undefined,
+): AmCaps {
+  const caps = liveSession
+    ? {
+        models: liveSession.models,
+        modes: liveSession.modes,
+        configOptions: liveSession.configOptions,
+      }
+    : adapter?.capabilities;
+
+  if (!caps) return { models: null, efforts: null, modes: null };
+
+  let models: AmModelCaps | null = null;
+  const modelCfg = configOptionsOf(caps).find(
+    (o) => o.category === 'model' || o.id === 'model',
+  );
+  const modelCfgOptions = modelCfg ? flattenConfigOptions(modelCfg.options) : [];
+  if (modelCfg && modelCfgOptions.length > 0) {
+    models = {
+      source: 'config',
+      configId: modelCfg.id,
+      currentId: String(modelCfg.currentValue || ''),
+      options: modelCfgOptions,
+    };
+  } else if (caps.models?.availableModels?.length) {
+    models = {
+      source: 'models',
+      currentId: caps.models.currentModelId || '',
+      options: caps.models.availableModels.map((m) => ({
+        id: m.modelId,
+        label: m.name || m.modelId,
+        ...(m.description ? { description: m.description } : {}),
+      })),
+    };
+  }
+
+  let efforts: AmEffortCaps | null = null;
+  const effortCfg = configOptionsOf(caps).find(
+    (o) => o.category === 'thought_level' || /reason|thought|effort/i.test(String(o.id || '')),
+  );
+  const effortCfgOptions = effortCfg ? flattenConfigOptions(effortCfg.options) : [];
+  if (effortCfg && effortCfgOptions.length > 0) {
+    efforts = {
+      configId: effortCfg.id,
+      label: effortCfg.name || '思考强度',
+      currentId: String(effortCfg.currentValue || ''),
+      options: effortCfgOptions,
+    };
+  }
+
+  let modes: AmModeCaps | null = null;
+  if (caps.modes?.availableModes?.length) {
+    modes = {
+      currentId: caps.modes.currentModeId || '',
+      options: caps.modes.availableModes.map((m) => ({
+        id: m.id,
+        label: m.name || m.id,
+        ...(m.description ? { description: m.description } : {}),
+      })),
+    };
+  }
+
+  return { models, efforts, modes };
+}

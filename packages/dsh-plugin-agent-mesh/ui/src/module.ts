@@ -1,0 +1,87 @@
+/**
+ * Built module exports: the object the DSH loader factory returns.
+ */
+import { isDshSessionArchived, isDshSessionOpenable, pruneDeadBindings } from './actions.js';
+import { apiJson, closeAcpSession, decideApproval, describeError, describeMerge, loadSessionDiff, mergeSession, runSkillSync, saveSettings, setSessionPermissionPolicy } from './api.js';
+import { SwarmBoard, SwarmCard, SwarmMemberRow, SwarmSection, SwarmStartForm } from './components/board.js';
+import { StatusPill } from './components/common.js';
+import { MeshComposer } from './components/composer.js';
+import { ComposerAgentSwitch, MeshConversation, RightPaneConversation, WorktreeActions } from './components/conversation.js';
+import { matchMentionTrigger, parseMentionedMembers, resolveSwarmSlots, sortMembersTree } from './components/editor.js';
+import { ActiveSessionsSection, AgentProfileCard, AgentRoster } from './components/settings.js';
+import { AgentSlotPopover, SwarmComposerBar } from './components/swarm-composer.js';
+import { RightPaneSwarm, directedEdges, memberSignals } from './components/swarm.js';
+import { AgentSwitch, ModelConfigSwitch, PermissionSwitch, WorktreeToggle } from './components/switches.js';
+import { getSwarmTopology } from './components/topology.js';
+import { extractCaps } from './config.js';
+import { store } from './store.js';
+import { MODE_LABELS, PERMISSION_POLICY_OPTIONS, STATUS_LABELS, STATUS_TONES } from './theme.js';
+import { applyAgentMesh } from './app.js';
+import type { AmPluginExports } from './ui-types.js';
+
+/**
+ * Module assembly: builds the exports object the DSH loader factory returns.
+ *
+ * The factory runs after setReact(), so building the test surface here may call memoComponent()
+ * (it needs a live React) without ever touching React at import time.
+ */
+function buildTestables(): Record<string, unknown> {
+  return {
+    store,
+    apiJson,
+    describeError,
+    StatusPill,
+    WorktreeActions,
+    loadSessionDiff,
+    mergeSession,
+    closeAcpSession,
+    describeMerge,
+    decideApproval,
+    runSkillSync,
+    saveSettings,
+    STATUS_TONES,
+    STATUS_LABELS,
+    SwarmSection,
+    SwarmStartForm,
+    SwarmCard,
+    SwarmBoard,
+    SwarmTopology: getSwarmTopology(),
+    SwarmMemberRow,
+    memberSignals,
+    directedEdges,
+    AgentSwitch,
+    ComposerAgentSwitch,
+    WorktreeToggle,
+    ModelConfigSwitch,
+    PermissionSwitch,
+    AgentProfileCard,
+    AgentRoster,
+    MeshConversation,
+    MeshComposer,
+    RightPaneSwarm,
+    RightPaneConversation,
+    SwarmComposerBar,
+    AgentSlotPopover,
+    matchMentionTrigger,
+    resolveSwarmSlots,
+    parseMentionedMembers,
+    sortMembersTree,
+    extractCaps,
+    MODE_LABELS,
+    PERMISSION_POLICY_OPTIONS,
+    setSessionPermissionPolicy,
+    pruneDeadBindings,
+    isDshSessionArchived,
+    isDshSessionOpenable,
+    ActiveSessionsSection,
+  };
+}
+
+/** Builds the panel's public exports (identical surface to the former single-file bundle). */
+export function createModule(): AmPluginExports {
+  return {
+    inject: ['slots', 'locale'],
+    apply: applyAgentMesh,
+    __testables: buildTestables(),
+  };
+}

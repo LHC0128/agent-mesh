@@ -1,0 +1,684 @@
+/**
+ * session binding, queueing, composer takeover and right-pane navigation actions.
+ * Moved verbatim from the former single-file panel client; behaviour is unchanged.
+ */
+import type { AmBindingExtra, AmHostContext, AmSendOptions, AmSessionListRow, AmSessionsSnapshot, AmStartConversationOptions, AmSteerOptions } from './ui-types.js';
+import { store } from './store.js';
+import { appCtx, getLayoutService, getSessionsService, getUiWorkspaceService, getWorkspacesService } from './host.js';
+import { apiJson, cancelSession, closeAcpSession, deleteBinding, describeError } from './api.js';
+import { MeshConversation } from './components/conversation.js';
+import { displayAdapterName } from './marks.js';
+import type { AmAskResponse } from './ui-models.js';
+import type { AmRightPanePatch } from './ui-composer-types.js';
+import { RIGHT_TAB_ID } from './theme.js';
+import type { SessionBindingRecord } from './contracts.js';
+export let takeoverDispose: (() => void) | null | undefined = null;
+
+export let takeoverSignature = '';
+
+let warnedMissingStatus = false;
+
+/** Detaches the tracked composer takeover (called when apply() is disposed). */
+export function resetTakeover(): void {
+  takeoverDispose?.();
+  takeoverDispose = null;
+  takeoverSignature = '';
+}
+
+
+export function resolveSessionCwd(ctx: AmHostContext | null, sessionId?: string): string {
+  try {
+    const sessionsSvc = ctx?.get?.('sessions');
+    const snap = sessionsSvc?.list?.getSnapshot?.();
+    const targetId = sessionId || snap?.current;
+    if (targetId && snap?.byId?.[targetId]?.cwd) {
+      return snap.byId[targetId].cwd;
+    }
+    const wsSvc = ctx?.get?.('workspaces');
+    const wsSnap = wsSvc?.list?.getSnapshot?.();
+    if (targetId && Array.isArray(wsSnap?.items)) {
+      const hit = wsSnap.items.find(
+        (w) => Array.isArray(w.sessionIds) && w.sessionIds.includes(targetId),
+      );
+      if (hit?.path) return hit.path;
+    }
+    if (Array.isArray(wsSnap?.items) && wsSnap.items[0]?.path) {
+      return wsSnap.items[0].path;
+    }
+  } catch (error) {
+    console.warn('[agent-mesh] could not resolve session cwd:', error);
+  }
+  return store.settings?.defaultCwd || '';
+}
+
+
+const NEW_DSH_SESSION_GRACE_MS = 10_000;
+
+
+export function markDshSessionTouched(dshSessionId?: string): void {
+  if (!dshSessionId || dshSessionId === '__hero__') return;
+  store.recentlyCreatedDshIds.set(dshSessionId, Date.now());
+}
+
+
+function isRecentlyCreatedDshSession(dshSessionId: string): boolean {
+  const ts = store.recentlyCreatedDshIds.get(dshSessionId);
+  if (!ts) return false;
+  if (Date.now() - ts > NEW_DSH_SESSION_GRACE_MS) {
+    store.recentlyCreatedDshIds.delete(dshSessionId);
+    return false;
+  }
+  return true;
+}
+
+
+export function getArchivedDshSessionIds(): Set<string> {
+  try {
+    const ids = getWorkspacesService()?.list?.getSnapshot?.()?.archivedSessionIds;
+    if (Array.isArray(ids) && ids.length > 0) return new Set(ids);
+  } catch (error) {
+    console.warn('[agent-mesh] could not read archived sessions:', error);
+  }
+  return new Set<string>();
+}
+
+
+export function isDshSessionArchived(
+  dshSessionId: string | undefined,
+  listSnap?: AmSessionsSnapshot | null,
+  archivedIds?: Set<string>,
+): boolean {
+  if (!dshSessionId) return false;
+  const set = archivedIds || getArchivedDshSessionIds();
+  if (set.has(dshSessionId)) return true;
+  const row = listSnap?.byId?.[dshSessionId];
+  return Boolean(row && (row.archived || row.archivedAt));
+}
+
+
+export function isDshSessionOpenable(
+  dshSessionId: string | undefined,
+  listSnap?: AmSessionsSnapshot | null,
+  archivedIds?: Set<string>,
+): boolean {
+  if (!dshSessionId || dshSessionId === '__hero__') return false;
+  const snap = listSnap || getSessionsService()?.list?.getSnapshot?.();
+  if (isDshSessionArchived(dshSessionId, snap, archivedIds)) return false;
+  if (snap && snap.phase === 'ready') {
+    return Boolean(snap.byId?.[dshSessionId]);
+  }
+  return true;
+}
+
+
+export function collectAcpSessionsForDsh(dshSessionId: string): string[] {
+  const ids = new Set<string>();
+  const binding = store.bindings[dshSessionId];
+  if (binding?.acpSessionId) ids.add(binding.acpSessionId);
+  const prefix = `${dshSessionId}:`;
+  for (const [pair, acpId] of store.boundSessionByPair.entries()) {
+    if (pair.startsWith(prefix) && acpId) ids.add(acpId);
+  }
+  return [...ids];
+}
+
+
+export function clearBoundPairsForDsh(dshSessionId: string): void {
+  const prefix = `${dshSessionId}:`;
+  for (const pair of [...store.boundSessionByPair.keys()]) {
+    if (pair.startsWith(prefix)) store.boundSessionByPair.delete(pair);
+  }
+}
+
+
+export async function clearBindingAcpSession(
+  dshSessionId: string,
+  binding: SessionBindingRecord,
+): Promise<void> {
+  if (!dshSessionId || !binding?.adapterId || !binding.acpSessionId) return;
+  if (store.clearingBindingIds.has(dshSessionId)) return;
+  store.clearingBindingIds.add(dshSessionId);
+  try {
+    await apiJson(`/agent-mesh/api/bindings/${encodeURIComponent(dshSessionId)}`, {
+      method: 'POST',
+      body: JSON.stringify({
+        adapterId: binding.adapterId,
+        acpSessionId: '',
+      }),
+    });
+    if (store.bindings[dshSessionId]) {
+      const next = { ...store.bindings[dshSessionId] };
+      delete next.acpSessionId;
+      store.bindings = { ...store.bindings, [dshSessionId]: next };
+    }
+  } catch (error) {
+    store.reportError(error, '更新已归档会话绑定失败');
+  } finally {
+    store.clearingBindingIds.delete(dshSessionId);
+  }
+}
+
+
+export async function closeAcpSessionSafe(
+  acpSessionId: string,
+  options: { worktree?: boolean } = {},
+): Promise<void> {
+  if (!acpSessionId || store.closingSessionIds.has(acpSessionId)) return;
+  store.closingSessionIds.add(acpSessionId);
+  try {
+    const dependentSwarms = store.swarms.filter(
+      (entry) => entry?.coordinatorSessionId === acpSessionId && entry?.swarm?.id,
+    );
+    for (const entry of dependentSwarms) {
+      const swarmId = entry.swarm.id;
+      if (store.closingSwarmIds.has(swarmId)) continue;
+      store.closingSwarmIds.add(swarmId);
+      try {
+        await store.swarmAction(swarmId, '/shutdown', {});
+        store.swarms = store.swarms.filter((item) => item.swarm.id !== swarmId);
+      } catch (error) {
+        console.warn('[agent-mesh] shutdown dependent swarm failed:', error);
+      } finally {
+        store.closingSwarmIds.delete(swarmId);
+      }
+    }
+    await closeAcpSession(acpSessionId, options);
+    store.clearBoundSession(acpSessionId);
+    store.activityBySession.delete(acpSessionId);
+    store.patchSession(acpSessionId, { status: 'closed' });
+    store.notify();
+  } finally {
+    store.closingSessionIds.delete(acpSessionId);
+  }
+}
+
+
+export function pruneDeadBindings(): void {
+  const sessions = getSessionsService();
+  const snap = sessions?.list?.getSnapshot?.();
+  const archivedIds = getArchivedDshSessionIds();
+  const ready = Boolean(snap && snap.phase === 'ready');
+  if (!ready && archivedIds.size === 0) return;
+
+  const byId: Record<string, AmSessionListRow> = snap?.byId || {};
+  const candidateIds = new Set([
+    ...store.externalIds(),
+    ...Object.keys(store.bindings || {}),
+  ]);
+  let changed = false;
+
+  for (const id of candidateIds) {
+    if (!id || id === '__hero__') continue;
+    const binding = store.bindings[id];
+    const acpIds = collectAcpSessionsForDsh(id);
+
+    // 1. Archived DSH session: keep binding metadata for unarchive, but shut down live ACP processes & swarms.
+    if (isDshSessionArchived(id, snap, archivedIds)) {
+      store.nudgedIds.delete(id);
+      const liveIds = acpIds.filter((acpId) => {
+        if (!store.sessionsLoaded) return true;
+        const view = store.sessions.find((v) => v.session?.id === acpId);
+        return Boolean(view && view.session?.status !== 'closed');
+      });
+      if (liveIds.length > 0 || binding?.acpSessionId) {
+        clearBoundPairsForDsh(id);
+        changed = true;
+        for (const acpId of liveIds) {
+          void closeAcpSessionSafe(acpId, { worktree: false }).catch((error) =>
+            store.reportError(error, '清理已归档会话失败'),
+          );
+        }
+        if (binding?.acpSessionId) {
+          void clearBindingAcpSession(id, binding);
+        }
+      }
+      continue;
+    }
+
+    if (!ready) continue;
+
+    if (byId[id]) {
+      store.seenInList.add(id);
+      store.recentlyCreatedDshIds.delete(id);
+      continue;
+    }
+
+    // 2. Deleted DSH session: absent from ready list (skip brand-new sessions still registering with DSH).
+    if (!store.seenInList.has(id) && isRecentlyCreatedDshSession(id)) continue;
+
+    store.seenInList.delete(id);
+    store.recentlyCreatedDshIds.delete(id);
+    store.nudgedIds.delete(id);
+    store.targetBySession.delete(id);
+    clearBoundPairsForDsh(id);
+    changed = true;
+
+    for (const acpId of acpIds) {
+      const view = store.sessions.find((v) => v.session?.id === acpId);
+      if (!store.sessionsLoaded || (view && view.session?.status !== 'closed')) {
+        void closeAcpSessionSafe(acpId, {
+          worktree: Boolean(view?.worktree) || binding?.workspaceMode === 'worktree',
+        }).catch((error) => store.reportError(error, '清理已删除会话失败'));
+      }
+    }
+    if (binding && !store.deletingBindingIds.has(id)) {
+      store.deletingBindingIds.add(id);
+      void deleteBinding(id)
+        .catch((error) => store.reportError(error, '解除绑定失败'))
+        .finally(() => store.deletingBindingIds.delete(id));
+    }
+  }
+
+  if (changed) {
+    syncTakeover();
+    store.scheduleNotify();
+  }
+}
+
+
+export function keepRowsVisible(): void {
+  const sessions = getSessionsService();
+  if (!sessions?.handleSessionStatus) {
+    if (!warnedMissingStatus) {
+      warnedMissingStatus = true;
+      console.warn('[agent-mesh] sessions.handleSessionStatus unavailable; bound rows stay hidden');
+    }
+    return;
+  }
+  const snap = sessions.list?.getSnapshot?.();
+  const byId: Record<string, AmSessionListRow> = snap?.byId || {};
+  const archivedIds = getArchivedDshSessionIds();
+  for (const id of store.externalIds()) {
+    if (store.nudgedIds.has(id)) continue;
+    if (isDshSessionArchived(id, snap, archivedIds)) continue;
+    const row = byId[id];
+    if (!row) continue;
+    store.nudgedIds.add(id);
+    try {
+      // Engagement (not a running turn): mark the row as a real conversation, then clear running.
+      sessions.handleSessionStatus(id, true);
+      sessions.handleSessionStatus(id, false);
+    } catch (error) {
+      console.warn('[agent-mesh] could not mark bound session row:', error);
+    }
+    const bindingTitle = store.bindings[id]?.title;
+    if (bindingTitle && !row.title) void renameDshSession(id, bindingTitle);
+  }
+}
+
+
+/** Re-elect the composer takeover whenever the set of externally bound sessions changes. */
+export function syncTakeover(): void {
+  const ids = store.externalIds();
+  const signature = ids.slice().sort().join('|');
+  if (signature === takeoverSignature) return;
+  takeoverSignature = signature;
+  takeoverDispose?.();
+  takeoverDispose = null;
+  if (ids.length === 0 || !appCtx?.slots?.register) return;
+  takeoverDispose = appCtx.slots.register(
+    {
+      name: 'conversation.composer',
+      select: (owner) =>
+        owner && owner.sessionId && store.isExternal(owner.sessionId)
+          ? { sessionId: owner.sessionId }
+          : null,
+    },
+    MeshConversation,
+  );
+}
+
+
+export async function renameDshSession(sessionId: string, title: string): Promise<void> {
+  const sessions = appCtx?.get?.('sessions');
+  if (!sessions || !title) return;
+  try {
+    if (sessions.using) {
+      await sessions.using(sessionId, { source: 'agent-mesh' }, (reference) =>
+        reference.binding.session.rename!(title),
+      );
+      return;
+    }
+    const binding = sessions.binding?.(sessionId);
+    await binding?.session?.rename?.(title);
+  } catch (error) {
+    console.warn('[agent-mesh] rename failed:', error);
+  }
+}
+
+
+export function openDshSession(
+  sessionId: string,
+  options: { adapterId?: string; acpSessionId?: string } = {},
+): boolean {
+  if (!sessionId) return false;
+  try {
+    if (options.adapterId) {
+      store.targetBySession.set(sessionId, options.adapterId);
+      if (options.acpSessionId) {
+        store.boundSessionByPair.set(`${sessionId}:${options.adapterId}`, options.acpSessionId);
+      }
+      syncTakeover();
+      store.notify();
+    }
+    const uiWorkspace = getUiWorkspaceService();
+    const layout = getLayoutService();
+    let opened = false;
+    if (typeof uiWorkspace?.openSession === 'function') {
+      uiWorkspace.openSession(sessionId);
+      opened = true;
+    } else {
+      const sessions = getSessionsService();
+      if (typeof sessions?.openSession === 'function') {
+        sessions.openSession(sessionId);
+        opened = true;
+      } else if (typeof sessions?.select === 'function') {
+        sessions.select(sessionId);
+        opened = true;
+      }
+    }
+    if (typeof layout?.selectPanel === 'function') {
+      layout.selectPanel(null);
+    }
+    if (!opened) {
+      store.setError('无法打开关联对话：未检测到 DSH 工作区导航服务。');
+      return false;
+    }
+    if (typeof requestAnimationFrame === 'function' && typeof document !== 'undefined') {
+      requestAnimationFrame(() => {
+        const input = document.querySelector<HTMLElement>('.am-mesh .am-editor, .am-mesh .am-textarea');
+        input?.focus?.();
+      });
+    }
+    return true;
+  } catch (error) {
+    console.warn('[agent-mesh] open session failed:', error);
+    store.reportError(error, '打开关联对话失败');
+    return false;
+  }
+}
+
+
+async function createDshSession(cwd?: string): Promise<string | null> {
+  const sessions = appCtx?.get?.('sessions');
+  if (!sessions?.create) return null;
+  const workspaces = appCtx?.get?.('workspaces')?.list?.getSnapshot?.();
+  const match = Array.isArray(workspaces?.items)
+    ? workspaces.items.find((w) => w.path && cwd && w.path.toLowerCase() === cwd.toLowerCase())
+    : undefined;
+  const created = match?.workspaceId
+    ? await sessions.create({ workspaceId: match.workspaceId })
+    : await sessions.create(cwd ? { cwd } : {});
+  if (typeof created === 'string' && created) markDshSessionTouched(created);
+  return created as string | null;
+}
+
+
+export async function persistBinding(
+  dshSessionId: string,
+  adapterId: string,
+  extra?: AmBindingExtra,
+): Promise<void> {
+  if (!dshSessionId || dshSessionId === '__hero__') return;
+  const pair = `${dshSessionId}:${adapterId}`;
+  const msgs = (store.messagesByPair.get(pair) || []).map((m) => ({
+    id: m.id,
+    role: m.role,
+    text: m.text,
+  }));
+  try {
+    await apiJson(`/agent-mesh/api/bindings/${encodeURIComponent(dshSessionId)}`, {
+      method: 'POST',
+      body: JSON.stringify({
+        adapterId,
+        messages: msgs,
+        ...extra,
+      }),
+    });
+  } catch (error) {
+    store.reportError(error, '保存会话绑定失败');
+  }
+}
+
+
+export async function startConversation(options: AmStartConversationOptions): Promise<string | null> {
+  const { adapterId, baseSessionId, workspaceMode, workspaceId } = options;
+  let cwd = options.cwd || '';
+  let sessionId: string | null = null;
+  try {
+    if (workspaceId) {
+      const items = appCtx?.get?.('workspaces')?.list?.getSnapshot?.()?.items || [];
+      const workspace = items.find((w) => w.workspaceId === workspaceId);
+      cwd = workspace?.path || cwd;
+      sessionId = (await appCtx!.get!('sessions')!.create!({ workspaceId })) as string | null;
+    } else {
+      cwd = resolveSessionCwd(appCtx, baseSessionId);
+      sessionId = await createDshSession(cwd);
+    }
+  } catch (error) {
+    console.warn('[agent-mesh] create session failed:', error);
+  }
+  if (!sessionId) return null;
+  const mode = workspaceMode || store.settings?.defaultWorkspaceMode || 'inherit';
+  store.workspaceModeByKey.set(sessionId, mode);
+  store.targetBySession.set(sessionId, adapterId);
+  syncTakeover();
+  store.notify();
+  openDshSession(sessionId);
+  if (mode === 'inherit') store.prewarmAgent(adapterId, cwd);
+  await persistBinding(sessionId, adapterId, {
+    title: displayAdapterName(adapterId),
+    cwd,
+    workspaceMode: mode,
+  });
+  await renameDshSession(sessionId, displayAdapterName(adapterId));
+  if (store.sseState !== 'open') await store.refreshState();
+  return sessionId;
+}
+
+
+export async function sendToExternalAgent(opts: AmSendOptions): Promise<boolean> {
+  const { sessionKey, adapterId, prompt, cwd, content, attachments } = opts;
+  const pair = `${sessionKey}:${adapterId}`;
+  const rawBoundSessionId = store.boundSessionByPair.get(pair);
+  const rawBoundView = rawBoundSessionId
+    ? store.sessions.find((v) => v.session?.id === rawBoundSessionId)
+    : null;
+  const boundSessionId =
+    rawBoundSessionId && rawBoundView?.session?.status === 'closed'
+      ? undefined
+      : rawBoundSessionId;
+  const wsMode = store.getWorkspaceMode(sessionKey);
+  const adapter = store.adapters.find((a) => a.id === adapterId);
+  const modelId = store.selectedModelByPair.get(pair) || adapter?.defaultModelId;
+  const reasoningEffort =
+    store.selectedEffortByPair.get(pair) || adapter?.defaultReasoningEffort;
+  const modeId = store.selectedModeByPair.get(pair) || adapter?.defaultModeId;
+  const permissionPolicy =
+    store.selectedPermissionByPair.get(pair) ||
+    adapter?.permissionPolicy ||
+    store.settings?.defaultPermissionPolicy;
+
+  if (store.busyPairs.has(pair)) return false;
+  store.busyPairs.add(pair);
+  store.appendMessage(pair, {
+    role: 'user',
+    text: prompt,
+    ...(attachments && attachments.length ? { attachments } : {}),
+  });
+
+  const firstTitle = prompt.replace(/\s+/g, ' ').trim().slice(0, 28) || displayAdapterName(adapterId);
+  const startedAt = Date.now();
+  let replyChars = 0;
+
+  try {
+    const data = await apiJson<AmAskResponse>('/agent-mesh/api/ask', {
+      method: 'POST',
+      body: JSON.stringify({
+        adapterId,
+        prompt,
+        ...(content && content.length ? { content } : {}),
+        cwd: cwd || undefined,
+        sessionId: boundSessionId || undefined,
+        workspaceMode: boundSessionId ? undefined : wsMode,
+        modelId: modelId || undefined,
+        reasoningEffort: reasoningEffort || undefined,
+        modeId: modeId || undefined,
+        permissionPolicy: permissionPolicy || undefined,
+      }),
+    });
+
+    if (data.sessionId) {
+      store.boundSessionByPair.set(pair, data.sessionId);
+    }
+    if (data.turn?.usage) {
+      store.tokenTotalsByPair.set(pair, data.turn.usage);
+    }
+
+    const list = store.messagesByPair.get(pair) || [];
+    const hasStreamedReply = list.some((m) => m.role === 'assistant' && m.streaming);
+    store.messagesByPair.set(
+      pair,
+      list.map((m) => (m.streaming ? { ...m, streaming: false } : m)),
+    );
+    if (!hasStreamedReply && data.turn?.text) {
+      store.appendMessage(pair, { role: 'assistant', text: data.turn.text });
+    }
+    replyChars = (data.turn?.text || '').length;
+
+    const existingTitle = store.bindings[sessionKey]?.title;
+    const isFirstTurn = (store.messagesByPair.get(pair) || []).filter((m) => m.role === 'user').length <= 1;
+    const title = isFirstTurn ? firstTitle : existingTitle || firstTitle;
+    await persistBinding(sessionKey, adapterId, {
+      acpSessionId: data.sessionId,
+      title,
+      cwd: data.cwd || cwd || '',
+      workspaceMode: data.workspaceMode || wsMode,
+      modelId,
+      reasoningEffort,
+      modeId,
+      permissionPolicy,
+    });
+    if (isFirstTurn) await renameDshSession(sessionKey, title);
+
+    if (store.sseState !== 'open') await store.refreshState();
+  } catch (err) {
+    store.appendMessage(pair, {
+      role: 'error',
+      text: describeError(err, '发送失败'),
+    });
+  } finally {
+    store.busyPairs.delete(pair);
+    const prev = store.statsByPair.get(pair) || { turns: 0, sentChars: 0, recvChars: 0, lastMs: 0 };
+    store.bumpStats(pair, {
+      turns: prev.turns + 1,
+      sentChars: prev.sentChars + prompt.length,
+      recvChars: prev.recvChars + replyChars,
+      lastMs: Date.now() - startedAt,
+    });
+    void flushQueue(sessionKey, adapterId, cwd);
+  }
+  return true;
+}
+
+
+async function flushQueue(sessionKey: string, adapterId: string, cwd: string): Promise<void> {
+  const pair = `${sessionKey}:${adapterId}`;
+  if (store.busyPairs.has(pair)) return;
+  const queue = store.queueByPair.get(pair) || [];
+  if (queue.length === 0) return;
+  const [next, ...rest] = queue;
+  store.queueByPair.set(pair, rest);
+  store.notify();
+  await sendToExternalAgent({
+    sessionKey,
+    adapterId,
+    prompt: next.text,
+    content: next.content,
+    attachments: next.attachments,
+    cwd,
+  });
+}
+
+
+export async function steerQueuedItem(opts: AmSteerOptions): Promise<void> {
+  const { sessionKey, adapterId, cwd, itemId } = opts;
+  const pair = `${sessionKey}:${adapterId}`;
+  const queue = store.queueByPair.get(pair) || [];
+  const item = queue.find((entry) => entry.id === itemId);
+  if (!item) return;
+  store.queueByPair.set(
+    pair,
+    queue.filter((entry) => entry.id !== itemId),
+  );
+  store.notify();
+
+  const rawBoundSessionId = store.boundSessionByPair.get(pair);
+  const rawBoundView = rawBoundSessionId
+    ? store.sessions.find((v) => v.session?.id === rawBoundSessionId)
+    : null;
+  const boundSessionId =
+    rawBoundSessionId && rawBoundView?.session?.status === 'closed'
+      ? undefined
+      : rawBoundSessionId;
+  if (boundSessionId) {
+    try {
+      await cancelSession(boundSessionId);
+    } catch (error) {
+      store.reportError(error, '中断当前回合失败');
+    }
+  }
+  for (let attempt = 0; attempt < 40 && store.busyPairs.has(pair); attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  if (store.busyPairs.has(pair)) {
+    store.queueByPair.set(pair, [item, ...(store.queueByPair.get(pair) || [])]);
+    store.notify();
+    return;
+  }
+  await sendToExternalAgent({
+    sessionKey,
+    adapterId,
+    prompt: item.text,
+    content: item.content,
+    attachments: item.attachments,
+    cwd,
+  });
+}
+
+
+export function openRightPane(options: AmRightPanePatch = {}): string {
+  store.setRightPaneState(options);
+  const right = appCtx?.get?.('sidebarRight');
+  const dshSessionId =
+    options.dshSessionId ||
+    store.splitSessionId ||
+    appCtx?.get?.('sessions')?.list?.getSnapshot?.()?.current ||
+    '';
+  const params = {
+    ...(dshSessionId ? { dshSessionId } : {}),
+    ...(options.swarmId ? { swarmId: options.swarmId } : {}),
+    ...(options.mode ? { mode: options.mode } : {}),
+  };
+  try {
+    if (typeof right?.openTab === 'function') {
+      right.openTab(RIGHT_TAB_ID, { params });
+      return '';
+    }
+    if (dshSessionId && typeof right?.openTabIn === 'function') {
+      right.openTabIn(dshSessionId, RIGHT_TAB_ID, { params });
+      return '';
+    }
+    const betterSidebar = appCtx?.get?.('betterSidebar');
+    if (typeof betterSidebar?.openTab === 'function') {
+      betterSidebar.openTab(
+        { type: 'agent-mesh', id: 'agent-mesh', title: '协同看板' },
+        dshSessionId ? { sessionId: dshSessionId } : undefined,
+      );
+      return '';
+    }
+    return '当前界面没有可用的右侧面板。';
+  } catch (error) {
+    return describeError(error, '打开右侧面板失败');
+  }
+}

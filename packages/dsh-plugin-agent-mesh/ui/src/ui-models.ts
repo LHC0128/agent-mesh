@@ -1,0 +1,408 @@
+/**
+ * UI view models: adapter/settings payloads, session + turn shapes, swarm views/events and
+ * the API payloads the panel renders.
+ * Backend DTOs are re-exported from ./contracts.js, never copied.
+ */
+import type { AcpPermissionPolicy, AcpTurnEvent, AcpUsageSnapshot, AdapterDetailView, AgentMeshSettings, MeshSessionView, PendingPermissionView, PermissionResolution, RecoveredSwarmView, SessionBindingRecord, SwarmBoardMessage, SwarmBudget, SwarmDetailView, SwarmEvent, SwarmMemberRecord, SwarmPendingRestore, SwarmPostKind, SwarmRecord, SwarmStatus } from './contracts.js';
+import type { AmCost, AmDict, AmSwarmPermission, AmWorkspaceMode } from './ui-types.js';
+
+
+/* ------------------------------------------------------------------ */
+/* Settings / adapter overrides                                       */
+/* ------------------------------------------------------------------ */
+
+export interface AgentMeshAdapterOverride {
+  enabled?: boolean;
+  title?: string;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  defaultModelId?: string;
+  defaultReasoningEffort?: string;
+  defaultModeId?: string;
+  permissionPolicy?: AcpPermissionPolicy;
+  workspaceMode?: AmWorkspaceMode;
+}
+
+
+export interface AmConfigUpdateResponse {
+  settings: AgentMeshSettings;
+  adapters: AdapterDetailView[];
+}
+
+
+/* ------------------------------------------------------------------ */
+/* ACP capability shapes (modes / models / config options)            */
+/* ------------------------------------------------------------------ */
+
+export interface AmSessionMode {
+  id: string;
+  name?: string;
+  description?: string;
+  [key: string]: unknown;
+}
+
+
+export interface AmSessionModeState {
+  currentModeId?: string;
+  availableModes?: AmSessionMode[];
+  [key: string]: unknown;
+}
+
+
+export interface AmModelInfo {
+  modelId: string;
+  name?: string;
+  description?: string;
+  [key: string]: unknown;
+}
+
+
+export interface AmModelState {
+  currentModelId?: string;
+  availableModels?: AmModelInfo[];
+  [key: string]: unknown;
+}
+
+
+/** One ACP config option; grouped lists nest their leaves in `options`. */
+export interface AmConfigOptionEntry {
+  id?: string;
+  value?: string;
+  name?: string;
+  description?: string;
+  group?: string;
+  category?: string;
+  currentValue?: string;
+  options?: AmConfigOptionEntry[];
+  [key: string]: unknown;
+}
+
+
+/** Flattened option row the panel renders in selects and popovers. */
+export interface AmCapOption {
+  id: string;
+  label: string;
+  description?: string;
+  group?: string;
+}
+
+
+export interface AmModelCaps {
+  source: 'config' | 'models';
+  configId?: string;
+  currentId: string;
+  options: AmCapOption[];
+}
+
+
+export interface AmEffortCaps {
+  configId?: string;
+  label: string;
+  currentId: string;
+  options: AmCapOption[];
+}
+
+
+export interface AmModeCaps {
+  currentId: string;
+  options: AmCapOption[];
+}
+
+
+export interface AmCaps {
+  models: AmModelCaps | null;
+  efforts: AmEffortCaps | null;
+  modes: AmModeCaps | null;
+}
+
+
+export interface AmAgentInfo {
+  name?: string;
+  title?: string;
+  version?: string;
+  [key: string]: unknown;
+}
+
+
+/** Context-window usage reported by ACP; the backend snapshot is the single source. */
+export type AmUsageSnapshot = AcpUsageSnapshot;
+
+
+export interface AmPlanEntry {
+  content: string;
+  status?: string;
+  priority?: string;
+  [key: string]: unknown;
+}
+
+
+export interface AmAvailableCommand {
+  name: string;
+  description?: string;
+  input?: { hint?: string; [key: string]: unknown } | null;
+  [key: string]: unknown;
+}
+
+
+/** One normalized ACP turn event; the backend union is the single source. */
+export type AmTurnEvent = AcpTurnEvent;
+
+
+export interface AmPermissionOption {
+  optionId: string;
+  name?: string;
+  kind?: string;
+  [key: string]: unknown;
+}
+
+
+/** Approval decision posted back to the backend; the backend union is the single source. */
+export type AmPermissionResolution = PermissionResolution;
+
+
+export interface RecoveredSwarmBoard {
+  swarmId: string;
+  messages: SwarmBoardMessage[];
+}
+
+
+/** Merged swarm event; the backend union is the single source. */
+export type AmSwarmEvent = SwarmEvent;
+
+
+export interface AmSwarmSlotPreference {
+  adapterId: string;
+  name?: string;
+  model?: string | null;
+  reasoningEffort?: string | null;
+  permission?: AmSwarmPermission;
+  workspaceMode?: string;
+}
+
+
+export interface AmSwarmStartInput {
+  coordinatorSessionId?: string;
+  coordinatorAdapterId?: string;
+  cwd?: string;
+  coordinatorModelId?: string;
+  coordinatorReasoningEffort?: string;
+  coordinatorModeId?: string;
+  coordinatorPermissionPolicy?: AcpPermissionPolicy;
+  goal: string;
+  charter?: string;
+  title?: string;
+  allowedAdapters?: string[];
+  slots?: AmSwarmSlotPreference[];
+  permissionCeiling?: AmSwarmPermission;
+  maxActiveWorkers?: number;
+  verifyCommands?: string[];
+  verifyTimeoutMs?: number;
+  loopPolicy?: AmDict;
+  [key: string]: unknown;
+}
+
+
+/* ------------------------------------------------------------------ */
+/* API payloads                                                       */
+/* ------------------------------------------------------------------ */
+
+export interface AmStateSnapshot {
+  adapters?: AdapterDetailView[];
+  settings?: AgentMeshSettings;
+  sessions?: MeshSessionView[];
+  pendingApprovals?: PendingPermissionView[];
+  bindings?: Record<string, SessionBindingRecord>;
+  swarms?: SwarmDetailView[];
+  recovered?: RecoveredSwarmView[];
+  [key: string]: unknown;
+}
+
+
+export interface AmSwarmsResponse {
+  swarms: SwarmDetailView[];
+  recovered?: RecoveredSwarmView[];
+  [key: string]: unknown;
+}
+
+
+export interface AmAskTurn {
+  text?: string;
+  usage?: AmTokenTotals | null;
+  [key: string]: unknown;
+}
+
+
+export interface AmAskResponse {
+  sessionId?: string;
+  adapterId?: string;
+  reused?: boolean;
+  cwd?: string;
+  workspaceMode?: AmWorkspaceMode;
+  turn?: AmAskTurn;
+  [key: string]: unknown;
+}
+
+
+export interface AmProbeReport {
+  id?: string;
+  adapterId?: string;
+  ok?: boolean;
+  durationMs?: number;
+  modes?: AmSessionModeState | null;
+  models?: AmModelState | null;
+  configOptions?: AmConfigOptionEntry[] | null;
+  availableCommands?: AmAvailableCommand[];
+  error?: { code?: number | string; message: string } | string;
+  [key: string]: unknown;
+}
+
+
+export interface AmMergeResult {
+  ok?: boolean;
+  targetBranch?: string;
+  conflictedFiles?: string[];
+  message?: string;
+  [key: string]: unknown;
+}
+
+
+export interface AmSessionDiff {
+  branch?: string;
+  diffText?: string;
+  [key: string]: unknown;
+}
+
+
+export interface AmProjectFile {
+  path: string;
+  name?: string;
+  [key: string]: unknown;
+}
+
+
+export interface AmProjectFileList {
+  files?: AmProjectFile[];
+  [key: string]: unknown;
+}
+
+
+export interface AmSkillSyncOptions {
+  scope?: 'global' | 'project';
+  projectDir?: string;
+  targets?: string[];
+  dryRun?: boolean;
+  prune?: boolean;
+  includeOptional?: boolean;
+  [key: string]: unknown;
+}
+
+
+export interface AmSkillSyncEntry {
+  name?: string;
+  source?: string;
+  target?: string;
+  status?: string;
+  optional?: boolean;
+  [key: string]: unknown;
+}
+
+
+/** One discovered skill in a scan report. */
+export interface AmDiscoveredSkill {
+  name: string;
+  sourcePath?: string;
+  realPath?: string;
+  [key: string]: unknown;
+}
+
+
+/** One target CLI directory in a scan report. */
+export interface AmSkillSyncTargetReport {
+  target: { id: string; label: string; targetDir: string; [key: string]: unknown };
+  exists?: boolean;
+  entries?: AmSkillSyncEntry[];
+  counts: { linked: number; missing: number; conflict: number; dangling?: number; [key: string]: unknown };
+  warnings?: string[];
+  [key: string]: unknown;
+}
+
+
+/** `GET /skills/status` payload: the scan the settings section renders. */
+export interface AmSkillSyncInspectionReport {
+  scope?: string;
+  sourceDir?: string;
+  sourceExists?: boolean;
+  skills: AmDiscoveredSkill[];
+  warnings?: string[];
+  targets: AmSkillSyncTargetReport[];
+  [key: string]: unknown;
+}
+
+
+/** One filesystem action a sync run performed (or would perform on a dry run). */
+export interface AmSkillSyncAction {
+  action?: string;
+  targetId?: string;
+  skillName?: string;
+  linkPath?: string;
+  sourcePath?: string;
+  reason?: string;
+  [key: string]: unknown;
+}
+
+
+/** `POST /skills/sync` payload: dry-run plan plus the post-run inspection. */
+export interface AmSkillSyncResult {
+  dryRun?: boolean;
+  sourceDir?: string;
+  skills?: AmDiscoveredSkill[];
+  warnings?: string[];
+  actions?: AmSkillSyncAction[];
+  inspectionAfter?: AmSkillSyncInspectionReport | null;
+  [key: string]: unknown;
+}
+
+
+export interface AmPromptCapabilities {
+  image?: boolean;
+  audio?: boolean;
+  embeddedContext?: boolean;
+  [key: string]: unknown;
+}
+
+
+/** ACP agent capabilities as surfaced by initialize; only the fields the panel reads. */
+export interface AmAgentCapabilities {
+  loadSession?: boolean;
+  promptCapabilities?: AmPromptCapabilities;
+  mcpCapabilities?: AmDict;
+  sessionCapabilities?: AmDict;
+  [key: string]: unknown;
+}
+
+
+export type AmPromptContent =
+  | { type: 'text'; text: string }
+  | { type: 'image'; data?: string; mimeType?: string; uri?: string }
+  | { type: 'resource_link'; uri?: string; name?: string; mimeType?: string; size?: number }
+  | {
+      type: 'resource';
+      resource: { uri?: string; mimeType?: string; text?: string; blob?: string };
+    };
+
+
+export interface AmTokenTotals {
+  totalTokens?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  [key: string]: unknown;
+}
+
+
+export interface AmPairStats {
+  turns: number;
+  sentChars: number;
+  recvChars: number;
+  lastMs: number;
+}

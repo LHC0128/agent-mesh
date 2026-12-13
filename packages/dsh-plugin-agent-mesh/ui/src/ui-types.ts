@@ -1,0 +1,719 @@
+/**
+ * UI-owned types: the minimal React surface, the DSH host service surface, request options and
+ * the MeshStore contract the panel is built on.
+ * Backend DTOs are re-exported from ./contracts.js, never copied.
+ */
+import type { AcpPermissionPolicy, AdapterCapabilitySnapshot, AdapterDetailView, AgentMeshSettings, ManagedAcpSession, ManagedAcpSessionStatus, MeshSessionView, PendingPermissionView, RecoveredSwarmView, SessionBindingRecord, SwarmBudget, SwarmPermission, SwarmWorkspaceMode, SwarmDetailView, SwarmMemberRecord, SwarmRecord } from './contracts.js';
+import type { AmChatMessage, AmDisplayAttachment, AmFeedItem, AmMessageSegment, AmNotice, AmQueueItem, AmRightPanePatch, AmSessionActivity, AmSwarmDraft, AmSwarmDraftSlot } from './ui-composer-types.js';
+import type { AgentMeshAdapterOverride, AmAvailableCommand, AmPairStats, AmPlanEntry, AmProbeReport, AmPromptContent, AmSkillSyncInspectionReport, AmStateSnapshot, AmSwarmEvent, AmSwarmStartInput, AmTokenTotals, AmTurnEvent, AmUsageSnapshot } from './ui-models.js';
+
+/* ------------------------------------------------------------------ */
+/* Small shared utility types                                          */
+/* ------------------------------------------------------------------ */
+
+export type AmNode = unknown;
+
+
+export interface AmDict {
+  [key: string]: unknown;
+}
+
+
+/** Workspace mode of one ACP session; identical to the swarm/backend union. */
+export type AmWorkspaceMode = SwarmWorkspaceMode;
+
+
+/** Swarm member permission ceiling; the backend union is the single source. */
+export type AmSwarmPermission = SwarmPermission;
+
+
+export interface AmCost {
+  amount: number;
+  currency: string;
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Minimal React surface used by the panel                             */
+/* ------------------------------------------------------------------ */
+
+export interface AmEventTargetLike extends EventTarget {
+  value: string;
+  checked: boolean;
+  files: FileList | null;
+  style: CSSStyleDeclaration;
+  dataset: DOMStringMap;
+  textContent: string | null;
+  nodeType: number;
+  closest(selectors: string): Element | null;
+  focus(): void;
+  blur(): void;
+  getAttribute(name: string): string | null;
+  setAttribute(name: string, value: string): void;
+}
+
+
+export interface AmDomEvent {
+  target: AmEventTargetLike;
+  currentTarget: AmEventTargetLike;
+  key: string;
+  shiftKey: boolean;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  nativeEvent?: { isComposing?: boolean };
+  dataTransfer?: DataTransfer | null;
+  clipboardData?: DataTransfer | null;
+  preventDefault(): void;
+  stopPropagation(): void;
+}
+
+
+export type AmEventHandler = (event: AmDomEvent) => void;
+
+
+/** Props accepted by every built-in element in the panel's hand-rolled renderer. */
+export interface AmElementProps {
+  key?: string | number;
+  ref?: unknown;
+  className?: string;
+  style?: Record<string, string | number | null | undefined>;
+  title?: string;
+  id?: string;
+  role?: string;
+  type?: string;
+  value?: string | number;
+  checked?: boolean;
+  multiple?: boolean;
+  disabled?: boolean;
+  placeholder?: string;
+  href?: string;
+  target?: string;
+  rel?: string;
+  src?: string;
+  alt?: string;
+  width?: number | string;
+  height?: number | string;
+  viewBox?: string;
+  fill?: string;
+  stroke?: string;
+  strokeWidth?: number;
+  strokeLinecap?: string;
+  strokeLinejoin?: string;
+  cx?: number | string;
+  cy?: number | string;
+  r?: number | string;
+  d?: string;
+  colSpan?: number;
+  rows?: number;
+  contentEditable?: boolean | string;
+  suppressContentEditableWarning?: boolean;
+  focusable?: string | boolean;
+  children?: AmNode;
+  onClick?: AmEventHandler;
+  onChange?: AmEventHandler;
+  onInput?: AmEventHandler;
+  onKeyDown?: AmEventHandler;
+  onKeyUp?: AmEventHandler;
+  onKeyPress?: AmEventHandler;
+  onBlur?: AmEventHandler;
+  onFocus?: AmEventHandler;
+  onSubmit?: AmEventHandler;
+  onScroll?: AmEventHandler;
+  onMouseDown?: AmEventHandler;
+  onMouseUp?: AmEventHandler;
+  onMouseEnter?: AmEventHandler;
+  onMouseLeave?: AmEventHandler;
+  onDragOver?: AmEventHandler;
+  onDragLeave?: AmEventHandler;
+  onDrop?: AmEventHandler;
+  onPaste?: AmEventHandler;
+  onWheel?: AmEventHandler;
+  onCompositionStart?: AmEventHandler;
+  onCompositionEnd?: AmEventHandler;
+  [key: string]: unknown;
+}
+
+
+export interface AmCreateElement {
+  (type: string, props?: AmElementProps | null, ...children: AmNode[]): AmNode;
+  <P>(type: (props: P) => AmNode, props?: P & AmElementProps, ...children: AmNode[]): AmNode;
+  (type: unknown, props?: AmElementProps | null, ...children: AmNode[]): AmNode;
+}
+
+
+export interface AmRef<T> {
+  current: T;
+}
+
+
+export interface ReactModule {
+  createElement: AmCreateElement;
+  Fragment: unknown;
+  memo: <P>(fn: (props: P) => AmNode) => (props: P) => AmNode;
+  useState<T>(initial: T): [T, (next: T | ((prev: T) => T)) => void];
+  useState<T>(initial: () => T): [T, (next: T | ((prev: T) => T)) => void];
+  useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
+  useRef<T>(initial: T): AmRef<T>;
+  useRef<T>(initial: T | null): AmRef<T | null>;
+  useMemo<T>(factory: () => T, deps: readonly unknown[]): T;
+  useCallback<T extends (...args: never[]) => unknown>(callback: T, deps: readonly unknown[]): T;
+  useContext<T>(context: T): unknown;
+}
+
+
+export type AmMemoComponent = <P>(fn: (props: P) => AmNode) => (props: P) => AmNode;
+
+
+/* ------------------------------------------------------------------ */
+/* Host services (DSH web host, injected via the plugin context)       */
+/* ------------------------------------------------------------------ */
+
+export interface AmSessionListRow {
+  cwd?: string;
+  title?: string;
+  archived?: boolean;
+  archivedAt?: string;
+  [key: string]: unknown;
+}
+
+
+export interface AmSessionsSnapshot {
+  phase?: string;
+  current?: string;
+  byId?: Record<string, AmSessionListRow>;
+  [key: string]: unknown;
+}
+
+
+export interface AmSessionReference {
+  binding: {
+    session: {
+      rename?: (title: string) => void | Promise<void>;
+      [key: string]: unknown;
+    };
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
+
+
+export interface AmSessionBindingRef {
+  session?: {
+    rename?: (title: string) => void | Promise<void>;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
+
+
+export interface AmSessionsService {
+  list?: { getSnapshot?: () => AmSessionsSnapshot | undefined };
+  handleSessionStatus?: (sessionId: string, running: boolean) => void;
+  openSession?: (sessionId: string) => void;
+  select?: (sessionId: string) => void;
+  create?: (options?: { cwd?: string; workspaceId?: string }) => Promise<unknown>;
+  using?: (
+    sessionId: string,
+    options: { source?: string },
+    callback: (reference: AmSessionReference) => unknown,
+  ) => Promise<unknown>;
+  binding?: (sessionId: string) => AmSessionBindingRef | undefined;
+  [key: string]: unknown;
+}
+
+
+export interface AmWorkspaceItem {
+  workspaceId?: string;
+  path?: string;
+  sessionIds?: string[];
+  [key: string]: unknown;
+}
+
+
+export interface AmWorkspacesSnapshot {
+  items?: AmWorkspaceItem[];
+  archivedSessionIds?: string[];
+  [key: string]: unknown;
+}
+
+
+export interface AmWorkspacesService {
+  list?: { getSnapshot?: () => AmWorkspacesSnapshot | undefined };
+  [key: string]: unknown;
+}
+
+
+export interface AmUiWorkspaceService {
+  openSession?: (sessionId: string) => void;
+  [key: string]: unknown;
+}
+
+
+export interface AmLayoutService {
+  selectPanel?: (panel: unknown) => void;
+  [key: string]: unknown;
+}
+
+
+export interface AmSidebarRightService {
+  openTab?: (tabId: string, options?: { params?: Record<string, string> }) => void;
+  openTabIn?: (
+    sessionId: string,
+    tabId: string,
+    options?: { params?: Record<string, string> },
+  ) => void;
+  [key: string]: unknown;
+}
+
+
+export interface AmSidebarRightTabRegistration {
+  id: string;
+  kind?: string;
+  patterns?: string[];
+  priority?: string;
+  canOpen?: () => boolean;
+  title?: () => string;
+  [key: string]: unknown;
+}
+
+
+export interface AmSidebarRightTabsService {
+  register?: (tab: AmSidebarRightTabRegistration) => unknown;
+  [key: string]: unknown;
+}
+
+
+export interface AmSidebarTabProps {
+  scope?: { sessionId?: string | null; [key: string]: unknown } | null;
+  sessionId?: string | null;
+  [key: string]: unknown;
+}
+
+
+export interface AmBetterSidebarTabRegistration {
+  id: string;
+  title?: () => string;
+  description?: () => string;
+  icon?: (size?: number) => unknown;
+  order?: number;
+  single?: boolean;
+  component?: (props?: AmSidebarTabProps) => unknown;
+  [key: string]: unknown;
+}
+
+
+export interface AmBetterSidebarService {
+  openTab?: (
+    tab: { type: string; id: string; title: string },
+    target?: { sessionId: string },
+  ) => void;
+  registerTab?: (tab: AmBetterSidebarTabRegistration) => unknown;
+  [key: string]: unknown;
+}
+
+
+export interface AmSlotOwner {
+  sessionId?: string;
+  [key: string]: unknown;
+}
+
+
+export interface AmSlotDescriptor {
+  name?: string;
+  id?: string;
+  order?: number;
+  key?: string;
+  locale?: string;
+  label?: () => string;
+  select?: (owner: AmSlotOwner | null | undefined) => unknown;
+  inject?: (owner?: unknown) => unknown;
+  [key: string]: unknown;
+}
+
+
+export interface AmSlotRegistry {
+  register: (descriptor: AmSlotDescriptor, component: unknown) => (() => void) | null | undefined;
+  inject: (slot: string, callback: () => unknown) => unknown;
+  [key: string]: unknown;
+}
+
+
+/** Host plugin context handed to a panel bundle's `apply()`. */
+export interface AmHostContext {
+  get?: {
+    (id: 'sessions'): AmSessionsService | undefined;
+    (id: 'workspaces'): AmWorkspacesService | undefined;
+    (id: 'uiWorkspace'): AmUiWorkspaceService | undefined;
+    (id: 'layout'): AmLayoutService | undefined;
+    (id: 'sidebarRight'): AmSidebarRightService | undefined;
+    (id: 'sidebarRightTabs'): AmSidebarRightTabsService | undefined;
+    (id: 'betterSidebar'): AmBetterSidebarService | undefined;
+    (id: string): unknown;
+  };
+  sessions?: AmSessionsService;
+  workspaces?: AmWorkspacesService;
+  uiWorkspace?: AmUiWorkspaceService;
+  layout?: AmLayoutService;
+  slots: AmSlotRegistry;
+  locale: AmLocaleService;
+  effect: (fn: () => unknown, label?: string) => unknown;
+  inject?: (deps: string[], callback: (scope: AmDecorateContext) => void) => unknown;
+  [key: string]: unknown;
+}
+
+
+/** One list store on the host (subscribe + snapshot); only the parts the panel touches. */
+export interface AmHostListStore {
+  subscribe?: (listener: () => void) => (() => void) | void;
+  [key: string]: unknown;
+}
+
+
+export interface AmLocaleService {
+  bind: (namespace: string) => (key: string) => string;
+  register: (namespace: string, dictionaries: { zh: Record<string, string>; en: Record<string, string> }) => unknown;
+  [key: string]: unknown;
+}
+
+
+/** The module object a panel bundle registers with the host loader. */
+/** The DSH loader global the bundle registers one factory with. */
+export interface AgentMeshModuleLoader {
+  load(mod: { id: string; factory: (require: (id: string) => unknown) => unknown }): void;
+}
+
+export interface AmPluginExports {
+  inject?: string[];
+  apply?: (ctx: AmHostContext) => void;
+  __testables?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+
+export interface AmDecorateContext {
+  get?: {
+    (id: 'sessions'): AmSessionsService | undefined;
+    (id: 'workspaces'): AmWorkspacesService | undefined;
+    (id: 'uiWorkspace'): AmUiWorkspaceService | undefined;
+    (id: 'layout'): AmLayoutService | undefined;
+    (id: 'sidebarRightTabs'): AmSidebarRightTabsService | undefined;
+    (id: 'betterSidebar'): AmBetterSidebarService | undefined;
+    (id: string): unknown;
+  };
+  sessions?: AmSessionsService;
+  workspaces?: AmWorkspacesService;
+  uiWorkspace?: AmUiWorkspaceService;
+  layout?: AmLayoutService;
+  slots?: AmSlotRegistry;
+  effect?: (fn: () => unknown, label?: string) => unknown;
+  [key: string]: unknown;
+}
+
+
+export interface DshHostPathsBridge {
+  pathFor?: (file: File) => string | undefined;
+  [key: string]: unknown;
+}
+
+
+/** `POST /swarms/:id/<action>` envelope; each action fills a subset. */
+export interface AmSwarmActionResponse {
+  swarm?: SwarmRecord;
+  budget?: SwarmBudget;
+  [key: string]: unknown;
+}
+
+
+/** `POST /swarms/:id/members` envelope (host-side member spawn). */
+export interface AmSwarmSpawnResult {
+  name?: string;
+  member?: SwarmMemberRecord;
+  [key: string]: unknown;
+}
+
+
+/** Editable adapter override, including the empty strings the UI sends to clear a field. */
+export interface AmAdapterOverridePatch {
+  enabled?: boolean;
+  title?: string;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  defaultModelId?: string;
+  defaultReasoningEffort?: string;
+  defaultModeId?: string;
+  permissionPolicy?: AcpPermissionPolicy | '';
+  workspaceMode?: AmWorkspaceMode | '';
+}
+
+
+/** `POST /config` body: a full settings object or a partial override patch. */
+export interface AmSettingsPayload {
+  defaultPermissionPolicy?: AcpPermissionPolicy;
+  defaultWorkspaceMode?: AmWorkspaceMode;
+  defaultCwd?: string;
+  defaultEnableCollabBoard?: boolean;
+  adapters?: Record<string, AgentMeshAdapterOverride | AmAdapterOverridePatch>;
+}
+
+
+/** One directed (or undirected) link in the swarm topology. */
+export interface AmTopoEdge {
+  pairKey: string;
+  from: string;
+  to: string;
+  directed?: boolean;
+  hops?: number;
+  paused?: boolean;
+  pauseReason?: string;
+}
+
+
+/** One laid-out member node in the swarm topology. */
+export interface AmTopoBox {
+  x: number;
+  y: number;
+  member: SwarmMemberRecord;
+}
+
+
+/** What a member is doing / waiting on, derived from the snapshot. */
+export interface AmMemberSignals {
+  doing: string;
+  plan: string;
+  blocked: string;
+  waitingFor: string;
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Server-sent event envelope                                         */
+/* ------------------------------------------------------------------ */
+
+export interface AmServerEvent {
+  type: string;
+  adapters?: AdapterDetailView[];
+  settings?: AgentMeshSettings;
+  sessions?: MeshSessionView[];
+  pendingApprovals?: PendingPermissionView[];
+  bindings?: Record<string, SessionBindingRecord>;
+  swarms?: SwarmDetailView[];
+  recovered?: RecoveredSwarmView[];
+  approval?: PendingPermissionView;
+  approvalId?: string;
+  adapterId?: string;
+  capabilities?: AdapterCapabilitySnapshot;
+  sessionId?: string;
+  status?: ManagedAcpSessionStatus;
+  event?: AmTurnEvent;
+  view?: MeshSessionView;
+  level?: string;
+  scope?: string;
+  message?: string;
+  timestamp?: string;
+  [key: string]: unknown;
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Store contract                                                     */
+/* ------------------------------------------------------------------ */
+
+export interface MeshStore {
+  adapters: AdapterDetailView[];
+  settings: AgentMeshSettings | null;
+  sessions: MeshSessionView[];
+  pendingApprovals: PendingPermissionView[];
+  bindings: Record<string, SessionBindingRecord>;
+  targetBySession: Map<string, string>;
+  workspaceModeByKey: Map<string, AmWorkspaceMode>;
+  boundSessionByPair: Map<string, string>;
+  messagesByPair: Map<string, AmChatMessage[]>;
+  selectedModelByPair: Map<string, string>;
+  selectedEffortByPair: Map<string, string>;
+  selectedModeByPair: Map<string, string>;
+  selectedPermissionByPair: Map<string, AcpPermissionPolicy>;
+  busyPairs: Set<string>;
+  diffByPair: Map<string, string>;
+  probingIds: Set<string>;
+  autoProbedOnce: Set<string>;
+  prewarmedAt: Map<string, number>;
+  nudgedIds: Set<string>;
+  seenInList: Set<string>;
+  recentlyCreatedDshIds: Map<string, number>;
+  closingSessionIds: Set<string>;
+  closingSwarmIds: Set<string>;
+  deletingBindingIds: Set<string>;
+  clearingBindingIds: Set<string>;
+  sessionsLoaded: boolean;
+  commandsByPair: Map<string, AmAvailableCommand[]>;
+  usageByPair: Map<string, AmUsageSnapshot>;
+  tokenTotalsByPair: Map<string, AmTokenTotals>;
+  planByPair: Map<string, AmPlanEntry[]>;
+  noticesByPair: Map<string, AmNotice[]>;
+  queueByPair: Map<string, AmQueueItem[]>;
+  statsByPair: Map<string, AmPairStats>;
+  splitSessionId: string | null;
+  rightPaneMode: string;
+  rightSwarmId: string | null;
+  rightSwarmTab: string;
+  rightInspectMember: string | null;
+  swarmDraftBySession: Map<string, AmSwarmDraft>;
+  sessionFeedBySessionId: Map<string, AmFeedItem[]>;
+  hydratedFeedSessions: Set<string>;
+  swarms: SwarmDetailView[];
+  swarmWarnings: Map<string, string[]>;
+  activityBySession: Map<string, AmSessionActivity>;
+  listeners: Set<() => void>;
+  refCount: number;
+  es: EventSource | null;
+  lastError: string;
+  sseState: 'connecting' | 'open' | 'error';
+  notifyTimer: ReturnType<typeof setTimeout> | null;
+  notifyRaf: number | null;
+  skillsReport?: AmSkillSyncInspectionReport | null;
+
+  notify(): void;
+  scheduleNotify(): void;
+  prewarmAgent(adapterId: string, cwd?: string): void;
+  setError(text: string): void;
+  reportError(error: unknown, fallback: string): void;
+  patchSession(sessionId: string | undefined, patch: Partial<ManagedAcpSession>): boolean;
+  mergeSessionView(view: MeshSessionView): boolean;
+  coordinatorDefault(dshSessionId?: string): string;
+  lastUserPrompt(dshSessionId?: string): string;
+  reportServerError(error: unknown, fallback: string): void;
+  subscribe(fn: () => void): () => void;
+  retain(): void;
+  release(): void;
+  applySnapshot(data: AmStateSnapshot): void;
+  syncSessionDerived(): void;
+  enqueue(pair: string, item: AmQueueItem): void;
+  dequeue(pair: string, id: string): void;
+  dismissNotice(pair: string, id: string): void;
+  bumpStats(pair: string, patch: Partial<AmPairStats>): void;
+  refreshState(): Promise<void>;
+  refreshSwarms(): Promise<void>;
+  startSwarm(input: AmSwarmStartInput): Promise<SwarmDetailView>;
+  swarmAction(swarmId: string, suffix: string, payload?: unknown): Promise<AmSwarmActionResponse>;
+  spawnSwarmMember(swarmId: string, payload: AmDict): Promise<AmSwarmSpawnResult>;
+  getSwarmDraft(sessionId: string): AmSwarmDraft;
+  setSwarmDraft(sessionId: string, patch: Partial<AmSwarmDraft>): void;
+  addSwarmSlot(
+    sessionId: string,
+    adapterId: string,
+    options?: { reuseExisting?: boolean },
+  ): AmSwarmDraftSlot | null;
+  updateSwarmSlot(sessionId: string, slotId: string, patch: Partial<AmSwarmDraftSlot>): void;
+  removeSwarmSlot(sessionId: string, slotId: string): void;
+  findSwarmForSession(dshSessionId: string): SwarmDetailView | null;
+  setRightPaneState(patch: AmRightPanePatch): void;
+  appendSessionFeed(sessionId: string, te: AmTurnEvent): void;
+  loadSessionHistory(sessionId: string): Promise<void>;
+  upsertSwarm(detail: SwarmDetailView): void;
+  patchSwarm(swarmId: string, patch: Partial<SwarmDetailView>): boolean;
+  patchSwarmMember(swarmId: string, member: SwarmMemberRecord): boolean;
+  applySwarmEvent(ev: AmSwarmEvent): boolean;
+  refreshSkills(scope?: string, projectDir?: string): Promise<void>;
+  probeAdapter(adapterId: string, cwd?: string): Promise<AmProbeReport | null>;
+  ensureProbed(adapterId: string): void;
+  connectSse(): void;
+  findPairByBoundSession(acpSessionId: string): string | null;
+  clearBoundSession(acpSessionId: string): void;
+  findDshSessionByAcpSession(acpSessionId: string): string;
+  appendMessage(pair: string, item: AmMessageInput): void;
+  trackActivity(sessionId: string, te: AmTurnEvent): void;
+  appendTurnEvent(acpSessionId: string, te: AmTurnEvent): void;
+  targetFor(sessionId: string): string;
+  isExternal(sessionId: string): boolean;
+  externalIds(): string[];
+  messageCount(sessionId: string): number;
+  getWorkspaceMode(key: string): AmWorkspaceMode;
+  setWorkspaceMode(key: string, mode: AmWorkspaceMode): void;
+  setTarget(
+    sessionId: string,
+    adapterId: string,
+    options?: { takeover?: boolean },
+  ): Promise<void>;
+}
+
+
+export interface AmMessageInput {
+  role: 'user' | 'assistant' | 'thought' | 'tool' | 'error';
+  text: string;
+  streaming?: boolean;
+  toolCallId?: string;
+  status?: string;
+  kind?: string;
+  content?: unknown[];
+  segments?: AmMessageSegment[];
+  attachments?: AmDisplayAttachment[];
+}
+
+
+export interface AmBindingExtra {
+  title?: string;
+  cwd?: string;
+  workspaceMode?: AmWorkspaceMode;
+  acpSessionId?: string;
+  modelId?: string;
+  reasoningEffort?: string;
+  modeId?: string;
+  permissionPolicy?: AcpPermissionPolicy;
+}
+
+
+export interface AmSendOptions {
+  sessionKey: string;
+  adapterId: string;
+  prompt: string;
+  cwd: string;
+  content?: AmPromptContent[];
+  attachments?: AmDisplayAttachment[];
+}
+
+
+export interface AmSteerOptions {
+  sessionKey: string;
+  adapterId: string;
+  cwd: string;
+  itemId: string;
+}
+
+
+export interface AmStartConversationOptions {
+  adapterId: string;
+  baseSessionId?: string;
+  workspaceMode?: AmWorkspaceMode;
+  workspaceId?: string;
+  cwd?: string;
+}
+
+
+export interface AmHttpOptions {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  [key: string]: unknown;
+}
+
+
+export interface AmPermissionPolicyOption {
+  id: AcpPermissionPolicy;
+  label: string;
+  shortLabel: string;
+  desc: string;
+}
+
+
+export interface AmTableOption {
+  id: string;
+  label: string;
+}
+
+
+export interface AmMergeStrategyOption {
+  id: string;
+  label: string;
+}

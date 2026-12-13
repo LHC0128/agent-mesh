@@ -1,0 +1,1036 @@
+/**
+ * the observable mesh store and its React hook.
+ * Moved verbatim from the former single-file panel client; behaviour is unchanged.
+ */
+import type { AmServerEvent, AmSwarmActionResponse, AmSwarmSpawnResult, MeshStore } from './ui-types.js';
+import { apiJson, deleteBinding, describeError, sessionUrl } from './api.js';
+import { clearBoundPairsForDsh, closeAcpSessionSafe, collectAcpSessionsForDsh, keepRowsVisible, markDshSessionTouched, persistBinding, pruneDeadBindings, renameDshSession, resolveSessionCwd, syncTakeover } from './actions.js';
+import type { AmProbeReport, AmSkillSyncInspectionReport, AmStateSnapshot, AmSwarmEvent, AmSwarmsResponse, AmTurnEvent } from './ui-models.js';
+import { swarmPermissionFromPolicy } from './config.js';
+import type { AmFeedInput, AmSessionActivity, AmSwarmDraftSlot } from './ui-composer-types.js';
+import { SSE_DOWN_TEXT } from './theme.js';
+import { appCtx } from './host.js';
+import { displayAdapterName } from './marks.js';
+import { React } from './runtime.js';
+import type { ManagedAcpSession, MeshSessionView, SwarmDetailView } from './contracts.js';
+
+export const store: MeshStore = {
+  adapters: [],
+  settings: null,
+  sessions: [],
+  pendingApprovals: [],
+  bindings: {},
+  targetBySession: new Map(),
+  workspaceModeByKey: new Map(),
+  boundSessionByPair: new Map(),
+  messagesByPair: new Map(),
+  selectedModelByPair: new Map(),
+  selectedEffortByPair: new Map(),
+  selectedModeByPair: new Map(),
+  selectedPermissionByPair: new Map(),
+  busyPairs: new Set(),
+  diffByPair: new Map(),
+  probingIds: new Set(),
+  autoProbedOnce: new Set(),
+  prewarmedAt: new Map(),
+  nudgedIds: new Set(),
+  seenInList: new Set(),
+  recentlyCreatedDshIds: new Map(),
+  closingSessionIds: new Set(),
+  closingSwarmIds: new Set(),
+  deletingBindingIds: new Set(),
+  clearingBindingIds: new Set(),
+  sessionsLoaded: false,
+  commandsByPair: new Map(),
+  usageByPair: new Map(),
+  tokenTotalsByPair: new Map(),
+  planByPair: new Map(),
+  noticesByPair: new Map(),
+  queueByPair: new Map(),
+  statsByPair: new Map(),
+  splitSessionId: null,
+  rightPaneMode: 'chat',
+  rightSwarmId: null,
+  rightSwarmTab: 'graph',
+  rightInspectMember: null,
+  swarmDraftBySession: new Map(),
+  sessionFeedBySessionId: new Map(),
+  hydratedFeedSessions: new Set(),
+  swarms: [],
+  swarmWarnings: new Map(),
+  activityBySession: new Map(),
+  listeners: new Set(),
+  refCount: 0,
+  es: null,
+  lastError: '',
+  sseState: 'connecting',
+  notifyTimer: null,
+  notifyRaf: null,
+
+  notify() {
+    for (const fn of this.listeners) {
+      try {
+        fn();
+      } catch (error) {
+        // Set without notifying: the broken subscriber would fail again on the next render.
+        this.lastError = describeError(error, '界面更新失败');
+        console.error('[agent-mesh] store listener failed:', error);
+      }
+    }
+  },
+
+  /** Coalesces SSE-driven updates to animation-frame cadence (60fps) for smooth streaming. */
+  scheduleNotify() {
+    if (this.notifyRaf || this.notifyTimer) return;
+    if (typeof requestAnimationFrame === 'function') {
+      this.notifyRaf = requestAnimationFrame(() => {
+        this.notifyRaf = null;
+        this.notify();
+      });
+      return;
+    }
+    this.notifyTimer = setTimeout(() => {
+      this.notifyTimer = null;
+      this.notify();
+    }, 16);
+  },
+
+  prewarmAgent(adapterId, cwd) {
+    if (!adapterId) return;
+    const effectiveCwd = cwd || this.settings?.defaultCwd || '';
+    if (!effectiveCwd) return;
+    const adapter = this.adapters.find((a) => a.id === adapterId);
+    if (adapter && (!adapter.found || !adapter.enabled)) return;
+    const key = `${adapterId}:${effectiveCwd}`;
+    const last = this.prewarmedAt.get(key) || 0;
+    if (Date.now() - last < 15_000) return;
+    this.prewarmedAt.set(key, Date.now());
+    void apiJson('/agent-mesh/api/prewarm', {
+      method: 'POST',
+      body: JSON.stringify({ adapterId, cwd: effectiveCwd }),
+    }).catch(() => {});
+  },
+
+  setError(text) {
+    if (this.lastError === text) return;
+    this.lastError = text;
+    this.notify();
+  },
+
+  reportError(error, fallback) {
+    this.setError(describeError(error, fallback));
+  },
+
+  /** Patches one session in place; false when the session is not in the current snapshot. */
+  patchSession(sessionId: string | undefined, patch: Partial<ManagedAcpSession>) {
+    let hit = false;
+    this.sessions = this.sessions.map((view) => {
+      if (view.session?.id !== sessionId) return view;
+      hit = true;
+      return { ...view, session: { ...view.session, ...patch } };
+    });
+    return hit;
+  },
+
+  /** Replaces (or appends) one session view; the lifecycle events already carry it. */
+  mergeSessionView(view) {
+    if (!view?.session?.id) return false;
+    const index = this.sessions.findIndex((item) => item.session?.id === view.session.id);
+    if (index < 0) {
+      this.sessions = [...this.sessions, view];
+      return true;
+    }
+    const next = this.sessions.slice();
+    next[index] = view;
+    this.sessions = next;
+    return true;
+  },
+
+  /** The mesh session bound to a DSH session, preferring the adapter it currently targets. */
+  coordinatorDefault(dshSessionId) {
+    if (!dshSessionId) return '';
+    const target = this.targetBySession.get(dshSessionId);
+    if (target) {
+      const bound = this.boundSessionByPair.get(`${dshSessionId}:${target}`);
+      if (bound) return bound;
+    }
+    for (const [pair, sessionId] of this.boundSessionByPair.entries()) {
+      if (pair.startsWith(`${dshSessionId}:`)) return sessionId;
+    }
+    return '';
+  },
+
+  /** The newest prompt the user sent through Agent Mesh in this DSH session. */
+  lastUserPrompt(dshSessionId) {
+    if (!dshSessionId) return '';
+    const target = this.targetBySession.get(dshSessionId);
+    const pairs = [...this.messagesByPair.keys()].filter((pair) =>
+      pair.startsWith(`${dshSessionId}:`),
+    );
+    const preferred = target ? `${dshSessionId}:${target}` : '';
+    if (preferred && pairs.includes(preferred)) {
+      pairs.splice(pairs.indexOf(preferred), 1);
+      pairs.unshift(preferred);
+    }
+    for (const pair of pairs) {
+      const hit = (this.messagesByPair.get(pair) || [])
+        .filter((message) => message.role === 'user' && message.text)
+        .pop();
+      if (hit) return hit.text;
+    }
+    return '';
+  },
+
+  /** Swarm start failures are written for the user; the sanitised hint would hide the reason. */
+  reportServerError(error, fallback) {
+    const raw = error instanceof Error ? error.message : String(error ?? '');
+    this.setError(raw ? `${fallback}：${raw}` : fallback);
+  },
+
+  subscribe(fn) {
+    this.listeners.add(fn);
+    this.retain();
+    return () => {
+      this.listeners.delete(fn);
+      this.release();
+    };
+  },
+
+  retain() {
+    this.refCount += 1;
+    if (this.refCount === 1) {
+      if (typeof EventSource !== 'undefined') {
+        this.connectSse();
+      } else {
+        void this.refreshState();
+      }
+    }
+  },
+
+  release() {
+    this.refCount = Math.max(0, this.refCount - 1);
+    if (this.refCount === 0 && this.es) {
+      this.es.close();
+      this.es = null;
+    }
+    if (this.refCount === 0 && this.notifyTimer) {
+      clearTimeout(this.notifyTimer);
+      this.notifyTimer = null;
+    }
+    if (this.refCount === 0 && this.notifyRaf && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.notifyRaf);
+      this.notifyRaf = null;
+    }
+  },
+
+  applySnapshot(data) {
+    if (Array.isArray(data.adapters)) this.adapters = data.adapters;
+    if (data.settings) this.settings = data.settings;
+    if (Array.isArray(data.sessions)) {
+      this.sessions = data.sessions;
+      this.sessionsLoaded = true;
+    }
+    if (Array.isArray(data.pendingApprovals)) this.pendingApprovals = data.pendingApprovals;
+    if (data.bindings) {
+      this.bindings = data.bindings;
+      for (const id of [...this.targetBySession.keys()]) {
+        if (!this.bindings[id]) this.targetBySession.delete(id);
+      }
+      for (const [dshId, b] of Object.entries(this.bindings)) {
+        if (b.adapterId) this.targetBySession.set(dshId, b.adapterId);
+        const pair = `${dshId}:${b.adapterId}`;
+        if (b.acpSessionId && !this.boundSessionByPair.has(pair)) {
+          const live = this.sessions.find(
+            (v) => v.session?.id === b.acpSessionId && v.session.status !== 'closed',
+          );
+          if (live) this.boundSessionByPair.set(pair, b.acpSessionId);
+        }
+        if (Array.isArray(b.messages) && b.messages.length > 0 && !this.messagesByPair.has(pair)) {
+          this.messagesByPair.set(pair, b.messages);
+        }
+        if (b.modelId && !this.selectedModelByPair.has(pair)) {
+          this.selectedModelByPair.set(pair, b.modelId);
+        }
+        if (b.reasoningEffort && !this.selectedEffortByPair.has(pair)) {
+          this.selectedEffortByPair.set(pair, b.reasoningEffort);
+        }
+        if (b.modeId && !this.selectedModeByPair.has(pair)) {
+          this.selectedModeByPair.set(pair, b.modeId);
+        }
+        if (b.permissionPolicy && !this.selectedPermissionByPair.has(pair)) {
+          this.selectedPermissionByPair.set(pair, b.permissionPolicy);
+        }
+      }
+    }
+    syncTakeover();
+    keepRowsVisible();
+    pruneDeadBindings();
+    this.syncSessionDerived();
+    this.notify();
+  },
+
+  syncSessionDerived() {
+    for (const view of this.sessions) {
+      const session = view.session;
+      if (!session || session.status === 'closed') continue;
+      const pair = this.findPairByBoundSession(session.id);
+      if (!pair) continue;
+      if (Array.isArray(session.availableCommands)) {
+        this.commandsByPair.set(pair, session.availableCommands);
+      }
+      if (session.usage) this.usageByPair.set(pair, session.usage);
+      if (Array.isArray(session.plan)) this.planByPair.set(pair, session.plan);
+    }
+  },
+
+  enqueue(pair, item) {
+    const list = this.queueByPair.get(pair) || [];
+    this.queueByPair.set(pair, [...list, item]);
+    this.notify();
+  },
+
+  dequeue(pair, id) {
+    const list = this.queueByPair.get(pair) || [];
+    this.queueByPair.set(pair, list.filter((item) => item.id !== id));
+    this.notify();
+  },
+
+  dismissNotice(pair, id) {
+    const list = this.noticesByPair.get(pair) || [];
+    this.noticesByPair.set(
+      pair,
+      list.filter((item) => item.id !== id),
+    );
+    this.notify();
+  },
+
+  bumpStats(pair, patch) {
+    const prev = this.statsByPair.get(pair) || { turns: 0, sentChars: 0, recvChars: 0, lastMs: 0 };
+    this.statsByPair.set(pair, { ...prev, ...patch });
+    this.notify();
+  },
+
+  async refreshState() {
+    try {
+      this.applySnapshot(await apiJson<AmStateSnapshot>('/agent-mesh/api/state?lite=1'));
+    } catch (error) {
+      this.reportError(error, '读取状态失败');
+    }
+  },
+
+  /** One request for every swarm; the detail is inlined, so there is no per-swarm follow-up. */
+  async refreshSwarms() {
+    try {
+      const data = await apiJson<AmSwarmsResponse>('/agent-mesh/api/swarms');
+      this.swarms = data.swarms || [];
+      this.notify();
+    } catch (error) {
+      this.reportError(error, '读取协同失败');
+    }
+  },
+
+  async startSwarm(input) {
+    const detail = await apiJson<SwarmDetailView>('/agent-mesh/api/swarms', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    this.upsertSwarm(detail);
+    this.notify();
+    return detail;
+  },
+
+  async swarmAction(swarmId, suffix, payload) {
+    return apiJson<AmSwarmActionResponse>(`/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}${suffix}`, {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    });
+  },
+
+  async spawnSwarmMember(swarmId, payload) {
+    const result = await apiJson<AmSwarmSpawnResult>(
+      `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/members`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
+    if (this.sseState !== 'open') await this.refreshSwarms();
+    return result;
+  },
+
+  getSwarmDraft(sessionId) {
+    return (
+      this.swarmDraftBySession.get(sessionId) || {
+        active: false,
+        permissionCeiling: 'workspace_full',
+        slots: [],
+      }
+    );
+  },
+
+  setSwarmDraft(sessionId, patch) {
+    if (!sessionId) return;
+    const prev = this.getSwarmDraft(sessionId);
+    this.swarmDraftBySession.set(sessionId, { ...prev, ...patch });
+    this.notify();
+  },
+
+  addSwarmSlot(sessionId, adapterId, options = {}) {
+    if (!sessionId || !adapterId) return null;
+    const prev = this.getSwarmDraft(sessionId);
+    if (options.reuseExisting) {
+      const existing = prev.slots.find((slot) => slot.adapterId === adapterId);
+      if (existing) {
+        this.ensureProbed(adapterId);
+        return existing;
+      }
+    }
+    // Fail-closed defaults: a member is never allowed to be more permissive than the swarm
+    // ceiling or the workspace-wide policy, and an empty model/effort/workspace means
+    // "跟随全局" (the backend resolves it to the adapter override, then the global setting).
+    const ceiling = prev.permissionCeiling || 'workspace_full';
+    const globalPermission = swarmPermissionFromPolicy(this.settings?.defaultPermissionPolicy);
+    const permission =
+      ceiling === 'read_only' || globalPermission === 'read_only' ? 'read_only' : 'workspace_full';
+    const slot: AmSwarmDraftSlot = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      adapterId,
+      name: '',
+      model: '',
+      reasoningEffort: '',
+      permission,
+      workspaceMode: permission === 'read_only' ? 'inherit' : '',
+    };
+    this.swarmDraftBySession.set(sessionId, {
+      ...prev,
+      active: true,
+      slots: [...prev.slots, slot],
+    });
+    this.ensureProbed(adapterId);
+    this.notify();
+    return slot;
+  },
+
+  updateSwarmSlot(sessionId, slotId, patch) {
+    if (!sessionId) return;
+    const prev = this.getSwarmDraft(sessionId);
+    this.swarmDraftBySession.set(sessionId, {
+      ...prev,
+      slots: prev.slots.map((slot) => (slot.id === slotId ? { ...slot, ...patch } : slot)),
+    });
+    this.notify();
+  },
+
+  removeSwarmSlot(sessionId, slotId) {
+    if (!sessionId) return;
+    const prev = this.getSwarmDraft(sessionId);
+    this.swarmDraftBySession.set(sessionId, {
+      ...prev,
+      slots: prev.slots.filter((slot) => slot.id !== slotId),
+    });
+    this.notify();
+  },
+
+  findSwarmForSession(dshSessionId) {
+    if (!dshSessionId) return null;
+    const candidateIds = new Set<string>();
+    const target = this.targetBySession.get(dshSessionId);
+    if (target) {
+      const bound = this.boundSessionByPair.get(`${dshSessionId}:${target}`);
+      if (bound) candidateIds.add(bound);
+    }
+    for (const [pair, sid] of this.boundSessionByPair.entries()) {
+      if (pair.startsWith(`${dshSessionId}:`)) candidateIds.add(sid);
+    }
+    if (candidateIds.size === 0) return null;
+    return (
+      this.swarms.find(
+        (entry) =>
+          candidateIds.has(entry.coordinatorSessionId as string) ||
+          (entry.members || []).some((m) => m.sessionId && candidateIds.has(m.sessionId)),
+      ) || null
+    );
+  },
+
+  setRightPaneState(patch) {
+    if (patch.mode) this.rightPaneMode = patch.mode;
+    if (patch.dshSessionId !== undefined) this.splitSessionId = patch.dshSessionId;
+    if (patch.swarmId !== undefined) this.rightSwarmId = patch.swarmId;
+    if (patch.tab) this.rightSwarmTab = patch.tab;
+    if (patch.memberName !== undefined) this.rightInspectMember = patch.memberName;
+    this.notify();
+  },
+
+  appendSessionFeed(sessionId, te) {
+    if (!sessionId || !te) return;
+    const list = this.sessionFeedBySessionId.get(sessionId) || [];
+    const pushItem = (item: AmFeedInput): void => {
+      const last = list[list.length - 1];
+      if (
+        last &&
+        (item.role === 'assistant' || item.role === 'thought') &&
+        last.role === item.role &&
+        last.streaming
+      ) {
+        const updated = [...list.slice(0, -1), { ...last, text: last.text + item.text }];
+        this.sessionFeedBySessionId.set(sessionId, updated);
+      } else {
+        const next = [
+          ...list,
+          { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, ...item },
+        ];
+        if (next.length > 120) next.splice(0, next.length - 120);
+        this.sessionFeedBySessionId.set(sessionId, next);
+      }
+      this.scheduleNotify();
+    };
+
+    if (te.type === 'thought_delta') {
+      pushItem({ role: 'thought', text: te.text, streaming: true });
+    } else if (te.type === 'text_delta') {
+      pushItem({ role: 'assistant', text: te.text, streaming: true });
+    } else if (te.type === 'tool_call') {
+      pushItem({
+        role: 'tool',
+        text: te.title || te.kind || '工具调用',
+        toolCallId: te.toolCallId,
+        status: te.status,
+        kind: te.kind,
+        ...(te.content ? { content: te.content } : {}),
+      });
+    } else if (te.type === 'tool_update') {
+      const idx = list.findIndex((m) => m.role === 'tool' && m.toolCallId === te.toolCallId);
+      if (idx >= 0) {
+        const next = [...list];
+        next[idx] = {
+          ...next[idx],
+          ...(te.title ? { text: te.title } : {}),
+          ...(te.status ? { status: te.status } : {}),
+          ...(te.content ? { content: te.content } : {}),
+        };
+        this.sessionFeedBySessionId.set(sessionId, next);
+        this.scheduleNotify();
+      }
+    } else if (te.type === 'permission_requested') {
+      pushItem({ role: 'tool', text: `等待授权：${te.title}`, status: 'pending' });
+    }
+  },
+
+  async loadSessionHistory(sessionId) {
+    if (!sessionId || this.hydratedFeedSessions.has(sessionId)) return;
+    this.hydratedFeedSessions.add(sessionId);
+    try {
+      const view = await apiJson<MeshSessionView>(sessionUrl(sessionId, ''));
+      const events = view?.session?.recentEvents;
+      if (
+        Array.isArray(events) &&
+        events.length > 0 &&
+        (this.sessionFeedBySessionId.get(sessionId)?.length || 0) === 0
+      ) {
+        for (const te of events) {
+          this.trackActivity(sessionId, te);
+          this.appendSessionFeed(sessionId, te);
+        }
+      }
+      if (view?.session?.plan && Array.isArray(view.session.plan)) {
+        const prev = this.activityBySession.get(sessionId) || {};
+        this.activityBySession.set(sessionId, { ...prev, plan: view.session.plan });
+      }
+      this.notify();
+    } catch {
+      this.hydratedFeedSessions.delete(sessionId);
+    }
+  },
+
+  upsertSwarm(detail) {
+    if (!detail?.swarm?.id) return;
+    const index = this.swarms.findIndex((entry) => entry.swarm.id === detail.swarm.id);
+    if (index < 0) {
+      this.swarms = [...this.swarms, detail];
+      return;
+    }
+    const next = this.swarms.slice();
+    next[index] = detail;
+    this.swarms = next;
+  },
+
+  patchSwarm(swarmId, patch) {
+    const index = this.swarms.findIndex((entry) => entry.swarm.id === swarmId);
+    if (index < 0) return false;
+    const next = this.swarms.slice();
+    next[index] = { ...next[index], ...patch };
+    this.swarms = next;
+    return true;
+  },
+
+  patchSwarmMember(swarmId, member) {
+    const entry = this.swarms.find((item) => item.swarm.id === swarmId);
+    if (!entry || !member?.name) return false;
+    const index = entry.members.findIndex((item) => item.name === member.name);
+    const members =
+      index < 0
+        ? [...entry.members, member]
+        : entry.members.map((item, position) => (position === index ? member : item));
+    return this.patchSwarm(swarmId, { members });
+  },
+
+  /** Merges a swarm event into the snapshot; false when the swarm is unknown. */
+  applySwarmEvent(ev) {
+    const swarmId = ev.swarmId;
+    const entry = this.swarms.find((item) => item.swarm.id === swarmId);
+    if (ev.type === 'swarm_started') {
+      this.upsertSwarm({
+        swarm: ev.swarm,
+        members: ev.members || [],
+        budget: ev.budget,
+        edges: entry?.edges || [],
+        board: entry?.board || [],
+        pendingRestores: entry?.pendingRestores || [],
+        joinGroups: entry?.joinGroups || [],
+        coordinatorSessionId: ev.coordinatorSessionId,
+        filePath: entry?.filePath || '',
+      });
+      this.scheduleNotify();
+      return true;
+    }
+    if (!entry) return false;
+
+    if (ev.type === 'swarm_member_state') {
+      if (!this.patchSwarmMember(swarmId, ev.member)) return false;
+    } else if (ev.type === 'swarm_board_posted') {
+      const seen = new Set(entry.board.map((post) => post.seq));
+      const added = [ev.message, ...(ev.breakerMessages || [])].filter(
+        (post) => post && !seen.has(post.seq),
+      );
+      this.patchSwarm(swarmId, {
+        board: [...entry.board, ...added],
+        swarm: { ...entry.swarm, boardHeadSeq: ev.boardHeadSeq ?? entry.swarm.boardHeadSeq },
+      });
+    } else if (ev.type === 'swarm_budget') {
+      this.patchSwarm(swarmId, {
+        budget: ev.budget,
+        swarm: { ...entry.swarm, status: ev.status, attentionReason: ev.attentionReason },
+      });
+    } else if (ev.type === 'swarm_restores') {
+      this.patchSwarm(swarmId, { pendingRestores: ev.pendingRestores || [] });
+    } else if (ev.type === 'swarm_warning') {
+      const list = this.swarmWarnings.get(swarmId) || [];
+      this.swarmWarnings.set(swarmId, [...list, ev.message].slice(-3));
+    } else if (ev.type === 'swarm_shutdown') {
+      this.swarms = this.swarms.filter((item) => item.swarm.id !== swarmId);
+      this.swarmWarnings.delete(swarmId);
+    }
+    this.scheduleNotify();
+    return true;
+  },
+
+  async refreshSkills(scope = 'global', projectDir = '') {
+    try {
+      const params = new URLSearchParams({ scope });
+      if (projectDir) params.set('projectDir', projectDir);
+      this.skillsReport = await apiJson<AmSkillSyncInspectionReport>(
+        `/agent-mesh/api/skills/status?${params.toString()}`,
+      );
+      this.notify();
+    } catch (error) {
+      this.reportError(error, '读取 Skill 状态失败');
+    }
+  },
+
+  async probeAdapter(adapterId, cwd = '') {
+    if (this.probingIds.has(adapterId)) return null;
+    this.probingIds.add(adapterId);
+    this.notify();
+    try {
+      const report = await apiJson<AmProbeReport>(
+        `/agent-mesh/api/adapters/${encodeURIComponent(adapterId)}/probe`,
+        {
+          method: 'POST',
+          body: JSON.stringify(cwd ? { cwd } : {}),
+        },
+      );
+      await this.refreshState();
+      return report;
+    } catch (error) {
+      this.reportError(error, '探测失败');
+      return null;
+    } finally {
+      this.probingIds.delete(adapterId);
+      this.notify();
+    }
+  },
+
+  ensureProbed(adapterId) {
+    if (!adapterId) return;
+    const adapter = this.adapters.find((a) => a.id === adapterId);
+    if (!adapter || !adapter.found || !adapter.enabled) return;
+    if (adapter.capabilities || this.autoProbedOnce.has(adapterId)) return;
+    this.autoProbedOnce.add(adapterId);
+    void this.probeAdapter(adapterId);
+  },
+
+  connectSse() {
+    if (typeof EventSource === 'undefined' || this.es) return;
+    const es = new EventSource('/agent-mesh/api/events?lite=1');
+    this.es = es;
+    this.sseState = 'connecting';
+    es.onopen = () => {
+      this.sseState = 'open';
+      if (this.lastError === SSE_DOWN_TEXT) this.setError('');
+      this.scheduleNotify();
+    };
+    es.onerror = () => {
+      this.sseState = 'error';
+      this.setError(SSE_DOWN_TEXT);
+    };
+    es.onmessage = (msg) => {
+      let ev: AmServerEvent;
+      try {
+        ev = JSON.parse(msg.data) as AmServerEvent;
+      } catch (error) {
+        this.reportError(error, '收到无法解析的实时事件');
+        return;
+      }
+      try {
+        if (ev.type === 'snapshot') {
+          const hasInlineSwarms =
+            Array.isArray(ev.swarms) &&
+            (ev.swarms.length === 0 || Array.isArray(ev.swarms[0]?.board));
+          if (hasInlineSwarms) {
+            this.swarms = ev.swarms as SwarmDetailView[];
+          }
+          this.applySnapshot(ev as AmStateSnapshot);
+          if (!hasInlineSwarms) void this.refreshSwarms();
+          return;
+        }
+        if (ev.type === 'capabilities_updated' && ev.adapterId && ev.capabilities) {
+          this.adapters = this.adapters.map((a) =>
+            a.id === ev.adapterId ? { ...a, capabilities: ev.capabilities } : a,
+          );
+          this.scheduleNotify();
+          return;
+        }
+        if (ev.type === 'bindings_updated') {
+          this.applySnapshot({ bindings: ev.bindings || {} });
+          return;
+        }
+        if (ev.type === 'approval_requested') {
+          if (!this.pendingApprovals.some((a) => a.id === ev.approval!.id)) {
+            this.pendingApprovals = [...this.pendingApprovals, ev.approval!];
+            this.scheduleNotify();
+          }
+          return;
+        }
+        if (ev.type === 'approval_resolved') {
+          this.pendingApprovals = this.pendingApprovals.filter(
+            (a) => a.id !== ev.approvalId,
+          );
+          this.scheduleNotify();
+          return;
+        }
+        if (ev.type === 'turn_event') {
+          this.appendTurnEvent(ev.sessionId as string, ev.event as AmTurnEvent);
+          return;
+        }
+        if (typeof ev.type === 'string' && ev.type.startsWith('swarm_')) {
+          if (!this.applySwarmEvent(ev as unknown as AmSwarmEvent)) void this.refreshSwarms();
+          return;
+        }
+        if (
+          ev.type === 'session_status' ||
+          ev.type === 'session_closed' ||
+          ev.type === 'session_spawned'
+        ) {
+          if (ev.view && this.mergeSessionView(ev.view)) {
+            if (ev.type === 'session_closed') {
+              this.activityBySession.delete(ev.view.session.id);
+              this.clearBoundSession(ev.view.session.id);
+            }
+            this.syncSessionDerived();
+            this.scheduleNotify();
+            return;
+          }
+          if (ev.type === 'session_spawned') {
+            void this.refreshState();
+            return;
+          }
+          const status = ev.type === 'session_closed' ? 'closed' : ev.status;
+          if (ev.type === 'session_closed' && ev.sessionId) {
+            this.activityBySession.delete(ev.sessionId);
+            this.clearBoundSession(ev.sessionId);
+          }
+          if (this.patchSession(ev.sessionId, { status })) this.scheduleNotify();
+          else void this.refreshState();
+          return;
+        }
+        if (ev.type === 'config_updated' && ev.settings) {
+          this.settings = ev.settings;
+          this.scheduleNotify();
+          return;
+        }
+        if (ev.type === 'session_merged' || ev.type === 'config_updated') {
+          void this.refreshState();
+        }
+      } catch (error) {
+        this.reportError(error, '处理实时事件失败');
+      }
+    };
+  },
+
+  findPairByBoundSession(acpSessionId) {
+    for (const [pair, sid] of this.boundSessionByPair.entries()) {
+      if (sid === acpSessionId) return pair;
+    }
+    return null;
+  },
+
+  clearBoundSession(acpSessionId) {
+    if (!acpSessionId) return;
+    for (const [pair, sid] of [...this.boundSessionByPair.entries()]) {
+      if (sid === acpSessionId) this.boundSessionByPair.delete(pair);
+    }
+  },
+
+  findDshSessionByAcpSession(acpSessionId) {
+    if (!acpSessionId) return '';
+    for (const [dshId, binding] of Object.entries(this.bindings)) {
+      if (binding?.acpSessionId === acpSessionId) return dshId;
+    }
+    const pair = this.findPairByBoundSession(acpSessionId);
+    if (pair) {
+      const splitAt = pair.lastIndexOf(':');
+      if (splitAt > 0) return pair.slice(0, splitAt);
+    }
+    return '';
+  },
+
+  appendMessage(pair, item) {
+    const list = this.messagesByPair.get(pair) || [];
+    const last = list[list.length - 1];
+    if (
+      last &&
+      (item.role === 'assistant' || item.role === 'thought') &&
+      last.role === item.role &&
+      last.streaming
+    ) {
+      const updated = [...list.slice(0, -1), { ...last, text: last.text + item.text }];
+      this.messagesByPair.set(pair, updated);
+    } else {
+      const next = [
+        ...list,
+        { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, ...item },
+      ];
+      if (next.length > 150) next.splice(0, next.length - 150);
+      this.messagesByPair.set(pair, next);
+    }
+    this.scheduleNotify();
+  },
+
+  /** Latest tool call and plan per session, including sessions no DSH conversation is bound to. */
+  trackActivity(sessionId, te) {
+    if (!sessionId || !te) return;
+    const prev = this.activityBySession.get(sessionId) || {};
+    let next: AmSessionActivity | null = null;
+    if (te.type === 'tool_call' || te.type === 'tool_update') {
+      next = {
+        ...prev,
+        lastTool: {
+          id: te.toolCallId,
+          title: te.title || prev.lastTool?.title || '',
+          status: te.status || prev.lastTool?.status || '',
+        },
+      };
+    } else if (te.type === 'plan') {
+      next = { ...prev, plan: te.entries || [] };
+    } else if (te.type === 'plan_cleared') {
+      next = { ...prev, plan: null };
+    }
+    if (!next) return;
+    this.activityBySession.set(sessionId, next);
+    this.scheduleNotify();
+  },
+
+  appendTurnEvent(acpSessionId, te) {
+    this.trackActivity(acpSessionId, te);
+    this.appendSessionFeed(acpSessionId, te);
+    const pair = this.findPairByBoundSession(acpSessionId);
+    if (!pair || !te) return;
+    if (te.type === 'thought_delta') {
+      this.appendMessage(pair, { role: 'thought', text: te.text, streaming: true });
+    } else if (te.type === 'text_delta') {
+      this.appendMessage(pair, { role: 'assistant', text: te.text, streaming: true });
+    } else if (te.type === 'tool_call') {
+      this.appendMessage(pair, {
+        role: 'tool',
+        text: te.title as string,
+        toolCallId: te.toolCallId,
+        status: te.status,
+        kind: te.kind,
+        ...(te.content ? { content: te.content } : {}),
+      });
+    } else if (te.type === 'tool_update') {
+      const list = this.messagesByPair.get(pair) || [];
+      const index = list.findIndex((m) => m.role === 'tool' && m.toolCallId === te.toolCallId);
+      if (index >= 0) {
+        const next = [...list];
+        next[index] = {
+          ...next[index],
+          ...(te.title ? { text: te.title } : {}),
+          ...(te.status ? { status: te.status } : {}),
+          ...(te.content ? { content: te.content } : {}),
+        };
+        this.messagesByPair.set(pair, next);
+        this.scheduleNotify();
+      }
+    } else if (te.type === 'permission_requested') {
+      this.appendMessage(pair, { role: 'tool', text: `等待授权：${te.title}`, status: 'pending' });
+    } else if (te.type === 'commands_update') {
+      this.commandsByPair.set(pair, te.commands || []);
+      this.scheduleNotify();
+    } else if (te.type === 'usage') {
+      this.usageByPair.set(pair, {
+        used: te.used,
+        size: te.size,
+        cost: te.cost ?? null,
+        updatedAt: new Date().toISOString(),
+      });
+      this.scheduleNotify();
+    } else if (te.type === 'plan') {
+      this.planByPair.set(pair, te.entries || []);
+      this.scheduleNotify();
+    } else if (te.type === 'plan_cleared') {
+      this.planByPair.delete(pair);
+      this.scheduleNotify();
+    } else if (te.type === 'notice') {
+      const list = this.noticesByPair.get(pair) || [];
+      this.noticesByPair.set(pair, [
+        ...list,
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          severity: te.severity,
+          title: te.title,
+          description: te.description,
+        },
+      ]);
+      this.scheduleNotify();
+    } else if (te.type === 'config_update') {
+      void this.refreshState();
+    }
+  },
+
+  targetFor(sessionId) {
+    return this.targetBySession.get(sessionId) || 'dsh';
+  },
+
+  isExternal(sessionId) {
+    return this.targetBySession.has(sessionId);
+  },
+
+  externalIds() {
+    const ids = [];
+    for (const [id, adapterId] of this.targetBySession.entries()) {
+      if (adapterId) ids.push(id);
+    }
+    return ids;
+  },
+
+  messageCount(sessionId) {
+    let total = 0;
+    for (const [pair, list] of this.messagesByPair.entries()) {
+      if (pair.startsWith(`${sessionId}:`)) total += list.length;
+    }
+    return total;
+  },
+
+  getWorkspaceMode(key) {
+    return (
+      this.workspaceModeByKey.get(key) ||
+      this.bindings[key]?.workspaceMode ||
+      this.settings?.defaultWorkspaceMode ||
+      'inherit'
+    );
+  },
+
+  setWorkspaceMode(key, mode) {
+    this.workspaceModeByKey.set(key, mode);
+    this.notify();
+  },
+
+  async setTarget(sessionId, adapterId, options = {}) {
+    if (!sessionId || sessionId === '__hero__') return;
+    if (adapterId === 'dsh' && !options.takeover) {
+      const binding = this.bindings[sessionId];
+      const boundIds = collectAcpSessionsForDsh(sessionId);
+      this.targetBySession.delete(sessionId);
+      clearBoundPairsForDsh(sessionId);
+      syncTakeover();
+      this.notify();
+      for (const acpId of boundIds) {
+        const view = this.sessions.find((v) => v.session?.id === acpId);
+        if (!this.sessionsLoaded || (view && view.session?.status !== 'closed')) {
+          await closeAcpSessionSafe(acpId, {
+            worktree: Boolean(view?.worktree) || binding?.workspaceMode === 'worktree',
+          }).catch((error) => this.reportError(error, '关闭会话失败'));
+        }
+      }
+      try {
+        await deleteBinding(sessionId);
+      } catch (error) {
+        this.reportError(error, '解除绑定失败');
+      }
+      if (this.sseState !== 'open') await this.refreshState();
+      return;
+    }
+    markDshSessionTouched(sessionId);
+    const cwd = resolveSessionCwd(appCtx, sessionId);
+    this.targetBySession.set(sessionId, adapterId);
+    syncTakeover();
+    this.notify();
+    this.prewarmAgent(adapterId, cwd);
+    await persistBinding(sessionId, adapterId, {
+      title: displayAdapterName(adapterId),
+      cwd,
+      workspaceMode: this.getWorkspaceMode(sessionId),
+    });
+    if (this.messageCount(sessionId) === 0) {
+      await renameDshSession(sessionId, displayAdapterName(adapterId));
+    }
+    if (this.sseState !== 'open') await this.refreshState();
+  },
+};
+
+
+function shallowEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!Object.is(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+
+export function useMeshStore<T = MeshStore>(selector?: (state: MeshStore) => T): T {
+  const [, setTick] = React.useState(0);
+  const selRef = React.useRef<((state: MeshStore) => T) | null>(null);
+  const prevRef = React.useRef<unknown>(null);
+  selRef.current = selector || null;
+  const current = typeof selector === 'function' ? selector(store) : (store as unknown as T);
+  prevRef.current = current;
+  React.useEffect(
+    () =>
+      store.subscribe(() => {
+        if (typeof selRef.current === 'function') {
+          const next = selRef.current(store);
+          if (shallowEqual(prevRef.current, next)) return;
+          prevRef.current = next;
+        }
+        setTick((n) => n + 1);
+      }),
+    [],
+  );
+  return current;
+}
