@@ -22,7 +22,6 @@ import type {
 } from '@agent-mesh/swarm';
 import type { ManagedWorktree } from '@agent-mesh/worktree-manager';
 
-import type { PromptOverlayResolution } from './prompt-overlay.js';
 import type { WorktreeGateReport } from './worktree-gate.js';
 
 /** Shared state/event/request contracts and tuning constants of the swarm layer. */
@@ -309,8 +308,8 @@ export interface SwarmRuntime {
   verifyCommands: string[];
   verifyTimeoutMs: number;
   gateIntents: Map<string, SwarmGateIntentCache>;
-  /** Lazily resolved three-layer prompt overlay; one resolution per swarm runtime. */
-  promptOverlay?: PromptOverlayResolution;
+  /** Rendered overlay diagnostics already surfaced, so unchanged warnings are not repeated. */
+  promptOverlayDiagnostics?: Set<string>;
   protocolSentSessions: Set<string>;
   pendingHandoffs: Map<string, string>;
   slotPreferences: TrackedSlotPreference[];

@@ -146,6 +146,7 @@ async function createHarness(setup) {
     coordinatorSessionId: coordinator.session.id,
     goal: 'prompt overlay goal',
     allowedAdapters: ['coord', 'worker'],
+    loopPolicy: { maxReviewRoundsPerPair: 5 },
   });
   await swarm.idle(started.swarm.id);
 
@@ -214,11 +215,11 @@ async function spawnMembers(harness) {
   return { w1Member, revMember, w1AcpId, revAcpId, w1Entry };
 }
 
-async function requestReview(harness, w1Entry) {
+async function requestReview(harness, w1Entry, round = 1) {
   const posted = await mcpTool(w1Entry, 'swarm_post', {
-    idempotency_key: 'overlay-review-1',
+    idempotency_key: `overlay-review-${round}`,
     kind: 'review_request',
-    body: 'review overlay round 1',
+    body: `review overlay round ${round}`,
     mentions: ['rev'],
   });
   assert.equal(posted.isError, false, posted.text);
@@ -264,6 +265,41 @@ test('three-layer overlay overrides user-global and built-in blocks and only pre
     assert.equal(followUp.text.includes('<swarm_protocol'), false);
     assert.equal(followUp.text.includes('<protocol_supplement>'), false);
     assert.equal(followUp.text.includes('<role_instructions>'), false);
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('project prompt edits take effect on the next reviewer turn without restarting the swarm', async () => {
+  const harness = await createHarness(async ({ repo }) => {
+    await writePromptFile(
+      path.join(repo, '.agent-mesh', 'prompts'),
+      'review_contract.md',
+      'PROJECT_CONTRACT_V1_MARKER\nversion one',
+    );
+  });
+  try {
+    const { revAcpId, w1Entry } = await spawnMembers(harness);
+    await requestReview(harness, w1Entry, 1);
+    let revPrompts = promptsFor(await harness.logs(), revAcpId);
+    assert.ok(revPrompts.at(-1).text.includes('PROJECT_CONTRACT_V1_MARKER'));
+    assert.equal(revPrompts.at(-1).text.includes('PROJECT_CONTRACT_V2_MARKER'), false);
+
+    await writePromptFile(
+      path.join(harness.repo, '.agent-mesh', 'prompts'),
+      'review_contract.md',
+      'PROJECT_CONTRACT_V2_MARKER\nversion two',
+    );
+    await requestReview(harness, w1Entry, 2);
+    revPrompts = promptsFor(await harness.logs(), revAcpId);
+    assert.ok(revPrompts.at(-1).text.includes('PROJECT_CONTRACT_V2_MARKER'));
+    assert.equal(revPrompts.at(-1).text.includes('PROJECT_CONTRACT_V1_MARKER'), false);
+    assert.ok(revPrompts.at(-1).text.includes('review overlay round 2'));
+
+    // Hot reload must not disturb the fixed first-turn prefix semantics of the ACP session.
+    assert.ok(revPrompts[0].text.includes('<swarm_protocol role="worker" name="rev" depth="1">'));
+    assert.equal(revPrompts.at(-1).text.includes('<swarm_protocol'), false);
+    assert.deepEqual(overlayWarnings(harness), []);
   } finally {
     await harness.dispose();
   }
@@ -346,6 +382,39 @@ test('corrupt and oversized project blocks fail closed to safe content with visi
     const reviewTurn = promptsFor(await harness.logs(), revAcpId).at(-1);
     assert.ok(reviewTurn.text.includes('Burden of proof'), 'the built-in contract stays in effect');
     assert.equal(reviewTurn.text.includes('PROJECT_BAD_CONTRACT_MARKER'), false);
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('unchanged overlay diagnostics are not repeated on every turn', async () => {
+  const harness = await createHarness(async ({ repo }) => {
+    await writePromptFile(
+      path.join(repo, '.agent-mesh', 'prompts'),
+      'review_contract.md',
+      '---\ndisabled: maybe\n---\nBROKEN_V1',
+    );
+  });
+  try {
+    assert.equal(overlayWarnings(harness).length, 1);
+    const { revAcpId, w1Entry } = await spawnMembers(harness);
+    await requestReview(harness, w1Entry, 1);
+    assert.equal(
+      overlayWarnings(harness).length,
+      1,
+      'spawn and review turns must not repeat the unchanged diagnostic',
+    );
+    assert.ok(promptsFor(await harness.logs(), revAcpId).at(-1).text.includes('Burden of proof'));
+
+    await writePromptFile(
+      path.join(harness.repo, '.agent-mesh', 'prompts'),
+      'review_contract.md',
+      '---\ndisabled: nope\n---\nBROKEN_V2',
+    );
+    await requestReview(harness, w1Entry, 2);
+    const warnings = overlayWarnings(harness);
+    assert.equal(warnings.length, 2);
+    assert.ok(warnings[1].message.includes('nope'));
   } finally {
     await harness.dispose();
   }

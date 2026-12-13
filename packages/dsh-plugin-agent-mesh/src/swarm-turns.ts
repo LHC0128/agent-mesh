@@ -144,35 +144,39 @@ function unblockWaitingMember(
 }
 
 /**
- * Resolves the prompt overlay once per swarm runtime and surfaces every diagnostic through the
- * existing `swarm_warning` channel. A resolution failure must never fail a turn: it falls back to
- * the built-in conservative blocks and still emits a visible warning.
+ * Resolves the prompt overlay on every turn so edits to the user or project prompt directories
+ * take effect on the next turn without restarting the swarm. Newly appeared diagnostics are
+ * surfaced through the existing `swarm_warning` channel; unchanged diagnostics are not repeated.
+ * A resolution failure must never fail a turn: it falls back to the built-in conservative blocks
+ * and still emits a visible warning. The first-turn protocol/charter prefix is unaffected: only
+ * `protocolSentSessions` decides whether it is included.
  */
 async function promptOverlayFor(
   host: SwarmHost,
   rt: SwarmRuntime,
 ): Promise<PromptOverlayResolution> {
-  if (rt.promptOverlay) return rt.promptOverlay;
+  const messages: string[] = [];
   let resolution: PromptOverlayResolution;
   try {
     resolution = await new PromptOverlayResolver({
       projectRoot: rt.projectRoot,
       userPromptDir: resolveUserPromptDir(host.service.config.configFile),
     }).resolve();
+    for (const diagnostic of resolution.diagnostics) {
+      messages.push(`Prompt overlay [${diagnostic.layer}] ${diagnostic.message}`);
+    }
   } catch (error) {
-    host.emitWarning(
-      rt.id,
+    resolution = builtinPromptOverlay();
+    messages.push(
       `Prompt overlay resolution failed; falling back to built-in prompt blocks: ${errorMessage(error)}`,
     );
-    resolution = builtinPromptOverlay();
   }
-  for (const diagnostic of resolution.diagnostics) {
-    host.emitWarning(
-      rt.id,
-      `Prompt overlay [${diagnostic.layer}] ${diagnostic.message}`,
-    );
+  const current = new Set(messages);
+  const previous = rt.promptOverlayDiagnostics ?? new Set<string>();
+  for (const message of current) {
+    if (!previous.has(message)) host.emitWarning(rt.id, message);
   }
-  rt.promptOverlay = resolution;
+  rt.promptOverlayDiagnostics = current;
   return resolution;
 }
 
