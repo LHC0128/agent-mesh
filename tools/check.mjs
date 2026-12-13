@@ -7,7 +7,9 @@
  *   2. build                - tsc per package (types + unused locals/params = dead code)
  *   3. guardrail scan       - package boundaries, red lines, dangerous defaults,
  *                             orphan modules, test freshness, AI doc surface/budget, ratchet
- *   4. tests                - every package test suite (each has a pretest build)
+ *   4. tools tests          - desktop install/build/runtime verdicts
+ *   5. UI build             - strict UI types + generated client.js
+ *   6. tests                - every package test suite (each has a pretest build)
  *
  * Exit code 1 on the first failing step. Failures print the exact command to re-run.
  */
@@ -37,6 +39,13 @@ const steps = [
     cmd: process.execPath,
     args: ['tools/guardrails/run.mjs'],
     fix: '按报错里的 WHY/FIX 修代码；历史欠债只能通过 baseline.json 逐条登记（含原因）。',
+  },
+  {
+    id: 'tools',
+    title: '工具判定测试（desktop 安装/构建/运行态）',
+    cmd: process.execPath,
+    args: ['--test', 'tools/tests/*.test.mjs'],
+    fix: '修 tools/lib/desktop-status.mjs 或测试；判定错误会让下一次安装重复给错指令。',
   },
   {
     id: 'ui',
