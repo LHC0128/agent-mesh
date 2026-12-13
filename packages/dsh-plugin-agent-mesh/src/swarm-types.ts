@@ -4,7 +4,10 @@ import type {
   McpServer,
 } from '@agent-mesh/acp-core';
 import type {
+  SwarmApproveResult,
+  SwarmAutonomyMode,
   SwarmBoardMessage,
+  SwarmDiscardResult,
   SwarmJoinGroup,
   SwarmLoopEdge,
   SwarmLoopPolicy,
@@ -63,6 +66,8 @@ export interface SwarmStartInput {
   coordinatorModeId?: string;
   coordinatorPermissionPolicy?: AcpPermissionPolicy;
   goal: string;
+  /** Operator autonomy gate; omitted keeps the historical autonomous behaviour. */
+  autonomyMode?: SwarmAutonomyMode;
   /** Optional shared contract pointers, boundaries, or conventions injected into every member's first turn. */
   charter?: string;
   title?: string;
@@ -98,6 +103,28 @@ export interface SwarmHostSpawnInput {
   permission?: SwarmPermission;
   workspaceMode?: SwarmWorkspaceMode;
   idempotencyKey?: string;
+}
+
+/** Operator approval request for pending proposals. */
+export interface SwarmApproveProposalsInput {
+  names?: string[];
+  mode: 'start' | 'waiting';
+}
+
+/** Approval outcome: the kernel result plus the post-approval member states. */
+export interface SwarmApproveProposalsResult extends SwarmApproveResult {
+  mode: 'start' | 'waiting';
+  members: SwarmMemberRecord[];
+  failed: Array<{ name: string; error: string }>;
+}
+
+export interface SwarmDiscardProposalsInput {
+  names?: string[];
+  feedback?: string | null;
+}
+
+export interface SwarmDiscardProposalsResult extends SwarmDiscardResult {
+  discardedNames: string[];
 }
 
 export interface SwarmPendingRestore {
@@ -246,6 +273,7 @@ export type SwarmEvent =
       error?: string;
       timestamp: string;
     }
+  | { type: 'swarm_autonomy'; swarmId: string; swarm: SwarmRecord; timestamp: string }
   | {
       type: 'swarm_member_rollover';
       swarmId: string;

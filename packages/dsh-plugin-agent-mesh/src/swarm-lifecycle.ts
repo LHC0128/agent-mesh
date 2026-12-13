@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
-import { SWARM_COORDINATOR_NAME, SwarmError, SwarmStore } from '@agent-mesh/swarm';
+import { SWARM_COORDINATOR_NAME, SwarmError, SwarmStore, assertAutonomyMode } from '@agent-mesh/swarm';
 
 import { toAcpPermission } from './permissions.js';
 import type { MeshSessionView } from './service.js';
@@ -138,6 +138,8 @@ export async function start(
         ...(input.charter !== undefined ? { charter: input.charter } : {}),
         ...(input.permissionCeiling ? { permissionCeiling: input.permissionCeiling } : {}),
         allowedAdapters,
+        autonomyMode:
+          input.autonomyMode === undefined ? 'autonomous' : assertAutonomyMode(input.autonomyMode),
         ...(input.maxActiveWorkers ? { maxActiveWorkers: input.maxActiveWorkers } : {}),
         ...(input.loopPolicy ? { loopPolicy: input.loopPolicy } : {}),
       },

@@ -14,10 +14,9 @@ import type {
   SwarmMcpSpawnInput,
 } from '@agent-mesh/swarm-mcp';
 
-import { applyMemberPreferences, createMemberSession } from './swarm-members.js';
+import { bindMemberSession, createMemberSession, failMemberSession } from './swarm-members.js';
 import { matchSlotPreference, resolveMemberDefaults } from './swarm-slots.js';
 import type { SwarmHost } from './swarm-host.js';
-import { unbindToken } from './swarm-tokens.js';
 import { afterPost, emitBudgetIfChanged, emitMember, scheduleWake, scheduleWakes } from './swarm-turns.js';
 import type { SwarmGateIntentCache, SwarmRuntime, SwarmWarmSlot } from './swarm-types.js';
 import { errorMessage } from './swarm-util.js';
@@ -73,10 +72,15 @@ export function memberStatus(
     title: swarm.title,
     goal: swarm.goal,
     ...(swarm.charter ? { charter: swarm.charter } : {}),
+    autonomyMode: swarm.autonomyMode ?? 'autonomous',
     status: swarm.status,
     attentionReason: swarm.attentionReason,
     boardHeadSeq: swarm.boardHeadSeq,
     budget: rt.store.readBudget(),
+    pendingProposals: rt.store
+      .readRoster()
+      .filter((member) => member.state === 'proposed')
+      .map((member) => member.name),
     joinGroups: rt.store.readJoinGroups().map((group) => ({
       id: group.id,
       owner: group.owner,
@@ -98,6 +102,8 @@ export function memberStatus(
       sessionTurnCount: member.sessionTurnCount ?? 0,
       rolloverSuggested: (member.sessionTurnCount ?? 0) >= SWARM_DEFAULT_ROLLOVER_SUGGEST_TURNS,
       ...(member.scopeSummary ? { scopeSummary: member.scopeSummary } : {}),
+      ...(member.joinGroup ? { joinGroup: member.joinGroup } : {}),
+      ...(member.state === 'proposed' ? { proposed: true } : {}),
       lastError: member.lastError,
     })),
     ...(ctx.role === 'coordinator'
@@ -311,6 +317,36 @@ export async function memberSpawn(
       : (input.workspace_mode as SwarmWorkspaceMode | undefined) ??
         prefWorkspaceMode ??
         defaults.workspaceMode;
+  // Supervised / manual_step gate: swarm_spawn is recorded as a proposal and returns before any
+  // session, worktree, warm-slot claim or wake exists. The MCP tool surface is unchanged.
+  if ((rt.store.readSwarmRecord().autonomyMode ?? 'autonomous') !== 'autonomous') {
+    const proposal = await rt.store.proposeMember({
+      caller: ctx.memberName,
+      name: input.name,
+      brief: input.brief,
+      adapterId: input.adapter_id,
+      model: effectiveModel,
+      reasoningEffort: effectiveEffort,
+      permission: input.permission,
+      workspaceMode: effectiveWorkspaceMode,
+      ...(input.join_group !== undefined ? { joinGroup: input.join_group } : {}),
+      idempotencyKey: input.idempotency_key,
+    });
+    emitMember(host, rt, proposal.member);
+    return {
+      name: proposal.member.name,
+      depth: proposal.member.depth,
+      adapterId: proposal.member.adapterId,
+      permission: proposal.member.permission,
+      workspaceMode: proposal.member.workspaceMode,
+      state: proposal.member.state,
+      proposed: true,
+      ...(proposal.joinGroup ? { joinGroup: proposal.joinGroup } : {}),
+      nextStep:
+        'Proposal recorded, not started: no ACP session, worktree or wake exists yet. The operator must approve it on the work graph; end your turn now.',
+    };
+  }
+
   const claimedPref = pref && !pref.claimed ? pref : null;
   if (claimedPref) claimedPref.claimed = true;
 
@@ -336,31 +372,13 @@ export async function memberSpawn(
   rt.spawningMembers.add(spawned.member.name);
   emitMember(host, rt, spawned.member);
 
-  let createdSessionId: string | null = null;
   let slot: SwarmWarmSlot | null = null;
   try {
     const created = await createMemberSession(host, rt, spawned.member);
     slot = created.slot;
-    const { view, token } = created;
-    createdSessionId = view.session.id;
-    host.sessionTokens.set(view.session.id, token);
-    const record = host.tokens.get(token);
-    if (record) record.sessionId = view.session.id;
-    await rt.store.setMemberSession(spawned.member.name, {
-      sessionId: view.session.id,
-      worktreePath: view.worktree?.worktreePath ?? null,
-      branch: view.worktree?.branch ?? null,
-    });
-    rt.memberSessions.set(spawned.member.name, view.session.id);
-    await applyMemberPreferences(host, rt, spawned.member.name, view.session.id, {
+    const member = await bindMemberSession(host, rt, spawned.member.name, created, {
       effortSource: requestedEffort ? 'explicit' : 'default',
     });
-    const readyState =
-      rt.store.getMember(spawned.member.name).pendingWakeSeq >
-      rt.store.getMember(spawned.member.name).deliveredSeq
-        ? 'queued'
-        : 'waiting';
-    const member = await rt.store.setMemberState(spawned.member.name, readyState);
     rt.spawningMembers.delete(spawned.member.name);
     emitMember(host, rt, member);
     scheduleWakes(host, rt, spawned.plannedWakes);
@@ -399,38 +417,13 @@ export async function memberSpawn(
     };
   } catch (error) {
     rt.spawningMembers.delete(spawned.member.name);
-    const message = errorMessage(error);
-    const sessionId = createdSessionId ?? rt.memberSessions.get(spawned.member.name);
-    if (sessionId) {
-      rt.memberSessions.delete(spawned.member.name);
-      await host.service
-        .closeSession(sessionId)
-        .catch((error) => host.service.reportCleanupFailure('close-failed-spawn-session', error));
-    }
-    for (const token of Array.from(rt.tokens)) {
-      const record = host.tokens.get(token);
-      if (record?.memberName === spawned.member.name) unbindToken(host, token);
-    }
-    // The warm entry went back to the pool and the token is unbound again, so the slot
-    // stays usable for the next member of this adapter.
+    // The warm entry goes back to the pool and the token is unbound, so the slot stays usable.
     if (slot) {
       slot.reserved = false;
       slot.claimed = false;
     }
     if (claimedPref) claimedPref.claimed = false;
-    const failed = await rt.store
-      .setMemberState(spawned.member.name, 'failed', message)
-      .catch((error) => {
-        host.service.reportCleanupFailure('mark-member-failed', error);
-        return null;
-      });
-    if (failed) emitMember(host, rt, failed);
-    const released = await rt.store.settleMemberJoinGroups(spawned.member.name).catch((error) => {
-      host.service.reportCleanupFailure('release-join-groups', error);
-      return [];
-    });
-    if (released.length > 0) scheduleWakes(host, rt, released);
-    host.notifyIdleChanged();
+    await failMemberSession(host, rt, spawned.member.name, errorMessage(error));
     throw error;
   }
 }
