@@ -20,6 +20,7 @@ export const STATUS_TONES: Record<string, string> = {
   queued: 'warn',
   working: 'warn',
   waiting: 'muted',
+  proposed: 'muted',
   failed: 'err',
   killed: 'muted',
 };
@@ -40,6 +41,7 @@ export const STATUS_LABELS: Record<string, string> = {
   queued: '排队中',
   working: '工作中',
   waiting: '待命',
+  proposed: '提案待审',
   failed: '失败',
   killed: '已终止',
 };
@@ -483,6 +485,14 @@ body[data-ds-dark-theme]{
 .am-topo-roster-item{display:flex;align-items:flex-start;gap:8px;width:100%;padding:6px 8px;border-radius:var(--am-radius-sm);border:0.5px solid transparent;background:transparent;text-align:left;cursor:pointer;transition:background .12s,border-color .12s}
 .am-topo-roster-item:hover{background:var(--am-fill-subtle);border-color:var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
 .am-topo-roster-item[data-selected="true"]{background:var(--am-fill-strong);border-color:var(--dsw-alias-border-l2,rgba(128,128,128,.28))}
+.am-topo-roster-item[data-proposed="true"]{border:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.5));opacity:.85}
+.am-topo-node[data-state=proposed]{opacity:.72}
+.am-topo-node[data-state=proposed] .am-topo-avatar-bg{stroke:rgba(156,163,175,.8);stroke-dasharray:4 3}
+.am-proposal-panel{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.42));border-radius:var(--am-radius-md);background:var(--am-fill-subtle)}
+.am-proposal-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.am-proposal-card{display:flex;flex-direction:column;gap:5px;padding:7px 9px;border:1px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.45));border-radius:var(--am-radius-sm);background:transparent}
+.am-proposal-brief{font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563);overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;white-space:pre-wrap}
+.am-tree-row[data-proposed="true"]{border:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.48));background:var(--am-fill-subtle);opacity:.88}
 .am-topo-roster-dot{width:7px;height:7px;border-radius:50%;margin-top:5px;flex:none}
 .am-topo-roster-main{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
 .am-topo-roster-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:var(--am-text-xs)}

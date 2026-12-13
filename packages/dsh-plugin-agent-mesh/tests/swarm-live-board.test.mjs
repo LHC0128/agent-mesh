@@ -369,3 +369,97 @@ test('board rendering is inert data and the board path can never escape the proj
   assert.equal(markdown.includes('<swarm_board_delta>'), false);
 });
 
+test('supervised proposals, approvals, discards and rollover keep the live board and the delta tail current', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.swarm.setAutonomyMode(harness.swarmId, 'supervised');
+
+    // A supervised swarm_spawn records a proposal: no session, but the board must show it.
+    const proposed = await mcpTool(harness.coordEntry, 'swarm_spawn', {
+      idempotency_key: 'board-proposal-w1',
+      name: 'w1',
+      brief: 'proposal brief for w1',
+      adapter_id: 'worker',
+      permission: 'workspace_full',
+      workspace_mode: 'inherit',
+    });
+    assert.equal(proposed.isError, false, proposed.text);
+    let board = await waitForFile(harness.boardPath, (text) =>
+      text.includes('| w1 | worker | 1 | worker | workspace_full | proposed |'),
+    );
+    assert.ok(board.includes('proposal brief for w1'));
+
+    // Approving with start creates the session: the first turn keeps the fixed prefix and
+    // carries neither its own proposal nor its own approval as a structural diff.
+    const approved = await harness.swarm.approveProposals(harness.swarmId, {
+      names: ['w1'],
+      mode: 'start',
+    });
+    assert.deepEqual(approved.failed, []);
+    await harness.swarm.idle(harness.swarmId);
+    const w1 = harness.swarm.detail(harness.swarmId).members.find((member) => member.name === 'w1');
+    assert.ok(w1?.sessionId);
+    const w1Acp = harness.service.getSession(w1.sessionId).session.acpSessionId;
+    const w1Turn1 = promptsFor(await harness.logs(), w1Acp)[0];
+    assert.ok(w1Turn1.text.includes('<swarm_board_pointer>'));
+    assert.equal(w1Turn1.text.includes('? member w1 proposed'), false);
+    assert.equal(w1Turn1.text.includes('~ member w1 approved'), false);
+    board = await waitForFile(harness.boardPath, (text) =>
+      text.includes('| w1 | worker | 1 | worker | workspace_full | waiting |'),
+    );
+
+    // A later proposal of another member reaches w1 as one structural line at the delta tail.
+    const proposedW2 = await mcpTool(harness.coordEntry, 'swarm_spawn', {
+      idempotency_key: 'board-proposal-w2',
+      name: 'w2',
+      brief: 'proposal brief for w2',
+      adapter_id: 'worker',
+      permission: 'workspace_full',
+      workspace_mode: 'inherit',
+    });
+    assert.equal(proposedW2.isError, false, proposedW2.text);
+    await harness.swarm.send(harness.swarmId, {
+      kind: 'directive',
+      body: 'REVIEW_PROPOSAL_W2',
+      mentions: ['w1'],
+    });
+    await harness.swarm.idle(harness.swarmId);
+    const w1Turn2 = promptsFor(await harness.logs(), w1Acp)[1];
+    assert.ok(w1Turn2.text.includes('REVIEW_PROPOSAL_W2'));
+    assert.equal(deltaTailLine(w1Turn2.text), '? member w2 proposed (worker, worker)');
+
+    // Discarding removes the row from the board and announces the retirement in the next delta.
+    const discarded = await harness.swarm.discardProposals(harness.swarmId, { names: ['w2'] });
+    assert.deepEqual(discarded.discardedNames, ['w2']);
+    await waitForFile(harness.boardPath, (text) => !text.includes('| w2 |'));
+    await harness.swarm.send(harness.swarmId, {
+      kind: 'directive',
+      body: 'AFTER_DISCARD',
+      mentions: ['w1'],
+    });
+    await harness.swarm.idle(harness.swarmId);
+    const w1Turn3 = promptsFor(await harness.logs(), w1Acp)[2];
+    assert.equal(deltaTailLine(w1Turn3.text), '- member w2 retired');
+
+    // Rollover keeps #7's version stack and #9's structure event together; the fresh session
+    // still receives the pointer but not a line about its own rollover.
+    const rolled = await harness.swarm.rolloverMember(harness.swarmId, 'w1', {
+      resumePrompt: 'continue after rollover',
+    });
+    await harness.swarm.idle(harness.swarmId);
+    const detail = harness.swarm.detail(harness.swarmId);
+    assert.deepEqual(
+      detail.swarm.structureEvents.map((event) => event.kind),
+      ['proposed', 'approved', 'proposed', 'retired', 'rolled_over'],
+    );
+    const rolledAcp = harness.service.getSession(rolled.sessionId).session.acpSessionId;
+    const rolledTurn = promptsFor(await harness.logs(), rolledAcp)[0];
+    assert.ok(rolledTurn.text.includes('<swarm_board_pointer>'));
+    assert.equal(rolledTurn.text.includes('~ member w1 rolled over'), false);
+    await waitForFile(harness.boardPath, (text) =>
+      text.includes('| w1 | worker | 1 | worker | workspace_full | waiting |'),
+    );
+  } finally {
+    await harness.dispose();
+  }
+});

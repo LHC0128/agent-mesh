@@ -1,7 +1,9 @@
 import {
+  SWARM_AUTONOMY_MODES,
   SWARM_COORDINATOR_NAME,
   SWARM_STRUCTURE_EVENT_KINDS,
   SwarmError,
+  type SwarmAutonomyMode,
   type SwarmMemberState,
   type SwarmStructureEventKind,
   type SwarmStatus,
@@ -15,10 +17,12 @@ const STATE_MEMBER_STATES: readonly SwarmMemberState[] = [
   'queued',
   'working',
   'waiting',
+  'proposed',
   'stopped',
   'failed',
   'killed',
 ];
+const STATE_COMMIT_ANCHOR_RE = /^[0-9a-f]{7,64}$/;
 
 function corruptState(filePath: string, detail: string): SwarmError {
   return new SwarmError('INVALID_REQUEST', `Corrupt swarm state file ${filePath}: ${detail}.`);
@@ -85,6 +89,13 @@ export function assertStateFileV2(value: unknown, filePath: string): asserts val
   if (typeof swarm.updatedAt !== 'string') {
     throw corruptState(filePath, 'swarm.updatedAt must be a string');
   }
+  // Missing means a snapshot from before autonomy modes; present-but-unknown cannot be trusted.
+  if (
+    swarm.autonomyMode !== undefined &&
+    !SWARM_AUTONOMY_MODES.includes(swarm.autonomyMode as SwarmAutonomyMode)
+  ) {
+    throw corruptState(filePath, `swarm.autonomyMode must be one of ${SWARM_AUTONOMY_MODES.join(', ')}`);
+  }
 
   if (!Array.isArray(root.members)) {
     throw corruptState(filePath, 'members must be an array');
@@ -117,6 +128,33 @@ export function assertStateFileV2(value: unknown, filePath: string): asserts val
     if (member.structureSeenSeq !== undefined) {
       stateSequence(member.structureSeenSeq, `members[${index}].structureSeenSeq`, filePath);
     }
+    if (
+      member.brief !== undefined &&
+      member.brief !== null &&
+      typeof member.brief !== 'string'
+    ) {
+      throw corruptState(filePath, `members[${index}].brief must be a string when present`);
+    }
+    if (
+      member.joinGroup !== undefined &&
+      member.joinGroup !== null &&
+      typeof member.joinGroup !== 'string'
+    ) {
+      throw corruptState(filePath, `members[${index}].joinGroup must be a string when present`);
+    }
+    if (
+      member.state === 'proposed' &&
+      member.sessionId !== null &&
+      member.sessionId !== undefined
+    ) {
+      throw corruptState(filePath, `members[${index}] is proposed but already owns a session`);
+    }
+    if (
+      member.state === 'proposed' &&
+      (typeof member.brief !== 'string' || member.brief.trim().length === 0)
+    ) {
+      throw corruptState(filePath, `members[${index}] is proposed without a brief`);
+    }
     stateSequence(member.deliveredSeq, `members[${index}].deliveredSeq`, filePath);
     stateSequence(member.ackedSeq, `members[${index}].ackedSeq`, filePath);
     stateSequence(member.pendingWakeSeq, `members[${index}].pendingWakeSeq`, filePath);
@@ -127,6 +165,7 @@ export function assertStateFileV2(value: unknown, filePath: string): asserts val
     ) {
       throw corruptState(filePath, `members[${index}].recentWakeAt must be an array of finite numbers`);
     }
+    validateSessionHistory(member, index, filePath);
   });
   if (!memberNames.has(SWARM_COORDINATOR_NAME)) {
     throw corruptState(filePath, `members must contain the "${SWARM_COORDINATOR_NAME}" coordinator`);
@@ -140,6 +179,91 @@ export function assertStateFileV2(value: unknown, filePath: string): asserts val
   }
   if (root.archivedThroughSeq !== undefined) {
     stateSequence(root.archivedThroughSeq, 'archivedThroughSeq', filePath);
+  }
+}
+
+/**
+ * Session versions are append-only and strictly increasing. A history row that cannot be trusted
+ * (bad version, commit anchor or timestamp) would silently point at the wrong transcript, so the
+ * whole snapshot is rejected instead of guessed at. Missing fields are allowed on purpose: a
+ * pre-history snapshot is normalized to version 1 by `normalizeMemberSessionHistory`.
+ */
+function validateSessionHistory(
+  member: Record<string, unknown>,
+  memberIndex: number,
+  filePath: string,
+): void {
+  const label = `members[${memberIndex}]`;
+  let versions: Array<Record<string, unknown>> | null = null;
+  if (member.sessionHistory !== undefined) {
+    if (!Array.isArray(member.sessionHistory)) {
+      throw corruptState(filePath, `${label}.sessionHistory must be an array when present`);
+    }
+    versions = [];
+    let previousVersion = 0;
+    member.sessionHistory.forEach((rawVersion, versionIndex) => {
+      const versionLabel = `${label}.sessionHistory[${versionIndex}]`;
+      const entry = stateObject(rawVersion, versionLabel, filePath);
+      if (
+        typeof entry.version !== 'number' ||
+        !Number.isInteger(entry.version) ||
+        entry.version < 1
+      ) {
+        throw corruptState(filePath, `${versionLabel}.version must be a positive integer`);
+      }
+      if (entry.version <= previousVersion) {
+        throw corruptState(
+          filePath,
+          `${label}.sessionHistory versions must be strictly increasing (got ${String(entry.version)} after ${previousVersion})`,
+        );
+      }
+      previousVersion = entry.version;
+      if (typeof entry.sessionId !== 'string' || entry.sessionId.length === 0) {
+        throw corruptState(filePath, `${versionLabel}.sessionId must be a non-empty string`);
+      }
+      if (
+        entry.worktreeCommit !== null &&
+        (typeof entry.worktreeCommit !== 'string' ||
+          !STATE_COMMIT_ANCHOR_RE.test(entry.worktreeCommit))
+      ) {
+        throw corruptState(
+          filePath,
+          `${versionLabel}.worktreeCommit must be null or 7-64 lower-case hex characters`,
+        );
+      }
+      if (entry.reason !== null && typeof entry.reason !== 'string') {
+        throw corruptState(filePath, `${versionLabel}.reason must be null or a string`);
+      }
+      if (typeof entry.createdAt !== 'string' || Number.isNaN(Date.parse(entry.createdAt))) {
+        throw corruptState(filePath, `${versionLabel}.createdAt must be an ISO-8601 string`);
+      }
+      versions?.push(entry);
+    });
+  }
+
+  if (member.activeVersion !== undefined) {
+    if (
+      typeof member.activeVersion !== 'number' ||
+      !Number.isInteger(member.activeVersion) ||
+      member.activeVersion < 1
+    ) {
+      throw corruptState(filePath, `${label}.activeVersion must be a positive integer`);
+    }
+    if (versions && versions.length > 0) {
+      const active = versions.find((entry) => entry.version === member.activeVersion);
+      if (!active) {
+        throw corruptState(
+          filePath,
+          `${label}.activeVersion ${String(member.activeVersion)} is not present in sessionHistory`,
+        );
+      }
+      if (typeof member.sessionId === 'string' && member.sessionId !== active.sessionId) {
+        throw corruptState(
+          filePath,
+          `${label}.sessionId does not match activeVersion ${String(member.activeVersion)}`,
+        );
+      }
+    }
   }
 }
 

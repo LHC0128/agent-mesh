@@ -16,7 +16,7 @@ import type {
 export interface SwarmIntentRecord {
   key: string;
   requestHash: string;
-  kind: 'post' | 'spawn';
+  kind: 'post' | 'spawn' | 'propose';
   seq: number;
   breakerSeqs: number[];
   plannedWakes: SwarmPlannedWake[];

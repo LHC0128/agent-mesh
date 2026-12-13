@@ -4,7 +4,9 @@
  */
 import { randomUUID } from 'node:crypto';
 import {
+  SWARM_COORDINATOR_NAME,
   SwarmError,
+  assertAutonomyMode,
   assertJoinGroupId,
   assertMemberName,
   assertPostBody,
@@ -12,11 +14,17 @@ import {
   permissionRank,
   sanitizeMemberSummary,
   summarizeBriefScope,
+  type SwarmApproveResult,
+  type SwarmAutonomyMode,
   type SwarmBoardMessage,
+  type SwarmDiscardResult,
+  type SwarmProposalResult,
+  type SwarmProposalUpdateInput,
   type SwarmJoinGroup,
   type SwarmMemberRecord,
   type SwarmMemberState,
   type SwarmRecord,
+  type SwarmSessionVersion,
   type SwarmPlannedWake,
   type SwarmSpawnInput,
   type SwarmSpawnResult,
@@ -32,6 +40,7 @@ import {
   cloneMember,
   cloneMessage,
   cloneSkipped,
+  cloneSwarm,
   cloneWake,
   type SwarmBoardMessageInput,
 } from './store-records.js';
@@ -61,6 +70,12 @@ export interface SwarmMemberDeps {
   readStructureEventsAfter(seq: number): SwarmStructureEvent[];
   /** Appends one roster topology change; the caller persists when it decides to. */
   appendStructureEvent(input: SwarmStructureEventInput): SwarmStructureEvent;
+  /** Registers the version row for a session that was just assigned to this member. */
+  ensureMemberSessionVersion(
+    name: string,
+    sessionId: string,
+    seed: { worktreeCommit: string | null; reason: string | null },
+  ): SwarmSessionVersion;
 }
 
 /** Member and join-group operations, split out of the store to keep each transition reviewable. */
@@ -68,38 +83,7 @@ export class SwarmMemberOps {
   constructor(private readonly deps: SwarmMemberDeps) {}
   async spawnMember(input: SwarmSpawnInput): Promise<SwarmSpawnResult> {
     this.deps.requireActive();
-    const parent = this.deps.getMember(input.caller);
-    if (parent.state === 'killed') {
-      throw new SwarmError('STATE_CONFLICT', `Member "${parent.name}" is killed and cannot spawn.`);
-    }
-    if (parent.depth >= 2) {
-      throw new SwarmError('DEPTH_LIMIT', 'Members at depth 2 cannot spawn further members.');
-    }
-    assertMemberName(input.name);
-    if (this.deps.membersByName.has(input.name)) {
-      throw new SwarmError('CONFLICT', `Member "${input.name}" already exists.`);
-    }
-    if (!this.deps.swarm.allowedAdapters.includes(input.adapterId)) {
-      throw new SwarmError(
-        'SCOPE_DENIED',
-        `Adapter "${input.adapterId}" is not in this swarm's allowed adapters: ${this.deps.swarm.allowedAdapters.join(', ')}.`,
-      );
-    }
-    if (
-      permissionRank(input.permission) > permissionRank(parent.permission) ||
-      permissionRank(input.permission) > permissionRank(this.deps.swarm.permissionCeiling)
-    ) {
-      throw new SwarmError(
-        'SCOPE_DENIED',
-        `Child permission "${input.permission}" exceeds the parent or swarm ceiling.`,
-      );
-    }
-    const workspaceMode = input.workspaceMode ?? 'inherit';
-    if (workspaceMode === 'worktree' && input.permission === 'read_only') {
-      throw new SwarmError('INVALID_REQUEST', 'read_only members cannot use an isolated worktree.');
-    }
-    const body = assertPostBody(input.brief);
-    const joinGroup = input.joinGroup !== undefined ? assertJoinGroupId(input.joinGroup) : undefined;
+    const { parent, workspaceMode, body, joinGroup } = this.validateSpawnTarget(input);
 
     const intentKey = input.idempotencyKey ? `${input.caller}:${input.idempotencyKey}` : null;
     const requestHash = intentKey
@@ -155,6 +139,8 @@ export class SwarmMemberOps {
       lastTurnHadExternalEvidence: true,
       sessionTurnCount: 0,
       scopeSummary: summarizeBriefScope(body) || null,
+      activeVersion: 1,
+      sessionHistory: [],
       lastError: null,
       createdAt: iso,
       updatedAt: iso,
@@ -187,9 +173,7 @@ export class SwarmMemberOps {
       this.registerJoinMembers(parent.name, joinGroup, [member.name]);
     }
 
-    const activeWorkers = this.deps.members.filter(
-      (m) => m.role === 'worker' && m.state !== 'killed',
-    ).length;
+    const activeWorkers = this.countActiveWorkers();
     this.deps.swarm.epochWakeLimit = Math.max(
       this.deps.swarm.epochWakeLimit,
       computeEpochWakeLimit(activeWorkers),
@@ -224,11 +208,463 @@ export class SwarmMemberOps {
     return result;
   }
 
+  private validateSpawnTarget(
+    input: SwarmSpawnInput,
+    options: { skipNameConflict?: boolean } = {},
+  ): {
+    parent: SwarmMemberRecord;
+    workspaceMode: 'inherit' | 'worktree';
+    body: string;
+    joinGroup: string | undefined;
+  } {
+    if (input.permission !== 'read_only' && input.permission !== 'workspace_full') {
+      throw new SwarmError('INVALID_REQUEST', `Unknown permission "${String(input.permission)}".`);
+    }
+    if (
+      input.workspaceMode !== undefined &&
+      input.workspaceMode !== 'inherit' &&
+      input.workspaceMode !== 'worktree'
+    ) {
+      throw new SwarmError(
+        'INVALID_REQUEST',
+        `Unknown workspace mode "${String(input.workspaceMode)}".`,
+      );
+    }
+    const parent = this.deps.getMember(input.caller);
+    if (parent.state === 'killed') {
+      throw new SwarmError('STATE_CONFLICT', `Member "${parent.name}" is killed and cannot spawn.`);
+    }
+    if (parent.depth >= 2) {
+      throw new SwarmError('DEPTH_LIMIT', 'Members at depth 2 cannot spawn further members.');
+    }
+    assertMemberName(input.name);
+    if (!options.skipNameConflict && this.deps.membersByName.has(input.name)) {
+      throw new SwarmError('CONFLICT', `Member "${input.name}" already exists.`);
+    }
+    if (!this.deps.swarm.allowedAdapters.includes(input.adapterId)) {
+      throw new SwarmError(
+        'SCOPE_DENIED',
+        `Adapter "${input.adapterId}" is not in this swarm's allowed adapters: ${this.deps.swarm.allowedAdapters.join(', ')}.`,
+      );
+    }
+    if (
+      permissionRank(input.permission) > permissionRank(parent.permission) ||
+      permissionRank(input.permission) > permissionRank(this.deps.swarm.permissionCeiling)
+    ) {
+      throw new SwarmError(
+        'SCOPE_DENIED',
+        `Child permission "${input.permission}" exceeds the parent or swarm ceiling.`,
+      );
+    }
+    const workspaceMode = input.workspaceMode ?? 'inherit';
+    if (workspaceMode === 'worktree' && input.permission === 'read_only') {
+      throw new SwarmError('INVALID_REQUEST', 'read_only members cannot use an isolated worktree.');
+    }
+    const body = assertPostBody(input.brief);
+    const joinGroup = input.joinGroup !== undefined ? assertJoinGroupId(input.joinGroup) : undefined;
+    return { parent, workspaceMode, body, joinGroup };
+  }
+
+  /**
+   * Records a proposed member instead of starting one: no ACP session, no worktree, no warm slot
+   * claim, no board post and no planned wake. Approval is the only path that can start it.
+   */
+  async proposeMember(input: SwarmSpawnInput): Promise<SwarmProposalResult> {
+    this.deps.requireActive();
+    // Names are checked after the idempotency replay so a retried proposal keeps returning its
+    // original result instead of colliding with the member it already created.
+    const { parent, workspaceMode, body, joinGroup } = this.validateSpawnTarget(input, {
+      skipNameConflict: true,
+    });
+
+    const intentKey = input.idempotencyKey ? `${input.caller}:${input.idempotencyKey}` : null;
+    const requestHash = intentKey
+      ? this.deps.hashRequest({
+          caller: input.caller,
+          name: input.name,
+          brief: body,
+          adapterId: input.adapterId,
+          model: input.model ?? null,
+          reasoningEffort: input.reasoningEffort ?? null,
+          permission: input.permission,
+          workspaceMode,
+          ...(joinGroup !== undefined ? { joinGroup } : {}),
+        })
+      : '';
+    if (intentKey) {
+      const existing = this.deps.intents.get(intentKey);
+      if (existing) {
+        if (existing.requestHash !== requestHash) {
+          throw new SwarmError(
+            'CONFLICT',
+            `Idempotency key "${input.idempotencyKey}" was already used with a different payload.`,
+          );
+        }
+        const current = existing.member
+          ? this.deps.membersByName.get(existing.member.name)
+          : undefined;
+        if (!current || current.state !== 'proposed') {
+          throw new SwarmError(
+            'STATE_CONFLICT',
+            `Proposal "${input.name}" is no longer pending; it was already approved or discarded.`,
+          );
+        }
+        return { member: cloneMember(current), joinGroup: current.joinGroup ?? null };
+      }
+    }
+
+    if (this.deps.membersByName.has(input.name)) {
+      throw new SwarmError('CONFLICT', `Member "${input.name}" already exists.`);
+    }
+
+    const iso = this.deps.now().toISOString();
+    const headSeq = this.deps.swarm.boardHeadSeq;
+    const member: SwarmMemberRecord = {
+      name: input.name,
+      memberId: `sm_${randomUUID().replace(/-/g, '').slice(0, 16)}`,
+      role: 'worker',
+      depth: (parent.depth + 1) as 1 | 2,
+      spawnedBy: parent.name,
+      adapterId: input.adapterId,
+      model: input.model ?? null,
+      reasoningEffort: input.reasoningEffort ?? null,
+      permission: input.permission,
+      workspaceMode,
+      sessionId: null,
+      worktreePath: null,
+      branch: null,
+      state: 'proposed',
+      deliveredSeq: headSeq,
+      ackedSeq: headSeq,
+      pendingWakeSeq: headSeq,
+      wakeCountedSeq: headSeq,
+      recentWakeAt: [],
+      lastTurnHadExternalEvidence: true,
+      sessionTurnCount: 0,
+      scopeSummary: summarizeBriefScope(body) || null,
+      brief: body,
+      joinGroup: joinGroup ?? null,
+      activeVersion: 1,
+      sessionHistory: [],
+      lastError: null,
+      createdAt: iso,
+      updatedAt: iso,
+    };
+    this.deps.members.push(member);
+    this.deps.membersByName.set(member.name, member);
+    // #9: recording a proposal is a roster topology change too; the member never runs a turn
+    // before approval, so its cursor starts past its own proposal.
+    const proposedEvent = this.deps.appendStructureEvent({
+      kind: 'proposed',
+      memberName: member.name,
+      role: member.role,
+      adapterId: member.adapterId,
+    });
+    member.structureSeenSeq = proposedEvent.seq;
+    if (intentKey) {
+      const record: SwarmIntentRecord = {
+        key: intentKey,
+        requestHash,
+        kind: 'propose',
+        seq: headSeq,
+        breakerSeqs: [],
+        plannedWakes: [],
+        skipped: [],
+        breakers: [],
+        warnings: [],
+        member: cloneMember(member),
+      };
+      this.deps.intents.set(intentKey, record);
+    }
+    this.deps.markDirty();
+    await this.deps.persist();
+    return { member: cloneMember(member), joinGroup: member.joinGroup ?? null };
+  }
+
+  /** Edits a still-unapproved proposal; every non-proposed target is a state conflict. */
+  async updateProposedMember(
+    name: string,
+    patch: SwarmProposalUpdateInput,
+  ): Promise<SwarmMemberRecord> {
+    this.deps.requireActive();
+    const member = this.deps.getMember(name);
+    if (member.state !== 'proposed') {
+      throw new SwarmError(
+        'STATE_CONFLICT',
+        `Member "${name}" is not a pending proposal (state: ${member.state}).`,
+      );
+    }
+    if (patch.brief !== undefined) {
+      const body = assertPostBody(patch.brief);
+      member.brief = body;
+      member.scopeSummary = summarizeBriefScope(body) || null;
+    }
+    if (patch.adapterId !== undefined) {
+      const adapterId = patch.adapterId.trim();
+      if (!adapterId) {
+        throw new SwarmError('INVALID_REQUEST', 'Proposal adapterId must not be empty.');
+      }
+      if (!this.deps.swarm.allowedAdapters.includes(adapterId)) {
+        throw new SwarmError(
+          'SCOPE_DENIED',
+          `Adapter "${adapterId}" is not in this swarm's allowed adapters: ${this.deps.swarm.allowedAdapters.join(', ')}.`,
+        );
+      }
+      member.adapterId = adapterId;
+    }
+    if (patch.permission !== undefined) {
+      if (patch.permission !== 'read_only' && patch.permission !== 'workspace_full') {
+        throw new SwarmError('INVALID_REQUEST', `Unknown permission "${String(patch.permission)}".`);
+      }
+      const parent = member.spawnedBy
+        ? this.deps.membersByName.get(member.spawnedBy)
+        : undefined;
+      if (
+        (parent && permissionRank(patch.permission) > permissionRank(parent.permission)) ||
+        permissionRank(patch.permission) > permissionRank(this.deps.swarm.permissionCeiling)
+      ) {
+        throw new SwarmError(
+          'SCOPE_DENIED',
+          `Proposal permission "${patch.permission}" exceeds the parent or swarm ceiling.`,
+        );
+      }
+      member.permission = patch.permission;
+    }
+    if (patch.workspaceMode !== undefined) {
+      if (patch.workspaceMode !== 'inherit' && patch.workspaceMode !== 'worktree') {
+        throw new SwarmError(
+          'INVALID_REQUEST',
+          `Unknown workspace mode "${String(patch.workspaceMode)}".`,
+        );
+      }
+      member.workspaceMode = patch.workspaceMode;
+    }
+    if (member.workspaceMode === 'worktree' && member.permission === 'read_only') {
+      throw new SwarmError('INVALID_REQUEST', 'read_only members cannot use an isolated worktree.');
+    }
+    if (patch.model !== undefined) {
+      const model = patch.model === null ? '' : patch.model.trim();
+      member.model = model || null;
+    }
+    if (patch.reasoningEffort !== undefined) {
+      const effort =
+        patch.reasoningEffort === null ? '' : patch.reasoningEffort.trim();
+      member.reasoningEffort = effort || null;
+    }
+    member.updatedAt = this.deps.now().toISOString();
+    this.deps.markDirty();
+    await this.deps.persist();
+    return cloneMember(member);
+  }
+
+  /**
+   * Approves pending proposals. start posts each brief, registers its Fork-Join barrier and
+   * plans the first wake; waiting parks the member (no board post, no wake, no budget spent).
+   */
+  async approveProposedMembers(
+    names: string[] | undefined,
+    mode: 'start' | 'waiting',
+  ): Promise<SwarmApproveResult> {
+    this.deps.requireActive();
+    if (mode !== 'start' && mode !== 'waiting') {
+      throw new SwarmError('INVALID_REQUEST', `Unknown approval mode "${String(mode)}".`);
+    }
+    const targets = this.resolveProposalTargets(names);
+    const briefMessages: SwarmBoardMessage[] = [];
+    const plannedWakes: SwarmPlannedWake[] = [];
+    const skipped: SwarmApproveResult['skipped'] = [];
+    const joinGroupIds = new Set<string>();
+    const iso = this.deps.now().toISOString();
+
+    for (const member of targets) {
+      member.state = mode === 'start' ? 'spawning' : 'waiting';
+      member.updatedAt = iso;
+      this.deps.appendStructureEvent({
+        kind: 'approved',
+        memberName: member.name,
+        role: member.role,
+        adapterId: member.adapterId,
+        detail: mode === 'start' ? 'approved: starting' : 'approved: parked waiting',
+      });
+      if (mode === 'waiting') continue;
+      const body = assertPostBody(member.brief ?? '');
+      const sender = member.spawnedBy ?? SWARM_COORDINATOR_NAME;
+      const senderMember = this.deps.membersByName.get(sender);
+      const brief = this.deps.createMessage({
+        sender,
+        senderDepth: senderMember?.depth ?? 0,
+        kind: 'brief',
+        priority: 'normal',
+        mentions: [member.name],
+        replyToSeq: null,
+        body,
+      });
+      const entry = this.deps.appendMessage(brief);
+      const routed = this.deps.route(entry.message, false);
+      briefMessages.push(cloneMessage(entry.message));
+      plannedWakes.push(...routed.planned.map(cloneWake));
+      skipped.push(...routed.skipped.map(cloneSkipped));
+      if (member.joinGroup && routed.planned.length > 0) {
+        this.registerJoinMembers(sender, member.joinGroup, [member.name]);
+        joinGroupIds.add(member.joinGroup);
+      }
+    }
+
+    if (mode === 'start') {
+      const activeWorkers = this.countActiveWorkers();
+      this.deps.swarm.epochWakeLimit = Math.max(
+        this.deps.swarm.epochWakeLimit,
+        computeEpochWakeLimit(activeWorkers),
+      );
+    }
+    this.deps.markDirty();
+    await this.deps.persist();
+    return {
+      approved: targets.map(cloneMember),
+      briefMessages,
+      plannedWakes,
+      skipped,
+      joinGroupIds: Array.from(joinGroupIds),
+    };
+  }
+
+  /**
+   * Atomically removes pending proposals (or parked manual_step members) and, when feedback is
+   * attached, posts it back to the proposer as a directive so the coordinator can re-plan.
+   */
+  async discardProposedMembers(
+    names: string[] | undefined,
+    feedback: string | null | undefined,
+  ): Promise<SwarmDiscardResult> {
+    this.deps.requireActive();
+    const targets = this.resolveProposalTargets(names);
+    const discarded = targets.map(cloneMember);
+    const spawners = new Set(
+      targets
+        .map((member) => member.spawnedBy)
+        .filter((name): name is string => Boolean(name)),
+    );
+    const recipient =
+      spawners.size === 1 ? Array.from(spawners)[0] : SWARM_COORDINATOR_NAME;
+    const trimmedFeedback = (feedback ?? '').trim();
+    const directiveBody = trimmedFeedback
+      ? assertPostBody(
+          `提案已被驳回：${discarded.map((member) => member.name).join(', ')}。\n修改意见：${trimmedFeedback}`,
+        )
+      : null;
+
+    const namesToRemove = new Set(discarded.map((member) => member.name));
+    this.deps.members.splice(
+      0,
+      this.deps.members.length,
+      ...this.deps.members.filter((member) => !namesToRemove.has(member.name)),
+    );
+    for (const name of namesToRemove) this.deps.membersByName.delete(name);
+    for (const group of this.deps.joinGroups) {
+      group.pendingMembers = group.pendingMembers.filter((name) => !namesToRemove.has(name));
+      group.completedMembers = group.completedMembers.filter((name) => !namesToRemove.has(name));
+    }
+    // #9: a discarded proposal leaves the roster, so other members learn it from the next delta.
+    for (const member of discarded) {
+      this.deps.appendStructureEvent({
+        kind: 'retired',
+        memberName: member.name,
+        role: member.role,
+        adapterId: member.adapterId,
+        detail: 'proposal discarded by the operator',
+      });
+    }
+
+    let directiveMessage: SwarmBoardMessage | null = null;
+    const plannedWakes: SwarmPlannedWake[] = [];
+    const skipped: SwarmDiscardResult['skipped'] = [];
+    if (directiveBody) {
+      const message = this.deps.createMessage({
+        sender: null,
+        senderDepth: null,
+        kind: 'directive',
+        priority: 'normal',
+        mentions: [recipient],
+        replyToSeq: null,
+        body: directiveBody,
+      });
+      const routed = this.deps.route(message, true);
+      const entry = this.deps.appendMessage(message);
+      directiveMessage = cloneMessage(entry.message);
+      plannedWakes.push(...routed.planned.map(cloneWake));
+      skipped.push(...routed.skipped.map(cloneSkipped));
+    }
+    this.deps.markDirty();
+    await this.deps.persist();
+    return { discarded, directiveMessage, plannedWakes, skipped };
+  }
+
+  /** Switches the operator autonomy gate; existing members keep their current lifecycle. */
+  async setAutonomyMode(mode: SwarmAutonomyMode): Promise<SwarmRecord> {
+    const next = assertAutonomyMode(mode);
+    this.deps.swarm.autonomyMode = next;
+    this.deps.swarm.updatedAt = this.deps.now().toISOString();
+    this.deps.markDirty();
+    await this.deps.persist();
+    return cloneSwarm(this.deps.swarm);
+  }
+
+  private countActiveWorkers(): number {
+    return this.deps.members.filter(
+      (member) =>
+        member.role === 'worker' &&
+        member.state !== 'killed' &&
+        member.state !== 'proposed',
+    ).length;
+  }
+
+  /** A pending proposal is either untouched (`proposed`) or parked by a manual_step approval. */
+  private resolveProposalTargets(names: string[] | undefined): SwarmMemberRecord[] {
+    const isTarget = (member: SwarmMemberRecord): boolean =>
+      member.state === 'proposed' ||
+      (member.state === 'waiting' && !member.sessionId && Boolean(member.brief));
+    if (names === undefined) {
+      const targets = this.deps.members.filter(isTarget);
+      if (targets.length === 0) {
+        throw new SwarmError('STATE_CONFLICT', 'There is no pending proposal.');
+      }
+      return targets;
+    }
+    if (names.length === 0) {
+      throw new SwarmError('INVALID_REQUEST', 'Proposal names must not be an empty list.');
+    }
+    const targets: SwarmMemberRecord[] = [];
+    for (const raw of names) {
+      const name = raw.trim();
+      if (!name) {
+        throw new SwarmError('INVALID_REQUEST', 'Proposal names must not be empty.');
+      }
+      const member = this.deps.membersByName.get(name);
+      if (!member) {
+        throw new SwarmError('NOT_FOUND', `Unknown proposal "${name}".`);
+      }
+      if (!isTarget(member)) {
+        throw new SwarmError(
+          'STATE_CONFLICT',
+          `Member "${name}" is not a pending proposal (state: ${member.state}).`,
+        );
+      }
+      if (!targets.includes(member)) targets.push(member);
+    }
+    return targets;
+  }
+
   async beginTurn(name: string): Promise<SwarmTurnEnvelope | null> {
     this.deps.requireActive();
     const member = this.deps.getMember(name);
     if (member.state === 'killed') {
       throw new SwarmError('STATE_CONFLICT', `Member "${name}" is killed.`);
+    }
+    if (member.state === 'proposed') {
+      throw new SwarmError(
+        'STATE_CONFLICT',
+        `Member "${name}" is a pending proposal and cannot run a turn.`,
+      );
     }
     if (member.state === 'working') {
       return null;
@@ -317,7 +753,15 @@ export class SwarmMemberOps {
 
   async setMemberSession(
     name: string,
-    session: { sessionId?: string | null; worktreePath?: string | null; branch?: string | null },
+    session: {
+      sessionId?: string | null;
+      worktreePath?: string | null;
+      branch?: string | null;
+      /** Commit anchor captured when this attempt starts (rollover), otherwise null. */
+      worktreeCommit?: string | null;
+      /** Why this attempt was created (rollover), otherwise null. */
+      reason?: string | null;
+    },
   ): Promise<SwarmMemberRecord> {
     const member = this.deps.getMember(name);
     if (session.sessionId !== undefined) {
@@ -325,6 +769,12 @@ export class SwarmMemberOps {
         member.sessionTurnCount = 0;
       }
       member.sessionId = session.sessionId;
+      if (session.sessionId) {
+        this.deps.ensureMemberSessionVersion(name, session.sessionId, {
+          worktreeCommit: session.worktreeCommit ?? null,
+          reason: session.reason ?? null,
+        });
+      }
     }
     if (session.worktreePath !== undefined) member.worktreePath = session.worktreePath;
     if (session.branch !== undefined) member.branch = session.branch;

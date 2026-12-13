@@ -317,6 +317,7 @@ ${data.diffText || "(暂无代码变更)"}`;
     queued: "warn",
     working: "warn",
     waiting: "muted",
+    proposed: "muted",
     failed: "err",
     killed: "muted"
   };
@@ -336,6 +337,7 @@ ${data.diffText || "(暂无代码变更)"}`;
     queued: "排队中",
     working: "工作中",
     waiting: "待命",
+    proposed: "提案待审",
     failed: "失败",
     killed: "已终止"
   };
@@ -768,6 +770,14 @@ body[data-ds-dark-theme]{
 .am-topo-roster-item{display:flex;align-items:flex-start;gap:8px;width:100%;padding:6px 8px;border-radius:var(--am-radius-sm);border:0.5px solid transparent;background:transparent;text-align:left;cursor:pointer;transition:background .12s,border-color .12s}
 .am-topo-roster-item:hover{background:var(--am-fill-subtle);border-color:var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
 .am-topo-roster-item[data-selected="true"]{background:var(--am-fill-strong);border-color:var(--dsw-alias-border-l2,rgba(128,128,128,.28))}
+.am-topo-roster-item[data-proposed="true"]{border:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.5));opacity:.85}
+.am-topo-node[data-state=proposed]{opacity:.72}
+.am-topo-node[data-state=proposed] .am-topo-avatar-bg{stroke:rgba(156,163,175,.8);stroke-dasharray:4 3}
+.am-proposal-panel{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.42));border-radius:var(--am-radius-md);background:var(--am-fill-subtle)}
+.am-proposal-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.am-proposal-card{display:flex;flex-direction:column;gap:5px;padding:7px 9px;border:1px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.45));border-radius:var(--am-radius-sm);background:transparent}
+.am-proposal-brief{font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563);overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;white-space:pre-wrap}
+.am-tree-row[data-proposed="true"]{border:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.48));background:var(--am-fill-subtle);opacity:.88}
 .am-topo-roster-dot{width:7px;height:7px;border-radius:50%;margin-top:5px;flex:none}
 .am-topo-roster-main{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
 .am-topo-roster-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:var(--am-text-xs)}
@@ -1925,6 +1935,19 @@ button.am-board-pill:hover{filter:brightness(.96)}
   __name(skillCatalogStatusNode, "skillCatalogStatusNode");
 
   // packages/dsh-plugin-agent-mesh/ui/src/store.ts
+  function memberVersionKey(swarmId, memberName) {
+    return `${swarmId}:${memberName}`;
+  }
+  __name(memberVersionKey, "memberVersionKey");
+  function memberVersionTranscriptKey(swarmId, memberName, version) {
+    return `${memberVersionKey(swarmId, memberName)}:${version}`;
+  }
+  __name(memberVersionTranscriptKey, "memberVersionTranscriptKey");
+  function findSwarmMember(swarms, swarmId, memberName) {
+    const detail = swarms.find((entry) => entry.swarm.id === swarmId);
+    return detail?.members.find((member) => member.name === memberName) ?? null;
+  }
+  __name(findSwarmMember, "findSwarmMember");
   var store = {
     adapters: [],
     settings: null,
@@ -1974,6 +1997,10 @@ button.am-board-pill:hover{filter:brightness(.96)}
     heroAnchors: /* @__PURE__ */ new Map(),
     sessionFeedBySessionId: /* @__PURE__ */ new Map(),
     hydratedFeedSessions: /* @__PURE__ */ new Set(),
+    memberVersionSelection: /* @__PURE__ */ new Map(),
+    memberVersionTranscripts: /* @__PURE__ */ new Map(),
+    memberVersionLoading: /* @__PURE__ */ new Set(),
+    memberVersionErrors: /* @__PURE__ */ new Map(),
     transcriptsLoaded: false,
     transcriptsLoading: null,
     swarms: [],
@@ -2421,6 +2448,69 @@ button.am-board-pill:hover{filter:brightness(.96)}
         this.hydratedFeedSessions.delete(sessionId);
       }
     },
+    /** Selected historical version, or the member's active version when none is pinned. */
+    selectedMemberVersion(swarmId, memberName) {
+      const member = findSwarmMember(this.swarms, swarmId, memberName);
+      return this.memberVersionSelection.get(memberVersionKey(swarmId, memberName)) ?? member?.activeVersion ?? 1;
+    },
+    /**
+     * Pins the read-only view of one member to a historical version. Selecting the active version
+     * clears the pin and restores the live feed; no ACP call is ever made from this path.
+     */
+    selectMemberVersion(swarmId, memberName, version) {
+      const member = findSwarmMember(this.swarms, swarmId, memberName);
+      if (!member || !Number.isInteger(version) || version < 1) return;
+      const activeVersion = member.activeVersion ?? 1;
+      if (!(member.sessionHistory ?? []).some((entry) => entry.version === version)) return;
+      const key = memberVersionKey(swarmId, memberName);
+      if (version === activeVersion) this.memberVersionSelection.delete(key);
+      else this.memberVersionSelection.set(key, version);
+      this.notify();
+      if (version !== activeVersion) {
+        void this.loadMemberVersion(swarmId, memberName, version);
+      } else if (member.sessionId) {
+        void this.loadSessionHistory(member.sessionId);
+      }
+    },
+    /** Read-only projection for the activity tab; null while the active (live) version is selected. */
+    memberHistoryView(swarmId, memberName) {
+      const member = findSwarmMember(this.swarms, swarmId, memberName);
+      if (!member) return null;
+      const selectedVersion = this.selectedMemberVersion(swarmId, memberName);
+      if (selectedVersion === (member.activeVersion ?? 1)) return null;
+      const meta = (member.sessionHistory ?? []).find((entry) => entry.version === selectedVersion);
+      if (!meta) return null;
+      const key = memberVersionTranscriptKey(swarmId, memberName, selectedVersion);
+      const transcript = this.memberVersionTranscripts.get(key);
+      return {
+        version: selectedVersion,
+        sessionId: transcript?.sessionId ?? meta.sessionId,
+        worktreeCommit: transcript?.worktreeCommit ?? meta.worktreeCommit,
+        reason: transcript?.reason ?? meta.reason,
+        createdAt: transcript?.createdAt ?? meta.createdAt,
+        loading: this.memberVersionLoading.has(key),
+        error: this.memberVersionErrors.get(key) || "",
+        events: transcript?.events ?? []
+      };
+    },
+    async loadMemberVersion(swarmId, memberName, version) {
+      const key = memberVersionTranscriptKey(swarmId, memberName, version);
+      if (this.memberVersionTranscripts.has(key) || this.memberVersionLoading.has(key)) return;
+      this.memberVersionLoading.add(key);
+      this.memberVersionErrors.delete(key);
+      this.notify();
+      try {
+        const data = await apiJson(
+          `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/members/${encodeURIComponent(memberName)}/versions/${version}`
+        );
+        this.memberVersionTranscripts.set(key, data);
+      } catch (error) {
+        this.memberVersionErrors.set(key, describeError(error, "读取历史版本失败"));
+      } finally {
+        this.memberVersionLoading.delete(key);
+        this.notify();
+      }
+    },
     /**
      * Every state snapshot is lite, and lite strips binding messages. A page that was reloaded or
      * reopened therefore starts with no transcript in memory while the conversation still sits on
@@ -2503,6 +2593,13 @@ button.am-board-pill:hover{filter:brightness(.96)}
       if (!entry) return false;
       if (ev.type === "swarm_member_state") {
         if (!this.patchSwarmMember(swarmId, ev.member)) return false;
+      } else if (ev.type === "swarm_member_rollover") {
+        if (!this.patchSwarmMember(swarmId, ev.member)) return false;
+        const key = memberVersionKey(swarmId, ev.member.name);
+        this.memberVersionSelection.delete(key);
+        for (const transcriptKey of Array.from(this.memberVersionTranscripts.keys())) {
+          if (transcriptKey.startsWith(`${key}:`)) this.memberVersionTranscripts.delete(transcriptKey);
+        }
       } else if (ev.type === "swarm_board_posted") {
         const seen = new Set(entry.board.map((post) => post.seq));
         const added = [ev.message, ...ev.breakerMessages || []].filter(
@@ -2512,6 +2609,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
           board: [...entry.board, ...added],
           swarm: { ...entry.swarm, boardHeadSeq: ev.boardHeadSeq ?? entry.swarm.boardHeadSeq }
         });
+      } else if (ev.type === "swarm_autonomy") {
+        this.patchSwarm(swarmId, { swarm: ev.swarm });
       } else if (ev.type === "swarm_budget") {
         this.patchSwarm(swarmId, {
           budget: ev.budget,
@@ -3437,6 +3536,15 @@ button.am-board-pill:hover{filter:brightness(.96)}
     return depth === 0 ? "协调者" : depth === 1 ? "成员" : "子 Agent";
   }
   __name(depthLabel, "depthLabel");
+  var AUTONOMY_LABELS = {
+    autonomous: "全自动",
+    supervised: "受控 · 提案待批",
+    manual_step: "手动 · 批准停驻"
+  };
+  function autonomyLabel(mode) {
+    return AUTONOMY_LABELS[mode || "autonomous"] || AUTONOMY_LABELS.autonomous;
+  }
+  __name(autonomyLabel, "autonomyLabel");
 
   // packages/dsh-plugin-agent-mesh/ui/src/swarm-signals.ts
   function memberSignals(member, detail, s) {
@@ -3510,6 +3618,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
     waiting: { label: "待命中", color: "#22c55e" },
     queued: { label: "等待中", color: "#6b7280" },
     spawning: { label: "启动中", color: "#f59e0b" },
+    proposed: { label: "提案待审", color: "#9ca3af" },
     failed: { label: "失败", color: "#dc2626" },
     killed: { label: "已终止", color: "#9ca3af" }
   };
@@ -4094,6 +4203,12 @@ button.am-board-pill:hover{filter:brightness(.96)}
     const [picked, setPicked] = React.useState("");
     const [excluded, setExcluded] = React.useState([]);
     const [draftGoal, setDraftGoal] = React.useState(null);
+    const [autonomyMode, setAutonomyMode] = React.useState("autonomous");
+    const pickAutonomy = /* @__PURE__ */ __name((value) => {
+      if (value === "autonomous" || value === "supervised" || value === "manual_step") {
+        setAutonomyMode(value);
+      }
+    }, "pickAutonomy");
     const [pending, setPending] = React.useState(false);
     const adapters = s.adapters.filter((adapter) => adapter.found && adapter.enabled);
     const defaultAdapterOption = adapters[0] ? `adapter:${adapters[0].id}` : "";
@@ -4109,11 +4224,13 @@ button.am-board-pill:hover{filter:brightness(.96)}
           coordinatorAdapterId: coordinatorChoice.slice("adapter:".length),
           ...resolveSessionCwd(appCtx, current) ? { cwd: resolveSessionCwd(appCtx, current) } : {},
           goal: goal.trim(),
-          allowedAdapters: allowed
+          allowedAdapters: allowed,
+          autonomyMode
         } : {
           coordinatorSessionId: coordinatorChoice,
           goal: goal.trim(),
-          allowedAdapters: allowed
+          allowedAdapters: allowed,
+          autonomyMode
         };
         await s.startSwarm(payload);
         setDraftGoal("");
@@ -4159,6 +4276,24 @@ button.am-board-pill:hover{filter:brightness(.96)}
               `新建 · ${displayAdapterName(adapter.id, adapter.title)}`
             )
           )
+        )
+      ),
+      h(
+        "label",
+        { className: "am-field" },
+        "自主度",
+        h(
+          "select",
+          {
+            className: "am-select",
+            "data-role": "autonomy",
+            value: autonomyMode,
+            title: "决定成员派发是直接开工，还是先落成需要你审查的灰色提案",
+            onChange: /* @__PURE__ */ __name((event) => pickAutonomy(event.target.value), "onChange")
+          },
+          h("option", { value: "autonomous" }, `${AUTONOMY_LABELS.autonomous}（直接开工）`),
+          h("option", { value: "supervised" }, `${AUTONOMY_LABELS.supervised}（批准后启动）`),
+          h("option", { value: "manual_step" }, `${AUTONOMY_LABELS.manual_step}（批准后停驻）`)
         )
       ),
       h(
@@ -7026,6 +7161,67 @@ ${newText.slice(0, 4e3)}`);
   }
   __name(SkillBoardTab, "SkillBoardTab");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/swarm-history.ts
+  function buildHistoryFeed(events, sessionId) {
+    const feed = [];
+    let seq = 0;
+    const nextId = /* @__PURE__ */ __name(() => `history-${sessionId}-${++seq}`, "nextId");
+    const appendText = /* @__PURE__ */ __name((role, text) => {
+      const last = feed[feed.length - 1];
+      if (last && last.role === role) {
+        feed[feed.length - 1] = { ...last, text: last.text + text };
+        return;
+      }
+      feed.push({ id: nextId(), role, text });
+    }, "appendText");
+    for (const event of events) {
+      switch (event.type) {
+        case "thought_delta":
+          appendText("thought", event.text);
+          break;
+        case "text_delta":
+          appendText("assistant", event.text);
+          break;
+        case "tool_call":
+          feed.push({
+            id: event.toolCallId || nextId(),
+            role: "tool",
+            text: event.title || event.kind || "工具调用",
+            toolCallId: event.toolCallId,
+            ...event.status ? { status: event.status } : {},
+            ...event.kind ? { kind: event.kind } : {},
+            ...event.content ? { content: event.content } : {}
+          });
+          break;
+        case "tool_update": {
+          const index = feed.findIndex(
+            (message) => message.role === "tool" && message.toolCallId === event.toolCallId
+          );
+          if (index >= 0) {
+            feed[index] = {
+              ...feed[index],
+              ...event.title ? { text: event.title } : {},
+              ...event.status ? { status: event.status } : {},
+              ...event.content ? { content: event.content } : {}
+            };
+          }
+          break;
+        }
+        case "permission_requested":
+          feed.push({ id: nextId(), role: "tool", text: `等待授权：${event.title}`, status: "pending" });
+          break;
+        default:
+          break;
+      }
+    }
+    return feed;
+  }
+  __name(buildHistoryFeed, "buildHistoryFeed");
+  function shortCommit(commit) {
+    return commit ? commit.slice(0, 12) : "未捕获";
+  }
+  __name(shortCommit, "shortCommit");
+
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-activity-tab.ts
   function SwarmActivityTab(props) {
     const {
@@ -7036,11 +7232,19 @@ ${newText.slice(0, 4e3)}`);
       postText,
       setPostText,
       pending,
+      selectedVersion,
+      versionView,
+      versionFeed,
+      onSelectVersion,
       sendPost,
       inspectMember,
       openMemberDiff,
       diffState
     } = props;
+    const versions = inspectedMember?.sessionHistory ?? [];
+    const activeVersion = inspectedMember?.activeVersion ?? 1;
+    const viewedVersion = versions.some((entry) => entry.version === selectedVersion) ? selectedVersion : activeVersion;
+    const history = versionView;
     return h(
       "div",
       { className: "am-dock-body" },
@@ -7079,17 +7283,39 @@ ${newText.slice(0, 4e3)}`);
               h(AgentFace, { adapterId: inspectedMember.adapterId, size: 18 }),
               `@${inspectedMember.name}`,
               h("span", { className: "am-tag" }, depthLabel(inspectedMember.depth)),
-              h(StatusPill, { status: inspectedMember.state })
+              h(StatusPill, { status: inspectedMember.state }),
+              history ? h("span", { className: "am-tag" }, `只读 v${history.version}`) : null
             ),
-            inspectedMember.branch && inspectedMember.sessionId ? h(
-              "button",
-              {
-                type: "button",
-                className: "am-btn tiny",
-                onClick: /* @__PURE__ */ __name(() => openMemberDiff(inspectedMember), "onClick")
-              },
-              "Diff"
-            ) : null
+            h(
+              "div",
+              { className: "am-ctrl-group", style: { flexWrap: "nowrap" } },
+              versions.length > 0 ? h(
+                "select",
+                {
+                  className: "am-select am-version-select",
+                  style: { maxWidth: "150px" },
+                  title: "切换会话版本：历史版本只读回看，不触发任何 ACP 调用",
+                  value: String(viewedVersion),
+                  onChange: /* @__PURE__ */ __name((e) => onSelectVersion(inspectedMember.name, Number(e.target.value)), "onChange")
+                },
+                ...versions.map(
+                  (entry) => h(
+                    "option",
+                    { key: entry.version, value: String(entry.version) },
+                    `v${entry.version}${entry.version === activeVersion ? " · 当前" : " · 只读"}`
+                  )
+                )
+              ) : null,
+              !history && inspectedMember.branch && inspectedMember.sessionId ? h(
+                "button",
+                {
+                  type: "button",
+                  className: "am-btn tiny",
+                  onClick: /* @__PURE__ */ __name(() => openMemberDiff(inspectedMember), "onClick")
+                },
+                "Diff"
+              ) : null
+            )
           ),
           h(
             "div",
@@ -7103,44 +7329,64 @@ ${newText.slice(0, 4e3)}`);
             ].filter(Boolean).join(" · ")
           )
         ),
-        inspectedPlan.length > 0 ? h(PlanBlock, { entries: inspectedPlan }) : null,
-        diffState.member === inspectedMember.name && diffState.text ? h("pre", { className: "am-diff-box" }, diffState.text) : null,
-        inspectedFeed.length > 0 ? h(TranscriptView, {
-          messages: inspectedFeed,
-          adapterId: inspectedMember.adapterId,
-          pair: inspectedMember.sessionId || inspectedMember.name,
-          streamScope: inspectedMember.sessionId ? `feed:${inspectedMember.sessionId}` : void 0,
-          className: "am-mesh-body"
-        }) : h(
-          "div",
-          { className: "am-empty-card" },
-          inspectedMember.sessionId ? "暂无实时输出记录，成员开始工作后会在这里实时流式展示工具调用与回复。" : "该成员尚未建立活动会话。"
-        ),
-        h(
-          "div",
-          { className: "am-ctrl-group", style: { flexWrap: "nowrap", flex: "none" } },
-          h("input", {
-            className: "am-input",
-            style: { flex: "1", minWidth: "100px", height: "28px" },
-            value: postText,
-            placeholder: `直接 @${inspectedMember.name} 追加指令…`,
-            onChange: /* @__PURE__ */ __name((e) => setPostText(e.target.value), "onChange"),
-            onKeyDown: /* @__PURE__ */ __name((e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent?.isComposing) {
-                e.preventDefault();
-                if (postText.trim()) void sendPost(inspectedMember.name);
-              }
-            }, "onKeyDown")
-          }),
+        history ? h(
+          React.Fragment,
+          null,
           h(
-            "button",
-            {
-              type: "button",
-              className: "am-btn tiny primary",
-              disabled: Boolean(pending) || !postText.trim(),
-              onClick: /* @__PURE__ */ __name(() => void sendPost(inspectedMember.name), "onClick")
-            },
-            "发送"
+            "div",
+            { className: "am-history-banner", style: { padding: "6px 8px" } },
+            `只读回看 v${history.version} · commit ${shortCommit(history.worktreeCommit)}`,
+            history.reason ? ` · 原因：${history.reason}` : "",
+            ` · ${history.createdAt}`
+          ),
+          history.loading ? h("div", { className: "am-empty-card" }, "正在读取历史对话记录…") : history.error ? h("div", { className: "am-empty-card" }, `无法读取历史记录：${history.error}`) : versionFeed.length > 0 ? h(TranscriptView, {
+            messages: versionFeed,
+            adapterId: inspectedMember.adapterId,
+            pair: `history:${history.sessionId}`,
+            className: "am-mesh-body"
+          }) : h("div", { className: "am-empty-card" }, "该版本没有已保存的对话记录。")
+        ) : h(
+          React.Fragment,
+          null,
+          inspectedPlan.length > 0 ? h(PlanBlock, { entries: inspectedPlan }) : null,
+          diffState.member === inspectedMember.name && diffState.text ? h("pre", { className: "am-diff-box" }, diffState.text) : null,
+          inspectedFeed.length > 0 ? h(TranscriptView, {
+            messages: inspectedFeed,
+            adapterId: inspectedMember.adapterId,
+            pair: inspectedMember.sessionId || inspectedMember.name,
+            ...inspectedMember.sessionId ? { streamScope: `feed:${inspectedMember.sessionId}` } : {},
+            className: "am-mesh-body"
+          }) : h(
+            "div",
+            { className: "am-empty-card" },
+            inspectedMember.sessionId ? "暂无实时输出记录，成员开始工作后会在这里实时流式展示工具调用与回复。" : "该成员尚未建立活动会话。"
+          ),
+          h(
+            "div",
+            { className: "am-ctrl-group", style: { flexWrap: "nowrap", flex: "none" } },
+            h("input", {
+              className: "am-input",
+              style: { flex: "1", minWidth: "100px", height: "28px" },
+              value: postText,
+              placeholder: `直接 @${inspectedMember.name} 追加指令…`,
+              onChange: /* @__PURE__ */ __name((e) => setPostText(e.target.value), "onChange"),
+              onKeyDown: /* @__PURE__ */ __name((e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent?.isComposing) {
+                  e.preventDefault();
+                  if (postText.trim()) void sendPost(inspectedMember.name);
+                }
+              }, "onKeyDown")
+            }),
+            h(
+              "button",
+              {
+                type: "button",
+                className: "am-btn tiny primary",
+                disabled: Boolean(pending) || !postText.trim(),
+                onClick: /* @__PURE__ */ __name(() => void sendPost(inspectedMember.name), "onClick")
+              },
+              "发送"
+            )
           )
         )
       ) : null
@@ -7335,8 +7581,11 @@ ${newText.slice(0, 4e3)}`);
       setGoalExpanded,
       diffState,
       setDiffState,
-      inspectMember
+      inspectMember,
+      proposals
     } = props;
+    const proposedMembers = proposals.proposedMembers;
+    const parkedMembers = proposals.parkedMembers;
     const goalText = String(swarm.goal || "").trim();
     const charterText = String(swarm.charter || "").trim();
     const goalLong = goalText.length > 160 || goalText.split("\n").length > 3;
@@ -7419,8 +7668,178 @@ ${newText.slice(0, 4e3)}`);
             "span",
             { className: "am-topo-chip", "data-tone": "danger" },
             `需关注：${swarm.attentionReason}`
-          ) : null
-        )
+          ) : null,
+          h(
+            "span",
+            {
+              className: "am-topo-chip",
+              "data-role": "autonomy-chip",
+              "data-tone": proposals.autonomyMode === "autonomous" ? "ok" : "warn",
+              title: "自主度：决定 swarm_spawn 是直接开工，还是先落成待审提案"
+            },
+            `自主度：${autonomyLabel(proposals.autonomyMode)}`
+          )
+        ),
+        proposedMembers.length + parkedMembers.length > 0 ? h(
+          "div",
+          { className: "am-proposal-panel", "data-role": "proposals" },
+          h(
+            "div",
+            { className: "am-proposal-head" },
+            h(
+              "span",
+              { className: "am-topo-label" },
+              `待审提案 ${proposedMembers.length} · 已停驻 ${parkedMembers.length}`
+            ),
+            h(
+              "div",
+              { className: "am-ctrl-group" },
+              proposedMembers.length > 0 ? h(
+                "button",
+                {
+                  type: "button",
+                  className: "am-btn tiny primary",
+                  disabled: Boolean(proposals.pending),
+                  onClick: /* @__PURE__ */ __name(() => proposals.approve(void 0, "start"), "onClick")
+                },
+                proposals.pending === "批准并启动" ? "启动中…" : "批准并启动"
+              ) : null,
+              proposedMembers.length > 0 ? h(
+                "button",
+                {
+                  type: "button",
+                  className: "am-btn tiny",
+                  disabled: Boolean(proposals.pending),
+                  onClick: /* @__PURE__ */ __name(() => proposals.approve(void 0, "waiting"), "onClick")
+                },
+                "仅创建停驻"
+              ) : null,
+              proposedMembers.length > 0 ? h(
+                "button",
+                {
+                  type: "button",
+                  className: "am-btn tiny danger",
+                  disabled: Boolean(proposals.pending),
+                  onClick: /* @__PURE__ */ __name(() => proposals.discard(void 0), "onClick")
+                },
+                "驳回并反馈"
+              ) : null
+            )
+          ),
+          proposedMembers.length > 0 ? h("input", {
+            className: "am-input",
+            "data-role": "proposal-feedback",
+            value: proposals.feedback,
+            placeholder: "驳回修改意见（可选，将回投给发起者重新规划）",
+            onChange: /* @__PURE__ */ __name((event) => proposals.setFeedback(event.target.value), "onChange")
+          }) : null,
+          ...proposedMembers.map(
+            (member) => h(
+              "div",
+              {
+                key: member.name,
+                className: "am-proposal-card",
+                "data-proposed": "true"
+              },
+              h(
+                "div",
+                { className: "am-row-title", style: { flexWrap: "wrap" } },
+                `@${member.name}`,
+                h(StatusPill, { status: "proposed" }),
+                h(
+                  "span",
+                  { className: "am-dim" },
+                  [
+                    displayAdapterName(member.adapterId),
+                    member.model,
+                    member.joinGroup ? `汇合 ${member.joinGroup}` : null
+                  ].filter(Boolean).join(" · ")
+                )
+              ),
+              h(
+                "div",
+                { className: "am-proposal-brief" },
+                shorten(member.brief || member.scopeSummary || "（无任务说明）", 240)
+              ),
+              h(
+                "div",
+                { className: "am-ctrl-group" },
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "am-btn tiny primary",
+                    disabled: Boolean(proposals.pending),
+                    onClick: /* @__PURE__ */ __name(() => proposals.approve([member.name], "start"), "onClick")
+                  },
+                  "批准启动"
+                ),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "am-btn tiny",
+                    disabled: Boolean(proposals.pending),
+                    onClick: /* @__PURE__ */ __name(() => proposals.approve([member.name], "waiting"), "onClick")
+                  },
+                  "停驻"
+                ),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "am-btn tiny danger",
+                    disabled: Boolean(proposals.pending),
+                    onClick: /* @__PURE__ */ __name(() => proposals.discard([member.name]), "onClick")
+                  },
+                  "驳回"
+                )
+              )
+            )
+          ),
+          ...parkedMembers.map(
+            (member) => h(
+              "div",
+              { key: member.name, className: "am-proposal-card", "data-parked": "true" },
+              h(
+                "div",
+                { className: "am-row-title" },
+                `@${member.name}`,
+                h(StatusPill, { status: "waiting" }),
+                h("span", { className: "am-dim" }, "已批准 · 停驻中（无会话）")
+              ),
+              h(
+                "div",
+                { className: "am-proposal-brief" },
+                shorten(member.brief || "", 240)
+              ),
+              h(
+                "div",
+                { className: "am-ctrl-group" },
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "am-btn tiny primary",
+                    disabled: Boolean(proposals.pending),
+                    onClick: /* @__PURE__ */ __name(() => proposals.startParked(member.name), "onClick")
+                  },
+                  "启动"
+                ),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "am-btn tiny danger",
+                    disabled: Boolean(proposals.pending),
+                    onClick: /* @__PURE__ */ __name(() => proposals.discard([member.name]), "onClick")
+                  },
+                  "驳回"
+                )
+              )
+            )
+          )
+        ) : null
       ),
       h(
         "div",
@@ -7455,6 +7874,7 @@ ${newText.slice(0, 4e3)}`);
                 type: "button",
                 className: "am-topo-roster-item",
                 "data-selected": String(inspectedMember?.name === member.name),
+                "data-proposed": String(member.state === "proposed"),
                 title: scopeText,
                 onClick: /* @__PURE__ */ __name(() => inspectMember(member.name, "activity"), "onClick")
               },
@@ -7515,21 +7935,47 @@ ${newText.slice(0, 4e3)}`);
 
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-member-card.ts
   function SwarmMemberCard(props) {
-    const { s, swarmId, member, detail, compact, selected, pending, run, onInspect, onOpenBoard, onOpenDiff } = props;
+    const {
+      s,
+      swarmId,
+      member,
+      detail,
+      compact,
+      selected,
+      pending,
+      selectedVersion,
+      run,
+      onInspect,
+      onOpenBoard,
+      onOpenDiff,
+      onSelectVersion
+    } = props;
     const signals = memberSignals(member, detail, s);
+    const versions = member.sessionHistory ?? [];
+    const activeVersion = member.activeVersion ?? 1;
+    const viewedVersion = versions.some((entry) => entry.version === selectedVersion) ? selectedVersion : activeVersion;
+    const viewed = versions.find((entry) => entry.version === viewedVersion);
     const lines = [];
     if (signals.doing) lines.push(["doing", `在做：${signals.doing}`]);
     if (signals.plan) lines.push(["plan", `计划：${signals.plan}`]);
     if (signals.blocked) lines.push(["blocked", signals.blocked]);
     if (signals.waitingFor) lines.push(["waiting", `等 @${signals.waitingFor}`]);
     if (member.lastError) lines.push(["blocked", `错误：${member.lastError}`]);
+    if (member.state === "proposed") lines.push(["plan", `提案：${member.brief || member.scopeSummary || "待审"}`]);
+    if (viewed && viewed.version !== activeVersion) {
+      lines.push([
+        "history",
+        `只读回看 v${viewed.version} · commit ${shortCommit(viewed.worktreeCommit)}`
+      ]);
+    }
     return h(
       "div",
       {
         key: member.name,
         className: "am-tree-row",
         "data-depth": String(Math.min(2, Number(member.depth) || 0)),
-        "data-selected": String(selected)
+        "data-selected": String(selected),
+        "data-proposed": String(member.state === "proposed")
       },
       h(
         "div",
@@ -7564,6 +8010,23 @@ ${newText.slice(0, 4e3)}`);
       h(
         "div",
         { className: "am-ctrl-group", style: { marginTop: "2px" } },
+        versions.length > 0 ? h(
+          "select",
+          {
+            className: "am-select am-version-select",
+            style: { maxWidth: "132px", height: "24px" },
+            title: "切换会话版本（历史版本只读回看）",
+            value: String(viewedVersion),
+            onChange: /* @__PURE__ */ __name((e) => onSelectVersion(member.name, Number(e.target.value)), "onChange")
+          },
+          ...versions.map(
+            (entry) => h(
+              "option",
+              { key: entry.version, value: String(entry.version) },
+              `v${entry.version}${entry.version === activeVersion ? " · 当前" : " · 只读"}`
+            )
+          )
+        ) : null,
         h(
           "button",
           {
@@ -7592,7 +8055,7 @@ ${newText.slice(0, 4e3)}`);
           },
           "Diff"
         ) : null,
-        !compact && member.role !== "coordinator" && member.state !== "killed" ? h(
+        !compact && member.role !== "coordinator" && member.state !== "killed" && member.state !== "proposed" ? h(
           "button",
           {
             type: "button",
@@ -7610,7 +8073,7 @@ ${newText.slice(0, 4e3)}`);
           },
           "轮换"
         ) : null,
-        !compact && member.role !== "coordinator" && member.state !== "killed" ? h(
+        !compact && member.role !== "coordinator" && member.state !== "killed" && member.state !== "proposed" ? h(
           "button",
           {
             type: "button",
@@ -7643,6 +8106,7 @@ ${newText.slice(0, 4e3)}`);
       inspectedMember,
       tab,
       pending,
+      selectVersion,
       run,
       inspectMember,
       openMemberBoard,
@@ -7667,8 +8131,14 @@ ${newText.slice(0, 4e3)}`);
       addCaps,
       spawnNewMember,
       diffState,
-      setDiffState
+      setDiffState,
+      proposals
     } = props;
+    const proposedMembers = proposals.proposedMembers;
+    const parkedMembers = proposals.parkedMembers;
+    const proposalNames = new Set(
+      [...proposedMembers, ...parkedMembers].map((member) => member.name)
+    );
     return h(
       "div",
       { className: "am-dock-body" },
@@ -7686,6 +8156,143 @@ ${newText.slice(0, 4e3)}`);
           addOpen ? "收起表单" : "＋ 派发新成员"
         )
       ),
+      proposedMembers.length + parkedMembers.length > 0 ? h(
+        "div",
+        { className: "am-proposal-panel", "data-role": "proposals" },
+        h(
+          "div",
+          { className: "am-proposal-head" },
+          h(
+            "span",
+            { className: "am-topo-label" },
+            `待审提案 ${proposedMembers.length} · 已停驻 ${parkedMembers.length}`
+          ),
+          h(
+            "div",
+            { className: "am-ctrl-group" },
+            proposedMembers.length > 0 ? h(
+              "button",
+              {
+                type: "button",
+                className: "am-btn tiny primary",
+                disabled: Boolean(pending),
+                onClick: /* @__PURE__ */ __name(() => proposals.approve(void 0, "start"), "onClick")
+              },
+              "批准并启动"
+            ) : null,
+            proposedMembers.length > 0 ? h(
+              "button",
+              {
+                type: "button",
+                className: "am-btn tiny",
+                disabled: Boolean(pending),
+                onClick: /* @__PURE__ */ __name(() => proposals.approve(void 0, "waiting"), "onClick")
+              },
+              "仅创建停驻"
+            ) : null,
+            proposedMembers.length > 0 ? h(
+              "button",
+              {
+                type: "button",
+                className: "am-btn tiny danger",
+                disabled: Boolean(pending),
+                onClick: /* @__PURE__ */ __name(() => proposals.discard(void 0), "onClick")
+              },
+              "驳回并反馈"
+            ) : null
+          )
+        ),
+        ...proposedMembers.map(
+          (member) => h(
+            "div",
+            { key: member.name, className: "am-proposal-card", "data-proposed": "true" },
+            h(
+              "div",
+              { className: "am-row-title", style: { flexWrap: "wrap" } },
+              `@${member.name}`,
+              h(StatusPill, { status: "proposed" }),
+              h("span", { className: "am-dim" }, displayAdapterName(member.adapterId))
+            ),
+            h(
+              "div",
+              { className: "am-proposal-brief" },
+              member.brief || member.scopeSummary || "（无任务说明）"
+            ),
+            h(
+              "div",
+              { className: "am-ctrl-group" },
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: "am-btn tiny primary",
+                  disabled: Boolean(pending),
+                  onClick: /* @__PURE__ */ __name(() => proposals.approve([member.name], "start"), "onClick")
+                },
+                "批准启动"
+              ),
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: "am-btn tiny",
+                  disabled: Boolean(pending),
+                  onClick: /* @__PURE__ */ __name(() => proposals.approve([member.name], "waiting"), "onClick")
+                },
+                "停驻"
+              ),
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: "am-btn tiny danger",
+                  disabled: Boolean(pending),
+                  onClick: /* @__PURE__ */ __name(() => proposals.discard([member.name]), "onClick")
+                },
+                "驳回"
+              )
+            )
+          )
+        ),
+        ...parkedMembers.map(
+          (member) => h(
+            "div",
+            { key: member.name, className: "am-proposal-card", "data-parked": "true" },
+            h(
+              "div",
+              { className: "am-row-title" },
+              `@${member.name}`,
+              h(StatusPill, { status: "waiting" }),
+              h("span", { className: "am-dim" }, "已批准 · 停驻中（无会话）")
+            ),
+            h("div", { className: "am-proposal-brief" }, member.brief || ""),
+            h(
+              "div",
+              { className: "am-ctrl-group" },
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: "am-btn tiny primary",
+                  disabled: Boolean(pending),
+                  onClick: /* @__PURE__ */ __name(() => proposals.startParked(member.name), "onClick")
+                },
+                "启动"
+              ),
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: "am-btn tiny danger",
+                  disabled: Boolean(pending),
+                  onClick: /* @__PURE__ */ __name(() => proposals.discard([member.name]), "onClick")
+                },
+                "驳回"
+              )
+            )
+          )
+        )
+      ) : null,
       addOpen ? h(
         "div",
         { className: "am-swarm-start", style: { padding: "10px", gap: "8px" } },
@@ -7823,7 +8430,7 @@ ${newText.slice(0, 4e3)}`);
           )
         )
       ) : null,
-      ...orderedMembers.map(
+      ...orderedMembers.filter((member) => !proposalNames.has(member.name)).map(
         (member) => h(SwarmMemberCard, {
           key: member.name,
           s,
@@ -7833,10 +8440,12 @@ ${newText.slice(0, 4e3)}`);
           compact: false,
           selected: inspectedMember?.name === member.name && tab === "activity",
           pending,
+          selectedVersion: s.selectedMemberVersion(swarm.id, member.name),
           run,
           onInspect: inspectMember,
           onOpenBoard: openMemberBoard,
-          onOpenDiff: openMemberDiff
+          onOpenDiff: openMemberDiff,
+          onSelectVersion: selectVersion
         })
       ),
       diffState.text ? h(
@@ -7877,6 +8486,7 @@ ${newText.slice(0, 4e3)}`);
     const [newWs, setNewWs] = React.useState("worktree");
     const [newBrief, setNewBrief] = React.useState("");
     const [goalExpanded, setGoalExpanded] = React.useState(false);
+    const [proposalFeedback, setProposalFeedback] = React.useState("");
     React.useEffect(() => {
       void s.refreshSwarms();
     }, []);
@@ -8039,6 +8649,63 @@ ${newText.slice(0, 4e3)}`);
     const warnings = s.swarmWarnings.get(swarm.id) || [];
     const restores = detail.pendingRestores || [];
     const memberByName = new Map(orderedMembers.map((m) => [m.name, m]));
+    const proposedMembers = orderedMembers.filter((member) => member.state === "proposed");
+    const parkedMembers = orderedMembers.filter(
+      (member) => member.state === "waiting" && !member.sessionId && Boolean(member.brief)
+    );
+    const activeMembers = orderedMembers.filter((member) => member.state !== "proposed");
+    const autonomyMode = swarm.autonomyMode || "autonomous";
+    const proposals = {
+      autonomyMode,
+      setAutonomyMode: /* @__PURE__ */ __name((mode) => {
+        void run("切换自主度", async () => {
+          const res = await s.swarmAction(swarm.id, "/autonomy", { mode });
+          s.patchSwarm(swarm.id, { swarm: res.swarm || swarm });
+          s.notify();
+        });
+      }, "setAutonomyMode"),
+      pending,
+      feedback: proposalFeedback,
+      setFeedback: setProposalFeedback,
+      proposedMembers,
+      parkedMembers,
+      approve: /* @__PURE__ */ __name((names, mode) => {
+        void run(mode === "start" ? "批准并启动" : "仅创建停驻", async () => {
+          await s.swarmAction(swarm.id, "/proposals/approve", {
+            ...names ? { names } : {},
+            mode
+          });
+          await s.refreshSwarms();
+        });
+      }, "approve"),
+      discard: /* @__PURE__ */ __name((names) => {
+        void run("驳回提案", async () => {
+          const feedback = proposalFeedback.trim();
+          await s.swarmAction(swarm.id, "/proposals/discard", {
+            ...names ? { names } : {},
+            ...feedback ? { feedback } : {}
+          });
+          setProposalFeedback("");
+          await s.refreshSwarms();
+        });
+      }, "discard"),
+      startParked: /* @__PURE__ */ __name((memberName) => {
+        void run("启动成员", async () => {
+          await s.swarmAction(swarm.id, "/proposals/approve", {
+            names: [memberName],
+            mode: "start"
+          });
+          await s.refreshSwarms();
+        });
+      }, "startParked")
+    };
+    const selectedMemberVersion = inspectedMember ? s.selectedMemberVersion(swarm.id, inspectedMember.name) : 1;
+    const versionView = inspectedMember ? s.memberHistoryView(swarm.id, inspectedMember.name) : null;
+    const versionFeed = versionView ? buildHistoryFeed(versionView.events, versionView.sessionId) : [];
+    const selectVersion = /* @__PURE__ */ __name((memberName, version) => {
+      s.selectMemberVersion(swarm.id, memberName, version);
+      s.setRightPaneState({ tab: "activity", memberName });
+    }, "selectVersion");
     const sendPost = /* @__PURE__ */ __name((targetOverride) => run("发送留言", async () => {
       const body = postText.trim();
       if (!body) return;
@@ -8061,7 +8728,11 @@ ${newText.slice(0, 4e3)}`);
       setNewName("");
       setNewBrief("");
       setAddOpen(false);
-      if (res?.name) inspectMember(res.name, "activity");
+      if (res?.state === "proposed") {
+        setTab("graph");
+      } else if (res?.name) {
+        inspectMember(res.name, "activity");
+      }
     }), "spawnNewMember");
     const inspectedFeed = inspectedMember?.sessionId ? s.sessionFeedBySessionId.get(inspectedMember.sessionId) || [] : [];
     const inspectedActivity = inspectedMember?.sessionId ? s.activityBySession.get(inspectedMember.sessionId) || null : null;
@@ -8103,6 +8774,19 @@ ${newText.slice(0, 4e3)}`);
         h(
           "div",
           { className: "am-ctrl-group" },
+          h(
+            "select",
+            {
+              className: "am-select",
+              "data-role": "autonomy",
+              value: autonomyMode,
+              title: "自主度：全自动直接开工；受控/手动先落成待审提案",
+              onChange: /* @__PURE__ */ __name((event) => proposals.setAutonomyMode(event.target.value), "onChange")
+            },
+            h("option", { value: "autonomous" }, AUTONOMY_LABELS.autonomous),
+            h("option", { value: "supervised" }, AUTONOMY_LABELS.supervised),
+            h("option", { value: "manual_step" }, AUTONOMY_LABELS.manual_step)
+          ),
           h(
             "span",
             { className: "am-meter", title: `唤醒预算 ${budget.used}/${budget.limit}` },
@@ -8170,7 +8854,7 @@ ${newText.slice(0, 4e3)}`);
         h(
           "button",
           { type: "button", className: "am-tab", "data-active": String(tab === "members"), onClick: /* @__PURE__ */ __name(() => setTab("members"), "onClick") },
-          `成员 (${orderedMembers.length})`
+          `成员 (${activeMembers.length})`
         ),
         h(
           "button",
@@ -8186,6 +8870,7 @@ ${newText.slice(0, 4e3)}`);
       tab === "graph" ? h(SwarmGraphTab, {
         swarm,
         detail,
+        proposals,
         orderedMembers,
         inspectedMember,
         goalExpanded,
@@ -8220,10 +8905,12 @@ ${newText.slice(0, 4e3)}`);
         s,
         swarm,
         detail,
+        proposals,
         orderedMembers,
         inspectedMember,
         tab,
         pending,
+        selectVersion,
         run,
         inspectMember,
         openMemberBoard,
@@ -8258,6 +8945,10 @@ ${newText.slice(0, 4e3)}`);
         postText,
         setPostText,
         pending,
+        selectedVersion: selectedMemberVersion,
+        versionView,
+        versionFeed,
+        onSelectVersion: selectVersion,
         sendPost,
         inspectMember,
         openMemberDiff,
@@ -10790,6 +11481,8 @@ ${newText.slice(0, 4e3)}`);
       MeshConversation,
       MeshComposer,
       RightPaneSwarm,
+      SwarmGraphTab,
+      SwarmMembersTab,
       SkillBoardTab,
       RightPaneConversation,
       SwarmComposerBar,

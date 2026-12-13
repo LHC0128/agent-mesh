@@ -53,6 +53,8 @@ export const SWARM_BOARD_LOG_VERSION = 2;
 export const SWARM_BOARD_MAX_LIVE_MESSAGES = 1000;
 /** Oldest messages moved to the archive file in one pass once the live board is over the cap. */
 export const SWARM_BOARD_ARCHIVE_CHUNK = 256;
+/** Upper bound of an operator-supplied rollover reason recorded on a session version. */
+export const SWARM_SESSION_REASON_MAX_CHARS = 240;
 
 export const SWARM_POST_KINDS = [
   'brief',
@@ -75,11 +77,21 @@ export type SwarmPermission = 'read_only' | 'workspace_full';
 export type SwarmWorkspaceMode = 'inherit' | 'worktree';
 export type SwarmPriority = 'normal' | 'urgent';
 
+/**
+ * How much the operator gate-keeps new workers:
+ * - autonomous: swarm_spawn starts work immediately (the historical behaviour);
+ * - supervised: swarm_spawn only records a proposed member; the operator approves start;
+ * - manual_step: same proposal gate, and approval parks the member in waiting (no first turn).
+ */
+export const SWARM_AUTONOMY_MODES = ['autonomous', 'supervised', 'manual_step'] as const;
+export type SwarmAutonomyMode = (typeof SWARM_AUTONOMY_MODES)[number];
+
 export type SwarmMemberState =
   | 'spawning'
   | 'queued'
   | 'working'
   | 'waiting'
+  | 'proposed'
   | 'stopped'
   | 'failed'
   | 'killed';
@@ -125,6 +137,22 @@ export interface SwarmStructureEventInput {
   detail?: string | null;
 }
 
+/**
+ * One ACP session attempt of a persistent member slot. Versions are append-only: a rollover
+ * appends the fresh session instead of overwriting the previous one, so the old transcript stays
+ * addressable through the member's history.
+ */
+export interface SwarmSessionVersion {
+  /** 1-based, strictly increasing within one member's history. */
+  version: number;
+  sessionId: string;
+  /** HEAD commit of the member's worktree captured when this attempt ended, or null. */
+  worktreeCommit: string | null;
+  /** Why this attempt ended / why the next attempt started (operator supplied or "rollover"). */
+  reason: string | null;
+  createdAt: string;
+}
+
 export interface SwarmMemberRecord {
   name: string;
   memberId: string;
@@ -157,6 +185,14 @@ export interface SwarmMemberRecord {
   lastSummary?: string | null;
   /** Highest structure-event sequence this member already received in a turn delta. */
   structureSeenSeq?: number;
+  /** Full assignment brief kept on a proposal until the operator approves (and it is posted). */
+  brief?: string | null;
+  /** Fork-Join barrier id carried by a proposal, registered on approval. */
+  joinGroup?: string | null;
+  /** Version of `sessionHistory` the member's top-level `sessionId` currently points at. */
+  activeVersion?: number;
+  /** Append-only ACP session attempts of this member slot, oldest first. */
+  sessionHistory?: SwarmSessionVersion[];
   lastError: string | null;
   createdAt: string;
   updatedAt: string;
@@ -220,6 +256,8 @@ export interface SwarmRecord {
   attentionReason: string | null;
   permissionCeiling: SwarmPermission;
   allowedAdapters: string[];
+  /** Operator autonomy gate; absent in state files written before autonomy modes existed. */
+  autonomyMode?: SwarmAutonomyMode;
   loopPolicy?: SwarmLoopPolicy;
   epoch: number;
   epochWakeCount: number;
@@ -269,6 +307,8 @@ export interface SwarmRosterEntry {
   pendingWakeSeq: number;
   sessionTurnCount?: number;
   scopeSummary?: string | null;
+  brief?: string | null;
+  joinGroup?: string | null;
   lastError: string | null;
   updatedAt: string;
 }
@@ -305,6 +345,7 @@ export interface SwarmCreateInput {
   permissionCeiling?: SwarmPermission;
   allowedAdapters?: string[];
   maxActiveWorkers?: number;
+  autonomyMode?: SwarmAutonomyMode;
   loopPolicy?: SwarmLoopPolicy;
 }
 
@@ -350,7 +391,8 @@ export interface SwarmSkippedWake {
     | 'pair_hard_cap'
     | 'text_only_hard_pause'
     | 'review_round_cap'
-    | 'join_barrier';
+    | 'join_barrier'
+    | 'proposed';
 }
 
 export interface SwarmBreaker {
@@ -371,6 +413,57 @@ export interface SwarmPostResult {
 export interface SwarmSpawnResult {
   member: SwarmMemberRecord;
   briefMessage: SwarmBoardMessage;
+  plannedWakes: SwarmPlannedWake[];
+  skipped: SwarmSkippedWake[];
+}
+
+/**
+ * Result of recording a proposal in supervised / manual_step mode. Nothing is posted, no session
+ * is created and no wake is planned; the brief stays on the member until approval.
+ */
+export interface SwarmProposalResult {
+  member: SwarmMemberRecord;
+  /** Fork-Join barrier id carried by the proposal, registered only on approval. */
+  joinGroup: string | null;
+}
+
+/** Operator edit of a still-unapproved proposal (the approve round extends this). */
+export interface SwarmProposalUpdateInput {
+  brief?: string;
+  adapterId?: string;
+  model?: string | null;
+  reasoningEffort?: string | null;
+  permission?: SwarmPermission;
+  workspaceMode?: SwarmWorkspaceMode;
+}
+
+export interface SwarmApproveInput {
+  /** Proposed member names; omitted approves every pending proposal. */
+  names?: string[];
+  /** start creates sessions and posts the briefs immediately; waiting parks the members. */
+  mode: 'start' | 'waiting';
+}
+
+export interface SwarmApproveResult {
+  approved: SwarmMemberRecord[];
+  /** Briefs posted by this approval (only start posts; parked members keep their brief). */
+  briefMessages: SwarmBoardMessage[];
+  plannedWakes: SwarmPlannedWake[];
+  skipped: SwarmSkippedWake[];
+  joinGroupIds: string[];
+}
+
+export interface SwarmDiscardInput {
+  /** Proposed (or parked) member names; omitted discards every pending proposal. */
+  names?: string[];
+  /** Optional operator feedback delivered to the proposer as a directive so it can re-plan. */
+  feedback?: string | null;
+}
+
+export interface SwarmDiscardResult {
+  discarded: SwarmMemberRecord[];
+  /** Directive posted back to the proposer; null when no feedback was attached. */
+  directiveMessage: SwarmBoardMessage | null;
   plannedWakes: SwarmPlannedWake[];
   skipped: SwarmSkippedWake[];
 }
@@ -410,8 +503,18 @@ export interface SwarmTurnSettleResult {
   releasedWakes: SwarmPlannedWake[];
 }
 
+/** Input of `SwarmStore.appendSessionVersion()`; the version number is assigned by the store. */
+export interface SwarmSessionVersionInput {
+  sessionId: string;
+  worktreeCommit?: string | null;
+  reason?: string | null;
+  /** Point the member's `activeVersion`/`sessionId` at this record after writing it. */
+  activate?: boolean;
+}
+
 const MEMBER_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const JOIN_GROUP_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$/;
+const COMMIT_ANCHOR_RE = /^[0-9a-f]{7,64}$/;
 
 export function assertMemberName(name: string): void {
   if (!MEMBER_NAME_RE.test(name)) {
@@ -422,12 +525,57 @@ export function assertMemberName(name: string): void {
   }
 }
 
+/** Input gate: an unknown autonomy mode is rejected instead of silently becoming autonomous. */
+export function assertAutonomyMode(value: unknown): SwarmAutonomyMode {
+  if (value === 'autonomous' || value === 'supervised' || value === 'manual_step') return value;
+  throw new SwarmError(
+    'INVALID_REQUEST',
+    'autonomyMode must be one of ' +
+      SWARM_AUTONOMY_MODES.join(', ') +
+      ' (got ' +
+      JSON.stringify(value) +
+      ').',
+  );
+}
+
+/** State-file gate: snapshots written before autonomy modes existed load as autonomous. */
+export function normalizeAutonomyMode(value: unknown): SwarmAutonomyMode {
+  return value === 'supervised' || value === 'manual_step' ? value : 'autonomous';
+}
+
 export function assertJoinGroupId(id: string): string {
   const trimmed = id.trim();
   if (!JOIN_GROUP_RE.test(trimmed)) {
     throw new SwarmError(
       'INVALID_REQUEST',
       `join_group must match ${JOIN_GROUP_RE.source} (got "${id}").`,
+    );
+  }
+  return trimmed;
+}
+
+/** Git commit anchors are lower-case hex (40 for SHA-1, 64 for SHA-256); null means "unknown". */
+export function assertCommitAnchor(commit: string | null | undefined): string | null {
+  if (commit === undefined || commit === null) return null;
+  const trimmed = commit.trim().toLowerCase();
+  if (!COMMIT_ANCHOR_RE.test(trimmed)) {
+    throw new SwarmError(
+      'INVALID_REQUEST',
+      `Worktree commit anchor must be 7-64 lower-case hex characters (got "${commit}").`,
+    );
+  }
+  return trimmed;
+}
+
+/** Rollover reasons are optional, human-readable and bounded; an empty string means "no reason". */
+export function assertSessionReason(reason: string | null | undefined): string | null {
+  if (reason === undefined || reason === null) return null;
+  const trimmed = reason.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > SWARM_SESSION_REASON_MAX_CHARS) {
+    throw new SwarmError(
+      'INVALID_REQUEST',
+      `Session version reason exceeds ${SWARM_SESSION_REASON_MAX_CHARS} characters (got ${trimmed.length}).`,
     );
   }
   return trimmed;

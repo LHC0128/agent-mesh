@@ -10,10 +10,15 @@ import { useMeshStore } from '../store.js';
 import { closeAcpSessionSafe, isDshSessionOpenable, openRightPane, resolveSessionCwd } from '../actions.js';
 import { STATUS_LABELS } from '../theme.js';
 import { directedEdges, memberSignals } from '../swarm-signals.js';
-import { SWARM_COORDINATOR } from '../swarm-shared.js';
+import { AUTONOMY_LABELS, SWARM_COORDINATOR } from '../swarm-shared.js';
 import { getSwarmTopology } from './topology.js';
 import { appCtx } from '../host.js';
-import type { SwarmBoardMessage, SwarmDetailView, SwarmMemberRecord } from '../contracts.js';
+import type {
+  SwarmAutonomyMode,
+  SwarmBoardMessage,
+  SwarmDetailView,
+  SwarmMemberRecord,
+} from '../contracts.js';
 
 export { SWARM_COORDINATOR };
 
@@ -404,6 +409,12 @@ export function SwarmStartForm() {
   const [picked, setPicked] = React.useState('');
   const [excluded, setExcluded] = React.useState<string[]>([]);
   const [draftGoal, setDraftGoal] = React.useState<string | null>(null);
+  const [autonomyMode, setAutonomyMode] = React.useState<SwarmAutonomyMode>('autonomous');
+  const pickAutonomy = (value: string): void => {
+    if (value === 'autonomous' || value === 'supervised' || value === 'manual_step') {
+      setAutonomyMode(value);
+    }
+  };
   const [pending, setPending] = React.useState(false);
   const adapters = s.adapters.filter((adapter) => adapter.found && adapter.enabled);
   const defaultAdapterOption = adapters[0] ? `adapter:${adapters[0].id}` : '';
@@ -427,11 +438,13 @@ export function SwarmStartForm() {
               : {}),
             goal: goal.trim(),
             allowedAdapters: allowed,
+            autonomyMode,
           }
         : {
             coordinatorSessionId: coordinatorChoice,
             goal: goal.trim(),
             allowedAdapters: allowed,
+            autonomyMode,
           };
       await s.startSwarm(payload);
       setDraftGoal('');
@@ -481,6 +494,24 @@ export function SwarmStartForm() {
             `新建 · ${displayAdapterName(adapter.id, adapter.title)}`,
           ),
         ),
+      ),
+    ),
+    h(
+      'label',
+      { className: 'am-field' },
+      '自主度',
+      h(
+        'select',
+        {
+          className: 'am-select',
+          'data-role': 'autonomy',
+          value: autonomyMode,
+          title: '决定成员派发是直接开工，还是先落成需要你审查的灰色提案',
+          onChange: (event) => pickAutonomy(event.target.value),
+        },
+        h('option', { value: 'autonomous' }, `${AUTONOMY_LABELS.autonomous}（直接开工）`),
+        h('option', { value: 'supervised' }, `${AUTONOMY_LABELS.supervised}（批准后启动）`),
+        h('option', { value: 'manual_step' }, `${AUTONOMY_LABELS.manual_step}（批准后停驻）`),
       ),
     ),
     h(

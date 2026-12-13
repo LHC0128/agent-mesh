@@ -3,7 +3,7 @@
  * the API payloads the panel renders.
  * Backend DTOs are re-exported from ./contracts.js, never copied.
  */
-import type { AcpPermissionPolicy, AcpTurnEvent, AcpUsageSnapshot, AdapterDetailView, AgentMeshSettings, MeshSessionView, PendingPermissionView, PermissionResolution, RecoveredSwarmView, SessionBindingSummary, SwarmBoardMessage, SwarmBudget, SwarmDetailView, SwarmEvent, SwarmMemberRecord, SwarmPendingRestore, SwarmPostKind, SwarmRecord, SwarmStatus } from './contracts.js';
+import type { AcpPermissionPolicy, AcpTurnEvent, AcpUsageSnapshot, AdapterDetailView, AgentMeshSettings, MeshSessionView, PendingPermissionView, PermissionResolution, RecoveredSwarmView, SessionBindingSummary, SwarmAutonomyMode, SwarmBoardMessage, SwarmBudget, SwarmDetailView, SwarmEvent, SwarmMemberRecord, SwarmPendingRestore, SwarmPostKind, SwarmRecord, SwarmSessionVersion, SwarmStatus } from './contracts.js';
 import type { AmCost, AmDict, AmSwarmPermission, AmWorkspaceMode } from './ui-types.js';
 
 
@@ -190,6 +190,7 @@ export interface AmSwarmStartInput {
   coordinatorModeId?: string;
   coordinatorPermissionPolicy?: AcpPermissionPolicy;
   goal: string;
+  autonomyMode?: SwarmAutonomyMode;
   charter?: string;
   title?: string;
   allowedAdapters?: string[];
@@ -224,6 +225,39 @@ export interface AmSwarmsResponse {
   swarms: SwarmDetailView[];
   recovered?: RecoveredSwarmView[];
   [key: string]: unknown;
+}
+
+/** `GET /swarms/:id/members/:name/versions`: metadata of a member slot's session attempts. */
+export interface AmMemberVersionsResponse {
+  swarmId: string;
+  memberName: string;
+  activeVersion: number;
+  currentSessionId: string | null;
+  versions: SwarmSessionVersion[];
+}
+
+
+/** `GET .../versions/:version`: read-only transcript plus the version's commit anchor. */
+export interface AmMemberVersionTranscript extends SwarmSessionVersion {
+  swarmId: string;
+  memberName: string;
+  activeVersion: number;
+  active: boolean;
+  source: 'archive' | 'live';
+  events: AmTurnEvent[];
+}
+
+
+/** View model handed to the activity tab while a historical version is selected. */
+export interface AmMemberHistoryView {
+  version: number;
+  sessionId: string;
+  worktreeCommit: string | null;
+  reason: string | null;
+  createdAt: string;
+  loading: boolean;
+  error: string;
+  events: AmTurnEvent[];
 }
 
 

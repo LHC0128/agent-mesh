@@ -1,6 +1,11 @@
 import path from 'node:path';
 import type { McpServer } from '@agent-mesh/acp-core';
-import { SWARM_COORDINATOR_NAME, SwarmError, type SwarmMemberRecord } from '@agent-mesh/swarm';
+import {
+  SWARM_COORDINATOR_NAME,
+  SwarmError,
+  assertSessionReason,
+  type SwarmMemberRecord,
+} from '@agent-mesh/swarm';
 import type { ManagedWorktree } from '@agent-mesh/worktree-manager';
 
 import { toAcpPermission } from './permissions.js';
@@ -8,6 +13,7 @@ import type { MeshSessionView } from './service.js';
 import type { SwarmHost } from './swarm-host.js';
 import { recordStructureChange } from './swarm-board-file.js';
 import { applyMemberPreferences } from './swarm-members.js';
+import { captureWorktreeCommit, writeSessionArchive } from './swarm-history.js';
 import { createSwarmMcpServerEntry } from './swarm-mcp-gateway.js';
 import { issueMemberToken, unbindToken } from './swarm-tokens.js';
 import { clearNativeSubagentTracking, emitMember, scheduleWake } from './swarm-turns.js';
@@ -79,6 +85,7 @@ export async function rolloverMember(
       'Cannot rollover the coordinator session; it belongs to the host entry conversation.',
     );
   }
+  const reason = assertSessionReason(options.reason) ?? 'rollover';
 
   const existing = rt.store.getMember(memberName);
   if (existing.state === 'killed') {
@@ -106,8 +113,33 @@ export async function rolloverMember(
               baseCommit: 'HEAD',
               createdAt: member.createdAt,
             }
-          : undefined)
+        : undefined)
       : undefined;
+
+  // History is captured before anything is spawned or closed: the old transcript is the only
+  // state that cannot be rebuilt once the ACP process is gone, so a failed archive aborts here.
+  const worktreeCommit = await captureWorktreeCommit(
+    host,
+    rt,
+    member,
+    member.worktreePath ?? existingWorktree?.worktreePath ?? null,
+  );
+  const previousEvents = previousView?.session.recentEvents.slice() ?? [];
+  const previousVersion = previousSessionId
+    ? await rt.store.appendSessionVersion(member.name, {
+        sessionId: previousSessionId,
+        worktreeCommit,
+      })
+    : null;
+  if (previousVersion) {
+    await writeSessionArchive({
+      swarmDir: host.swarmDir,
+      stateFilePath: rt.filePath,
+      memberName: member.name,
+      record: previousVersion,
+      events: previousEvents,
+    });
+  }
 
   const baseUrl = await host.ensureGateway();
   const newToken = issueMemberToken(host, rt, member.name);
@@ -149,6 +181,8 @@ export async function rolloverMember(
     sessionId: newSessionId,
     worktreePath: newView.worktree?.worktreePath ?? member.worktreePath,
     branch: newView.worktree?.branch ?? member.branch,
+    worktreeCommit,
+    reason,
   });
   rt.memberSessions.set(member.name, newSessionId);
   clearNativeSubagentTracking(rt, member.name);

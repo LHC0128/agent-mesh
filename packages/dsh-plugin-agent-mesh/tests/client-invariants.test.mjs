@@ -259,6 +259,23 @@ function swarmDetail() {
         model: 'mmodel_latest',
         state: 'waiting',
         sessionId: 'acp-1',
+        activeVersion: 2,
+        sessionHistory: [
+          {
+            version: 1,
+            sessionId: 'acp-1-old',
+            worktreeCommit: 'a'.repeat(40),
+            reason: null,
+            createdAt: '2026-12-11T00:00:30.000Z',
+          },
+          {
+            version: 2,
+            sessionId: 'acp-1',
+            worktreeCommit: 'b'.repeat(40),
+            reason: 'rollover',
+            createdAt: '2026-12-11T00:01:30.000Z',
+          },
+        ],
         deliveredSeq: 2,
         ackedSeq: 2,
         pendingWakeSeq: 2,
@@ -689,14 +706,20 @@ test('starting a swarm defaults to the current session, discovered adapters and 
   const selects = elements.filter((element) => element.type === 'select');
   assert.equal(
     selects.length,
-    1,
-    'the coordinator is the only choice left; a permission ceiling control is a step the default removes',
+    2,
+    'coordinator plus autonomy; a permission ceiling control is a step the default removes',
   );
   assert.equal(
     selects[0].props.value,
     'acp-1',
     'the coordinator must default to the mesh session bound to the current DSH session',
   );
+  assert.equal(
+    selects[1].props['data-role'],
+    'autonomy',
+    'the start form must expose the operator autonomy gate',
+  );
+  assert.equal(selects[1].props.value, 'autonomous', 'autonomous stays the default (zero regression)');
 
   const chips = elements.filter((element) => element.props.className === 'am-chip-toggle');
   assert.deepEqual(
@@ -736,6 +759,7 @@ test('starting a swarm defaults to the current session, discovered adapters and 
         coordinatorSessionId: 'acp-1',
         goal: '把 parser 拆成三个模块',
         allowedAdapters: ['qoder', 'antigravity', 'dsh'],
+        autonomyMode: 'autonomous',
       },
       'one click sends the defaults; a permission ceiling or title in the body is a step the user never took',
     );
@@ -1336,9 +1360,14 @@ test('SwarmStartForm allows starting a swarm with any discovered adapter even wh
     .filter((el) => el.type === 'option')
     .map((el) => el.props.value);
   assert.deepEqual(
-    optionValues,
+    optionValues.filter((value) => String(value).startsWith('adapter:')),
     ['adapter:qoder', 'adapter:antigravity', 'adapter:dsh'],
     'every ready adapter must be selectable as a fresh Swarm coordinator',
+  );
+  assert.deepEqual(
+    optionValues.filter((value) => !String(value).startsWith('adapter:')),
+    ['autonomous', 'supervised', 'manual_step'],
+    'the start form must offer all three autonomy modes',
   );
   assert.equal(select.props.value, 'adapter:qoder');
 
@@ -1359,6 +1388,7 @@ test('SwarmStartForm allows starting a swarm with any discovered adapter even wh
       cwd: 'D:/repo',
       goal: '并行排查构建问题',
       allowedAdapters: ['qoder', 'antigravity', 'dsh'],
+      autonomyMode: 'autonomous',
     });
   } finally {
     fetcher.restore();
@@ -2993,4 +3023,292 @@ test('the streaming scroller follows only its own element and reserves its gutte
     /el\.scrollTop = el\.scrollHeight/,
     'sticky scrolling writes the transcript scroller directly, not every host ancestor',
   );
+});
+
+test('the work graph and member roster render dashed proposals with batch approve, park and discard actions', async () => {
+  const source = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
+  const css = extractCssTemplate(source);
+  assert.match(
+    ruleBody(css, '.am-proposal-card'),
+    /border:1px dashed/,
+    'a proposal card must be visually distinct from an active member card',
+  );
+  assert.match(ruleBody(css, '.am-tree-row[data-proposed="true"]'), /dashed/);
+  assert.match(
+    ruleBody(css, '.am-topo-node[data-state=proposed] .am-topo-avatar-bg'),
+    /stroke-dasharray:4 3/,
+    'the topology must draw a proposed member as a dashed ghost node',
+  );
+
+  const { SwarmGraphTab, SwarmMembersTab } = loadClientModule().__testables;
+  const detail = swarmDetail();
+  const proposed = {
+    name: 'ghost',
+    memberId: 'm9',
+    role: 'worker',
+    depth: 1,
+    spawnedBy: 'coordinator',
+    adapterId: 'qoder',
+    model: null,
+    reasoningEffort: null,
+    permission: 'workspace_full',
+    workspaceMode: 'worktree',
+    sessionId: null,
+    worktreePath: null,
+    branch: null,
+    state: 'proposed',
+    deliveredSeq: 2,
+    ackedSeq: 2,
+    pendingWakeSeq: 2,
+    brief: '起草迁移方案',
+    joinGroup: 'batch-1',
+    lastError: null,
+    updatedAt: '2026-12-11T00:04:00.000Z',
+  };
+  const parked = {
+    ...proposed,
+    name: 'parked',
+    memberId: 'm10',
+    state: 'waiting',
+    joinGroup: null,
+    brief: '停驻待启动',
+  };
+  detail.members.push(proposed, parked);
+
+  const actions = [];
+  const proposals = {
+    autonomyMode: 'supervised',
+    setAutonomyMode: (mode) => actions.push(['autonomy', mode]),
+    pending: '',
+    feedback: '请拆成两个小任务',
+    setFeedback: (next) => actions.push(['feedback', next]),
+    proposedMembers: [proposed],
+    parkedMembers: [parked],
+    approve: (names, mode) => actions.push(['approve', names, mode]),
+    discard: (names) => actions.push(['discard', names]),
+    startParked: (name) => actions.push(['startParked', name]),
+  };
+  const graphElements = renderTree(SwarmGraphTab, {
+    swarm: detail.swarm,
+    detail,
+    proposals,
+    orderedMembers: detail.members,
+    inspectedMember: null,
+    goalExpanded: false,
+    setGoalExpanded() {},
+    diffState: { member: '', text: '' },
+    setDiffState() {},
+    inspectMember() {},
+  });
+
+  const proposedCard = findElement(
+    graphElements,
+    (el) => el.props.className === 'am-proposal-card' && el.props['data-proposed'] === 'true',
+  );
+  assert.ok(proposedCard, 'the graph must render a dashed proposal card');
+  assert.ok(
+    graphElements.some(
+      (el) => el.props.className === 'am-row-title' && textOf(el).includes('@ghost'),
+    ),
+    'the proposal card must name the proposed member',
+  );
+  assert.ok(
+    graphElements.some((el) => el.type === 'g' && el.props['data-state'] === 'proposed'),
+    'the topology keeps the proposal visible as a ghost node',
+  );
+  const buttonByText = (text) =>
+    findElement(graphElements, (el) => el.type === 'button' && textOf(el) === text);
+
+  buttonByText('批准并启动').props.onClick();
+  assert.deepEqual(actions.pop(), ['approve', undefined, 'start']);
+  buttonByText('仅创建停驻').props.onClick();
+  assert.deepEqual(actions.pop(), ['approve', undefined, 'waiting']);
+  buttonByText('驳回并反馈').props.onClick();
+  assert.deepEqual(actions.pop(), ['discard', undefined]);
+  buttonByText('启动').props.onClick();
+  assert.deepEqual(actions.pop(), ['startParked', 'parked']);
+
+  const feedback = findElement(
+    graphElements,
+    (el) => el.type === 'input' && el.props['data-role'] === 'proposal-feedback',
+  );
+  assert.equal(feedback.props.value, '请拆成两个小任务');
+  feedback.props.onChange({ target: { value: '范围再小一点' } });
+  assert.deepEqual(actions.pop(), ['feedback', '范围再小一点']);
+
+  const membersElements = renderTree(SwarmMembersTab, {
+    s: {
+      activityBySession: new Map(),
+      pendingApprovals: [],
+      swarmWarnings: new Map(),
+      selectedMemberVersion: () => 1,
+    },
+    swarm: detail.swarm,
+    detail,
+    proposals,
+    orderedMembers: detail.members,
+    inspectedMember: null,
+    tab: 'members',
+    pending: '',
+    run: async () => {},
+    inspectMember() {},
+    openMemberBoard() {},
+    openMemberDiff() {},
+    addOpen: false,
+    setAddOpen() {},
+    setNewAdapterId() {},
+    newName: '',
+    setNewName() {},
+    newModel: '',
+    setNewModel() {},
+    newEffort: '',
+    setNewEffort() {},
+    newPerm: 'workspace_full',
+    setNewPerm() {},
+    newWs: 'worktree',
+    setNewWs() {},
+    newBrief: '',
+    setNewBrief() {},
+    readyAdapters: ADAPTERS.filter((adapter) => adapter.found),
+    effectiveAddAdapterId: 'qoder',
+    addCaps: { models: null, efforts: null },
+    spawnNewMember() {},
+    diffState: { member: '', text: '' },
+    setDiffState() {},
+  });
+  assert.ok(
+    membersElements.some(
+      (el) => el.props.className === 'am-proposal-card' && el.props['data-proposed'] === 'true',
+    ),
+    'the members tab must also surface pending proposals',
+  );
+  assert.ok(
+    membersElements.some((el) => el.type === 'button' && textOf(el) === '仅创建停驻'),
+    'the batch park action must be reachable from the member roster',
+  );
+});
+
+
+test('member card and activity tab switch session versions in read-only mode without ACP calls', async () => {
+  const moduleExports = loadClientModule();
+  const ctx = createFakeCtx(SESSION_SERVICES);
+  moduleExports.apply(ctx);
+  const { store, RightPaneConversation } = moduleExports.__testables;
+  seedStore(store);
+
+  const fetcher = stubFetch((url) =>
+    url.endsWith('/members/worker-a/versions/1')
+      ? jsonResponse({
+          swarmId: 'swarm_1',
+          memberName: 'worker-a',
+          version: 1,
+          sessionId: 'acp-1-old',
+          worktreeCommit: 'a'.repeat(40),
+          reason: null,
+          createdAt: '2026-12-11T00:00:30.000Z',
+          activeVersion: 2,
+          active: false,
+          source: 'archive',
+          events: [
+            { type: 'text_delta', sessionId: 'acp-1-old', text: '历史版本回复' },
+            {
+              type: 'tool_call',
+              sessionId: 'acp-1-old',
+              toolCallId: 't-old',
+              title: 'Read parser.ts',
+              status: 'completed',
+            },
+          ],
+        })
+      : jsonResponse({}),
+  );
+  try {
+    store.setRightPaneState({
+      mode: 'swarm',
+      swarmId: 'swarm_1',
+      tab: 'members',
+      memberName: 'worker-a',
+    });
+    const membersPane = renderTree(RightPaneConversation, { sessionId: 'dsh-1' });
+    const cardSelect = membersPane.find(
+      (element) =>
+        element.type === 'select' &&
+        String(element.props.className || '').includes('am-version-select'),
+    );
+    assert.ok(cardSelect, 'member card must expose a session version dropdown');
+    assert.deepEqual(
+      cardSelect.children
+        .filter((element) => element.type === 'option')
+        .map((element) => element.props.value),
+      ['1', '2'],
+    );
+    cardSelect.props.onChange({ target: { value: '1' } });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(store.rightSwarmTab, 'activity', 'picking a version opens the read-only activity view');
+
+    assert.equal(fetcher.calls.length, 1);
+    assert.equal(
+      fetcher.calls[0].url,
+      '/agent-mesh/api/swarms/swarm_1/members/worker-a/versions/1',
+      'the historical selection must read the archive endpoint',
+    );
+    assert.ok(
+      fetcher.calls.every((call) => !call.url.includes('/ask') && !call.url.includes('/rollover')),
+      'viewing history must not trigger any ACP call',
+    );
+
+    const historyPane = renderTree(RightPaneConversation, { sessionId: 'dsh-1' });
+    const banner = historyPane.find((element) =>
+      String(element.props.className || '').includes('am-history-banner'),
+    );
+    assert.ok(banner, 'read-only history mode must show its banner');
+    const bannerText = banner.children
+      .flat(Infinity)
+      .filter((child) => typeof child === 'string')
+      .join('');
+    assert.ok(bannerText.includes('只读回看 v1'), bannerText);
+    assert.ok(bannerText.includes('a'.repeat(12)), 'the commit anchor must be visible');
+    assert.ok(
+      historyPane.some(
+        (element) =>
+          element.type === 'p' &&
+          element.children.flat(Infinity).join('').includes('历史版本回复'),
+      ),
+      'the archived transcript must render',
+    );
+    assert.equal(
+      historyPane.some(
+        (element) =>
+          element.type === 'input' &&
+          String(element.props.placeholder || '').includes('追加指令'),
+      ),
+      false,
+      'read-only history must not offer a live input',
+    );
+
+    const versionSelect = historyPane.find(
+      (element) =>
+        element.type === 'select' &&
+        String(element.props.className || '').includes('am-version-select'),
+    );
+    assert.ok(versionSelect, 'activity tab must expose the same version dropdown');
+    versionSelect.props.onChange({ target: { value: '2' } });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const livePane = renderTree(RightPaneConversation, { sessionId: 'dsh-1' });
+    assert.equal(
+      livePane.some((element) => String(element.props.className || '').includes('am-history-banner')),
+      false,
+      'selecting the current version restores the live view',
+    );
+    assert.ok(
+      livePane.some(
+        (element) =>
+          element.type === 'input' &&
+          String(element.props.placeholder || '').includes('追加指令'),
+      ),
+      'the live input returns with the active version',
+    );
+  } finally {
+    fetcher.restore();
+  }
 });

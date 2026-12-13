@@ -32,6 +32,7 @@ export type {
   SwarmStartInput,
 } from '../../src/swarm-types.js';
 export type {
+  SwarmAutonomyMode,
   SwarmBoardMessage,
   SwarmBudget,
   SwarmJoinGroup,
@@ -42,6 +43,7 @@ export type {
   SwarmPostKind,
   SwarmPriority,
   SwarmRecord,
+  SwarmSessionVersion,
   SwarmStatus,
   SwarmWorkspaceMode,
 } from '@agent-mesh/swarm';

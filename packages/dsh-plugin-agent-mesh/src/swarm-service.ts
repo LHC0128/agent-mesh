@@ -7,6 +7,7 @@ import {
   type SwarmBoardMessage,
   type SwarmMemberRecord,
   type SwarmPermission,
+  type SwarmProposalUpdateInput,
   type SwarmPostResult,
   type SwarmRecord,
   type SwarmSnapshot,
@@ -25,7 +26,17 @@ import {
 } from './swarm-mcp-gateway.js';
 import type { SwarmHost } from './swarm-host.js';
 import { memberPost, memberReadBoard, memberSpawn, memberStatus, resolveMemberToken } from './swarm-member-tools.js';
+import {
+  approveProposals,
+  discardProposals,
+  setAutonomyMode,
+  updateProposal,
+} from './swarm-proposals.js';
 import { SwarmRecoveryIndex } from './swarm-recovery.js';
+import {
+  buildMemberVersionsView,
+  readMemberVersionTranscript,
+} from './swarm-history.js';
 import { rolloverMember } from './swarm-rollover.js';
 import {
   appendSlotBlock,
@@ -43,11 +54,17 @@ import {
   SWARM_MCP_SERVER_NAME,
   type RecoveredSwarmBoardOptions,
   type RecoveredSwarmView,
+  type SwarmApproveProposalsInput,
+  type SwarmApproveProposalsResult,
   type SwarmDetailView,
+  type SwarmDiscardProposalsInput,
+  type SwarmDiscardProposalsResult,
   type SwarmEvent,
   type SwarmHostPostInput,
   type SwarmHostSpawnInput,
   type SwarmMcpLogRecord,
+  type SwarmMemberVersionsView,
+  type SwarmMemberVersionTranscript,
   type SwarmPendingRestore,
   type SwarmRetireResult,
   type SwarmRolloverOptions,
@@ -64,11 +81,17 @@ export { resolveSwarmDir } from './swarm-util.js';
 export type {
   RecoveredSwarmBoardOptions,
   RecoveredSwarmView,
+  SwarmApproveProposalsInput,
+  SwarmApproveProposalsResult,
+  SwarmDiscardProposalsInput,
+  SwarmDiscardProposalsResult,
   SwarmDetailView,
   SwarmEvent,
   SwarmHostPostInput,
   SwarmHostSpawnInput,
   SwarmMcpLogRecord,
+  SwarmMemberVersionsView,
+  SwarmMemberVersionTranscript,
   SwarmPendingRestore,
   SwarmRestoreFailure,
   SwarmRetireResult,
@@ -281,6 +304,13 @@ export class SwarmService implements SessionMcpProvider {
     return rt;
   }
 
+  /** Structured 404 for read-only history routes (unknown swarm is a client-visible NOT_FOUND). */
+  private requireHistoryRuntime(swarmId: string): SwarmRuntime {
+    const rt = this.runtimes.get(swarmId);
+    if (!rt) throw new SwarmError('NOT_FOUND', `Unknown swarm: ${swarmId}`);
+    return rt;
+  }
+
   async start(input: SwarmStartInput): Promise<SwarmDetailView> {
     return start(this.host, input);
   }
@@ -440,6 +470,35 @@ export class SwarmService implements SessionMcpProvider {
     );
   }
 
+  /** Switches the operator autonomy gate; later swarm_spawn calls honour the new mode. */
+  async setAutonomyMode(swarmId: string, mode: unknown): Promise<SwarmRecord> {
+    return setAutonomyMode(this.host, swarmId, mode);
+  }
+
+  async updateProposal(
+    swarmId: string,
+    memberName: string,
+    patch: SwarmProposalUpdateInput,
+  ): Promise<SwarmMemberRecord> {
+    return updateProposal(this.host, swarmId, memberName, patch);
+  }
+
+  /** Approves pending proposals: start creates sessions/worktrees, waiting parks them. */
+  async approveProposals(
+    swarmId: string,
+    input: SwarmApproveProposalsInput,
+  ): Promise<SwarmApproveProposalsResult> {
+    return approveProposals(this.host, swarmId, input);
+  }
+
+  /** Atomically discards proposals; attached feedback wakes the proposer with a directive. */
+  async discardProposals(
+    swarmId: string,
+    input: SwarmDiscardProposalsInput,
+  ): Promise<SwarmDiscardProposalsResult> {
+    return discardProposals(this.host, swarmId, input);
+  }
+
   async refill(swarmId: string, extra: number = SWARM_BUDGET_REFILL_DEFAULT): Promise<SwarmSnapshot> {
     const rt = this.requireRuntime(swarmId);
     const snapshot = await rt.store.refillBudget(extra);
@@ -481,6 +540,40 @@ export class SwarmService implements SessionMcpProvider {
     options: SwarmRolloverOptions = {},
   ): Promise<SwarmRolloverResult> {
     return rolloverMember(this.host, swarmId, memberName, options);
+  }
+
+  /** Metadata list of a member slot's ACP session versions (oldest first). */
+  listMemberVersions(swarmId: string, memberName: string): SwarmMemberVersionsView {
+    const rt = this.requireHistoryRuntime(swarmId);
+    const member = rt.store.getMember(memberName);
+    return buildMemberVersionsView(rt, member);
+  }
+
+  /**
+   * Read-only transcript of one session version. Prefers the durable rollover archive and falls
+   * back to a live/archived ACP session; never mutates the member or starts an ACP call.
+   */
+  async readMemberVersion(
+    swarmId: string,
+    memberName: string,
+    version: number,
+  ): Promise<SwarmMemberVersionTranscript> {
+    const rt = this.requireHistoryRuntime(swarmId);
+    if (!Number.isSafeInteger(version) || version < 1) {
+      throw new SwarmError(
+        'INVALID_REQUEST',
+        `Session version must be a positive integer (got ${String(version)}).`,
+      );
+    }
+    const member = rt.store.getMember(memberName);
+    const transcript = await readMemberVersionTranscript(this.host, rt, member, version);
+    if (!transcript) {
+      throw new SwarmError(
+        'NOT_FOUND',
+        `Session version ${version} of "${memberName}" has no readable transcript.`,
+      );
+    }
+    return transcript;
   }
 
   /**

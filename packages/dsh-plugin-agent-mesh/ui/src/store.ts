@@ -5,7 +5,7 @@
 import type { AmServerEvent, AmSwarmActionResponse, AmSwarmSpawnResult, MeshStore } from './ui-types.js';
 import { apiJson, deleteBinding, describeError, sessionUrl } from './api.js';
 import { clearBoundPairsForDsh, closeAcpSessionSafe, collectAcpSessionsForDsh, keepRowsVisible, markDshSessionTouched, persistBinding, pruneDeadBindings, renameDshSession, resolveSessionCwd, syncTakeover } from './actions.js';
-import type { AmProbeReport, AmSkillSyncInspectionReport, AmStateSnapshot, AmSwarmEvent, AmSwarmsResponse, AmTurnEvent } from './ui-models.js';
+import type { AmMemberVersionTranscript, AmProbeReport, AmSkillSyncInspectionReport, AmStateSnapshot, AmSwarmEvent, AmSwarmsResponse, AmTurnEvent } from './ui-models.js';
 import { swarmPermissionFromPolicy } from './config.js';
 import type { AmFeedInput, AmSessionActivity, AmSwarmDraftSlot } from './ui-composer-types.js';
 import { SSE_DOWN_TEXT } from './theme.js';
@@ -14,7 +14,24 @@ import { appCtx } from './host.js';
 import { displayAdapterName } from './marks.js';
 import { React } from './runtime.js';
 import { bindSkillCatalogNotifier } from './skill-catalog-state.js';
-import type { ManagedAcpSession, MeshSessionView, SessionBindingRecord, SwarmDetailView } from './contracts.js';
+import type { ManagedAcpSession, MeshSessionView, SessionBindingRecord, SwarmDetailView, SwarmMemberRecord } from './contracts.js';
+
+function memberVersionKey(swarmId: string, memberName: string): string {
+  return `${swarmId}:${memberName}`;
+}
+
+function memberVersionTranscriptKey(swarmId: string, memberName: string, version: number): string {
+  return `${memberVersionKey(swarmId, memberName)}:${version}`;
+}
+
+function findSwarmMember(
+  swarms: SwarmDetailView[],
+  swarmId: string,
+  memberName: string,
+): SwarmMemberRecord | null {
+  const detail = swarms.find((entry) => entry.swarm.id === swarmId);
+  return detail?.members.find((member) => member.name === memberName) ?? null;
+}
 
 export const store: MeshStore = {
   adapters: [],
@@ -65,6 +82,10 @@ export const store: MeshStore = {
   heroAnchors: new Map(),
   sessionFeedBySessionId: new Map(),
   hydratedFeedSessions: new Set(),
+  memberVersionSelection: new Map(),
+  memberVersionTranscripts: new Map(),
+  memberVersionLoading: new Set(),
+  memberVersionErrors: new Map(),
   transcriptsLoaded: false,
   transcriptsLoading: null,
   swarms: [],
@@ -571,6 +592,77 @@ export const store: MeshStore = {
     }
   },
 
+  /** Selected historical version, or the member's active version when none is pinned. */
+  selectedMemberVersion(swarmId, memberName) {
+    const member = findSwarmMember(this.swarms, swarmId, memberName);
+    return (
+      this.memberVersionSelection.get(memberVersionKey(swarmId, memberName)) ??
+      member?.activeVersion ??
+      1
+    );
+  },
+
+  /**
+   * Pins the read-only view of one member to a historical version. Selecting the active version
+   * clears the pin and restores the live feed; no ACP call is ever made from this path.
+   */
+  selectMemberVersion(swarmId, memberName, version) {
+    const member = findSwarmMember(this.swarms, swarmId, memberName);
+    if (!member || !Number.isInteger(version) || version < 1) return;
+    const activeVersion = member.activeVersion ?? 1;
+    if (!(member.sessionHistory ?? []).some((entry) => entry.version === version)) return;
+    const key = memberVersionKey(swarmId, memberName);
+    if (version === activeVersion) this.memberVersionSelection.delete(key);
+    else this.memberVersionSelection.set(key, version);
+    this.notify();
+    if (version !== activeVersion) {
+      void this.loadMemberVersion(swarmId, memberName, version);
+    } else if (member.sessionId) {
+      void this.loadSessionHistory(member.sessionId);
+    }
+  },
+
+  /** Read-only projection for the activity tab; null while the active (live) version is selected. */
+  memberHistoryView(swarmId, memberName) {
+    const member = findSwarmMember(this.swarms, swarmId, memberName);
+    if (!member) return null;
+    const selectedVersion = this.selectedMemberVersion(swarmId, memberName);
+    if (selectedVersion === (member.activeVersion ?? 1)) return null;
+    const meta = (member.sessionHistory ?? []).find((entry) => entry.version === selectedVersion);
+    if (!meta) return null;
+    const key = memberVersionTranscriptKey(swarmId, memberName, selectedVersion);
+    const transcript = this.memberVersionTranscripts.get(key);
+    return {
+      version: selectedVersion,
+      sessionId: transcript?.sessionId ?? meta.sessionId,
+      worktreeCommit: transcript?.worktreeCommit ?? meta.worktreeCommit,
+      reason: transcript?.reason ?? meta.reason,
+      createdAt: transcript?.createdAt ?? meta.createdAt,
+      loading: this.memberVersionLoading.has(key),
+      error: this.memberVersionErrors.get(key) || '',
+      events: transcript?.events ?? [],
+    };
+  },
+
+  async loadMemberVersion(swarmId, memberName, version) {
+    const key = memberVersionTranscriptKey(swarmId, memberName, version);
+    if (this.memberVersionTranscripts.has(key) || this.memberVersionLoading.has(key)) return;
+    this.memberVersionLoading.add(key);
+    this.memberVersionErrors.delete(key);
+    this.notify();
+    try {
+      const data = await apiJson<AmMemberVersionTranscript>(
+        `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/members/${encodeURIComponent(memberName)}/versions/${version}`,
+      );
+      this.memberVersionTranscripts.set(key, data);
+    } catch (error) {
+      this.memberVersionErrors.set(key, describeError(error, '读取历史版本失败'));
+    } finally {
+      this.memberVersionLoading.delete(key);
+      this.notify();
+    }
+  },
+
   /**
    * Every state snapshot is lite, and lite strips binding messages. A page that was reloaded or
    * reopened therefore starts with no transcript in memory while the conversation still sits on
@@ -664,6 +756,15 @@ export const store: MeshStore = {
 
     if (ev.type === 'swarm_member_state') {
       if (!this.patchSwarmMember(swarmId, ev.member)) return false;
+    } else if (ev.type === 'swarm_member_rollover') {
+      // A rollover changes the active version and rewrites the old archive: drop the pinned
+      // read-only selection and its cached transcript so the member returns to the live view.
+      if (!this.patchSwarmMember(swarmId, ev.member)) return false;
+      const key = memberVersionKey(swarmId, ev.member.name);
+      this.memberVersionSelection.delete(key);
+      for (const transcriptKey of Array.from(this.memberVersionTranscripts.keys())) {
+        if (transcriptKey.startsWith(`${key}:`)) this.memberVersionTranscripts.delete(transcriptKey);
+      }
     } else if (ev.type === 'swarm_board_posted') {
       const seen = new Set(entry.board.map((post) => post.seq));
       const added = [ev.message, ...(ev.breakerMessages || [])].filter(
@@ -673,6 +774,8 @@ export const store: MeshStore = {
         board: [...entry.board, ...added],
         swarm: { ...entry.swarm, boardHeadSeq: ev.boardHeadSeq ?? entry.swarm.boardHeadSeq },
       });
+    } else if (ev.type === 'swarm_autonomy') {
+      this.patchSwarm(swarmId, { swarm: ev.swarm });
     } else if (ev.type === 'swarm_budget') {
       this.patchSwarm(swarmId, {
         budget: ev.budget,
