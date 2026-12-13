@@ -308,6 +308,8 @@ export interface SwarmRuntime {
   verifyCommands: string[];
   verifyTimeoutMs: number;
   gateIntents: Map<string, SwarmGateIntentCache>;
+  /** Rendered overlay diagnostics already surfaced, so unchanged warnings are not repeated. */
+  promptOverlayDiagnostics?: Set<string>;
   protocolSentSessions: Set<string>;
   pendingHandoffs: Map<string, string>;
   slotPreferences: TrackedSlotPreference[];

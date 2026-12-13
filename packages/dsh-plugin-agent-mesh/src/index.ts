@@ -15,6 +15,7 @@ export const provide: string[] = ['agentMesh'];
 export * from './config-store.js';
 export * from './service.js';
 export * from './dsh-bridge.js';
+export * from './prompt-overlay.js';
 export * from './web-panel.js';
 export * from './swarm-mcp-gateway.js';
 export * from './swarm-service.js';

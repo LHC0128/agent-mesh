@@ -7,6 +7,11 @@ import {
 } from '@agent-mesh/swarm';
 
 import { SWARM_TOOL_TITLE_RE } from './swarm-types.js';
+import {
+  BUILTIN_PROMPT_BLOCKS,
+  type PromptBlockId,
+  type PromptOverlayBlocks,
+} from './prompt-overlay.js';
 
 /** Prompt/contract text builders for swarm turns: protocol, charter, review contract, evidence. */
 
@@ -44,16 +49,6 @@ export function hadExternalEvidence(
   });
 }
 
-const REVIEW_CONTRACT_BLOCK = [
-  '<review_contract>',
-  'Review discipline (anti-false-positive):',
-  '1. Zero-defect default: if there is no verifiable real bug, reply LGTM with kind="ack" (non-waking). Do not invent suggestions just to look thorough.',
-  '2. Burden of proof for BLOCKING: inspect actual callers with read-only tools first. Every BLOCKING item must cite real file:line trigger path + violated contract + observable failure. Try to disprove each candidate against real repo callers before posting; drop anything you can disprove.',
-  '3. Trust boundaries: require defensive checks at external boundaries (user/HTTP/MCP/disk/CLI). Do not demand redundant null guards or error-swallowing for internal typed calls with no failing caller.',
-  '4. Severity split: put style/future-proofing/hypothetical notes under NON_BLOCKING. If only NON_BLOCKING items exist, post kind="ack" so the worker is not woken for churn.',
-  '</review_contract>',
-].join('\n');
-
 export interface BuildTurnPromptOptions {
   /** Include the full `<swarm_protocol>` header (default true; false on follow-up turns of the same session). */
   includeProtocol?: boolean;
@@ -61,6 +56,12 @@ export interface BuildTurnPromptOptions {
   charterBlock?: string | null;
   /** Optional rollover handoff block prepended on the first turn after a fresh session rollover. */
   handoffBlock?: string | null;
+  /**
+   * Resolved three-layer prompt overlay (built-in < user global < project). When omitted, the
+   * built-in defaults are used so direct callers keep the historical prompt. Passing a resolved
+   * overlay is also how an explicit `disabled` marker suppresses a block entirely.
+   */
+  promptOverlay?: PromptOverlayBlocks;
 }
 
 const CHARTER_MAX_GOAL_CHARS = 300;
@@ -120,6 +121,7 @@ export function buildTurnPrompt(
   options: BuildTurnPromptOptions = {},
 ): string {
   const sections: string[] = [];
+  const overlay = options.promptOverlay ?? BUILTIN_PROMPT_BLOCKS;
   if (options.includeProtocol !== false) {
     sections.push(
       [
@@ -139,8 +141,14 @@ export function buildTurnPrompt(
         '</swarm_protocol>',
       ].join('\n'),
     );
+    if (overlay.protocol_supplement) {
+      sections.push(renderPromptBlock('protocol_supplement', overlay.protocol_supplement));
+    }
     if (options.charterBlock) {
       sections.push(options.charterBlock);
+    }
+    if (overlay.role_instructions) {
+      sections.push(renderPromptBlock('role_instructions', overlay.role_instructions));
     }
   }
 
@@ -172,9 +180,22 @@ export function buildTurnPrompt(
   const needsReviewContract =
     member.permission === 'read_only' &&
     envelope.messages.some((message) => message.kind === 'review_request');
-  if (needsReviewContract) {
-    sections.push(REVIEW_CONTRACT_BLOCK);
+  if (needsReviewContract && overlay.review_contract) {
+    sections.push(renderPromptBlock('review_contract', overlay.review_contract));
   }
 
   return sections.join('\n\n');
+}
+
+/**
+ * Wraps overlay content in its block element. A body that already carries the exact element
+ * (for example a legacy review contract copied from an older prompt) is injected verbatim, so
+ * users never end up with nested tags.
+ */
+function renderPromptBlock(blockId: PromptBlockId, body: string): string {
+  const trimmed = body.trim();
+  const open = `<${blockId}>`;
+  const close = `</${blockId}>`;
+  if (trimmed.startsWith(open) && trimmed.endsWith(close)) return trimmed;
+  return `${open}\n${trimmed}\n${close}`;
 }
