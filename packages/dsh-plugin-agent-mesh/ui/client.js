@@ -1411,11 +1411,16 @@ button.am-board-pill:hover{filter:brightness(.96)}
   }
   __name(commandLabel, "commandLabel");
   function commandInsertText(item) {
-    const raw = String(item.rawName || "").trim();
-    if (!raw) return `/${item.name} `;
-    return /^[$/]/.test(raw) ? `${raw} ` : `/${raw} `;
+    const text = skillInvokeText(String(item.rawName || "")) || `/${item.name}`;
+    return `${text} `;
   }
   __name(commandInsertText, "commandInsertText");
+  function skillInvokeText(rawName) {
+    const raw = String(rawName || "").trim();
+    if (!raw) return "";
+    return /^[$/]/.test(raw) ? raw : `/${raw}`;
+  }
+  __name(skillInvokeText, "skillInvokeText");
   function matchCommandItems(items, query) {
     const needle = String(query || "").toLowerCase();
     if (!needle) return items.slice();
@@ -4073,6 +4078,137 @@ ${newText.slice(0, 4e3)}`);
   }
   __name(ApprovalQueueRows, "ApprovalQueueRows");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/components/skill-board.ts
+  var CONFIDENCE_RANK2 = { confirmed: 0, expected: 1, "scan-only": 2 };
+  var CARD_STYLE = {
+    display: "flex",
+    flexDirection: "column",
+    gap: "6px",
+    padding: "10px",
+    border: "0.5px solid var(--dsw-alias-border-neutral,rgba(128,128,128,.28))",
+    borderRadius: "10px",
+    background: "var(--dsw-alias-bg-elevated,rgba(127,127,127,.04))"
+  };
+  var ROW_STYLE = {
+    display: "flex",
+    alignItems: "baseline",
+    gap: "6px",
+    padding: "3px 0"
+  };
+  var NAME_STYLE = {
+    fontFamily: "ui-monospace,SFMono-Regular,Consolas,monospace",
+    fontSize: "12px",
+    flex: "none"
+  };
+  var DESC_STYLE = {
+    fontSize: "11px",
+    color: "var(--dsw-alias-label-tertiary,#6b7280)",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    flex: "1 1 auto",
+    minWidth: "0"
+  };
+  function sortSkills(skills) {
+    return skills.slice().sort((a, b) => {
+      const rank = (CONFIDENCE_RANK2[a.confidence] ?? 9) - (CONFIDENCE_RANK2[b.confidence] ?? 9);
+      if (rank !== 0) return rank;
+      const scope = (a.originScope === "project" ? 0 : 1) - (b.originScope === "project" ? 0 : 1);
+      if (scope !== 0) return scope;
+      return a.displayName.localeCompare(b.displayName);
+    });
+  }
+  __name(sortSkills, "sortSkills");
+  function memberCard(member, cwd, onAlign) {
+    const entry = readSkillCatalog(member.adapterId, cwd);
+    const skills = sortSkills(Array.isArray(entry?.skills) ? entry.skills : []);
+    const counts = { confirmed: 0, expected: 0, "scan-only": 0 };
+    for (const skill of skills) counts[skill.confidence] = (counts[skill.confidence] || 0) + 1;
+    const summary = skills.length === 0 ? "暂无条目" : `已确认 ${counts.confirmed} · 预计 ${counts.expected} · 仅目录 ${counts["scan-only"]}`;
+    return h(
+      "div",
+      { key: member.memberId, style: CARD_STYLE },
+      h(
+        "div",
+        { style: { display: "flex", alignItems: "center", gap: "6px" } },
+        h(AgentFace, { adapterId: member.adapterId, size: 16 }),
+        h("strong", { style: { fontSize: "12px" } }, `@${member.name}`),
+        h("span", { className: "am-notice", style: { fontSize: "11px" } }, displayAdapterName(member.adapterId)),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            style: { marginLeft: "auto" },
+            title: "重新扫描该 Agent 在当前目录能看到的 Skill",
+            onClick: /* @__PURE__ */ __name(() => void refreshSkillCatalog(member.adapterId, cwd), "onClick")
+          },
+          "刷新"
+        )
+      ),
+      h("div", { className: "am-notice", style: { fontSize: "11px" } }, `${summary} · ${shorten(cwd || "（无工作目录）", 64)}`),
+      skillCatalogStatusNode(member.adapterId, cwd),
+      skills.map(
+        (skill) => h(
+          "div",
+          { key: `${member.memberId}:${skill.rawName}`, style: ROW_STYLE },
+          h("span", { style: NAME_STYLE }, skill.displayName),
+          h("span", { style: skillTagStyle(skill.confidence) }, SKILL_CONFIDENCE_LABELS[skill.confidence] || skill.confidence),
+          skill.originScope ? h("span", { style: SKILL_SCOPE_STYLE }, SKILL_SCOPE_LABELS[skill.originScope] || skill.originScope) : null,
+          h("span", { style: DESC_STYLE, title: skill.description || skill.rawName }, skill.description || "—"),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "am-btn tiny",
+              title: `把一条对齐留言预填到看板输入框：${skillInvokeText(skill.rawName)}`,
+              onClick: /* @__PURE__ */ __name(() => onAlign(member, skill), "onClick")
+            },
+            "对齐"
+          )
+        )
+      )
+    );
+  }
+  __name(memberCard, "memberCard");
+  function SkillBoardTab(props) {
+    const s = useMeshStore();
+    const { members, cwdFor, onAlign } = props;
+    const pairs = members.map((member) => `${member.adapterId}\0${cwdFor(member)}`);
+    const pairKey = pairs.join("");
+    React.useEffect(() => {
+      for (const member of members) {
+        const cwd = cwdFor(member);
+        if (member.adapterId && cwd) void ensureSkillCatalog(member.adapterId, cwd);
+      }
+    }, [pairKey]);
+    return h(
+      "div",
+      { className: "am-dock-body", style: { display: "flex", flexDirection: "column", gap: "8px" } },
+      h(
+        "div",
+        { className: "am-head-row" },
+        h("span", { className: "am-notice" }, "每个 Agent 自己通告的可用 Skill；「对齐」只预填留言，不直接发送"),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            onClick: /* @__PURE__ */ __name(() => {
+              for (const member of members) {
+                const cwd = cwdFor(member);
+                if (member.adapterId && cwd) void refreshSkillCatalog(member.adapterId, cwd);
+              }
+            }, "onClick")
+          },
+          "全部刷新"
+        )
+      ),
+      members.length === 0 ? h("span", { className: "am-notice" }, "协同里还没有成员。") : members.map((member) => memberCard(member, cwdFor(member), onAlign))
+    );
+  }
+  __name(SkillBoardTab, "SkillBoardTab");
+
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm.ts
   function RightPaneSwarm(_props) {
     const s = useMeshStore();
@@ -4099,6 +4235,18 @@ ${newText.slice(0, 4e3)}`);
     const tab = s.rightSwarmTab || "graph";
     const setTab = /* @__PURE__ */ __name((nextTab) => s.setRightPaneState({ tab: nextTab }), "setTab");
     const orderedMembers = detail ? sortMembersTree(detail.members || []) : [];
+    const memberCwd = /* @__PURE__ */ __name((member) => {
+      const view = member.sessionId ? s.sessions.find((entry) => entry.session?.id === member.sessionId) : null;
+      if (view?.session?.cwd) return view.session.cwd;
+      if (member.worktreePath) return member.worktreePath;
+      return s.settings?.defaultCwd || "";
+    }, "memberCwd");
+    const alignWithSkill = /* @__PURE__ */ __name((member, skill) => {
+      const invoke = skillInvokeText(skill.rawName) || skill.displayName;
+      setPostTarget(member.name);
+      setPostText(`@${member.name} 先用 ${invoke} 与我确认目标与边界，确认后再按分工开始。`);
+      setTab("board");
+    }, "alignWithSkill");
     const inspectedMember = orderedMembers.find((m) => m.name === s.rightInspectMember) || orderedMembers.find((m) => m.state === "working") || orderedMembers[0] || null;
     React.useEffect(() => {
       if (tab === "activity" && inspectedMember?.sessionId) {
@@ -4512,6 +4660,11 @@ ${newText.slice(0, 4e3)}`);
           "button",
           { type: "button", className: "am-tab", "data-active": String(tab === "activity"), onClick: /* @__PURE__ */ __name(() => setTab("activity"), "onClick") },
           "实时过程"
+        ),
+        h(
+          "button",
+          { type: "button", className: "am-tab", "data-active": String(tab === "skills"), onClick: /* @__PURE__ */ __name(() => setTab("skills"), "onClick") },
+          "技能"
         )
       ),
       tab === "graph" ? (() => {
@@ -4827,7 +4980,11 @@ ${newText.slice(0, 4e3)}`);
           )
         )
       ) : null,
-      tab === "members" ? h(
+      tab === "skills" ? h(SkillBoardTab, {
+        members: orderedMembers,
+        cwdFor: memberCwd,
+        onAlign: alignWithSkill
+      }) : tab === "members" ? h(
         "div",
         { className: "am-dock-body" },
         h(
@@ -9724,6 +9881,7 @@ ${newText.slice(0, 4e3)}`);
     return {
       store,
       commandInsertText,
+      skillInvokeText,
       matchCommandItems,
       skillComposerCommands,
       sortCommandItems,
@@ -9762,6 +9920,7 @@ ${newText.slice(0, 4e3)}`);
       MeshConversation,
       MeshComposer,
       RightPaneSwarm,
+      SkillBoardTab,
       RightPaneConversation,
       SwarmComposerBar,
       AgentSlotPopover,

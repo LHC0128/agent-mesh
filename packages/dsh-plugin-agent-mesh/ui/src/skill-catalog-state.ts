@@ -223,9 +223,20 @@ export function commandLabel(item: AmComposerCommandItem): string {
  * rule is name-shaped rather than a per-adapter table.
  */
 export function commandInsertText(item: AmComposerCommandItem): string {
-  const raw = String(item.rawName || '').trim();
-  if (!raw) return `/${item.name} `;
-  return /^[$/]/.test(raw) ? `${raw} ` : `/${raw} `;
+  const text = skillInvokeText(String(item.rawName || '')) || `/${item.name}`;
+  return `${text} `;
+}
+
+
+/**
+ * The token that actually invokes one catalog skill: an advertised name that already carries its
+ * sigil (`$v1-full`) is used verbatim, a bare name (`plan`, `ego-browser`) gets the documented
+ * slash. Shared by the composer menu and the member board so the two can never disagree.
+ */
+export function skillInvokeText(rawName: string): string {
+  const raw = String(rawName || '').trim();
+  if (!raw) return '';
+  return /^[$/]/.test(raw) ? raw : `/${raw}`;
 }
 
 

@@ -28,6 +28,20 @@ test('a picked skill inserts the CLI its own sigil, never a doubled or missing o
 });
 
 
+test('the member skill board invokes each skill with its CLI own sigil', () => {
+  const { skillInvokeText, SkillBoardTab } = loadClientModule().__testables;
+
+  // The board reads the same catalog as the composer, so a disagreement would be a bug.
+  assert.equal(typeof SkillBoardTab, 'function');
+  assert.equal(skillInvokeText('$v1-full'), '$v1-full');
+  assert.equal(skillInvokeText('/plan'), '/plan');
+  // claude advertises bare names; codex mixes bare built-ins into the same list.
+  assert.equal(skillInvokeText('plan'), '/plan');
+  assert.equal(skillInvokeText('  ego-browser  '), '/ego-browser');
+  assert.equal(skillInvokeText(''), '', 'a nameless row must not become a bare slash');
+});
+
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const uiDir = path.resolve(here, '..', 'ui');
 
