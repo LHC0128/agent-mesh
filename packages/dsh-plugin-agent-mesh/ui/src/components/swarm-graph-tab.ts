@@ -1,4 +1,4 @@
-/** Graph tab: goal/charter overview, topology map and the roster with per-member scope. */
+/** Graph tab: goal/charter overview, auto-layered topology, roster index and the in-place node cards. */
 import { h } from '../runtime.js';
 import { displayAdapterName } from '../marks.js';
 import { shorten, StatusPill } from './common.js';
@@ -6,6 +6,7 @@ import { STATUS_LABELS } from '../theme.js';
 import { autonomyLabel } from '../swarm-shared.js';
 import { getSwarmTopology, TOPO_STATUS_META } from './topology.js';
 import { directedEdges } from '../swarm-signals.js';
+import { SwarmMemberCard } from './swarm-member-card.js';
 import { SwarmColdResumeNotice, SwarmWorktreeHealthRows } from './swarm-recovered.js';
 import type { SwarmGraphTabProps } from '../swarm-pane-types.js';
 
@@ -22,8 +23,19 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
     inspectMember,
     proposals,
     coldResumeEnabled,
-    onResumeCold,
+    onPause,
+    onResume,
+    onAddChild,
+    onDiffMerge,
   } = props;
+  // The pane always injects the direct actions; isolated renders (tests / read-only contexts)
+  // degrade to non-interactive cards instead of crashing.
+  const runAction = props.run ?? (async () => {});
+  const versionOf = props.selectedVersionOf ?? (() => 1);
+  const openBoard = props.onOpenBoard ?? (() => {});
+  const openDiff = props.onOpenDiff ?? (() => {});
+  const pickVersion = props.onSelectVersion ?? (() => {});
+  const activeNodes = orderedMembers.filter((member) => member.state !== 'proposed');
   const proposedMembers = proposals.proposedMembers;
   const parkedMembers = proposals.parkedMembers;
 
@@ -410,7 +422,7 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
                               : '为该成员创建新 ACP 会话并衔接留言板游标',
                           onClick: (event) => {
                             event.stopPropagation();
-                            onResumeCold(member.name);
+                            onResume?.(member.name);
                           },
                         },
                         '继续',
@@ -419,6 +431,36 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
                 ),
               );
             }),
+          )
+        : null,
+      activeNodes.length > 0
+        ? h(
+            'div',
+            { className: 'am-node-cards', 'data-role': 'active-nodes' },
+            h('span', { className: 'am-topo-label' }, '活跃节点 · 就地直操作'),
+            ...activeNodes.map((member) =>
+              h(SwarmMemberCard, {
+                key: member.name,
+                s: props.s ?? null,
+                swarmId: swarm.id,
+                member,
+                detail,
+                compact: true,
+                selected: inspectedMember?.name === member.name,
+                pending: props.pending ?? '',
+                selectedVersion: versionOf(member.name),
+                run: runAction,
+                onInspect: inspectMember,
+                onOpenBoard: openBoard,
+                onOpenDiff: openDiff,
+                onSelectVersion: pickVersion,
+                coldResumeEnabled: Boolean(coldResumeEnabled),
+                ...(onPause ? { onPause } : {}),
+                ...(onResume ? { onResume } : {}),
+                ...(onAddChild ? { onAddChild } : {}),
+                ...(onDiffMerge ? { onDiffMerge } : {}),
+              }),
+            ),
           )
         : null,
     ),

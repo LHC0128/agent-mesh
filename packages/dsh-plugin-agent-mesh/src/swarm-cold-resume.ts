@@ -231,6 +231,8 @@ export async function mountRecoveredSwarm(
     restores: [],
     lastBudgetKey: '',
     closing: false,
+    pausingMembers: new Set(),
+    gates: new Map(),
     coldResumedMembers: new Set(),
     coldResumeParkedProposals: new Set(),
     worktreeHealth: new Map(),
@@ -255,13 +257,20 @@ export async function mountRecoveredSwarm(
       if (sealed) archivedSessions += 1;
     }
     if (NON_TERMINAL_MEMBER_STATES.has(previousState)) {
-      await store.setMemberState(member.name, 'waiting');
-      // A pending proposal keeps the proposal path (the operator approves its brief); every
-      // other parked member may be started by the explicit per-member resume action.
-      if (previousState === 'proposed') {
-        rt.coldResumeParkedProposals?.add(member.name);
-      } else {
+      if (previousState === 'stopped') {
+        // #5 defines `stopped` as a deliberate operator pause, not as a crash artefact. Keep it
+        // stopped so a restart can never silently unpause a node; the operator resume action
+        // starts the replacement ACP session because the old one died with the host.
         rt.coldResumedMembers?.add(member.name);
+      } else {
+        await store.setMemberState(member.name, 'waiting');
+        // A pending proposal keeps the proposal path (the operator approves its brief); every
+        // other parked member may be started by the explicit per-member resume action.
+        if (previousState === 'proposed') {
+          rt.coldResumeParkedProposals?.add(member.name);
+        } else {
+          rt.coldResumedMembers?.add(member.name);
+        }
       }
     }
   }

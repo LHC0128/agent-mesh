@@ -25,10 +25,11 @@ export type {
 export type { MeshSessionView } from '../../src/service-contracts.js';
 export type {
   RecoveredSwarmView,
-  SwarmColdMemberResumeResult,
   SwarmColdResumeView,
   SwarmDetailView,
   SwarmEvent,
+  SwarmMemberGate,
+  SwarmPauseResult,
   SwarmPendingRestore,
   SwarmSlotPreference,
   SwarmStartInput,

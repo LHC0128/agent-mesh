@@ -473,6 +473,16 @@ test('explicit cold resume mounts an interrupted swarm with zero ACP, archives o
     permission: 'workspace_full',
     workspaceMode: 'inherit',
   });
+  await store.spawnMember({
+    caller: 'coordinator',
+    name: 'worker-paused',
+    brief: 'paused before the crash',
+    adapterId: 'worker',
+    permission: 'workspace_full',
+    workspaceMode: 'inherit',
+  });
+  await store.setMemberSession('worker-paused', { sessionId: 'sess-dead-paused' });
+  await store.setMemberState('worker-paused', 'stopped');
   const crashed = store.snapshot();
   const cursors = new Map(
     crashed.members.map((member) => [
@@ -534,11 +544,10 @@ test('explicit cold resume mounts an interrupted swarm with zero ACP, archives o
     assert.equal(detail.swarm.status, 'active');
     assert.equal(detail.coordinatorSessionId, '');
     assert.equal(detail.filePath, statePath);
-    assert.equal(detail.coldResume.archivedSessions, 4);
+    assert.equal(detail.coldResume.archivedSessions, 5);
     assert.equal(typeof detail.coldResume.resumedAt, 'string');
-    assert.equal(detail.members.length, 5);
+    assert.equal(detail.members.length, 6);
     for (const member of detail.members) {
-      assert.equal(member.state, 'waiting', `member ${member.name} must be parked in waiting`);
       assert.equal(member.sessionId, null, `member ${member.name} must not keep a dead session id`);
       assert.equal(member.sessionTurnCount, 0);
       assert.deepEqual(
@@ -546,7 +555,17 @@ test('explicit cold resume mounts an interrupted swarm with zero ACP, archives o
         cursors.get(member.name),
         `member ${member.name} must keep its board cursors`,
       );
-      if (member.name === 'worker-proposal') continue;
+      if (member.name === 'worker-proposal') {
+        assert.equal(member.state, 'waiting');
+        continue;
+      }
+      if (member.name === 'worker-paused') {
+        assert.equal(member.state, 'stopped', '#5 pause must survive the restart');
+        assert.equal(member.sessionHistory.length, 1);
+        assert.equal(member.sessionHistory[0].reason, 'cold_resume');
+        continue;
+      }
+      assert.equal(member.state, 'waiting', `member ${member.name} must be parked in waiting`);
       assert.equal(member.sessionHistory.length, 1);
       assert.equal(member.sessionHistory[0].reason, 'cold_resume');
     }
@@ -560,6 +579,9 @@ test('explicit cold resume mounts an interrupted swarm with zero ACP, archives o
     assert.equal(proposalAfterMount.state, 'waiting');
     assert.equal(proposalAfterMount.brief, 'proposed right before the crash');
     assert.deepEqual(proposalAfterMount.sessionHistory, []);
+    const pausedAfterMount = byName.get('worker-paused');
+    assert.equal(pausedAfterMount.state, 'stopped');
+    assert.equal(pausedAfterMount.sessionHistory[0].sessionId, 'sess-dead-paused');
     assert.equal(detail.worktreeHealth['worker-ok'].state, 'ok');
     assert.equal(detail.worktreeHealth['worker-ok'].message, null);
     assert.equal(detail.worktreeHealth['worker-lost'].state, 'missing');
@@ -575,7 +597,7 @@ test('explicit cold resume mounts an interrupted swarm with zero ACP, archives o
       (event) => event.type === 'swarm_started' && event.swarmId === INTERRUPTED_ID,
     );
     assert.ok(started, 'cold resume must be observable over SSE');
-    assert.equal(started.coldResume.archivedSessions, 4);
+    assert.equal(started.coldResume.archivedSessions, 5);
     assert.equal(started.worktreeHealth['worker-lost'].state, 'missing');
     assert.equal(started.members.find((member) => member.name === 'worker-ok').state, 'waiting');
     assert.ok(
@@ -625,6 +647,48 @@ test('explicit cold resume mounts an interrupted swarm with zero ACP, archives o
     assert.deepEqual(await readAgentLog(logDir), [], 'a broken worktree must not start a process');
     assert.equal(service.listSessions().length, 0, 'a broken worktree must not fall back to the project root');
 
+    // 4b) #5 pause survives the restart: a message must not start a stopped node, and its explicit
+    // resume reconnects a replacement session and delivers everything accumulated meanwhile.
+    await swarm.send(INTERRUPTED_ID, {
+      kind: 'directive',
+      body: 'operator pings the paused node',
+      mentions: ['worker-paused'],
+    });
+    await swarm.idle(INTERRUPTED_ID);
+    assert.deepEqual(await readAgentLog(logDir), [], 'a stopped node must not be woken or started');
+    assert.equal(
+      swarm.detail(INTERRUPTED_ID).members.find((member) => member.name === 'worker-paused').state,
+      'stopped',
+      '#5 pause must hold after the restart',
+    );
+    const pausedResumeRes = await postJson(
+      `${baseUrl}/agent-mesh/api/swarms/${INTERRUPTED_ID}/members/worker-paused/resume`,
+    );
+    assert.equal(pausedResumeRes.status, 200);
+    const pausedResult = await pausedResumeRes.json();
+    assert.equal(pausedResult.member.name, 'worker-paused');
+    assert.ok(pausedResult.sessionId, 'the operator resume starts a replacement ACP session');
+    await swarm.idle(INTERRUPTED_ID);
+    const afterPaused = await readAgentLog(logDir);
+    const pausedSessions = afterPaused.filter((record) => record.type === 'session_new');
+    assert.equal(pausedSessions.length, 1);
+    assert.equal(norm(pausedSessions[0].cwd), norm(repo), 'an inherit member resumes in the project root');
+    const pausedPrompts = afterPaused.filter(
+      (record) => record.type === 'prompt' && record.sessionId === pausedSessions[0].sessionId,
+    );
+    assert.equal(pausedPrompts.length, 1);
+    assert.match(pausedPrompts[0].text, /paused before the crash/, 'the pre-crash brief is delivered');
+    assert.match(
+      pausedPrompts[0].text,
+      /operator pings the paused node/,
+      'the message accumulated while paused is delivered once on resume',
+    );
+    const pausedAfter = swarm
+      .detail(INTERRUPTED_ID)
+      .members.find((member) => member.name === 'worker-paused');
+    assert.equal(pausedAfter.state, 'waiting');
+    assert.equal(pausedAfter.sessionTurnCount, 1);
+
     // 5) Explicit continue on a healthy node reuses its worktree and the retained board cursor.
     const continueRes = await postJson(
       `${baseUrl}/agent-mesh/api/swarms/${INTERRUPTED_ID}/members/worker-ok/resume`,
@@ -637,14 +701,13 @@ test('explicit cold resume mounts an interrupted swarm with zero ACP, archives o
     assert.equal(norm(continued.worktreePath), norm(worktreePath));
     await swarm.idle(INTERRUPTED_ID);
     const afterContinue = await readAgentLog(logDir);
-    const memberSessions = afterContinue.filter((record) => record.type === 'session_new');
-    assert.equal(memberSessions.length, 1, 'continue starts exactly one ACP session');
-    assert.equal(
-      norm(memberSessions[0].cwd),
-      norm(worktreePath),
-      'the recorded worktree is reused instead of creating a new one',
+    const memberSessions = afterContinue.filter(
+      (record) => record.type === 'session_new' && norm(record.cwd) === norm(worktreePath),
     );
-    const memberPrompts = afterContinue.filter((record) => record.type === 'prompt');
+    assert.equal(memberSessions.length, 1, 'continue starts exactly one ACP session');
+    const memberPrompts = afterContinue.filter(
+      (record) => record.type === 'prompt' && record.sessionId === memberSessions[0].sessionId,
+    );
     assert.equal(memberPrompts.length, 1);
     assert.match(memberPrompts[0].text, /finish parser tokens/, 'the pre-crash unread brief is delivered');
     const workerAfter = swarm.detail(INTERRUPTED_ID).members.find((member) => member.name === 'worker-ok');
@@ -676,8 +739,8 @@ test('explicit cold resume mounts an interrupted swarm with zero ACP, archives o
     );
     assert.equal(
       service.listSessions().filter((view) => view.session.status !== 'closed').length,
-      1,
-      'only the explicitly continued member owns an ACP session',
+      2,
+      'only the explicitly continued members own ACP sessions',
     );
 
     // 6) A message to a still-parked node is an explicit operator request: it lazily starts it.
@@ -689,8 +752,11 @@ test('explicit cold resume mounts an interrupted swarm with zero ACP, archives o
     await swarm.idle(INTERRUPTED_ID);
     const afterSend = await readAgentLog(logDir);
     const allSessions = afterSend.filter((record) => record.type === 'session_new');
-    assert.equal(allSessions.length, 2, 'the coordinator session is started on demand');
-    const coordinatorSession = allSessions.find((record) => norm(record.cwd) === norm(repo));
+    assert.equal(allSessions.length, 3, 'the coordinator session is started on demand');
+    const coordinatorSession = allSessions.find(
+      (record) =>
+        norm(record.cwd) === norm(repo) && record.sessionId !== pausedSessions[0].sessionId,
+    );
     assert.ok(coordinatorSession, 'the recovered coordinator runs in the project root');
     const coordinatorPrompts = afterSend.filter(
       (record) => record.type === 'prompt' && record.sessionId === coordinatorSession.sessionId,

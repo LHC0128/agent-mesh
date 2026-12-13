@@ -642,6 +642,16 @@ export class SwarmStore {
     return this.memberOps.setMemberState(name, state, error);
   }
 
+  /** Stops one worker/helper slot without killing it; a stopped member is skipped by every wake. */
+  async pauseMember(name: string): Promise<SwarmMemberRecord> {
+    return this.memberOps.pauseMember(name);
+  }
+
+  /** Returns one paused member to `waiting`; the host re-triggers a wake when work is pending. */
+  async resumeMember(name: string): Promise<SwarmMemberRecord> {
+    return this.memberOps.resumeMember(name);
+  }
+
   async killMember(name: string): Promise<{
     member: SwarmMemberRecord;
     killed: SwarmMemberRecord[];

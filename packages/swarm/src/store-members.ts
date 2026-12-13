@@ -660,6 +660,12 @@ export class SwarmMemberOps {
     if (member.state === 'killed') {
       throw new SwarmError('STATE_CONFLICT', `Member "${name}" is killed.`);
     }
+    if (member.state === 'stopped') {
+      throw new SwarmError(
+        'STATE_CONFLICT',
+        `Member "${name}" is paused (stopped); resume it before it can run another turn.`,
+      );
+    }
     if (member.state === 'proposed') {
       throw new SwarmError(
         'STATE_CONFLICT',
@@ -796,6 +802,83 @@ export class SwarmMemberOps {
     this.deps.markDirty();
     await this.deps.persist();
     return cloneMember(member);
+  }
+
+  /**
+   * Pauses one member. The host cancels its running ACP turn *before* this call (see
+   * `SwarmService.pauseMember`), so the store only records the transition: a stopped member is
+   * skipped by wake scheduling and refused by `beginTurn`, which is what makes the pause hold.
+   *
+   * The coordinator is refused on purpose: it is the operator's own entry conversation, and
+   * stopping it would leave the swarm without a way to be driven. Idempotent on an already
+   * stopped member; `killed` is a terminal state and a pending proposal has no session yet.
+   */
+  async pauseMember(name: string): Promise<SwarmMemberRecord> {
+    const member = this.deps.getMember(name);
+    this.assertPausable(member, 'paused');
+    if (member.state === 'stopped') return cloneMember(member);
+    if (member.state === 'proposed') {
+      throw new SwarmError(
+        'STATE_CONFLICT',
+        `Member "${name}" is a pending proposal; approve or discard the proposal instead of pausing it.`,
+      );
+    }
+    member.state = 'stopped';
+    member.updatedAt = this.deps.now().toISOString();
+    // #9 structure event: every other member learns the pause on its next turn with 0 model calls.
+    // This is the same append+persist path that the public `recordStructureEvent()` exposes.
+    this.deps.appendStructureEvent({
+      kind: 'paused',
+      memberName: member.name,
+      role: member.role,
+      adapterId: member.adapterId,
+    });
+    this.deps.markDirty();
+    await this.deps.persist();
+    return cloneMember(member);
+  }
+
+  /**
+   * Resumes one paused member. The member goes back to `waiting`; the host re-triggers a wake when
+   * its wake cursor is still ahead of its delivered cursor (a message arrived while it was paused),
+   * so a paused member never loses work and never spins.
+   */
+  async resumeMember(name: string): Promise<SwarmMemberRecord> {
+    const member = this.deps.getMember(name);
+    this.assertPausable(member, 'resumed');
+    if (member.state !== 'stopped') {
+      throw new SwarmError(
+        'STATE_CONFLICT',
+        `Member "${name}" is not paused (state: ${member.state}).`,
+      );
+    }
+    member.state = 'waiting';
+    member.updatedAt = this.deps.now().toISOString();
+    this.deps.appendStructureEvent({
+      kind: 'resumed',
+      memberName: member.name,
+      role: member.role,
+      adapterId: member.adapterId,
+    });
+    this.deps.markDirty();
+    await this.deps.persist();
+    return cloneMember(member);
+  }
+
+  /** Shared fail-closed gate of the single-member pause/resume control plane. */
+  private assertPausable(member: SwarmMemberRecord, action: 'paused' | 'resumed'): void {
+    if (member.role === 'coordinator' || member.name === SWARM_COORDINATOR_NAME) {
+      throw new SwarmError(
+        'INVALID_REQUEST',
+        `Member "${member.name}" is the coordinator and cannot be ${action}; only workers and sub-agents can.`,
+      );
+    }
+    if (member.state === 'killed') {
+      throw new SwarmError(
+        'STATE_CONFLICT',
+        `Member "${member.name}" is killed and can no longer be ${action}.`,
+      );
+    }
   }
 
   async killMember(

@@ -24,6 +24,7 @@ import { errorMessage } from './swarm-util.js';
 import {
   formatGateEvidenceBlock,
   formatGateFailureBlocker,
+  hasUnmergedChanges,
   runWorktreeGate,
   type WorktreeGateReport,
 } from './worktree-gate.js';
@@ -115,6 +116,35 @@ export function memberStatus(
         }
       : {}),
   };
+}
+
+/**
+ * Remembers the gate that just ran on one member's worktree (runtime only, never persisted on the
+ * member). The node card shows its green Diff & Merge shortcut from this record, so it must say
+ * exactly what the gate verified: a passed gate whose worktree still holds unmerged work.
+ */
+async function recordMemberGate(
+  host: SwarmHost,
+  rt: SwarmRuntime,
+  memberName: string,
+  kind: SwarmPostKind,
+  report: WorktreeGateReport,
+): Promise<void> {
+  const member = rt.store.getMember(memberName);
+  const worktreePath = member.worktreePath;
+  const session = member.sessionId ? host.service.getSession(member.sessionId) : null;
+  const unmerged = worktreePath
+    ? await hasUnmergedChanges(worktreePath, session?.worktree?.baseCommit ?? null)
+    : false;
+  rt.gates.set(memberName, {
+    kind,
+    passed: report.passed,
+    durationMs: report.durationMs,
+    failedCommand: report.failedCommand,
+    changedFiles: report.changedFiles.length,
+    unmerged,
+    at: host.timestamp(),
+  });
 }
 
 function appendGateEvidence(body: string, report: WorktreeGateReport): string {
@@ -214,6 +244,19 @@ export async function memberPost(
     });
     afterPost(host, rt, blocker);
     blockerSeq = blocker.message.seq;
+  }
+
+  if (gateReport && !cachedGate) {
+    try {
+      await recordMemberGate(host, rt, ctx.memberName, kind, gateReport);
+    } catch (error) {
+      // The post already landed; gate bookkeeping must never turn a delivered result into an
+      // error, but a badge that cannot be refreshed has to stay observable.
+      host.emitWarning(
+        rt.id,
+        `Could not record the worktree gate evidence of "${ctx.memberName}"; its node badge may be stale: ${errorMessage(error)}`,
+      );
+    }
   }
 
   if (gateReport && intentCacheKey && !cachedGate) {
@@ -398,6 +441,7 @@ export async function memberSpawn(
     return {
       name: member.name,
       depth: member.depth,
+      spawnedBy: member.spawnedBy,
       adapterId: member.adapterId,
       permission: member.permission,
       workspaceMode: member.workspaceMode,

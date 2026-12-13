@@ -14,7 +14,7 @@ import { appCtx } from './host.js';
 import { displayAdapterName } from './marks.js';
 import { React } from './runtime.js';
 import { bindSkillCatalogNotifier } from './skill-catalog-state.js';
-import type { ManagedAcpSession, MeshSessionView, RecoveredSwarmView, SessionBindingRecord, SwarmColdMemberResumeResult, SwarmDetailView, SwarmMemberRecord } from './contracts.js';
+import type { ManagedAcpSession, MeshSessionView, RecoveredSwarmView, SessionBindingRecord, SwarmDetailView, SwarmMemberRecord } from './contracts.js';
 
 function memberVersionKey(swarmId: string, memberName: string): string {
   return `${swarmId}:${memberName}`;
@@ -385,17 +385,6 @@ export const store: MeshStore = {
     this.setRightPaneState({ mode: 'swarm', swarmId: detail.swarm.id, tab: 'graph', memberName: null });
     this.notify();
     return detail;
-  },
-
-  /** Operator "continue" on one recovered node: starts exactly that member's ACP session. */
-  async resumeColdMember(swarmId, memberName) {
-    const result = await apiJson<SwarmColdMemberResumeResult>(
-      `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/members/${encodeURIComponent(memberName)}/resume`,
-      { method: 'POST', body: JSON.stringify({}) },
-    );
-    if (result?.member) this.patchSwarmMember(swarmId, result.member);
-    this.notify();
-    return result;
   },
 
   async swarmAction(swarmId, suffix, payload) {

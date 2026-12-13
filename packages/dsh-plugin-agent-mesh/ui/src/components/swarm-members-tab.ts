@@ -5,6 +5,7 @@ import { EFFORT_LABELS } from '../theme.js';
 import { localizeOption, renderSelectOptions } from '../config.js';
 import { SwarmMemberCard } from './swarm-member-card.js';
 import { StatusPill } from './common.js';
+import { depthLabel } from '../swarm-shared.js';
 import type { SwarmMembersTabProps } from '../swarm-pane-types.js';
 
 export function SwarmMembersTab(props: SwarmMembersTabProps) {
@@ -15,7 +16,6 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
     orderedMembers,
     inspectedMember,
     coldResumeEnabled,
-    onResumeCold,
     tab,
     pending,
     selectVersion,
@@ -45,7 +45,20 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
     diffState,
     setDiffState,
     proposals,
+    onPause,
+    onResume,
+    onAddChild,
+    onDiffMerge,
+    newParent,
+    setNewParent,
   } = props;
+  // "+ 子节点" is only reachable for a member below the depth ceiling; the spawn form lists the
+  // same set so an operator can pick the parent by hand.
+  const parentCandidates = orderedMembers.filter(
+    (member) =>
+      Number(member.depth) < 2 && member.state !== 'proposed' && member.state !== 'killed',
+  );
+  const effectiveParent = newParent || 'coordinator';
   const proposedMembers = proposals.proposedMembers;
   const parkedMembers = proposals.parkedMembers;
   const proposalNames = new Set(
@@ -328,6 +341,39 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
                 h('option', { value: 'inherit' }, '当前目录'),
               ),
             ),
+            h(
+              'label',
+              { className: 'am-field' },
+              '上级节点',
+              h(
+                'select',
+                {
+                  className: 'am-select',
+                  'data-role': 'spawn-parent',
+                  value: effectiveParent,
+                  title: '新成员挂在该节点下（depth < 2 才能继续分发子节点）',
+                  onChange: (e) => setNewParent?.(e.target.value),
+                },
+                ...(parentCandidates.some((member) => member.name === 'coordinator')
+                  ? [
+                      h(
+                        'option',
+                        { key: 'coordinator', value: 'coordinator' },
+                        '@coordinator · 协调者',
+                      ),
+                    ]
+                  : []),
+                ...parentCandidates
+                  .filter((member) => member.name !== 'coordinator')
+                  .map((member) =>
+                    h(
+                      'option',
+                      { key: member.name, value: member.name },
+                      `@${member.name} · ${depthLabel(member.depth)}`,
+                    ),
+                  ),
+              ),
+            ),
           ),
           h(
             'label',
@@ -370,13 +416,16 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
         selected: inspectedMember?.name === member.name && tab === 'activity',
         pending,
         coldResumeEnabled,
-        onResumeCold,
         selectedVersion: s.selectedMemberVersion(swarm.id, member.name),
         run,
         onInspect: inspectMember,
         onOpenBoard: openMemberBoard,
         onOpenDiff: openMemberDiff,
         onSelectVersion: selectVersion,
+        ...(onPause ? { onPause } : {}),
+        ...(onResume ? { onResume } : {}),
+        ...(onAddChild ? { onAddChild } : {}),
+        ...(onDiffMerge ? { onDiffMerge } : {}),
       }),
     ),
     diffState.text

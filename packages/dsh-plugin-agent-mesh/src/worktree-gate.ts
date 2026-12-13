@@ -403,6 +403,26 @@ export async function collectWorktreeDiffSummary(
 }
 
 /**
+ * True when the worktree still holds work that has not reached the target branch: uncommitted
+ * files, or commits after `baseRef` (the commit the worktree was created from). Used to decide
+ * whether a passed gate may show its green Diff & Merge shortcut; a clean worktree with no commits
+ * after the base has nothing left to merge, so the shortcut would be a dead end.
+ */
+export async function hasUnmergedChanges(
+  cwd: string,
+  baseRef: string | null | undefined,
+): Promise<boolean> {
+  const status = await gitOutput(cwd, ['-c', 'core.quotePath=false', 'status', '--porcelain']);
+  if (status === null) return false;
+  if (status.trim().length > 0) return true;
+  const base = (baseRef ?? '').trim();
+  if (!base) return false;
+  const count = await gitOutput(cwd, ['rev-list', '--count', `${base}..HEAD`]);
+  const commits = Number((count ?? '').trim() || '0');
+  return Number.isFinite(commits) && commits > 0;
+}
+
+/**
  * Lightweight snapshot of tracked/untracked worktree state (including HEAD SHA) used to detect
  * whether a worker turn actually modified repository state.
  */
