@@ -145,6 +145,9 @@ async function recordMemberGate(
     unmerged,
     at: host.timestamp(),
   });
+  // Gate evidence lives outside the board: the inbox must be told explicitly, otherwise a
+  // passed/unmerged deliverable would only appear on the next unrelated swarm event.
+  host.notifyInboxChanged();
 }
 
 function appendGateEvidence(body: string, report: WorktreeGateReport): string {

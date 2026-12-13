@@ -865,6 +865,37 @@ button.am-board-pill:hover{filter:brightness(.96)}
 .am-tree-row[data-paused="true"]{border-style:dashed;border-color:color-mix(in srgb,var(--am-warn) 45%,transparent);background:var(--am-warn-tint)}
 .am-line[data-kind="paused"]{color:var(--am-warn)}
 .am-node-cards{display:flex;flex-direction:column;gap:6px}
+/* #6 unified attention inbox: top-of-workbench triage bar + collapsible drawer */
+.am-inbox{display:flex;flex-direction:column;gap:6px;flex:none;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.32));border-radius:var(--am-radius-md);background:var(--am-fill-subtle);padding:6px 8px}
+.am-inbox[data-empty="true"]{background:transparent;border-style:dashed;opacity:.85}
+.am-inbox-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.am-inbox-toggle{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;border:0;background:transparent;padding:2px 0;color:var(--dsw-alias-label-primary,#111827);cursor:pointer;font:inherit;text-align:left}
+.am-inbox-badge{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:var(--am-radius-pill);background:var(--dsw-alias-label-primary,#111827);color:var(--dsw-alias-bg-base,#fff);font-size:var(--am-text-xs);font-weight:700}
+.am-inbox-badge[data-empty="true"]{background:var(--am-fill-subtle);color:var(--dsw-alias-label-tertiary,#6b7280);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.32))}
+.am-inbox-title{font-size:var(--am-text-sm);font-weight:600}
+.am-inbox-chip{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-secondary,#4b5563);font-size:10.5px;font-weight:500;white-space:nowrap}
+.am-inbox-chip[data-kind="permission"]{color:#b91c1c;border-color:rgba(185,28,28,.35)}
+.am-inbox-chip[data-kind="blocker"]{color:#b45309;border-color:rgba(180,83,9,.35)}
+.am-inbox-chip[data-kind="deliverable"]{color:#15803d;border-color:rgba(21,128,61,.3)}
+.am-inbox-chip[data-empty="true"]{opacity:.55}
+.am-inbox-hint{font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-inbox-drawer{display:none;flex-direction:column;gap:6px;max-height:300px;overflow-y:auto;padding:2px 1px 0}
+.am-inbox[data-open="true"] .am-inbox-drawer{display:flex}
+.am-inbox-empty{padding:8px 4px;font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-inbox-item{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:var(--am-radius-sm);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.2));background:var(--dsw-alias-bg-base,#fff)}
+.am-inbox-item-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.am-inbox-subject{font-size:var(--am-text-sm);font-weight:600}
+.am-inbox-vendor{font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-inbox-kind{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:var(--am-radius-xs);font-size:10.5px;font-weight:600;background:var(--am-fill-subtle);color:var(--dsw-alias-label-secondary,#4b5563);white-space:nowrap}
+.am-inbox-kind[data-tone="err"]{color:#b91c1c;background:rgba(185,28,28,.1)}
+.am-inbox-kind[data-tone="warn"]{color:#b45309;background:rgba(180,83,9,.12)}
+.am-inbox-kind[data-tone="ok"]{color:#15803d;background:rgba(21,128,61,.1)}
+.am-inbox-requester,.am-inbox-time{font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280);white-space:nowrap}
+.am-inbox-time{margin-left:auto}
+.am-inbox-item-title{font-size:var(--am-text-sm);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-inbox-item-summary{font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+.am-inbox-actions{display:flex;flex-wrap:wrap;gap:4px}
+.am-inbox-host-dot{width:14px;height:14px;border-radius:50%;background:var(--dsw-alias-border-l2,rgba(128,128,128,.4));flex:none}
 .am-workbench-full{height:auto;min-height:520px;max-height:calc(100vh - 220px)}
 .am-workbench-full .am-dock-body{max-height:calc(100vh - 320px)}
 .am-scroll-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
@@ -2014,6 +2045,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
     transcriptsLoaded: false,
     transcriptsLoading: null,
     swarms: [],
+    inbox: null,
     recovered: [],
     swarmWarnings: /* @__PURE__ */ new Map(),
     activityBySession: /* @__PURE__ */ new Map(),
@@ -2173,6 +2205,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         this.sessionsLoaded = true;
       }
       if (Array.isArray(data.pendingApprovals)) this.pendingApprovals = data.pendingApprovals;
+      if (data.inbox) this.inbox = data.inbox;
       if (Array.isArray(data.recovered)) this.recovered = data.recovered;
       if (data.bindings) {
         this.bindings = data.bindings;
@@ -2260,6 +2293,18 @@ button.am-board-pill:hover{filter:brightness(.96)}
         this.notify();
       } catch (error) {
         this.reportError(error, "读取协同失败");
+      }
+    },
+    /**
+     * One plain GET, never a poll: SSE pushes every later projection, this only primes a panel
+     * that was opened while no swarm event was flowing.
+     */
+    async refreshInbox() {
+      try {
+        this.inbox = await apiJson("/agent-mesh/api/inbox");
+        this.notify();
+      } catch (error) {
+        this.reportError(error, "读取注意力收件箱失败");
       }
     },
     async startSwarm(input) {
@@ -2601,6 +2646,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
     },
     /** Merges a swarm event into the snapshot; false when the swarm is unknown. */
     applySwarmEvent(ev) {
+      if (ev.type === "swarm_inbox") {
+        this.inbox = ev.inbox;
+        this.scheduleNotify();
+        return true;
+      }
       const swarmId = ev.swarmId;
       const entry = this.swarms.find((item) => item.swarm.id === swarmId);
       if (ev.type === "swarm_started") {
@@ -2761,6 +2811,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
           }
           if (ev.type === "turn_event") {
             this.appendTurnEvent(ev.sessionId, ev.event);
+            return;
+          }
+          if (ev.type === "swarm_inbox") {
+            this.inbox = ev.inbox ?? this.inbox;
+            this.scheduleNotify();
             return;
           }
           if (typeof ev.type === "string" && ev.type.startsWith("swarm_")) {
@@ -8492,6 +8547,157 @@ ${newText.slice(0, 4e3)}`);
   }
   __name(SwarmMembersTab, "SwarmMembersTab");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/components/attention-inbox.ts
+  var KIND_ORDER = [
+    "permission",
+    "blocker",
+    "proposal",
+    "deliverable"
+  ];
+  var INBOX_KIND_LABELS = {
+    permission: "权限审批",
+    blocker: "阻塞提问",
+    proposal: "待批提案",
+    deliverable: "待合并交付"
+  };
+  var KIND_TONES = {
+    permission: "err",
+    blocker: "warn",
+    proposal: "warn",
+    deliverable: "ok"
+  };
+  function actionTone(action) {
+    if (action.kind === "approval") return action.tone;
+    if (action.kind === "approval_cancel") return "deny";
+    return "other";
+  }
+  __name(actionTone, "actionTone");
+  function actionClass(action) {
+    const tone = actionTone(action);
+    if (tone === "allow") return "am-btn tiny primary";
+    if (tone === "deny") return "am-btn tiny danger";
+    return "am-btn tiny";
+  }
+  __name(actionClass, "actionClass");
+  function countOf(counts, kind) {
+    return counts ? counts[kind] : 0;
+  }
+  __name(countOf, "countOf");
+  function itemTime(createdAt) {
+    return shorten(String(createdAt || "").replace("T", " ").replace(/\.[0-9]+Z$/, ""), 19);
+  }
+  __name(itemTime, "itemTime");
+  function renderInboxItem(item, props) {
+    const vendor = item.adapterId ? displayAdapterName(item.adapterId) : "宿主";
+    const requestedBy = item.requestedBy || item.memberName;
+    return h(
+      "div",
+      { key: item.id, className: "am-inbox-item", "data-kind": item.kind, "data-id": item.id },
+      h(
+        "div",
+        { className: "am-inbox-item-head" },
+        item.memberName ? h(AgentFace, { adapterId: item.adapterId || "", size: 16 }) : h("span", { className: "am-inbox-host-dot" }),
+        h(
+          "span",
+          { className: "am-inbox-subject" },
+          item.memberName ? "@" + item.memberName : "宿主"
+        ),
+        h("span", { className: "am-inbox-vendor" }, vendor),
+        h(
+          "span",
+          { className: "am-inbox-kind", "data-kind": item.kind, "data-tone": KIND_TONES[item.kind] },
+          INBOX_KIND_LABELS[item.kind]
+        ),
+        requestedBy && requestedBy !== item.memberName ? h("span", { className: "am-inbox-requester" }, "发起 @" + requestedBy) : null,
+        h("span", { className: "am-inbox-time" }, itemTime(item.createdAt))
+      ),
+      h("div", { className: "am-inbox-item-title" }, item.title),
+      h("div", { className: "am-inbox-item-summary", title: item.summary }, item.summary),
+      h(
+        "div",
+        { className: "am-inbox-actions" },
+        ...item.actions.map(
+          (action, index) => h(
+            "button",
+            {
+              key: item.id + ":" + action.kind + ":" + String(index),
+              type: "button",
+              className: actionClass(action),
+              "data-action": action.kind,
+              "data-tone": actionTone(action),
+              disabled: Boolean(props.pending),
+              title: action.label,
+              onClick: /* @__PURE__ */ __name(() => props.onAction(item, action), "onClick")
+            },
+            action.label
+          )
+        )
+      )
+    );
+  }
+  __name(renderInboxItem, "renderInboxItem");
+  function AttentionInbox(props) {
+    const [open, setOpen] = React.useState(false);
+    const inbox = props.inbox;
+    const counts = inbox?.counts;
+    const total = counts ? counts.total : 0;
+    return h(
+      "div",
+      {
+        className: "am-inbox",
+        "data-role": "attention-inbox",
+        "data-open": String(open),
+        "data-empty": String(total === 0)
+      },
+      h(
+        "div",
+        { className: "am-inbox-bar" },
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-inbox-toggle",
+            "data-role": "inbox-toggle",
+            "aria-expanded": String(open),
+            title: open ? "收起分诊抽屉" : "展开分诊抽屉",
+            onClick: /* @__PURE__ */ __name(() => setOpen((value) => !value), "onClick")
+          },
+          h(
+            "span",
+            { className: "am-inbox-badge", "data-empty": String(total === 0) },
+            String(total)
+          ),
+          h("span", { className: "am-inbox-title" }, "注意力收件箱"),
+          ...KIND_ORDER.map(
+            (kind) => h(
+              "span",
+              {
+                key: kind,
+                className: "am-inbox-chip",
+                "data-kind": kind,
+                "data-count": String(countOf(counts, kind)),
+                "data-empty": String(countOf(counts, kind) === 0)
+              },
+              INBOX_KIND_LABELS[kind] + " " + String(countOf(counts, kind))
+            )
+          )
+        ),
+        h("span", { className: "am-inbox-hint" }, open ? "收起" : "分诊")
+      ),
+      h(
+        "div",
+        { className: "am-inbox-drawer", "data-role": "inbox-drawer" },
+        total === 0 ? h(
+          "div",
+          { className: "am-inbox-empty" },
+          "暂无待你拍板的事项：权限、提案、阻塞与交付都会收拢到这里。"
+        ) : null,
+        ...inbox ? inbox.items.map((item) => renderInboxItem(item, props)) : []
+      )
+    );
+  }
+  __name(AttentionInbox, "AttentionInbox");
+
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-workbench.ts
   function buildSpawnPayload(input) {
     return {
@@ -8536,6 +8742,7 @@ ${newText.slice(0, 4e3)}`);
     const [proposalFeedback, setProposalFeedback] = React.useState("");
     React.useEffect(() => {
       void s.refreshSwarms();
+      void s.refreshInbox();
     }, []);
     const detail = s.swarms.find((entry) => entry.swarm.id === s.rightSwarmId) || s.swarms[0] || null;
     const tab = s.rightSwarmTab || "graph";
@@ -8616,6 +8823,75 @@ ${newText.slice(0, 4e3)}`);
 ${text}` });
       });
     }, "openMemberDiffMerge");
+    const inboxMember = /* @__PURE__ */ __name((item) => {
+      if (!item.swarmId || !item.memberName) return null;
+      const entry = s.swarms.find((candidate) => candidate.swarm.id === item.swarmId);
+      return entry?.members.find((member) => member.name === item.memberName) ?? null;
+    }, "inboxMember");
+    const locateInboxItem = /* @__PURE__ */ __name((item) => {
+      const member = inboxMember(item);
+      s.setRightPaneState({
+        ...item.swarmId ? { swarmId: item.swarmId } : {},
+        memberName: item.memberName,
+        tab: member?.sessionId ? "activity" : "graph"
+      });
+      if (member?.sessionId) void s.loadSessionHistory(member.sessionId);
+    }, "locateInboxItem");
+    const runInboxAction = /* @__PURE__ */ __name((item, action) => {
+      if (action.kind === "locate") {
+        locateInboxItem(item);
+        return;
+      }
+      if (action.kind === "approval" || action.kind === "approval_cancel") {
+        void run("审批权限", async () => {
+          await decideApproval(
+            action.approvalId,
+            action.kind === "approval" ? { outcome: "selected", optionId: action.optionId } : { outcome: "cancelled" }
+          );
+          await s.refreshInbox();
+        });
+        return;
+      }
+      if (action.kind === "approve_proposal" || action.kind === "discard_proposal") {
+        void run(action.kind === "approve_proposal" ? "审批提案" : "驳回提案", async () => {
+          await s.swarmAction(
+            action.swarmId,
+            action.kind === "approve_proposal" ? "/proposals/approve" : "/proposals/discard",
+            action.kind === "approve_proposal" ? { names: [action.memberName], mode: action.mode } : { names: [action.memberName] }
+          );
+          await s.refreshSwarms();
+          await s.refreshInbox();
+        });
+        return;
+      }
+      if (action.kind === "reply_blocker") {
+        const memberName = action.memberName || SWARM_COORDINATOR;
+        setBoardMember(memberName);
+        setPostTarget(memberName);
+        setPostText("@" + memberName + " ");
+        s.setRightPaneState({ swarmId: action.swarmId, memberName, tab: "board" });
+        return;
+      }
+      void run(action.kind === "merge_dry_run" ? "合并预检" : "读取 Diff", async () => {
+        const text = await loadSessionDiff(action.sessionId);
+        let body = text;
+        if (action.kind === "merge_dry_run") {
+          let verdict = "合并预检未执行";
+          try {
+            verdict = describeMerge(await mergeSession(action.sessionId, { dryRun: true }), true);
+          } catch (error) {
+            verdict = describeError(error, "合并预检失败");
+          }
+          body = verdict + "\n\n" + text;
+        }
+        setDiffState({ member: action.memberName, text: body });
+        s.setRightPaneState({
+          swarmId: action.swarmId,
+          memberName: action.memberName,
+          tab: "activity"
+        });
+      });
+    }, "runInboxAction");
     if (!detail) {
       const runningSessions = s.sessions.filter((v) => v.session?.status !== "closed");
       const listSnap = getSessionsService()?.list?.getSnapshot?.();
@@ -8957,6 +9233,7 @@ ${text}` });
           )
         )
       ),
+      h(AttentionInbox, { inbox: s.inbox, pending, onAction: runInboxAction }),
       h(SwarmRecoveredList, { recovered, pending, onResume: resumeRecovered }),
       ...warnings.map(
         (msg, i) => h("div", { key: i, className: "am-notice-row", "data-severity": "warning" }, msg)
@@ -11661,6 +11938,7 @@ ${text}` });
       STATUS_LABELS,
       SwarmSection,
       SwarmWorkbench,
+      AttentionInbox,
       buildSpawnPayload,
       SwarmStartForm,
       SwarmMemberCard,

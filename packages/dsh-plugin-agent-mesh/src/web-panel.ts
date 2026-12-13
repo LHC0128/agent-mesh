@@ -108,6 +108,27 @@ export function registerDshWebPanel(
     { mtimeMs: number; size: number; etag: string; body: Buffer }
   >();
 
+  /**
+   * The operator typed directly into a member's ACP session: that member's open question/blocker
+   * items are now answered, so the host appends one non-waking ack each and the next inbox
+   * projection drops them. Never lets bookkeeping fail the delivered turn.
+   */
+  const resolveSessionAttention = async (
+    sessionId: string | undefined,
+    throughSeq: number,
+  ): Promise<void> => {
+    if (!swarmService || !sessionId) return;
+    try {
+      await swarmService.resolveBlockersForSession(sessionId, { throughSeq });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      ctx.logger?.warn?.(
+        "[agent-mesh] failed to auto-resolve attention for session " + sessionId + ":",
+        message,
+      );
+    }
+  };
+
   /** Cache warnings (corrupted file, unreadable skill dir) must stay visible, not be dropped. */
   const reportCatalogWarning = (message: string): void => {
     ctx.logger?.warn?.('[agent-mesh] skill catalog:', message);
@@ -304,6 +325,13 @@ export function registerDshWebPanel(
           body.permissionPolicy === 'ask_user'
             ? body.permissionPolicy
             : undefined;
+        // Only questions that predate this message may be auto-answered; a blocker the member
+        // posts during the turn is new information the operator has not seen yet.
+        const attentionSessionId = optionalString(body, 'sessionId');
+        const attentionCutoff =
+          attentionSessionId && swarmService
+            ? swarmService.attentionCutoffForSession(attentionSessionId)
+            : null;
         // A page that navigates away or reloads closes this request. The turn must not keep
         // running unwatched afterwards, so the close aborts it through the same signal path the
         // stop button uses (the agent receives `session/cancel`).
@@ -351,6 +379,11 @@ export function registerDshWebPanel(
             requestKey: optionalString(body, 'requestKey'),
             signal: abandon.signal,
           });
+          // The main composer path (the operator's real input box) reaches /ask, so a message
+          // sent into a member conversation must auto-resolve that member's blockers here too.
+          if (attentionCutoff !== null) {
+            await resolveSessionAttention(result.sessionId, attentionCutoff);
+          }
           // The client is gone: writing to a closed response is not a result anybody reads.
           if (!abandon.signal.aborted && !res.writableEnded) res.end(JSON.stringify(result));
         } catch (error) {
@@ -433,6 +466,7 @@ export function registerDshWebPanel(
             type: 'snapshot',
             ...buildStateSnapshot(service, { lite }),
             swarms: swarmService?.listDetails() ?? [],
+            inbox: swarmService?.inbox() ?? null,
             timestamp: new Date().toISOString(),
           })}\n\n`,
         );
@@ -576,7 +610,11 @@ export function registerDshWebPanel(
         const body = await readJsonBody(req);
         const content = parsePromptContent(body);
         const prompt = readPromptText(body, content);
+        const attentionCutoff = swarmService
+          ? swarmService.attentionCutoffForSession(sessionId)
+          : 0;
         const turn = await service.send(sessionId, prompt, { content });
+        await resolveSessionAttention(sessionId, attentionCutoff);
         sendJson(res, 200, turn);
         return;
       }

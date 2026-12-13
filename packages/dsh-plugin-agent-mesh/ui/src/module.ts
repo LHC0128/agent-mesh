@@ -12,6 +12,7 @@ import { ActiveSessionsSection, AgentProfileCard, AgentRoster } from './componen
 import { AgentSlotPopover, SwarmComposerBar } from './components/swarm-composer.js';
 import { RightPaneSwarm, directedEdges, memberSignals } from './components/swarm.js';
 import { SwarmSection, SwarmWorkbench, buildSpawnPayload } from './components/swarm-workbench.js';
+import { AttentionInbox } from './components/attention-inbox.js';
 import { SwarmGraphTab } from './components/swarm-graph-tab.js';
 import { SwarmMembersTab } from './components/swarm-members-tab.js';
 import { SwarmMemberCard } from './components/swarm-member-card.js';
@@ -66,6 +67,7 @@ function buildTestables(): Record<string, unknown> {
     STATUS_LABELS,
     SwarmSection,
     SwarmWorkbench,
+    AttentionInbox,
     buildSpawnPayload,
     SwarmStartForm,
     SwarmMemberCard,
