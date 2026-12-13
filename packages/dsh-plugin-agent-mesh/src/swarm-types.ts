@@ -482,8 +482,11 @@ export interface SwarmRuntime {
   coldResumeArchivedSessions?: number;
   /** Members an explicit operator action may start a fresh ACP session for. Never automatic. */
   coldResumedMembers?: Set<string>;
-  /** Members normalized from a pending proposal: they keep the approval path, never a lazy start. */
-  coldResumeParkedProposals?: Set<string>;
+  /**
+   * Members normalized from a pending proposal: their brief never reached the board before the
+   * crash, so the explicit resume publishes it first (equivalent to the #3 approve-and-start path).
+   */
+  coldResumePendingBriefs?: Set<string>;
   /** Worktree health captured at cold resume, keyed by member name. */
   worktreeHealth?: Map<string, SwarmWorktreeHealth>;
 }

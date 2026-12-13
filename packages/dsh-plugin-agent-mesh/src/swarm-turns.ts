@@ -318,7 +318,7 @@ export function scheduleWake(
   // model-origin mention must not force a turn (that would fail with "no ACP session"); the
   // retained board cursor keeps the message for the explicit resume instead.
   if (
-    (rt.coldResumedMembers?.has(memberName) || rt.coldResumeParkedProposals?.has(memberName)) &&
+    rt.coldResumedMembers?.has(memberName) &&
     !member.sessionId &&
     !rt.memberSessions.has(memberName)
   ) {

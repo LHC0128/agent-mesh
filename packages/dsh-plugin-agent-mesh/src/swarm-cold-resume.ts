@@ -20,7 +20,7 @@ import { bindMemberSession } from './swarm-members.js';
 import { createSwarmMcpServerEntry } from './swarm-mcp-gateway.js';
 import { assertRecoveredSwarmId } from './swarm-recovery.js';
 import { issueMemberToken, unbindToken } from './swarm-tokens.js';
-import { emitBudgetIfChanged, emitMember, scheduleWake } from './swarm-turns.js';
+import { afterPost, emitBudgetIfChanged, emitMember, scheduleWake } from './swarm-turns.js';
 import type {
   SwarmColdMemberResumeResult,
   SwarmDetailView,
@@ -234,7 +234,7 @@ export async function mountRecoveredSwarm(
     pausingMembers: new Set(),
     gates: new Map(),
     coldResumedMembers: new Set(),
-    coldResumeParkedProposals: new Set(),
+    coldResumePendingBriefs: new Set(),
     worktreeHealth: new Map(),
   };
 
@@ -257,21 +257,14 @@ export async function mountRecoveredSwarm(
       if (sealed) archivedSessions += 1;
     }
     if (NON_TERMINAL_MEMBER_STATES.has(previousState)) {
-      if (previousState === 'stopped') {
-        // #5 defines `stopped` as a deliberate operator pause, not as a crash artefact. Keep it
-        // stopped so a restart can never silently unpause a node; the operator resume action
-        // starts the replacement ACP session because the old one died with the host.
-        rt.coldResumedMembers?.add(member.name);
-      } else {
-        await store.setMemberState(member.name, 'waiting');
-        // A pending proposal keeps the proposal path (the operator approves its brief); every
-        // other parked member may be started by the explicit per-member resume action.
-        if (previousState === 'proposed') {
-          rt.coldResumeParkedProposals?.add(member.name);
-        } else {
-          rt.coldResumedMembers?.add(member.name);
-        }
-      }
+      // Every non-terminal member is parked in `waiting`, including a pre-crash pause and a
+      // pending proposal. Nothing is started here; a restart does not preserve the pause, so
+      // the operator pauses again if needed.
+      await store.setMemberState(member.name, 'waiting');
+      rt.coldResumedMembers?.add(member.name);
+      // A proposal's brief never reached the board before the crash: the explicit resume
+      // publishes it first, exactly like #3 approve-and-start.
+      if (previousState === 'proposed') rt.coldResumePendingBriefs?.add(member.name);
     }
   }
 
@@ -341,6 +334,52 @@ async function releaseFailedResume(
 }
 
 /**
+ * Publishes the brief of a member whose pending proposal never reached the board before the
+ * crash. This is the #3 approve-and-start board effect (brief post + approved topology event),
+ * so the resumed member receives its assignment through the normal board cursor instead of a
+ * synthesized prompt. A member whose brief was already posted is a no-op.
+ */
+async function publishPendingBrief(
+  host: SwarmHost,
+  rt: SwarmRuntime,
+  member: SwarmMemberRecord,
+): Promise<void> {
+  const pending = rt.coldResumePendingBriefs;
+  if (!pending?.has(member.name)) return;
+  const body = member.brief?.trim();
+  if (!body) {
+    pending.delete(member.name);
+    return;
+  }
+  const senderName = member.spawnedBy ?? SWARM_COORDINATOR_NAME;
+  const sender = (() => {
+    try {
+      const candidate = rt.store.getMember(senderName);
+      return candidate.state === 'killed' ? null : candidate;
+    } catch {
+      // A parent that no longer exists must not block the brief: post it as the operator.
+      return null;
+    }
+  })();
+  const posted = await rt.store.post({
+    caller: sender ? senderName : null,
+    kind: 'brief',
+    body,
+    mentions: [member.name],
+    ...(sender && member.joinGroup ? { joinGroup: member.joinGroup } : {}),
+  });
+  pending.delete(member.name);
+  await rt.store.recordStructureEvent({
+    kind: 'approved',
+    memberName: member.name,
+    role: member.role,
+    adapterId: member.adapterId,
+    detail: 'approved: cold resume',
+  });
+  afterPost(host, rt, posted);
+}
+
+/**
  * Starts the ACP session of ONE cold-resumed member, reusing its existing worktree (never creating
  * a new one) and binding the swarm MCP token. Refuses rather than falling back to the project root
  * when the worktree is missing/invalid. Only an explicit operator action reaches this function.
@@ -360,13 +399,13 @@ async function resumeColdMember(
     );
   }
   if (!rt.coldResumedMembers?.has(memberName)) {
-    const known = rt.store.readRoster().some((entry) => entry.name === memberName);
+    const known = rt.store.readRoster().find((entry) => entry.name === memberName);
     if (!known) {
       throw new SwarmError('NOT_FOUND', `Unknown member "${memberName}" in swarm ${rt.id}.`);
     }
     throw new SwarmError(
       'STATE_CONFLICT',
-      `Member "${memberName}" is not a cold-resumed member; approve its proposal instead.`,
+      `Member "${memberName}" is ${known.state} and cannot be resumed by cold resume.`,
     );
   }
   if (rt.spawningMembers.has(memberName)) {
@@ -403,6 +442,9 @@ async function resumeColdMember(
       `Refusing to start "${memberName}": its worktree is not usable, and a replacement is never created automatically.`,
     );
   }
+  // A proposal's brief must reach the board before the session starts, so the first turn
+  // carries the assignment through the normal delta path.
+  await publishPendingBrief(host, rt, member);
   let baseUrl: string;
   try {
     baseUrl = await host.ensureGateway();

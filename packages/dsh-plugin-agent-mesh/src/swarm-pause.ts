@@ -43,7 +43,6 @@ export async function pauseMember(
 ): Promise<SwarmPauseResult> {
   const rt = requirePausableRuntime(host, swarmId);
   const member = rt.store.getMember(memberName);
-  assertNotParkedProposal(rt, memberName);
   assertControllable(member, 'paused');
   if (member.state === 'stopped') {
     return { swarmId: rt.id, member, cancelledTurn: false, wakeScheduled: false };
@@ -101,7 +100,6 @@ export async function resumeMember(
   ) {
     return resumeColdResumedMember(host, rt, memberName);
   }
-  assertNotParkedProposal(rt, memberName);
   assertControllable(member, 'resumed');
   const resumed = await rt.store.resumeMember(memberName);
   emitMember(host, rt, resumed);
@@ -157,19 +155,6 @@ async function resumeColdResumedMember(
     host.notifyIdleChanged();
     throw error;
   }
-}
-
-/**
- * A member normalized from a pending proposal (cold resume) still owns the proposal path: its
- * brief has never been posted, so pause/resume would strand a task-less node. The operator must
- * approve or discard the proposal instead.
- */
-function assertNotParkedProposal(rt: SwarmRuntime, memberName: string): void {
-  if (!rt.coldResumeParkedProposals?.has(memberName)) return;
-  throw new SwarmError(
-    'STATE_CONFLICT',
-    `Member "${memberName}" is a parked proposal; approve its proposal instead.`,
-  );
 }
 
 /**
