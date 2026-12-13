@@ -474,7 +474,8 @@ export function PermissionSwitch(props: {
 /** The one agent switcher: same control in the native composer and in the takeover composer. */
 interface AgentSwitchProps {
   current?: string;
-  onPick: (adapterId: string) => void;
+  /** `origin` is the switch root inside the composer, used to read the draft it is about to lose. */
+  onPick: (adapterId: string, origin: HTMLElement | null) => void;
   onEnd?: () => void;
   openDirection?: string;
 }
@@ -540,7 +541,7 @@ export function AgentSwitch(props: AgentSwitchProps) {
                 'data-active': String(current === opt.id),
                 onClick: () => {
                   setOpen(false);
-                  props.onPick(opt.id);
+                  props.onPick(opt.id, wrapRef.current);
                 },
               },
               h(AgentFace, { adapterId: opt.id, size: 18 }),

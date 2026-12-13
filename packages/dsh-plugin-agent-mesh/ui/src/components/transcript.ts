@@ -9,6 +9,8 @@
  */
 import type { AmPermissionResolution, AmPlanEntry } from '../ui-models.js';
 import { h, memoComponent, React } from '../runtime.js';
+import { measuredTurnDuration, noteTurnActive, noteTurnFinished, turnStartedAt } from '../turn-timer.js';
+import { readStreamText, seedStreamText, streamBacklog, subscribeStream } from '../stream-reveal.js';
 import type { AmChatMessage } from '../ui-composer-types.js';
 import { getMarkdown, getThoughtBlock } from '../markdown.js';
 import { AgentFace, AgentLogo, displayAdapterName } from '../marks.js';
@@ -235,15 +237,55 @@ function describeLivePhase(turn: AmTurnView): string {
 
 
 /**
- * Live durations survive React re-renders and pane switches, keyed by the turn's stable key.
- * Restored transcripts have no wall clock to replay, so their turns simply omit the duration.
+ * The prompt that opened the turn is its timer key: it stays identical across pane switches, so a
+ * remounted transcript finds the clock that is already running instead of starting a new one.
  */
-const turnDurations = new Map<string, number>();
+function turnTimerKey(turn: AmTurnView): string {
+  return turn.user?.id || turn.key;
+}
 
 
 /** The blinking caret that makes a streaming answer read as live output, even on its last line. */
 function StreamingCaret() {
   return h('span', { className: 'am-stream-caret', 'aria-hidden': 'true' });
+}
+
+
+/**
+ * The live answer body. This is the only component that repaints per animation frame while an
+ * answer streams: the store pushes the newest text into the reveal clock, and the clock notifies
+ * exactly these subscribers. The rest of the conversation tree stays untouched between tokens,
+ * which is what removes the render stutter that came with a store notification per chunk.
+ */
+function StreamingAnswer(props: {
+  scope: string;
+  message: AmChatMessage;
+  /** The transport is still appending to this answer. */
+  active: boolean;
+  onGrow?: () => void;
+}) {
+  const [, setTick] = React.useState(0);
+  // One clock per message: a turn can stream several answers around tool calls, and they must
+  // never share a reveal cursor.
+  const streamKey = `${props.scope}\u0000${props.message.id}`;
+  React.useEffect(() => {
+    const unsubscribe = subscribeStream(streamKey, () => setTick((tick) => tick + 1));
+    return () => unsubscribe();
+  }, [streamKey]);
+  // Seeding during render keeps the first paint complete even before the clock ticks: a restored
+  // transcript, a fresh mount, or a host without requestAnimationFrame must never show less text
+  // than already arrived.
+  seedStreamText(streamKey, props.message.text);
+  const text = readStreamText(streamKey);
+  // A finished turn can still have a few queued characters. The row keeps the clock until they
+  // are on screen, so completion never snaps the last line forward.
+  const typing = props.active || streamBacklog(streamKey) > 0;
+  // Runs after the growth reached the DOM, so the pane can follow the last line without measuring
+  // inside React's commit phase.
+  React.useEffect(() => {
+    props.onGrow?.();
+  });
+  return h(getMarkdown(), { text, streaming: typing });
 }
 
 
@@ -293,15 +335,26 @@ function TurnCompletion(props: { summary: AmTurnSummary; durationMs?: number }) 
 }
 
 
-/** The turn's running state: phase label, spinner and the elapsed time ticking upward. */
-function TurnRunning(props: { turn: AmTurnView; adapterId: string; liveMs: number }) {
+/**
+ * The turn's running state: phase label, spinner and the elapsed time ticking upward. The clock
+ * lives here, not in TranscriptView: a 500 ms repaint of the whole transcript was a periodic
+ * stutter for every second a turn was running.
+ */
+function TurnRunning(props: { turn: AmTurnView; adapterId: string; startedAt?: number }) {
+  const [, setClock] = React.useState(0);
+  React.useEffect(() => {
+    if (props.startedAt === undefined) return undefined;
+    const timer = globalThis.setInterval(() => setClock(Date.now()), 500);
+    return () => globalThis.clearInterval(timer);
+  }, [props.startedAt]);
+  const liveMs = props.startedAt === undefined ? 0 : Math.max(0, Date.now() - props.startedAt);
   const phase = describeLivePhase(props.turn);
   if (!turnHasOutcome(props.turn)) {
     return h(
       'div',
       { className: 'am-msg assistant', 'data-typing': 'true' },
       h('span', { className: 'am-msg-face' }, h(AgentFace, { adapterId: props.adapterId, size: 22 })),
-      h('div', { className: 'am-msg-body' }, h(TypingDots, { label: phase, liveMs: props.liveMs })),
+      h('div', { className: 'am-msg-body' }, h(TypingDots, { label: phase, liveMs })),
     );
   }
   return h(
@@ -309,8 +362,8 @@ function TurnRunning(props: { turn: AmTurnView; adapterId: string; liveMs: numbe
     { className: 'am-turn-status', role: 'status', 'aria-live': 'polite' },
     h('span', { className: 'am-typing-pulse', 'aria-hidden': 'true' }),
     h('span', { className: 'am-turn-status-phase' }, phase),
-    props.liveMs > 0
-      ? h('span', { className: 'am-turn-status-time' }, formatDuration(props.liveMs))
+    liveMs > 0
+      ? h('span', { className: 'am-turn-status-time' }, formatDuration(liveMs))
       : null,
   );
 }
@@ -319,22 +372,20 @@ function TurnRunning(props: { turn: AmTurnView; adapterId: string; liveMs: numbe
 export function TranscriptView(props: {
   messages: AmChatMessage[];
   adapterId: string;
+  /** Session pair (dsh:adapter) scoping the timer, so two sessions never share a turn clock. */
+  pair?: string;
+  /** Reveal-clock scope. Chat rows use chat:<pair>; swarm member feeds use feed:<sessionId>. */
+  streamScope?: string;
+  /** The host-reported duration of the last turn, used when this pane did not watch it finish. */
+  lastTurnMs?: number;
   busy?: boolean;
   className?: string;
 }) {
   const bodyRef = React.useRef<HTMLDivElement | null>(null);
-  const bottomRef = React.useRef<HTMLDivElement | null>(null);
   const stickyRef = React.useRef<boolean | null>(null);
   if (stickyRef.current === null) stickyRef.current = true;
+  const scrollQueuedRef = React.useRef(false);
   const [showJump, setShowJump] = React.useState(false);
-  // The tick only requests a repaint; the elapsed time itself is derived on render below.
-  const [, setClock] = React.useState(0);
-
-  React.useEffect(() => {
-    if (!props.busy) return undefined;
-    const timer = globalThis.setInterval(() => setClock(Date.now()), 500);
-    return () => globalThis.clearInterval(timer);
-  }, [props.busy]);
 
   const handleScroll = () => {
     const el = bodyRef.current;
@@ -344,11 +395,34 @@ export function TranscriptView(props: {
     setShowJump((prev) => (prev === !nearBottom ? prev : !nearBottom));
   };
 
+  /**
+   * Follows the growing answer. Writing scrollTop on the transcript's own scroller is deliberate:
+   * scrollIntoView also scrolls every host ancestor (the desktop conversation, the workspace),
+   * which was visible as whole-window jitter. The write is coalesced to one per frame and happens
+   * after React committed the new text.
+   */
+  const stickToBottom = () => {
+    const el = bodyRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  };
+  const requestStickToBottom = () => {
+    if (!stickyRef.current || scrollQueuedRef.current) return;
+    scrollQueuedRef.current = true;
+    const paint = () => {
+      scrollQueuedRef.current = false;
+      if (stickyRef.current) stickToBottom();
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(paint);
+    } else {
+      paint();
+    }
+  };
+
   const lastMessage = props.messages[props.messages.length - 1];
   React.useEffect(() => {
-    if (stickyRef.current) {
-      bottomRef.current?.scrollIntoView?.({ block: 'end' });
-    }
+    requestStickToBottom();
   }, [props.messages.length, lastMessage?.text, props.busy]);
 
   const items = groupTranscriptItems(props.messages);
@@ -358,23 +432,24 @@ export function TranscriptView(props: {
   const runningKey = props.busy && lastItem?.kind === 'log' ? lastItem.key : '';
   const activeTurn = turns[turns.length - 1];
 
-  // Wall-clock timing for the running turn. The refs live outside state so a repaint never resets
-  // the start, and the measured duration is kept per turn key for the completion row.
-  const startRef = React.useRef<number | null>(null);
-  const timingKeyRef = React.useRef('');
+  // Wall-clock timing lives in the turn-timer module, not in a component ref: switching the
+  // conversation away unmounts this component, and a ref-local start would reset on the way back.
+  // Only a pane that watched the busy -> idle transition may record an end time; a turn that
+  // finished while the user was elsewhere falls back to the host-reported last turn duration.
+  const timerScope = props.pair || props.adapterId;
+  const activeTurnKey = activeTurn ? turnTimerKey(activeTurn) : '';
+  const observedBusyRef = React.useRef<boolean | null>(null);
   if (props.busy && activeTurn) {
-    if (timingKeyRef.current !== activeTurn.key) {
-      timingKeyRef.current = activeTurn.key;
-      startRef.current = Date.now();
-    } else if (startRef.current === null) {
-      startRef.current = Date.now();
-    }
-  } else if (!props.busy && startRef.current !== null) {
-    const elapsed = Date.now() - startRef.current;
-    if (timingKeyRef.current && elapsed > 0) turnDurations.set(timingKeyRef.current, elapsed);
-    startRef.current = null;
+    noteTurnActive(timerScope, activeTurnKey);
+  } else if (observedBusyRef.current === true && activeTurn) {
+    noteTurnFinished(timerScope, activeTurnKey);
   }
-  const liveMs = props.busy && startRef.current !== null ? Date.now() - startRef.current : 0;
+  observedBusyRef.current = Boolean(props.busy);
+  const startedAt = props.busy && activeTurn ? turnStartedAt(timerScope, activeTurnKey) : undefined;
+  const lastTurnDuration = activeTurn
+    ? measuredTurnDuration(timerScope, activeTurnKey) ?? (props.busy ? undefined : props.lastTurnMs)
+    : undefined;
+  const streamScope = props.streamScope || `chat:${props.pair || props.adapterId}`;
 
   const renderItem = (item: AmTranscriptItem): AmNode => {
     if (item.kind === 'log') {
@@ -386,6 +461,7 @@ export function TranscriptView(props: {
       });
     }
     const m = item.message;
+    const streamKey = `${streamScope}\u0000${m.id}`;
     if (m.role === 'user') {
       const hasSegments = Array.isArray(m.segments) && m.segments.length > 0;
       return h(
@@ -447,7 +523,14 @@ export function TranscriptView(props: {
       h(
         'div',
         { className: 'am-msg-body' },
-        h(getMarkdown(), { text: m.text, streaming: Boolean(m.streaming) }),
+        m.streaming || streamBacklog(streamKey) > 0
+          ? h(StreamingAnswer, {
+              scope: streamScope,
+              message: m,
+              active: Boolean(m.streaming),
+              onGrow: requestStickToBottom,
+            })
+          : h(getMarkdown(), { text: m.text }),
       ),
     );
   };
@@ -464,14 +547,14 @@ export function TranscriptView(props: {
         const children: AmNode[] = turn.items.map(renderItem);
         if (isActive) {
           children.push(
-            h(TurnRunning, { key: 'running', turn, adapterId: props.adapterId, liveMs }),
+            h(TurnRunning, { key: 'running', turn, adapterId: props.adapterId, startedAt }),
           );
         } else if (isLast && turnHasOutcome(turn)) {
           children.push(
             h(TurnCompletion, {
               key: 'done',
               summary: summarizeTurn(turn),
-              durationMs: turnDurations.get(turn.key),
+              durationMs: lastTurnDuration,
             }),
           );
         }
@@ -485,7 +568,6 @@ export function TranscriptView(props: {
           ...children,
         );
       }),
-      h('div', { ref: bottomRef }),
     ),
     showJump
       ? h(
@@ -496,7 +578,13 @@ export function TranscriptView(props: {
             onClick: () => {
               stickyRef.current = true;
               setShowJump(false);
-              bottomRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' });
+              const el = bodyRef.current;
+              if (!el) return;
+              if (typeof el.scrollTo === 'function') {
+                el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+              } else {
+                el.scrollTop = el.scrollHeight;
+              }
             },
           },
           '↓ 回到底部',

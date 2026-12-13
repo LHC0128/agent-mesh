@@ -5,10 +5,11 @@
 import type { AmPromptCapabilities, AmPromptContent } from '../ui-models.js';
 import type { AmAttachment, AmCaretTrigger, AmCaretTriggerMention, AmComposerCommandItem, AmComposerMenu, AmComposerMenuItem, AmComposerMenuMention, AmDisplayAttachment, AmMessageSegment, AmQueueItem, AmSerializedEditor, AmSwarmDraft } from '../ui-composer-types.js';
 import type { AmDomEvent, AmNode } from '../ui-types.js';
-import { useMeshStore } from '../store.js';
+import { store, useMeshStore } from '../store.js';
 import { h, React } from '../runtime.js';
 import { ErrorRow, useDismissPopover } from './common.js';
 import { buildSlotMetaSummary, createMentionPillElement, getCaretTriggerInfo, resolveSwarmSlots, serializeEditorNode, sortMembersTree, updateMentionPillElement } from './editor.js';
+import { focusEditorAtEnd } from '../composer-draft.js';
 import { AgentFace, displayAdapterName } from '../marks.js';
 import { commandInsertText, commandLabel, matchCommandItems, RAW_NAME_STYLE, SKILL_CONFIDENCE_LABELS, SKILL_SCOPE_LABELS, SKILL_SCOPE_STYLE, skillCatalogStatusNode, skillTagStyle } from '../skill-catalog-state.js';
 import { buildPromptContent, formatMention, hostPathFor, MAX_ATTACHMENT_BYTES, readFileAsBase64, searchProjectFiles, TEXT_LIKE, uid } from '../prompt.js';
@@ -134,6 +135,21 @@ export function MeshComposer(props: MeshComposerProps) {
   React.useEffect(() => {
     editorRef.current?.focus?.();
   }, [sessionId, adapterId]);
+  // A composer swap (the Agent switch) carries the draft over instead of dropping what was typed.
+  React.useEffect(() => {
+    const seed = store.composerDrafts.get(sessionId) || '';
+    if (!seed) return;
+    const el = editorRef.current;
+    if (el && !(el.textContent || '').trim()) {
+      el.textContent = seed;
+      focusEditorAtEnd(el);
+    }
+    setDraft((prev) => prev || seed);
+  }, [sessionId]);
+  React.useEffect(() => {
+    const el = editorRef.current;
+    store.composerDrafts.set(sessionId, el ? el.textContent || '' : draft);
+  }, [draft, sessionId]);
   React.useEffect(() => {
     const el = editorRef.current;
     if (!el) return;

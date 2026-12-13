@@ -1900,10 +1900,15 @@ test('popup highlight uses explicit RGBA contrast, topology renders pixel avatar
   const source = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
   const css = extractCssTemplate(source);
 
-  // 1. Hover & active highlight in @ popup must not rely on near-white --dsw-alias-bg-layer-2.
-  assert.match(ruleBody(css, '.am-pop-item:hover'), /background:rgba\(/);
-  assert.match(ruleBody(css, '.am-pop-item[data-active="true"]'), /background:rgba\(/);
-  assert.match(ruleBody(css, '.am-menu-item[data-active="true"]'), /background:rgba\(/);
+  // 1. Hover & active highlight in @ popup must not rely on near-white --dsw-alias-bg-layer-2;
+  //    either an explicit RGBA or the theme-aware accent tint keeps contrast in both themes.
+  for (const selector of ['.am-pop-item:hover', '.am-pop-item[data-active="true"]', '.am-menu-item[data-active="true"]']) {
+    assert.match(
+      ruleBody(css, selector),
+      /background:(rgba\(|var\(--am-accent-tint\)|var\(--am-fill-)/,
+      selector + ' highlight must use a theme-safe tint, not the near-white bg-layer-2 surface',
+    );
+  }
 
   // 1b. Both agent pickers (@ popup and +@Agent menu) show the pixel mascot, not a flat letter logo.
   assert.match(ruleBody(css, '.am-mascot'), /image-rendering:pixelated/);
@@ -2346,7 +2351,7 @@ test('raw tool calls and thinking fold into one collapsed execution log per burs
 
   // 8. Styling reuses the panel's existing collapse visual language and stays dependency-free.
   assert.match(ruleBody(css, '.am-exec-log-head'), /cursor:pointer/, 'the collapsed header must look clickable');
-  assert.match(ruleBody(css, '.am-exec-log-alert'), /#dc2626/, 'the error badge must use the danger colour');
+  assert.match(ruleBody(css, '.am-exec-log-alert'), /var\(--am-danger\)/, 'the error badge must use the semantic danger colour');
   assert.match(ruleBody(css, '.am-exec-log-body'), /overflow:auto/, 'the expanded record list must scroll instead of flooding the pane');
 });
 
@@ -2505,4 +2510,487 @@ test('chat transcript groups prompts into turns with live execution status and a
   assert.match(ruleBody(css, '.am-turn-done'), /font-size:var\(--am-text-xs\)/, 'the completion row stays a quiet meta line');
   assert.match(css, /@media \(max-width:560px\)/, 'narrow screens must reflow the composer and status rows');
   assert.match(css, /prefers-reduced-motion/, 'animations must respect the reduced-motion preference');
+});
+
+test('user bubble and code surfaces stay visible on the white DSH light theme', async () => {
+  const source = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
+  const css = extractCssTemplate(source);
+
+  // DSH's light theme maps --dsw-alias-bg-layer-2 to #fff (an elevated surface, not a tint).
+  // Using it as a bubble/code fill paints white on white, which is exactly what the desktop app
+  // showed: the completion row rendered but the bubbles looked like plain native messages.
+  assert.match(
+    css,
+    /--am-fill-subtle:var\(--dsw-alias-interactive-bg-hover/,
+    'the panel needs one theme-aware subtle fill token instead of the white bg-layer-2',
+  );
+  assert.match(ruleBody(css, '.am-msg.user'), /--am-fill-subtle/, 'the user bubble must be tinted, not white');
+  assert.doesNotMatch(ruleBody(css, '.am-msg.user'), /bg-layer-2/, 'bg-layer-2 is #fff in the light theme');
+  assert.match(ruleBody(css, '.am-md code'), /--am-fill-subtle/, 'inline code must keep its tint on white');
+  assert.match(ruleBody(css, '.am-md pre'), /--am-fill-subtle/, 'code blocks must keep their tint on white');
+  assert.match(ruleBody(css, '.am-tool-detail'), /--am-fill-subtle/, 'expanded tool output must keep its tint');
+});
+
+test('panel palette tracks the DSH light theme and body[data-ds-dark-theme]', async () => {
+  const source = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
+  const css = extractCssTemplate(source);
+
+  // DSH projects the active theme onto body[data-ds-dark-theme] and writes the alias tokens inline
+  // on body; the panel must hook the same marker instead of guessing from prefers-color-scheme (a
+  // dark OS with DSH light theme must stay light). The semantic block lives on body, the same
+  // element that carries the tokens, so panel roots and native-composer controls both resolve it.
+  assert.match(
+    css,
+    /body\{\n  --am-fill-subtle:var\(--dsw-alias-interactive-bg-hover/,
+    'semantic palette must live on body, where DSH writes the theme tokens it references',
+  );
+  assert.match(
+    css,
+    /body\[data-ds-dark-theme\]\{[^}]*--am-ok:var\(--dsw-static-green-400/,
+    'dark mode must lift the success text tone above the light-only #15803d',
+  );
+  assert.match(
+    css,
+    /body\[data-ds-dark-theme\]\{[^}]*--am-warn:var\(--dsw-static-amber-400/,
+    'dark mode must lift the warning text tone',
+  );
+
+  // Status text and tints go through the semantic tokens, never a fixed light-only hex.
+  for (const [selector, token] of [
+    ['.am-pill.ok', '--am-ok'],
+    ['.am-pill.warn', '--am-warn'],
+    ['.am-pill.err', '--am-danger'],
+    ['.am-turn-done-mark', '--am-ok-tint'],
+    ['.am-exec-log-alert', '--am-danger'],
+    ['.am-notice-row[data-severity="error"]', '--am-danger'],
+    ['.am-notice-row[data-severity="warning"]', '--am-warn'],
+  ]) {
+    assert.match(
+      ruleBody(css, selector),
+      new RegExp('var\\(\\s*' + token),
+      selector + ' must use the semantic ' + token + ' token so both themes stay legible',
+    );
+  }
+  assert.match(ruleBody(css, '.am-turn-done-mark'), /var\(--am-ok\)/, 'the done glyph must use the success text tone');
+
+  // DSH's light theme maps bg-layer-2/3 to #fff (elevated surfaces, not tints), so a fill built
+  // from them disappears on white. Every tinted surface uses --am-fill-* instead.
+  for (const selector of [
+    '.am-md code',
+    '.am-md pre',
+    '.am-tool-detail',
+    '.am-btn[data-on="true"]',
+    '.am-meter-bar',
+    '.am-seg',
+    '.am-topo-chip',
+    '.am-topo-roster-item:hover',
+    '.am-post-kind',
+    '.am-diff-box',
+  ]) {
+    assert.doesNotMatch(
+      ruleBody(css, selector),
+      /bg-layer-[23]/,
+      selector + ' must not paint a white elevated surface where a tint is expected',
+    );
+    assert.match(ruleBody(css, selector), /--am-fill-(subtle|strong)/, selector + ' must use the theme-aware fill token');
+  }
+
+  // Tinted status backgrounds follow the DSH state palette, which flips with the theme.
+  assert.match(ruleBody(css, '.am-post-kind[data-kind="result"]'), /var\(--am-ok-tint\)/);
+  assert.match(ruleBody(css, '.am-post-kind[data-kind="question"]'), /var\(--am-warn-tint\)/);
+  assert.match(ruleBody(css, '.am-post-kind[data-kind="blocker"]'), /var\(--am-danger-tint\)/);
+  assert.match(ruleBody(css, '.am-topo-chip[data-tone="ok"]'), /var\(--am-ok-tint\)/);
+  assert.match(ruleBody(css, '.am-turn-done[data-state="failed"] .am-turn-done-mark'), /var\(--am-danger-tint\)/);
+});
+
+
+test('turn timing survives switching away and back instead of restarting', () => {
+  const moduleExports = loadClientModule();
+  const { turnTimers } = moduleExports.__testables;
+  turnTimers.reset();
+
+  const start = turnTimers.noteActive('dsh-1:qoder', 'u1', 1_000);
+  assert.equal(start, 1_000);
+  assert.equal(
+    turnTimers.noteActive('dsh-1:qoder', 'u1', 5_000),
+    1_000,
+    're-entering a running turn must keep the original start instead of restarting at zero',
+  );
+  assert.equal(turnTimers.startedAt('dsh-1:qoder', 'u1'), 1_000);
+
+  // Another session never shares another session's clock, even for the same turn id.
+  assert.equal(turnTimers.noteActive('dsh-1:antigravity', 'u1', 2_000), 2_000);
+  assert.equal(turnTimers.startedAt('dsh-1:qoder', 'u1'), 1_000);
+
+  assert.equal(turnTimers.noteFinished('dsh-1:qoder', 'u1', 9_000), 8_000);
+  assert.equal(turnTimers.startedAt('dsh-1:qoder', 'u1'), undefined);
+  assert.equal(
+    turnTimers.duration('dsh-1:qoder', 'u1'),
+    8_000,
+    'the measured duration must survive remounts so the completion row does not lose it',
+  );
+  turnTimers.reset();
+
+  // A turn that finished while the pane was closed has no measured end; the host-reported last
+  // turn duration is shown instead of a fabricated zero or a guessed wall-clock span.
+  const { TranscriptView } = moduleExports.__testables;
+  const tree = renderTree(TranscriptView, {
+    messages: [
+      { id: 'u-fallback', role: 'user', text: '补测试' },
+      { id: 's-fallback', role: 'assistant', text: '完成。' },
+    ],
+    adapterId: 'qoder',
+    pair: 'dsh-fallback:qoder',
+    lastTurnMs: 8_420,
+  });
+  const done = findElement(tree, (el) => el.props.className === 'am-turn-done');
+  assert.ok(done, 'a finished turn must render its completion row after a remount');
+  const doneText = (done.children || [])
+    .map((child) => (typeof child === 'string' ? child : (child?.children || []).filter((c) => typeof c === 'string').join('')))
+    .join('');
+  assert.match(doneText, /用时 8\.4s/, 'the completion row must fall back to the host-reported duration');
+  turnTimers.reset();
+});
++
+
+test('the stream reveal spreads one transport burst over continuous frames', () => {
+  const { streamReveal } = loadClientModule().__testables;
+  streamReveal.reset();
+  const model = streamReveal.create('');
+  const burst = '模型一次性输出了整段内容，'.repeat(8);
+  streamReveal.push(model, burst);
+  const steps = [];
+  let now = 0;
+  let previous = 0;
+  for (let frame = 0; frame < 180 && model.shown < burst.length; frame += 1) {
+    now += 1000 / 60;
+    const advanced = streamReveal.advance(model, now);
+    steps.push(advanced);
+    assert.ok(model.shown >= previous, 'the reveal cursor never moves backwards');
+    previous = model.shown;
+    assert.ok(model.shown <= burst.length, 'revealing never runs ahead of the transport');
+    assert.equal(
+      streamReveal.safeIndex(burst, model.shown),
+      model.shown,
+      'every frame must end on a grapheme boundary',
+    );
+  }
+  assert.equal(model.shown, burst.length, 'the whole burst is eventually visible');
+  assert.ok(
+    steps[0] > 0 && steps[0] < burst.length / 4,
+    'the first frame starts typing instead of painting the whole burst',
+  );
+  assert.ok(Math.max(...steps) <= 16, 'no frame may dump an unreadable wall of characters');
+  assert.ok(
+    steps.filter((count) => count > 0).length >= 12,
+    'a burst must be spread over many frames instead of a few jumps',
+  );
+  assert.ok(
+    steps.slice(0, 4).every((count) => count > 0),
+    'motion starts on the first frames instead of waiting for an easing ramp',
+  );
+});
+
+
+test('the stream reveal keeps moving between uneven transport chunks', () => {
+  const { streamReveal } = loadClientModule().__testables;
+  streamReveal.reset();
+  const model = streamReveal.create('');
+  let received = '';
+  let sent = 0;
+  let stalls = 0;
+  let worstStall = 0;
+  let now = 0;
+  for (let frame = 0; frame < 300; frame += 1) {
+    if (frame % 18 === 0 && sent < 10) {
+      received += '网络抖动块'.repeat(4);
+      streamReveal.push(model, received);
+      sent += 1;
+    }
+    now += 1000 / 60;
+    const backlogBefore = streamReveal.backlog(model);
+    const advanced = streamReveal.advance(model, now);
+    if (backlogBefore > 4 && advanced === 0) {
+      stalls += 1;
+      worstStall = Math.max(worstStall, stalls);
+    } else {
+      stalls = 0;
+    }
+  }
+  assert.equal(sent, 10, 'the fixture must deliver every chunk');
+  assert.ok(worstStall <= 1, 'a queued backlog must never visibly freeze for several frames');
+  for (let frame = 0; frame < 120 && model.shown < received.length; frame += 1) {
+    now += 1000 / 60;
+    streamReveal.advance(model, now);
+  }
+  assert.equal(model.shown, received.length, 'the queued tail drains even after the transport stops');
+});
+
+
+test('the stream reveal never splits a grapheme across frames', () => {
+  const { streamReveal } = loadClientModule().__testables;
+  streamReveal.reset();
+  const text = 'A\u{1F469}\u200D\u{1F680}e\u0301\u{1F1E8}\u{1F1F3}B';
+  const model = streamReveal.create('');
+  streamReveal.push(model, text);
+  const prefixes = [];
+  let now = 0;
+  for (let frame = 0; frame < 400 && model.shown < text.length; frame += 1) {
+    now += 1000 / 60;
+    streamReveal.advance(model, now);
+    prefixes.push(streamReveal.text(model));
+  }
+  assert.equal(model.shown, text.length, 'the whole text is revealed');
+  for (const prefix of prefixes) {
+    assert.equal(
+      streamReveal.safeIndex(text, prefix.length),
+      prefix.length,
+      'a frame must never end inside an emoji, a mark or a flag',
+    );
+    assert.doesNotMatch(prefix, /[\uD800-\uDBFF]$/u, 'a lone high surrogate must never reach the DOM');
+  }
+});
+
+
+test('the stream reveal snaps for a whole dump, reduced motion and a background return', () => {
+  const { streamReveal } = loadClientModule().__testables;
+  streamReveal.reset();
+  const dump = 'x'.repeat(2_000);
+  const dumped = streamReveal.create('');
+  streamReveal.push(dumped, dump);
+  assert.equal(
+    streamReveal.advance(dumped, 16.67),
+    dump.length,
+    'a whole answer that lands in one chunk is painted at once instead of lagging behind',
+  );
+  const reduced = streamReveal.create('');
+  streamReveal.push(reduced, '慢动作');
+  assert.equal(
+    streamReveal.advance(reduced, 16.67, { reducedMotion: true }),
+    '慢动作'.length,
+    'prefers-reduced-motion must reveal instantly',
+  );
+  const tabbed = streamReveal.create('');
+  streamReveal.push(tabbed, 'y'.repeat(400));
+  streamReveal.advance(tabbed, 16.67);
+  const huge = streamReveal.advance(tabbed, 60_000);
+  assert.ok(huge > 0, 'the reveal resumes after the tab returns');
+  assert.ok(huge <= 40, 'a long background pause must not dump the backlog into one frame');
+});
+
+
+test('the reveal clock notifies only watched streams and settles a closed pane', () => {
+  const { streamReveal } = loadClientModule().__testables;
+  streamReveal.reset();
+  const scope = 'chat:dsh-1:qoder';
+  streamReveal.pushText(scope, '第一段');
+  assert.equal(streamReveal.read(scope), '第一段', 'an unwatched stream shows what already arrived');
+  const seen = [];
+  const unsubscribe = streamReveal.subscribe(scope, () => seen.push(streamReveal.read(scope)));
+  streamReveal.pushText(scope, '第一段，第二句');
+  assert.equal(streamReveal.read(scope), '第一段', 'a watched stream waits for its animation clock');
+  assert.equal(seen.length, 0, 'pushing text must never repaint synchronously');
+  for (let frame = 1; frame <= 20; frame += 1) streamReveal.tick(1_000 + frame * 16.67);
+  assert.ok(seen.length > 0, 'the clock wakes the watched row');
+  assert.ok(seen[seen.length - 1].length > '第一段'.length, 'the row grows while the clock runs');
+  unsubscribe();
+  assert.equal(
+    streamReveal.read(scope),
+    '第一段，第二句',
+    'closing the pane keeps the arrived text visible instead of hiding it',
+  );
+  for (let frame = 1; frame <= 5; frame += 1) streamReveal.tick(2_000 + frame * 16.67);
+  assert.equal(
+    streamReveal.read(scope),
+    '第一段，第二句',
+    'a remount must never replay a backlog that is already on screen',
+  );
+});
+
+
+test('token growth updates the answer without notifying every panel subscriber', () => {
+  const moduleExports = loadClientModule();
+  const { store, streamReveal } = moduleExports.__testables;
+  streamReveal.reset();
+  const pair = 'dsh-stream:qoder';
+  const streamed = { id: 'a-stream', role: 'assistant', text: '已有', streaming: true };
+  const scope = `chat:${pair}\u0000${streamed.id}`;
+  store.messagesByPair.set(pair, [
+    { id: 'u-stream', role: 'user', text: '继续' },
+    streamed,
+  ]);
+  streamReveal.seed(scope, streamed.text);
+  const scheduled = [];
+  const originalSchedule = store.scheduleNotify;
+  store.scheduleNotify = () => scheduled.push(1);
+  const seen = [];
+  const unsubscribe = streamReveal.subscribe(scope, () => seen.push(1));
+  try {
+    store.appendMessage(pair, { role: 'assistant', text: '，增量', streaming: true });
+    assert.equal(scheduled.length, 0, 'token growth must not repaint every store subscriber');
+    assert.equal(
+      store.messagesByPair.get(pair).at(-1).text,
+      '已有，增量',
+      'the transcript still keeps the complete text for persistence and the completion summary',
+    );
+    assert.equal(streamReveal.read(scope), '已有', 'the visible prefix follows the reveal clock');
+    for (let frame = 1; frame <= 40; frame += 1) streamReveal.tick(2_000 + frame * 16.67);
+    assert.equal(streamReveal.read(scope), '已有，增量', 'the clock catches up with the received text');
+    assert.ok(seen.length > 0, 'the watched row was repainted by the clock');
+    store.appendMessage(pair, { role: 'tool', toolCallId: 't-1', text: 'read', status: 'completed' });
+    store.appendMessage(pair, { role: 'assistant', text: '第二段', streaming: true });
+    assert.ok(scheduled.length >= 1, 'a brand-new answer still notifies once so its row can mount');
+    assert.equal(
+      store.messagesByPair.get(pair).filter((m) => m.role === 'assistant' && m.streaming).length,
+      1,
+      'only the newest answer may keep a live caret',
+    );
+  } finally {
+    unsubscribe();
+    store.scheduleNotify = originalSchedule;
+  }
+});
++
+
+test('a live answer renders the reveal prefix while the transcript itself stays quiet', () => {
+  const moduleExports = loadClientModule();
+  const { store, streamReveal, TranscriptView } = moduleExports.__testables;
+  streamReveal.reset();
+  const pair = 'dsh-render:qoder';
+  const scope = `chat:${pair}`;
+  const key = `${scope}\u0000a-live`;
+  store.messagesByPair.set(pair, [
+    { id: 'u-live', role: 'user', text: '开始' },
+    { id: 'a-live', role: 'assistant', text: '', streaming: true },
+  ]);
+  const unsubscribe = streamReveal.subscribe(key, () => {});
+  const scheduled = [];
+  const original = store.scheduleNotify;
+  store.scheduleNotify = () => scheduled.push(1);
+  // The fake createElement keeps spread token arrays nested; real React flattens them. Walk both
+  // strings and elements so this reads the text a browser would paint.
+  const flatten = (node, out) => {
+    if (typeof node === 'string') out.push(node);
+    else if (Array.isArray(node)) node.forEach((child) => flatten(child, out));
+    else if (node && typeof node === 'object' && Array.isArray(node.children)) {
+      node.children.forEach((child) => flatten(child, out));
+    }
+  };
+  const paragraphText = (tree) =>
+    tree
+      .filter((element) => element.type === 'p')
+      .map((element) => {
+        const out = [];
+        element.children.forEach((child) => flatten(child, out));
+        return out.join('');
+      })
+      .join('');
+  const render = () =>
+    renderTree(TranscriptView, {
+      messages: store.messagesByPair.get(pair),
+      adapterId: 'qoder',
+      pair,
+      streamScope: scope,
+      busy: true,
+    });
+  try {
+    store.appendMessage(pair, { role: 'assistant', text: '从', streaming: true });
+    assert.equal(scheduled.length, 0, 'a token must never schedule a transcript repaint');
+    assert.equal(streamReveal.read(key), '', 'the clock has not revealed the token yet');
+    for (let frame = 1; frame <= 6; frame += 1) streamReveal.tick(1_000 + frame * 16.67);
+    assert.equal(streamReveal.read(key), '从', 'the clock reveals the queued character');
+    assert.equal(paragraphText(render()), '从', 'the transcript body renders the revealed prefix');
+    store.appendMessage(pair, { role: 'assistant', text: '前', streaming: true });
+    assert.equal(scheduled.length, 0, 'the next token keeps the transcript quiet too');
+    assert.equal(paragraphText(render()), '从', 'the DOM still shows only the revealed prefix');
+    for (let frame = 7; frame <= 20; frame += 1) streamReveal.tick(1_000 + frame * 16.67);
+    assert.equal(streamReveal.read(key), '从前', 'the clock catches up with the second token');
+    assert.equal(paragraphText(render()), '从前', 'the answer finishes on screen');
+  } finally {
+    unsubscribe();
+    store.scheduleNotify = original;
+  }
+});
+
+
+
+test('streaming markdown reuses completed blocks instead of reparsing the answer', () => {
+  const { parseMarkdownProgress } = loadClientModule().__testables;
+  const normalized = (blocks) =>
+    blocks.map((block) =>
+      block.type === 'code'
+        ? { type: 'code', code: block.code }
+        : { type: 'para', lines: block.lines },
+    );
+  const first = parseMarkdownProgress('第一段。');
+  assert.equal(first.stable.length, 0, 'nothing is final before a block closes');
+  const second = parseMarkdownProgress('第一段。\n\n第二段开头', first);
+  assert.equal(second.stable.length, 1, 'a blank line closes the first paragraph');
+  const third = parseMarkdownProgress('第一段。\n\n第二段开头，继续。\n\n第三段', second);
+  assert.equal(third.stable[0], second.stable[0], 'a completed block keeps its object identity');
+  assert.equal(third.stable[1].type, 'para');
+  assert.deepEqual(
+    third.blocks.map((block) => block.key),
+    third.blocks.map((_, index) => `md-${index}`),
+    'block keys stay positional and unique as the answer grows',
+  );
+  const full = parseMarkdownProgress('第一段。\n\n第二段开头，继续。\n\n第三段');
+  assert.deepEqual(
+    normalized(third.blocks),
+    normalized(full.blocks),
+    'incremental parsing must render exactly the same blocks as a full parse',
+  );
+
+  const open = parseMarkdownProgress('说明：\n\n```ts\nconst a = 1;\n');
+  assert.equal(open.stable.length, 1, 'an open fence is still a changing tail');
+  const closed = parseMarkdownProgress('说明：\n\n```ts\nconst a = 1;\n```\n\n结尾', open);
+  assert.equal(closed.stable.length, 2, 'the closed fence becomes a finished block');
+  assert.equal(closed.stable[1].type, 'code');
+  assert.equal(closed.stable[1].code, 'const a = 1;');
+  assert.ok(closed.safeEnd > open.safeEnd, 'a closing fence advances the safe boundary');
+
+  // The whole document grows in small steps, including blank lines around a fence. The rendered
+  // blocks must never drift from a full parse (a stray <br> or a lost paragraph is a layout jump).
+  const document = [
+    '# 标题',
+    '',
+    '第一段 **加粗** 与 \u0060code\u0060。',
+    '',
+    '\u0060\u0060\u0060ts',
+    'const a = 1;',
+    'export default a;',
+    '\u0060\u0060\u0060',
+    '',
+    '围栏后的段落，不能带多余空行。',
+    '',
+    '最后一段。',
+  ].join('\n');
+  let growing = null;
+  for (let end = 1; end <= document.length; end += 3) {
+    growing = parseMarkdownProgress(document.slice(0, end), growing);
+  }
+  growing = parseMarkdownProgress(document, growing);
+  assert.deepEqual(
+    normalized(growing.blocks),
+    normalized(parseMarkdownProgress(document).blocks),
+    'a growing answer with fences and blank lines must match a full parse exactly',
+  );
+});
+
+
+test('the streaming scroller follows only its own element and reserves its gutter', async () => {
+  const source = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
+  const css = extractCssTemplate(source);
+  assert.match(
+    ruleBody(css, '.am-mesh-body'),
+    /scrollbar-gutter:stable/,
+    'reserving the gutter keeps the text from rewrapping when the answer starts to overflow',
+  );
+  assert.match(ruleBody(css, '.am-stream-caret'), /width:2px/, 'the caret keeps a fixed footprint');
+  assert.equal(source.includes('bottomRef'), false, 'the transcript must not scroll a host sentinel into view');
+  assert.match(
+    source,
+    /el\.scrollTop = el\.scrollHeight/,
+    'sticky scrolling writes the transcript scroller directly, not every host ancestor',
+  );
 });

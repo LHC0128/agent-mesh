@@ -19,6 +19,9 @@ import { commandInsertText, matchCommandItems, skillComposerCommands, skillInvok
 import { SkillBoardTab } from './components/skill-board.js';
 import { store } from './store.js';
 import { MODE_LABELS, PERMISSION_POLICY_OPTIONS, STATUS_LABELS, STATUS_TONES } from './theme.js';
+import { turnTimers } from './turn-timer.js';
+import { parseMarkdownProgress } from './markdown.js';
+import { streamReveal } from './stream-reveal.js';
 import { applyAgentMesh } from './app.js';
 import type { AmPluginExports } from './ui-types.js';
 
@@ -44,6 +47,9 @@ function buildTestables(): Record<string, unknown> {
     ExecutionLog,
     groupTranscriptItems,
     groupTranscriptTurns,
+    turnTimers,
+    streamReveal,
+    parseMarkdownProgress,
     loadSessionDiff,
     mergeSession,
     closeAcpSession,

@@ -154,6 +154,8 @@ export interface ReactModule {
   useState<T>(initial: T): [T, (next: T | ((prev: T) => T)) => void];
   useState<T>(initial: () => T): [T, (next: T | ((prev: T) => T)) => void];
   useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
+  /** Present on the real React module; the composer placement relies on it to avoid a flash. */
+  useLayoutEffect?(effect: () => void | (() => void), deps?: readonly unknown[]): void;
   useRef<T>(initial: T): AmRef<T>;
   useRef<T>(initial: T | null): AmRef<T | null>;
   useMemo<T>(factory: () => T, deps: readonly unknown[]): T;
@@ -562,6 +564,10 @@ export interface MeshStore {
   rightSwarmTab: string;
   rightInspectMember: string | null;
   swarmDraftBySession: Map<string, AmSwarmDraft>;
+  /** Draft text each DSH session's composer holds; a composer swap reads and writes it. */
+  composerDrafts: Map<string, string>;
+  /** Viewport band of the resident hero composer, measured right before an Agent switch. */
+  heroAnchors: Map<string, { top: number; height: number }>;
   sessionFeedBySessionId: Map<string, AmFeedItem[]>;
   hydratedFeedSessions: Set<string>;
   /** True once GET /api/bindings answered: a pair still empty afterwards has no saved history. */
@@ -695,6 +701,8 @@ export interface AmStartConversationOptions {
   workspaceMode?: AmWorkspaceMode;
   workspaceId?: string;
   cwd?: string;
+  /** Draft carried over from the composer the user was typing in. */
+  draft?: string;
 }
 
 

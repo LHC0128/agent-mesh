@@ -1178,6 +1178,10 @@ export function RightPaneSwarm(_props: RightPaneSwarmProps) {
                   ? h(TranscriptView, {
                       messages: inspectedFeed,
                       adapterId: inspectedMember.adapterId,
+                      pair: inspectedMember.sessionId || inspectedMember.name,
+                      streamScope: inspectedMember.sessionId
+                        ? `feed:${inspectedMember.sessionId}`
+                        : undefined,
                       className: 'am-mesh-body',
                     })
                   : h(

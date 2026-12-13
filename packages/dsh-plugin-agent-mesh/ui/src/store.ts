@@ -9,6 +9,7 @@ import type { AmProbeReport, AmSkillSyncInspectionReport, AmStateSnapshot, AmSwa
 import { swarmPermissionFromPolicy } from './config.js';
 import type { AmFeedInput, AmSessionActivity, AmSwarmDraftSlot } from './ui-composer-types.js';
 import { SSE_DOWN_TEXT } from './theme.js';
+import { pushStreamText } from './stream-reveal.js';
 import { appCtx } from './host.js';
 import { displayAdapterName } from './marks.js';
 import { React } from './runtime.js';
@@ -60,6 +61,8 @@ export const store: MeshStore = {
   rightSwarmTab: 'graph',
   rightInspectMember: null,
   swarmDraftBySession: new Map(),
+  composerDrafts: new Map(),
+  heroAnchors: new Map(),
   sessionFeedBySessionId: new Map(),
   hydratedFeedSessions: new Set(),
   transcriptsLoaded: false,
@@ -477,13 +480,34 @@ export const store: MeshStore = {
         last.role === item.role &&
         last.streaming
       ) {
-        const updated = [...list.slice(0, -1), { ...last, text: last.text + item.text }];
+        const grew = { ...last, text: last.text + item.text };
+        const updated = [...list.slice(0, -1), grew];
         this.sessionFeedBySessionId.set(sessionId, updated);
+        if (item.role === 'assistant') {
+          // Streaming answers run on their own animation clock; a store notification here would
+          // repaint every panel subscriber for every token.
+          pushStreamText(`feed:${sessionId}\u0000${grew.id}`, grew.text);
+          return;
+        }
       } else {
+        const created = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          ...item,
+        };
         const next = [
           ...list,
-          { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, ...item },
+          created,
         ];
+        if (created.role === 'assistant' && created.streaming) {
+          // A new answer ends the previous one's caret, so a turn never shows two live cursors.
+          for (let index = 0; index < next.length - 1; index += 1) {
+            const record = next[index];
+            if (record.role === 'assistant' && record.streaming) {
+              next[index] = { ...record, streaming: false };
+            }
+          }
+          pushStreamText(`feed:${sessionId}\u0000${created.id}`, created.text);
+        }
         if (next.length > 120) next.splice(0, next.length - 120);
         this.sessionFeedBySessionId.set(sessionId, next);
       }
@@ -856,13 +880,33 @@ export const store: MeshStore = {
       last.role === item.role &&
       last.streaming
     ) {
-      const updated = [...list.slice(0, -1), { ...last, text: last.text + item.text }];
+      const grew = { ...last, text: last.text + item.text };
+      const updated = [...list.slice(0, -1), grew];
       this.messagesByPair.set(pair, updated);
+      if (item.role === 'assistant') {
+        // The streaming row subscribes to this clock directly; skipping the store notification is
+        // what keeps one answer frame from re-rendering the whole conversation tree.
+        pushStreamText(`chat:${pair}\u0000${grew.id}`, grew.text);
+        return;
+      }
     } else {
+      const created = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        ...item,
+      };
       const next = [
         ...list,
-        { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, ...item },
+        created,
       ];
+      if (created.role === 'assistant' && created.streaming) {
+        for (let index = 0; index < next.length - 1; index += 1) {
+          const record = next[index];
+          if (record.role === 'assistant' && record.streaming) {
+            next[index] = { ...record, streaming: false };
+          }
+        }
+        pushStreamText(`chat:${pair}\u0000${created.id}`, created.text);
+      }
       if (next.length > 150) next.splice(0, next.length - 150);
       this.messagesByPair.set(pair, next);
     }

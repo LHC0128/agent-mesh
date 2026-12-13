@@ -10,6 +10,7 @@ import { cancelAsk, cancelSession, closeAcpSession, describeMerge, loadSessionDi
 import { asPermissionPolicy, extractCaps, localizeOption } from '../config.js';
 import { closeAcpSessionSafe, openRightPane, persistBinding, resolveSessionCwd, sendToExternalAgent, startConversation, steerQueuedItem } from '../actions.js';
 import { appCtx } from '../host.js';
+import { readComposerBar, readComposerDraft } from '../composer-draft.js';
 import type { AmMessageSegment } from '../ui-composer-types.js';
 import { parseMentionedMembers, resolveSwarmSlots } from './editor.js';
 import { skillComposerCommands, useSkillCatalog } from '../skill-catalog-state.js';
@@ -188,6 +189,8 @@ export function MeshConversation(props: MeshConversationProps) {
   const queue = s.queueByPair.get(pair) || [];
   const plan = s.planByPair.get(pair) || [];
   const notices = s.noticesByPair.get(pair) || [];
+  // Host-measured duration of the last finished turn, used when this pane was closed for its end.
+  const pairStats = s.statsByPair.get(pair);
 
   React.useEffect(() => {
     s.ensureProbed(active);
@@ -321,14 +324,53 @@ export function MeshConversation(props: MeshConversationProps) {
     (a) => (liveBoundSessionId && a.sessionId === liveBoundSessionId) || a.adapterId === active,
   );
 
+  /** A conversation with nothing in it keeps the composer alone in the resident composer's spot. */
+  const blankComposer =
+    messages.length === 0 && !liveBoundSessionId && !activeSwarm && !props.inPane;
+  const blankRef = React.useRef<HTMLDivElement | null>(null);
+  // The resident hero card is a measured band: pin this card's top edge to it and give the
+  // height difference back as bottom padding, so choosing an Agent moves neither the logo,
+  // the workspace row, nor the card itself.
+  (React.useLayoutEffect ?? React.useEffect)(() => {
+    const wrap = blankRef.current;
+    if (!wrap || typeof window === 'undefined') return undefined;
+    wrap.style.removeProperty('margin-top');
+    wrap.style.removeProperty('padding-bottom');
+    if (!blankComposer) return undefined;
+    const content = wrap.closest('[data-conversation-content]');
+    const anchor = store.heroAnchors.get(sessionId);
+    const card = wrap.querySelector('.am-composer') as HTMLElement | null;
+    if (content?.getAttribute('data-content-phase') !== 'hero' || !anchor || !card) return undefined;
+    const stack = wrap.previousElementSibling?.firstElementChild as HTMLElement | null;
+    const stackStyle = stack ? window.getComputedStyle(stack) : null;
+    const gap = Number.parseFloat(stackStyle?.rowGap || '') || 8;
+    const pad = Number.parseFloat(stackStyle?.paddingBottom || '') || 32;
+    const place = (): void => {
+      const height = card.getBoundingClientRect().height;
+      wrap.style.marginTop = `${Math.round(gap - pad)}px`;
+      wrap.style.paddingBottom = `${Math.round(Math.max(0, anchor.height - height) + pad)}px`;
+    };
+    place();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(place);
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [blankComposer, sessionId, messages.length]);
+
   const pickAgent = (adapterId: string) => {
     if (adapterId === active) return;
     const keepSwarmTakeover = Boolean(swarmMode);
-    if (s.messageCount(sessionId) === 0) {
+    const blank = s.messageCount(sessionId) === 0;
+    if (blank) {
       void s.setTarget(sessionId, adapterId, { takeover: keepSwarmTakeover });
       return;
     }
-    void startConversation({ adapterId, baseSessionId: sessionId, workspaceMode: wsMode });
+    void startConversation({
+      adapterId,
+      baseSessionId: sessionId,
+      workspaceMode: wsMode,
+      draft: s.composerDrafts.get(sessionId) || '',
+    });
   };
 
   const exitSwarmMode = () => {
@@ -520,7 +562,10 @@ export function MeshConversation(props: MeshConversationProps) {
 
   return h(
     'div',
-    { className: `am-mesh am-root${props.inPane ? ' am-mesh-pane' : ''}` },
+    {
+      className: `am-mesh am-root${props.inPane ? ' am-mesh-pane' : ''}${blankComposer ? ' am-mesh-blank' : ''}`,
+      ref: blankRef,
+    },
     liveView?.worktree && liveBoundSessionId
       ? h(
           'div',
@@ -595,7 +640,14 @@ export function MeshConversation(props: MeshConversationProps) {
     splitError ? h('div', { className: 'am-error-inline' }, splitError) : null,
     h(NoticeRows, { notices, onDismiss: (id) => s.dismissNotice(pair, id) }),
     messages.length > 0
-      ? h(TranscriptView, { messages, adapterId: active, busy: busy || swarmBusy })
+      ? h(TranscriptView, {
+          messages,
+          adapterId: active,
+          pair,
+          streamScope: `chat:${pair}`,
+          lastTurnMs: pairStats?.lastMs,
+          busy: busy || swarmBusy,
+        })
       : h(
           'div',
           { className: 'am-empty-state' },
@@ -688,6 +740,7 @@ interface ComposerAgentSwitchProps {
 /** Native composer tool row: the only agent switcher while DSH owns the conversation. */
 export function ComposerAgentSwitch(props: ComposerAgentSwitchProps) {
   const sessionId = props.sessionId;
+  const rootRef = React.useRef<HTMLElement | null>(null);
   const [adapters, currentTarget, wsMode] = useMeshStore<[AdapterDetailView[], string, AmWorkspaceMode]>(
     (s) => [
       s.adapters,
@@ -698,11 +751,16 @@ export function ComposerAgentSwitch(props: ComposerAgentSwitchProps) {
   const blank = props.useSession ? props.useSession((snapshot) => snapshot.blank) : true;
   if (!sessionId) return null;
 
-  const pickAgent = (adapterId: string) => {
+  const pickAgent = (adapterId: string, origin?: HTMLElement | null) => {
     if (adapterId === 'dsh') {
       void store.setTarget(sessionId, 'dsh');
       return;
     }
+    // The host hides the resident composer as this one mounts: read its text while it is visible.
+    const draft = readComposerDraft(origin || rootRef.current);
+    if (draft.trim()) store.composerDrafts.set(sessionId, draft);
+    const bar = readComposerBar(origin || rootRef.current);
+    if (bar) store.heroAnchors.set(sessionId, bar);
     if (blank && store.messageCount(sessionId) === 0) {
       void store.setTarget(sessionId, adapterId);
       return;
@@ -711,6 +769,7 @@ export function ComposerAgentSwitch(props: ComposerAgentSwitchProps) {
       adapterId,
       baseSessionId: sessionId,
       workspaceMode: wsMode,
+      draft,
     });
   };
 
@@ -725,6 +784,8 @@ export function ComposerAgentSwitch(props: ComposerAgentSwitchProps) {
       return;
     }
     if (blank && store.messageCount(sessionId) === 0) {
+      const draft = readComposerDraft(rootRef.current);
+      if (draft.trim()) store.composerDrafts.set(sessionId, draft);
       store.setSwarmDraft(sessionId, { active: true });
       await store.setTarget(sessionId, preferred.id, { takeover: true });
       return;
@@ -741,7 +802,7 @@ export function ComposerAgentSwitch(props: ComposerAgentSwitchProps) {
 
   return h(
     'span',
-    { className: 'am-inline-tools' },
+    { className: 'am-inline-tools', ref: rootRef },
     h(AgentSwitch, {
       current: currentTarget,
       onPick: pickAgent,

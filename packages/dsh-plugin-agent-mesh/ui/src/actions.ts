@@ -483,6 +483,7 @@ export async function startConversation(options: AmStartConversationOptions): Pr
   const mode = workspaceMode || store.settings?.defaultWorkspaceMode || 'inherit';
   store.workspaceModeByKey.set(sessionId, mode);
   store.targetBySession.set(sessionId, adapterId);
+  if (options.draft) store.composerDrafts.set(sessionId, options.draft);
   syncTakeover();
   store.notify();
   openDshSession(sessionId);
