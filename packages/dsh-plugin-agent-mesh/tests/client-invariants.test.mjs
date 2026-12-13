@@ -109,6 +109,14 @@ function renderComponent(component, props) {
   return createdElements.slice();
 }
 
+/** Re-renders the same mounted component: hooks keep the state the previous render set. */
+function rerenderComponent(component, props) {
+  createdElements.length = 0;
+  hookIndex = 0;
+  component(props);
+  return createdElements.slice();
+}
+
 function findElement(elements, predicate) {
   return elements.find((element) => predicate(element));
 }
@@ -4032,25 +4040,33 @@ test('a focused worker banner offers Diff and returns to the coordinator without
     assert.ok(diffBox && deepText(diffBox).includes('+const lexer = 1;'));
 
     const note = withDiff.find((element) => element.props.className === 'am-focus-note');
-    assert.ok(note, 'the focused worker composer explains the routing limit');
+    assert.ok(note, 'the focused worker composer explains where it routes');
     const noteText = deepText(note);
-    assert.ok(noteText.includes('后续票'));
-    assert.ok(noteText.includes('返回协调者'));
-    const disabledInput = withDiff.find(
-      (element) =>
-        element.type === 'input' &&
-        element.props.disabled === true &&
-        String(element.props['aria-label'] || '').includes('发送已禁用'),
+    assert.ok(noteText.includes('槽位偏好仅在协调者焦点生效'));
+    assert.ok(noteText.includes('不会创建新成员'));
+    assert.ok(noteText.includes('不会直接派发'));
+    const routingInput = withDiff.find(
+      (element) => element.type === 'input' && element.props['data-role'] === 'member-focus-input',
     );
+    assert.ok(routingInput, 'the focused worker composer exposes a real input');
+    assert.notEqual(routingInput.props.disabled, true, 'the focused input is usable, not a disabled stand-in');
     assert.ok(
-      disabledInput,
-      'the input must be disabled rather than silently sending messages to the coordinator',
+      withDiff.some((element) => element.props['data-role'] === 'member-focus-feedback'),
+      'the focused composer shows its routing/queue state',
     );
     assert.ok(
       withDiff.every(
         (element) => !(typeof element.type === 'function' && element.type.name === 'MeshComposer'),
       ),
       'no routing composer may be mounted while a worker is focused',
+    );
+    assert.equal(
+      withDiff.some(
+        (element) =>
+          element.props.className === 'am-swarm-bar' || element.props.className === 'am-slot-row',
+      ),
+      false,
+      'a non-coordinator focus never shows the @Agent slot picker',
     );
 
     const wired = renderTree(MeshConversation, { sessionId: 'dsh-1' });
@@ -4075,6 +4091,272 @@ test('a focused worker banner offers Diff and returns to the coordinator without
   }
 });
 
+
+test('a focused worker sends one board /send with its own mention, and explicit @member / @all always win', async () => {
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const { store, SwarmMemberFocusView } = moduleExports.__testables;
+  seedStore(store);
+  store.swarms = [focusedSwarmDetail()];
+  const detail = store.swarms[0];
+  const worker = detail.members.find((member) => member.name === 'worker-a');
+  const propsFor = (member) => ({
+    member,
+    members: detail.members,
+    swarmId: 'swarm_1',
+    onBack() {},
+  });
+  const fetcher = stubFetch((url) => {
+    if (url === '/agent-mesh/api/swarms/swarm_1/send') {
+      return jsonResponse({ seq: 7, plannedWakes: [], skipped: [], warnings: [], breakers: [] });
+    }
+    if (url === '/agent-mesh/api/swarms') {
+      return jsonResponse({ swarms: [detail], recovered: [] });
+    }
+    return jsonResponse({ ok: true });
+  });
+  const sendCalls = () =>
+    fetcher.calls.filter((call) => call.url === '/agent-mesh/api/swarms/swarm_1/send');
+  const lastBody = () => JSON.parse(sendCalls().at(-1).options.body);
+  const sendOnce = async (view) => {
+    const send = view.find((element) => element.props['data-role'] === 'member-focus-send');
+    assert.ok(send, 'the focused composer has a send button');
+    send.props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  };
+  try {
+    // 1. No explicit mention: the board mention is the focused worker, and nothing is spawned.
+    let view = renderComponent(SwarmMemberFocusView, propsFor(worker));
+    let input = view.find((element) => element.props['data-role'] === 'member-focus-input');
+    assert.ok(input, 'the focused worker owns a real send input');
+    assert.notEqual(input.props.disabled, true);
+    input.props.onChange({ target: { value: '请补充 parser 测试' } });
+    view = rerenderComponent(SwarmMemberFocusView, propsFor(worker));
+    await sendOnce(view);
+    assert.equal(sendCalls().length, 1, 'one send is exactly one board post');
+    assert.deepEqual(lastBody(), { body: '请补充 parser 测试', mentions: ['worker-a'] });
+    assert.equal(
+      fetcher.calls.some((call) => call.url === '/agent-mesh/api/swarms/swarm_1/members'),
+      false,
+      'a focused send must never call the direct-dispatch (member spawn) route',
+    );
+    view = rerenderComponent(SwarmMemberFocusView, propsFor(worker));
+    let feedback = view.find((element) => element.props['data-role'] === 'member-focus-feedback');
+    assert.ok(deepText(feedback).includes('已发送至 @worker-a'), deepText(feedback));
+    input = view.find((element) => element.props['data-role'] === 'member-focus-input');
+    assert.equal(input.props.value, '', 'a successful send clears the draft');
+
+    // 2. An explicit @member wins over the focus, still without any spawn.
+    input.props.onChange({ target: { value: '@worker-b 请接手接口' } });
+    view = rerenderComponent(SwarmMemberFocusView, propsFor(worker));
+    await sendOnce(view);
+    assert.deepEqual(lastBody(), { body: '@worker-b 请接手接口', mentions: ['worker-b'] });
+
+    // 3. @all is forwarded verbatim; the backend owns the broadcast expansion.
+    view = rerenderComponent(SwarmMemberFocusView, propsFor(worker));
+    input = view.find((element) => element.props['data-role'] === 'member-focus-input');
+    input.props.onChange({ target: { value: '@all 汇总一下进度' } });
+    view = rerenderComponent(SwarmMemberFocusView, propsFor(worker));
+    await sendOnce(view);
+    assert.deepEqual(lastBody(), { body: '@all 汇总一下进度', mentions: ['all'] });
+    assert.ok(
+      fetcher.calls.every((call) => !call.url.endsWith('/members')),
+      'no direct-dispatch route may fire for any focused send',
+    );
+  } finally {
+    fetcher.restore();
+  }
+});
+
+
+test('focused send state gates: working queues, killed/stopped block with a return path, failed retries with the reason', async () => {
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const { store, SwarmMemberFocusView } = moduleExports.__testables;
+  seedStore(store);
+  store.swarms = [focusedSwarmDetail()];
+  const detail = store.swarms[0];
+  const worker = detail.members.find((member) => member.name === 'worker-a');
+  const propsFor = (member) => ({
+    member,
+    members: detail.members,
+    swarmId: 'swarm_1',
+    onBack() {},
+  });
+  const fetcher = stubFetch((url) => {
+    if (url === '/agent-mesh/api/swarms/swarm_1/send') {
+      return jsonResponse({ seq: 8, plannedWakes: [], skipped: [], warnings: [], breakers: [] });
+    }
+    if (url === '/agent-mesh/api/swarms') {
+      return jsonResponse({ swarms: [detail], recovered: [] });
+    }
+    return jsonResponse({ ok: true });
+  });
+  const sendCalls = () =>
+    fetcher.calls.filter((call) => call.url === '/agent-mesh/api/swarms/swarm_1/send');
+  const feedbackText = (view) =>
+    deepText(view.find((element) => element.props['data-role'] === 'member-focus-feedback'));
+  const sendButton = (view) =>
+    view.find((element) => element.props['data-role'] === 'member-focus-send');
+  try {
+    // working: sending is allowed and the feedback says it is queued behind the running turn.
+    worker.state = 'working';
+    worker.lastError = null;
+    let view = renderComponent(SwarmMemberFocusView, propsFor(worker));
+    assert.ok(feedbackText(view).includes('消息已入队，将在本轮结束后自动送达'), feedbackText(view));
+    let input = view.find((element) => element.props['data-role'] === 'member-focus-input');
+    input.props.onChange({ target: { value: '本轮结束后看这个' } });
+    view = rerenderComponent(SwarmMemberFocusView, propsFor(worker));
+    await sendButton(view).props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(JSON.parse(sendCalls().at(-1).options.body), {
+      body: '本轮结束后看这个',
+      mentions: ['worker-a'],
+    });
+    view = rerenderComponent(SwarmMemberFocusView, propsFor(worker));
+    assert.ok(feedbackText(view).includes('消息已入队'), feedbackText(view));
+
+    // killed: a bare draft is blocked with one-click way back; an explicit active mention escapes.
+    worker.state = 'killed';
+    view = renderComponent(SwarmMemberFocusView, propsFor(worker));
+    assert.ok(feedbackText(view).includes('已被终止'), feedbackText(view));
+    assert.ok(feedbackText(view).includes('返回协调者'), feedbackText(view));
+    const returnButton = view.find(
+      (element) => element.props['data-role'] === 'member-focus-return',
+    );
+    assert.ok(returnButton, 'a killed focus offers the return-to-coordinator action');
+    let back = 0;
+    const killedProps = { ...propsFor(worker), onBack: () => { back += 1; } };
+    view = renderComponent(SwarmMemberFocusView, killedProps);
+    input = view.find((element) => element.props['data-role'] === 'member-focus-input');
+    input.props.onChange({ target: { value: '还能发吗' } });
+    view = rerenderComponent(SwarmMemberFocusView, killedProps);
+    assert.equal(sendButton(view).props.disabled, true, 'a killed member cannot receive a bare send');
+    view.find((element) => element.props['data-role'] === 'member-focus-return').props.onClick();
+    assert.equal(back, 1, 'the blocked composer returns to the coordinator in one click');
+    input = view.find((element) => element.props['data-role'] === 'member-focus-input');
+    input.props.onChange({ target: { value: '@worker-b 接替收尾' } });
+    view = rerenderComponent(SwarmMemberFocusView, killedProps);
+    assert.equal(
+      sendButton(view).props.disabled,
+      false,
+      'an explicit active @member still routes even when the focused member is gone',
+    );
+    sendButton(view).props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(JSON.parse(sendCalls().at(-1).options.body), {
+      body: '@worker-b 接替收尾',
+      mentions: ['worker-b'],
+    });
+
+    // stopped: same hard block, distinct wording.
+    worker.state = 'stopped';
+    view = renderComponent(SwarmMemberFocusView, propsFor(worker));
+    assert.ok(feedbackText(view).includes('已暂停'), feedbackText(view));
+    assert.ok(feedbackText(view).includes('返回协调者'), feedbackText(view));
+
+    // failed: keep the failure reason visible, but allow a retry that wakes the member again.
+    worker.state = 'failed';
+    worker.lastError = '断言失败：parser 崩溃';
+    view = renderComponent(SwarmMemberFocusView, propsFor(worker));
+    assert.ok(feedbackText(view).includes('断言失败：parser 崩溃'), feedbackText(view));
+    assert.ok(feedbackText(view).includes('唤醒'), feedbackText(view));
+    input = view.find((element) => element.props['data-role'] === 'member-focus-input');
+    input.props.onChange({ target: { value: '重试解析器' } });
+    view = rerenderComponent(SwarmMemberFocusView, propsFor(worker));
+    assert.equal(sendButton(view).props.disabled, false, 'a failed member may be retried');
+    await sendButton(view).props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(JSON.parse(sendCalls().at(-1).options.body), {
+      body: '重试解析器',
+      mentions: ['worker-a'],
+    });
+  } finally {
+    fetcher.restore();
+  }
+});
+
+
+test('coordinator focus keeps one @Agent chip as /send slots addressed to the coordinator, never a spawn', async () => {
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const { store, MeshConversation } = moduleExports.__testables;
+  seedStore(store);
+  store.swarms = [focusedSwarmDetail()];
+  store.setSwarmDraft('dsh-1', {
+    active: true,
+    slots: [
+      {
+        id: 'slot-1',
+        adapterId: 'qoder',
+        name: '',
+        model: '',
+        reasoningEffort: '',
+        permission: 'workspace_full',
+        workspaceMode: 'worktree',
+      },
+    ],
+  });
+  assert.equal(store.focusedMemberName('dsh-1'), 'coordinator', 'no worker pin keeps the coordinator focus');
+  const fetcher = stubFetch((url) => {
+    if (url === '/agent-mesh/api/swarms/swarm_1/send') {
+      return jsonResponse({ seq: 9, plannedWakes: [], skipped: [], warnings: [], breakers: [] });
+    }
+    if (url === '/agent-mesh/api/swarms') {
+      return jsonResponse({ swarms: [store.swarms[0]], recovered: [] });
+    }
+    return jsonResponse({ ok: true });
+  });
+  try {
+    const elements = renderTree(MeshConversation, { sessionId: 'dsh-1' });
+    const composer = elements.find(
+      (element) => typeof element.type === 'function' && element.type.name === 'MeshComposer',
+    );
+    assert.ok(composer, 'coordinator focus keeps the shared main composer');
+    composer.props.onSwarmSend('只把这一项交给 qoder');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const sends = fetcher.calls.filter(
+      (call) => call.url === '/agent-mesh/api/swarms/swarm_1/send',
+    );
+    assert.equal(sends.length, 1);
+    const body = JSON.parse(sends[0].options.body);
+    assert.deepEqual(body.mentions, ['coordinator']);
+    assert.equal(body.slots.length, 1, 'the lone @Agent chip travels as slots on the same board post');
+    assert.equal(body.slots[0].adapterId, 'qoder');
+    assert.equal(
+      fetcher.calls.some((call) => call.url === '/agent-mesh/api/swarms/swarm_1/members'),
+      false,
+      'the lone chip must never become a spawnSwarmMember direct dispatch',
+    );
+    const transcript = [...store.messagesByPair.entries()].find(([key]) => key.startsWith('dsh-1:'));
+    assert.ok(
+      (transcript?.[1] || []).some(
+        (message) => message.role === 'tool' && String(message.text).includes('消息已入队'),
+      ),
+      'a working coordinator reports the queued-after-turn feedback',
+    );
+
+    // Explicit mentions still win over the coordinator focus.
+    composer.props.onSwarmSend('@worker-a 补充边界用例');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const explicit = JSON.parse(
+      fetcher.calls.filter((call) => call.url === '/agent-mesh/api/swarms/swarm_1/send').at(-1)
+        .options.body,
+    );
+    assert.deepEqual(explicit.mentions, ['worker-a']);
+    assert.equal(explicit.slots.length, 1, 'coordinator focus still applies the slot preference');
+
+    composer.props.onSwarmSend('@all 汇总阻塞项');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const broadcast = JSON.parse(
+      fetcher.calls.filter((call) => call.url === '/agent-mesh/api/swarms/swarm_1/send').at(-1)
+        .options.body,
+    );
+    assert.deepEqual(broadcast.mentions, ['all']);
+  } finally {
+    fetcher.restore();
+  }
+});
 
 test('member focus falls back to the coordinator on a vanished member, another DSH session, or a closed swarm', () => {
   const moduleExports = loadClientModule();
