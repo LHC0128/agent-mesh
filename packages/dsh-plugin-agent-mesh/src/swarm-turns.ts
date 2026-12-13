@@ -1,9 +1,11 @@
-import type { AcpTurnEvent } from '@agent-mesh/acp-core';
+import type { AcpPromptTurnResult, AcpTurnEvent } from '@agent-mesh/acp-core';
 import {
   SwarmError,
+  sanitizeMemberSummary,
   type SwarmMemberRecord,
   type SwarmPlannedWake,
   type SwarmPostResult,
+  type SwarmStructureEvent,
   type SwarmTurnEnvelope,
 } from '@agent-mesh/swarm';
 
@@ -19,6 +21,7 @@ import {
   formatSwarmCharterBlock,
   hadExternalEvidence,
 } from './swarm-prompt.js';
+import { scheduleBoardRefresh } from './swarm-board-file.js';
 import {
   HOST_SUBAGENT_SPAWN_RE,
   HOST_WAIT_TOOL_RE,
@@ -39,6 +42,41 @@ export function scheduleWakes(
   rt: SwarmRuntime, wakes: SwarmPlannedWake[]): void {
   for (const wake of wakes) {
     scheduleWake(host, rt, wake.memberName, wake.delayMs);
+  }
+}
+
+/**
+ * Deterministically extracts the member's latest progress summary from the ACP turn result: the
+ * last paragraph the agent wrote. Zero model calls; the store sanitizes and caps it again before
+ * it reaches the live board. `fallback` is used when the turn produced no assistant text (a
+ * cancelled/failed turn), so the board still shows why the member stopped.
+ */
+export function deriveTurnSummary(
+  turn: Pick<AcpPromptTurnResult, 'text'>,
+  fallback: string | null = null,
+): string | null {
+  const paragraphs = (turn.text ?? '')
+    .split(/\r?\n\s*\r?\n/)
+    .map((paragraph) => paragraph.replace(/\s+/g, ' ').trim())
+    .filter((paragraph) => paragraph.length > 0);
+  const last = paragraphs.length > 0 ? paragraphs[paragraphs.length - 1] : fallback;
+  return sanitizeMemberSummary(last);
+}
+
+async function markStructureDeltaSeen(
+  host: SwarmHost,
+  rt: SwarmRuntime, memberName: string, events: readonly SwarmStructureEvent[]): Promise<void> {
+  const through = events.reduce((max, event) => Math.max(max, event.seq), 0);
+  if (through <= 0) return;
+  try {
+    await rt.store.markStructureSeen(memberName, through);
+  } catch (error) {
+    // The member may be gone (killed / swarm closed); a repeated roster tail is harmless, but the
+    // missed cursor update must stay observable instead of vanishing.
+    host.emitWarning(
+      rt.id,
+      `Could not advance the structure cursor of "${memberName}"; its next delta may repeat the last roster change: ${errorMessage(error)}`,
+    );
   }
 }
 
@@ -357,6 +395,9 @@ async function runTurn(
       );
     } finally {
       rt.inFlight.delete(memberName);
+      // A finished turn always changes the roster view (state + latest progress): refresh the
+      // read-only board once, coalesced with the other triggers. 0 model calls.
+      scheduleBoardRefresh(host, rt);
     }
     // The requeue is scheduled only after the member left the working state, so the
     // wake is never dropped by the "never interrupt a working member" guard.
@@ -414,6 +455,7 @@ async function executeTurn(
       includeProtocol,
       charterBlock,
       handoffBlock,
+      boardPath: includeProtocol ? rt.boardRelativePath : null,
       promptOverlay: promptOverlay.blocks,
     });
     const turn = await host.service.send(sessionId, prompt, {
@@ -423,6 +465,7 @@ async function executeTurn(
     if (handoffBlock !== null) {
       rt.pendingHandoffs.delete(memberName);
     }
+    await markStructureDeltaSeen(host, rt, memberName, envelope.structureEvents ?? []);
     const afterFp =
       checkWorktreeDelta && member.worktreePath
         ? await getWorktreeStatusFingerprint(member.worktreePath)
@@ -433,6 +476,10 @@ async function executeTurn(
     const settled = await rt.store.endTurn(memberName, {
       outcome,
       hadExternalEvidence: evidence,
+      summary: deriveTurnSummary(
+        turn,
+        outcome === 'cancelled' ? 'turn cancelled before producing a progress summary' : null,
+      ),
     });
     emitMember(host, rt, settled.member);
     host.emit({
@@ -453,6 +500,7 @@ async function executeTurn(
       const settled = await rt.store.endTurn(memberName, {
         outcome: 'cancelled',
         hadExternalEvidence: false,
+        summary: 'cancelled while waiting inside a host wait tool; no progress summary was produced',
       });
       emitMember(host, rt, settled.member);
       host.emit({
@@ -485,7 +533,11 @@ async function settleFailed(
 ): Promise<SwarmPlannedWake[]> {
   let releasedWakes: SwarmPlannedWake[] = [];
   try {
-    const settled = await rt.store.endTurn(memberName, { outcome: 'failed', error });
+    const settled = await rt.store.endTurn(memberName, {
+      outcome: 'failed',
+      error,
+      summary: `failed: ${error}`,
+    });
     releasedWakes = settled.releasedWakes;
     emitMember(host, rt, settled.member);
   } catch (error) {

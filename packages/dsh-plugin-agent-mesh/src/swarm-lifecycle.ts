@@ -6,6 +6,7 @@ import { SWARM_COORDINATOR_NAME, SwarmError, SwarmStore, assertAutonomyMode } fr
 import { toAcpPermission } from './permissions.js';
 import type { MeshSessionView } from './service.js';
 import type { SwarmHost } from './swarm-host.js';
+import { flushBoardRefresh, scheduleBoardRefresh, swarmBoardRelativePath } from './swarm-board-file.js';
 import { releaseWarmSlots, restorePreferences, startPrewarm } from './swarm-members.js';
 import { appendSlotBlock, resolveSlotDefaults, toTrackedSlotPreference } from './swarm-slots.js';
 import { bindSessionToken, unbindToken } from './swarm-tokens.js';
@@ -167,6 +168,7 @@ export async function start(
     verifyCommands,
     verifyTimeoutMs,
     gateIntents: new Map(),
+    boardRelativePath: swarmBoardRelativePath(swarmId),
     protocolSentSessions: new Set(),
     pendingHandoffs: new Map(),
     slotPreferences,
@@ -210,6 +212,7 @@ export async function start(
       timestamp: host.timestamp(),
     });
     afterPost(host, rt, posted);
+    scheduleBoardRefresh(host, rt);
     return host.detail(swarmId);
   } catch (error) {
     await abandonRuntime(host, rt);
@@ -247,6 +250,10 @@ async function abandonRuntime(
   rt: SwarmRuntime): Promise<void> {
   for (const entry of rt.timers.values()) clearTimeout(entry.timer);
   rt.timers.clear();
+  if (rt.boardTimer) {
+    clearTimeout(rt.boardTimer);
+    rt.boardTimer = null;
+  }
   rt.waitingToolCalls.clear();
   rt.nativeSubagentSpawns.clear();
   rt.nativeSubagentBalance.clear();
@@ -321,6 +328,7 @@ export async function retireMember(
 
   await Promise.all(closes);
   if (releasedWakes.length > 0) scheduleWakes(host, rt, releasedWakes);
+  scheduleBoardRefresh(host, rt);
 
   return {
     swarmId: rt.id,
@@ -399,6 +407,10 @@ async function performShutdown(
   rt.turnNativeSubagentSpawns.clear();
   rt.unblockingWait.clear();
   await slotCleanup;
+
+  // The final roster view (every state after the closes) must reach disk before the store closes;
+  // a broken board path only surfaces as a warning, it must not fail the shutdown.
+  await flushBoardRefresh(host, rt);
 
   let storeClosed = true;
   try {

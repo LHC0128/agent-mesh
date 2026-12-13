@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   SWARM_COORDINATOR_NAME,
   SWARM_DEFAULT_MAX_ACTIVE_WORKERS,
+  SWARM_STRUCTURE_EVENT_KINDS,
   assertCharter,
   computeEpochWakeLimit,
   normalizeAutonomyMode,
@@ -17,6 +18,7 @@ import {
   type SwarmRecord,
   type SwarmRosterEntry,
   type SwarmSessionVersion,
+  type SwarmStructureEvent,
   type SwarmSkippedWake,
 } from './contracts.js';
 
@@ -59,6 +61,9 @@ export function cloneSwarm(swarm: SwarmRecord): SwarmRecord {
     ...swarm,
     allowedAdapters: swarm.allowedAdapters.slice(),
     ...(swarm.loopPolicy ? { loopPolicy: { ...swarm.loopPolicy } } : {}),
+    ...(swarm.structureEvents
+      ? { structureEvents: swarm.structureEvents.map((event) => ({ ...event })) }
+      : {}),
   };
 }
 
@@ -112,6 +117,8 @@ export function buildSwarmRecord(input: SwarmCreateInput, iso: string): SwarmRec
     epochWakeLimit: computeEpochWakeLimit(0),
     maxActiveWorkers: input.maxActiveWorkers ?? SWARM_DEFAULT_MAX_ACTIVE_WORKERS,
     boardHeadSeq: 0,
+    structureSeq: 0,
+    structureEvents: [],
     createdAt: iso,
     updatedAt: iso,
   };
@@ -217,4 +224,35 @@ export function projectRoster(members: SwarmMemberRecord[]): SwarmRosterEntry[] 
     lastError: member.lastError,
     updatedAt: member.updatedAt,
   }));
+}
+
+/**
+ * Normalizes structure-change state read from disk: invalid counters restart at zero and
+ * malformed events are dropped, so a hand-edited or truncated state file cannot break deltas.
+ */
+export function normalizeStructureEvents(events: unknown): SwarmStructureEvent[] {
+  if (!Array.isArray(events)) return [];
+  const out: SwarmStructureEvent[] = [];
+  for (const raw of events) {
+    if (typeof raw !== 'object' || raw === null) continue;
+    const candidate = raw as Partial<SwarmStructureEvent>;
+    if (typeof candidate.kind !== 'string' || typeof candidate.memberName !== 'string') continue;
+    if (!SWARM_STRUCTURE_EVENT_KINDS.includes(candidate.kind as SwarmStructureEvent['kind'])) continue;
+    const seq =
+      typeof candidate.seq === 'number' && Number.isInteger(candidate.seq) && candidate.seq > 0
+        ? candidate.seq
+        : 0;
+    const createdAt =
+      typeof candidate.createdAt === 'string' ? candidate.createdAt : new Date(0).toISOString();
+    out.push({
+      seq,
+      kind: candidate.kind,
+      memberName: candidate.memberName,
+      role: candidate.role ?? null,
+      adapterId: candidate.adapterId ?? null,
+      detail: candidate.detail ?? null,
+      createdAt,
+    });
+  }
+  return out;
 }

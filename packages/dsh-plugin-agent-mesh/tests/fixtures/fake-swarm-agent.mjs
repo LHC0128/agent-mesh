@@ -11,6 +11,9 @@ const disableLoadSession = process.env.FAKE_SWARM_DISABLE_LOAD_SESSION === '1';
 // Opt-in delays so tests can prove that N sessions are created / closed in parallel.
 const sessionNewDelayMs = Number(process.env.FAKE_SWARM_SESSION_NEW_DELAY_MS ?? 0);
 const sessionCloseDelayMs = Number(process.env.FAKE_SWARM_SESSION_CLOSE_DELAY_MS ?? 0);
+// Tests that assert the host's turn-summary extraction disable the prompt echo so the only
+// assistant text of a turn is what a test directive emitted. Default keeps the historical echo.
+const echoPrompts = process.env.FAKE_SWARM_ECHO !== '0';
 
 const sessions = new Map();
 const pendingRequests = new Map();
@@ -53,6 +56,7 @@ function createSessionState(sessionId, params) {
     cwd: params.cwd,
     mcpServers: Array.isArray(params.mcpServers) ? params.mcpServers : [],
     cancelled: false,
+    cancelledAt: 0,
     cancelWaiters: new Set(),
     modes: {
       currentModeId: 'default',
@@ -162,6 +166,10 @@ async function handlePrompt(params) {
     sendError(params.__id, -32002, 'Session not found');
     return;
   }
+  // A cancel can be read while this prompt frame is still being logged (the log append awaits),
+  // so remember when the frame arrived and let any later cancel apply to this turn instead of
+  // resetting the flag to false underneath it.
+  const receivedAt = Date.now();
   const promptText = (params.prompt ?? [])
     .filter((block) => block.type === 'text')
     .map((block) => block.text)
@@ -179,7 +187,7 @@ async function handlePrompt(params) {
     new RegExp(`\\b${tag}@([a-z0-9_-]+)${suffix}`, 'gi');
   const isMine = (value) => memberName !== null && value === memberName;
 
-  state.cancelled = false;
+  state.cancelled = state.cancelledAt >= receivedAt;
 
   // Execute test directives only from the live board delta (not from `<swarm_charter>` or
   // `<rollover_handoff>` metadata summaries that quote the goal or brief).
@@ -279,6 +287,13 @@ async function handlePrompt(params) {
     });
   }
 
+  // Stand-in for the final assistant paragraph: the host extracts exactly this text into the
+  // member's progress summary (no model call involved).
+  for (const match of directiveText.matchAll(mine('SUMMARY', ':([^\\s<]+)'))) {
+    if (!isMine(match[1])) continue;
+    textChunk(state.id, match[2]);
+  }
+
   for (const match of directiveText.matchAll(mine('REQUEST_PERMISSION'))) {
     if (!isMine(match[1])) continue;
     const response = await request('session/request_permission', {
@@ -302,7 +317,7 @@ async function handlePrompt(params) {
     textChunk(state.id, `permission:${outcome}`);
   }
 
-  textChunk(state.id, `echo:${promptText}`);
+  if (echoPrompts) textChunk(state.id, `echo:${promptText}`);
   await log({ type: 'turn_done', sessionId: state.id, cancelled: state.cancelled });
   sendResult(params.__id, { stopReason: state.cancelled ? 'cancelled' : 'end_turn' });
   pendingPrompts.delete(state.id);
@@ -420,6 +435,7 @@ function handleNotification(method, params) {
     const state = sessions.get(params?.sessionId);
     if (state) {
       state.cancelled = true;
+      state.cancelledAt = Date.now();
       for (const wake of Array.from(state.cancelWaiters)) wake();
     }
     void log({ type: 'cancel', sessionId: params?.sessionId });

@@ -14,6 +14,7 @@ import type {
   SwarmMcpSpawnInput,
 } from '@agent-mesh/swarm-mcp';
 
+import { scheduleBoardRefresh } from './swarm-board-file.js';
 import { bindMemberSession, createMemberSession, failMemberSession } from './swarm-members.js';
 import { matchSlotPreference, resolveMemberDefaults } from './swarm-slots.js';
 import type { SwarmHost } from './swarm-host.js';
@@ -333,6 +334,8 @@ export async function memberSpawn(
       idempotencyKey: input.idempotency_key,
     });
     emitMember(host, rt, proposal.member);
+    // The roster changed even though nothing was started: refresh the live board (#9).
+    scheduleBoardRefresh(host, rt);
     return {
       name: proposal.member.name,
       depth: proposal.member.depth,
@@ -425,5 +428,8 @@ export async function memberSpawn(
     if (claimedPref) claimedPref.claimed = false;
     await failMemberSession(host, rt, spawned.member.name, errorMessage(error));
     throw error;
+  } finally {
+    // The roster changed (spawned/ready/failed): refresh the read-only board once, coalesced.
+    scheduleBoardRefresh(host, rt);
   }
 }

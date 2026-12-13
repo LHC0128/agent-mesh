@@ -1,9 +1,11 @@
 import {
   SWARM_AUTONOMY_MODES,
   SWARM_COORDINATOR_NAME,
+  SWARM_STRUCTURE_EVENT_KINDS,
   SwarmError,
   type SwarmAutonomyMode,
   type SwarmMemberState,
+  type SwarmStructureEventKind,
   type SwarmStatus,
 } from './contracts.js';
 import { writeFileAtomically } from './board-archive.js';
@@ -60,6 +62,30 @@ export function assertStateFileV2(value: unknown, filePath: string): asserts val
   if (swarm.permissionCeiling !== 'read_only' && swarm.permissionCeiling !== 'workspace_full') {
     throw corruptState(filePath, 'swarm.permissionCeiling must be read_only or workspace_full');
   }
+  if (swarm.structureSeq !== undefined) {
+    stateSequence(swarm.structureSeq, 'swarm.structureSeq', filePath);
+  }
+  if (swarm.structureEvents !== undefined) {
+    if (!Array.isArray(swarm.structureEvents)) {
+      throw corruptState(filePath, 'swarm.structureEvents must be an array when present');
+    }
+    swarm.structureEvents.forEach((rawEvent, index) => {
+      const event = stateObject(rawEvent, `swarm.structureEvents[${index}]`, filePath);
+      stateSequence(event.seq, `swarm.structureEvents[${index}].seq`, filePath);
+      if (typeof event.kind !== 'string' || event.kind.length === 0) {
+        throw corruptState(filePath, `swarm.structureEvents[${index}].kind must be a non-empty string`);
+      }
+      if (!SWARM_STRUCTURE_EVENT_KINDS.includes(event.kind as SwarmStructureEventKind)) {
+        throw corruptState(
+          filePath,
+          `swarm.structureEvents[${index}].kind is not a known structure event kind`,
+        );
+      }
+      if (typeof event.memberName !== 'string' || event.memberName.length === 0) {
+        throw corruptState(filePath, `swarm.structureEvents[${index}].memberName must be a non-empty string`);
+      }
+    });
+  }
   if (typeof swarm.updatedAt !== 'string') {
     throw corruptState(filePath, 'swarm.updatedAt must be a string');
   }
@@ -95,6 +121,12 @@ export function assertStateFileV2(value: unknown, filePath: string): asserts val
     }
     if (!STATE_MEMBER_STATES.includes(member.state as SwarmMemberState)) {
       throw corruptState(filePath, `members[${index}].state is not a known member state`);
+    }
+    if (member.lastSummary !== undefined && member.lastSummary !== null && typeof member.lastSummary !== 'string') {
+      throw corruptState(filePath, `members[${index}].lastSummary must be a string or null`);
+    }
+    if (member.structureSeenSeq !== undefined) {
+      stateSequence(member.structureSeenSeq, `members[${index}].structureSeenSeq`, filePath);
     }
     if (
       member.brief !== undefined &&

@@ -7,6 +7,7 @@ import type { SwarmMemberRecord, SwarmProposalUpdateInput, SwarmRecord } from '@
 import { SwarmError, assertAutonomyMode } from '@agent-mesh/swarm';
 
 import type { SwarmHost } from './swarm-host.js';
+import { scheduleBoardRefresh } from './swarm-board-file.js';
 import { bindMemberSession, createMemberSession, failMemberSession } from './swarm-members.js';
 import { afterPost, emitBudgetIfChanged, emitMember, scheduleWakes } from './swarm-turns.js';
 import type {
@@ -118,6 +119,9 @@ export async function approveProposals(
     }
   }
   emitBudgetIfChanged(host, rt);
+  // Approved members changed the roster (started sessions or parked proposals): refresh the
+  // read-only live board once, coalesced with the other triggers (#9).
+  scheduleBoardRefresh(host, rt);
   return { ...result, mode, members, failed };
 }
 
@@ -139,6 +143,8 @@ export async function discardProposals(
       breakerMessages: [],
     });
   }
+  // Discarding removed members from the roster: refresh the live board (#9).
+  scheduleBoardRefresh(host, rt);
   return { ...result, discardedNames: result.discarded.map((member) => member.name) };
 }
 
@@ -152,6 +158,8 @@ export async function updateProposal(
   const rt = requireOpenRuntime(host, swarmId);
   const member = await rt.store.updateProposedMember(memberName, patch);
   emitMember(host, rt, member);
+  // Brief/adapter/model/permission edits change the displayed division of labor (#9).
+  scheduleBoardRefresh(host, rt);
   return member;
 }
 
