@@ -19,6 +19,7 @@ import type { AmDict, AmNode } from '../ui-types.js';
 import { decideApproval } from '../api.js';
 import { store } from '../store.js';
 import type { PendingPermissionView } from '../contracts.js';
+import { renderSystemAwareMarkdown, renderSystemAwareText } from './swarm-wrappers.js';
 
 export function PlanBlock(props: { entries?: AmPlanEntry[] }) {
   const entries = props.entries || [];
@@ -285,7 +286,8 @@ function StreamingAnswer(props: {
   React.useEffect(() => {
     props.onGrow?.();
   });
-  return h(getMarkdown(), { text, streaming: typing });
+  const nodes = renderSystemAwareMarkdown(text, getMarkdown(), typing);
+  return nodes.length === 1 ? nodes[0] : h(React.Fragment, null, ...nodes);
 }
 
 
@@ -467,7 +469,7 @@ export function TranscriptView(props: {
       return h(
         'div',
         { key: item.key, className: 'am-msg user' },
-        hasSegments
+        ...(hasSegments
           ? m.segments!.map((seg, idx) =>
               seg.type === 'agent' || seg.type === 'member'
                 ? h(
@@ -488,7 +490,7 @@ export function TranscriptView(props: {
                   )
                 : seg.text,
             )
-          : m.text,
+          : renderSystemAwareText(m.text)),
         m.attachments && m.attachments.length
           ? h(
               'div',
@@ -523,14 +525,16 @@ export function TranscriptView(props: {
       h(
         'div',
         { className: 'am-msg-body' },
-        m.streaming || streamBacklog(streamKey) > 0
-          ? h(StreamingAnswer, {
-              scope: streamScope,
-              message: m,
-              active: Boolean(m.streaming),
-              onGrow: requestStickToBottom,
-            })
-          : h(getMarkdown(), { text: m.text }),
+        ...(m.streaming || streamBacklog(streamKey) > 0
+          ? [
+              h(StreamingAnswer, {
+                scope: streamScope,
+                message: m,
+                active: Boolean(m.streaming),
+                onGrow: requestStickToBottom,
+              }),
+            ]
+          : renderSystemAwareMarkdown(m.text, getMarkdown())),
       ),
     );
   };

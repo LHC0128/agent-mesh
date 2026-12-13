@@ -2,6 +2,7 @@ import {
   SWARM_DEFAULT_ROLLOVER_SUGGEST_TURNS,
   SWARM_MAX_BODY_CHARS,
   SWARM_POST_KINDS,
+  normalizeMaxActiveWorkers,
   type SwarmMemberRecord,
   type SwarmPostKind,
   type SwarmPriority,
@@ -69,6 +70,8 @@ export function memberStatus(
   ctx: SwarmMcpMemberContext): unknown {
   const rt = requireMemberContext(host, ctx);
   const swarm = rt.store.readSwarmRecord();
+  const activeWorkerCount = rt.store.readActiveWorkerCount();
+  const maxActiveWorkers = normalizeMaxActiveWorkers(swarm.maxActiveWorkers);
   return {
     swarmId: swarm.id,
     title: swarm.title,
@@ -112,7 +115,9 @@ export function memberStatus(
       ? {
           allowedAdapters: swarm.allowedAdapters,
           permissionCeiling: swarm.permissionCeiling,
-          maxActiveWorkers: swarm.maxActiveWorkers,
+          activeWorkerCount,
+          maxActiveWorkers,
+          workerQuotaHint: `Respect the worker concurrency quota: ${activeWorkerCount}/${maxActiveWorkers} active workers. A full quota rejects new spawns and approvals; retire a worker to free a slot.`,
         }
       : {}),
   };
@@ -399,6 +404,12 @@ export async function memberSpawn(
   const claimedPref = pref && !pref.claimed ? pref : null;
   if (claimedPref) claimedPref.claimed = true;
 
+  // A replay must be decided before any host-side work: remember whether this name was already on
+  // the roster before the kernel can create it (#12). The kernel itself deduplicates by intent.
+  const existedBeforeSpawn = rt.store
+    .readRoster()
+    .some((member) => member.name === input.name);
+
   let spawned;
   try {
     spawned = await rt.store.spawnMember({
@@ -416,6 +427,18 @@ export async function memberSpawn(
   } catch (error) {
     if (claimedPref) claimedPref.claimed = false;
     throw error;
+  }
+
+  // Idempotent replay (#12): the kernel only returns here when this request replays an earlier
+  // spawn of the same key/payload, so a name that already existed before this call means an
+  // earlier attempt created it. That attempt may still sit between the kernel write and
+  // bindMemberSession (state 'spawning', sessionId null) or may already have failed (state
+  // 'failed', sessionId null); retrying must never pull a second ACP session, worktree or wake.
+  // The in-flight set is the second guard for that concurrent window.
+  if (existedBeforeSpawn || rt.spawningMembers.has(spawned.member.name)) {
+    const liveMember = rt.store.getMember(spawned.member.name);
+    scheduleBoardRefresh(host, rt);
+    return memberSpawnView(rt, ctx, liveMember, spawned.briefMessage.seq, input.join_group, true);
   }
 
   rt.spawningMembers.add(spawned.member.name);
@@ -436,35 +459,7 @@ export async function memberSpawn(
       scheduleWake(host, rt, member.name, 0);
     }
     emitBudgetIfChanged(host, rt);
-    const activeJoinGroup = input.join_group?.trim()
-      ? rt.store
-          .readJoinGroups()
-          .find((group) => group.owner === ctx.memberName && group.id === input.join_group?.trim())
-      : undefined;
-    return {
-      name: member.name,
-      depth: member.depth,
-      spawnedBy: member.spawnedBy,
-      adapterId: member.adapterId,
-      permission: member.permission,
-      workspaceMode: member.workspaceMode,
-      worktreePath: member.worktreePath,
-      branch: member.branch,
-      state: member.state,
-      briefSeq: spawned.briefMessage.seq,
-      ...(activeJoinGroup
-        ? {
-            joinGroup: {
-              id: activeJoinGroup.id,
-              pendingMembers: activeJoinGroup.pendingMembers,
-              completedMembers: activeJoinGroup.completedMembers,
-            },
-          }
-        : {}),
-      nextStep: activeJoinGroup
-        ? `Worker scheduled in join group "${activeJoinGroup.id}" (waiting on [${activeJoinGroup.pendingMembers.join(', ')}]). After dispatching all workers in this group, end your turn (0-token sleep; do not call wait_agent or poll for swarm replies) to wake once when all complete.`
-        : 'Worker scheduled asynchronously. End your turn now (do not call wait_agent or poll for swarm replies) so the swarm runtime can wake you immediately when it posts back.',
-    };
+    return memberSpawnView(rt, ctx, member, spawned.briefMessage.seq, input.join_group);
   } catch (error) {
     rt.spawningMembers.delete(spawned.member.name);
     // The warm entry goes back to the pool and the token is unbound, so the slot stays usable.
@@ -479,4 +474,47 @@ export async function memberSpawn(
     // The roster changed (spawned/ready/failed): refresh the read-only board once, coalesced.
     scheduleBoardRefresh(host, rt);
   }
+}
+
+/** Result shape of one `swarm_spawn`; the idempotent replay path reuses it with live member state. */
+function memberSpawnView(
+  rt: SwarmRuntime,
+  ctx: SwarmMcpMemberContext,
+  member: SwarmMemberRecord,
+  briefSeq: number,
+  joinGroupId: string | undefined,
+  replayed = false,
+): unknown {
+  const activeJoinGroup = joinGroupId?.trim()
+    ? rt.store
+        .readJoinGroups()
+        .find((group) => group.owner === ctx.memberName && group.id === joinGroupId.trim())
+    : undefined;
+  return {
+    name: member.name,
+    depth: member.depth,
+    spawnedBy: member.spawnedBy,
+    adapterId: member.adapterId,
+    permission: member.permission,
+    workspaceMode: member.workspaceMode,
+    worktreePath: member.worktreePath,
+    branch: member.branch,
+    state: member.state,
+    briefSeq,
+    ...(replayed ? { replayed: true } : {}),
+    ...(activeJoinGroup
+      ? {
+          joinGroup: {
+            id: activeJoinGroup.id,
+            pendingMembers: activeJoinGroup.pendingMembers,
+            completedMembers: activeJoinGroup.completedMembers,
+          },
+        }
+      : {}),
+    nextStep: replayed
+      ? `Idempotent replay: "${member.name}" already exists in state "${member.state}"; no new session or wake was created. Do not spawn it again.`
+      : activeJoinGroup
+        ? `Worker scheduled in join group "${activeJoinGroup.id}" (waiting on [${activeJoinGroup.pendingMembers.join(', ')}]). After dispatching all workers in this group, end your turn (0-token sleep; do not call wait_agent or poll for swarm replies) to wake once when all complete.`
+        : 'Worker scheduled asynchronously. End your turn now (do not call wait_agent or poll for swarm replies) so the swarm runtime can wake you immediately when it posts back.',
+  };
 }

@@ -162,6 +162,28 @@ body[data-ds-dark-theme]{
 .am-mesh-head{display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-4);padding:0 var(--am-space-1);min-height:26px}
 .am-mesh-id{display:inline-flex;align-items:center;gap:7px;min-width:0;font-size:var(--am-text-sm);font-weight:600;color:var(--dsw-alias-label-secondary,#4b5563)}
 .am-mesh-id .am-dim{font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* left main conversation focused on one swarm member */
+.am-focus-bar{display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-4);flex-wrap:wrap;padding:8px 11px;border-radius:var(--am-radius-md);border:0.5px solid color-mix(in srgb,var(--am-accent) 38%,transparent);background:var(--am-accent-tint);font-size:var(--am-text-sm);color:var(--dsw-alias-label-primary,#111827);flex:none}
+.am-focus-main{display:flex;align-items:center;gap:var(--am-space-3);min-width:0;flex:1 1 220px}
+.am-focus-face{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;flex:none;border-radius:var(--am-radius-pill);background:var(--dsw-alias-bg-base,#fff);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));overflow:hidden}
+.am-focus-text{display:flex;flex-direction:column;gap:2px;min-width:0}
+.am-focus-title{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:600;min-width:0}
+.am-focus-meta{font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-focus-composer{display:flex;flex-direction:column;gap:var(--am-space-2);padding:10px 14px;border-radius:var(--am-radius-lg);border:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.32));background:var(--am-fill-subtle);flex:none}
+.am-focus-note{font-size:var(--am-text-sm);line-height:1.55;color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-focus-input{flex:1 1 auto;height:34px;min-width:0;padding:0 var(--am-space-2);border:0;border-radius:var(--am-radius-sm);background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-tertiary,#6b7280);font-family:inherit;font-size:var(--am-text-md);outline:none}
+.am-focus-input:disabled{opacity:1;cursor:not-allowed}
+/* folded system prompt wrappers: compact summary by default, original text on demand */
+.am-sys-wrap{display:flex;flex-direction:column;margin:6px 0;border-radius:var(--am-radius-md);border:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.34));background:var(--am-fill-subtle);overflow:hidden}
+.am-sys-wrap-head{display:flex;align-items:center;min-width:0}
+.am-sys-wrap-toggle{display:flex;align-items:center;gap:6px;width:100%;min-width:0;padding:6px 10px;border:0;background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-family:inherit;font-size:var(--am-text-xs);line-height:1.4;text-align:left;cursor:pointer}
+.am-sys-wrap-toggle:hover{background:var(--am-fill-strong)}
+.am-sys-wrap-caret{flex:none}
+.am-sys-wrap-title{font-weight:600;white-space:nowrap}
+.am-sys-wrap-meta{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary,#6b7280);font-weight:400}
+.am-sys-wrap-action{margin-left:auto;flex:none;text-decoration:underline}
+.am-sys-wrap-raw{margin:0;padding:8px 10px 10px;max-height:240px;overflow:auto;white-space:pre-wrap;word-break:break-word;border-top:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.3));color:var(--dsw-alias-label-secondary,#4b5563);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:var(--am-text-xs);line-height:1.5}
+.am-sys-wrap-text{white-space:pre-wrap}
 .am-mesh-body{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;overscroll-behavior:contain;display:flex;flex-direction:column;gap:var(--am-space-7);padding:4px 6px 10px;scrollbar-width:thin;scrollbar-color:var(--dsw-alias-border-l2,rgba(128,128,128,.26)) transparent}
 .am-mesh-body::-webkit-scrollbar{width:8px;height:8px}
 .am-mesh-body::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:content-box;border-radius:var(--am-radius-pill);background-color:var(--dsw-alias-border-l2,rgba(128,128,128,.26))}

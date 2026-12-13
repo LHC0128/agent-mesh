@@ -90,6 +90,11 @@ function memberFromResponse(value: unknown): SwarmMemberRecord | null {
 export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   const s = useMeshStore();
   const full = props.variant === 'full';
+  // The dock carries its DSH session; the full board page falls back to the host's current one.
+  const dshSessionId =
+    props.sessionId ||
+    s.splitSessionId ||
+    String(getSessionsService()?.list?.getSnapshot?.()?.current || '');
   const [boardFilter, setBoardFilter] = React.useState('all');
   const [boardMember, setBoardMember] = React.useState<string | null>('');
   const [boardQuery, setBoardQuery] = React.useState('');
@@ -136,8 +141,16 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     setPostText(`@${member.name} 先用 ${invoke} 与我确认目标与边界，确认后再按分工开始。`);
     setTab('board');
   };
+  // The left main conversation owns the focus; the graph and roster highlight the same member.
+  const focusMemberName = dshSessionId ? s.focusedMemberName(dshSessionId) : '';
+  const focusMember = focusMemberName
+    ? orderedMembers.find((member) => member.name === focusMemberName) || null
+    : null;
+  const focusDrivesHighlight = Boolean(focusMember && focusMember.role !== 'coordinator');
   const inspectedMember =
-    orderedMembers.find((m) => m.name === s.rightInspectMember) ||
+    (focusDrivesHighlight
+      ? focusMember
+      : orderedMembers.find((m) => m.name === s.rightInspectMember) || focusMember) ||
     orderedMembers.find((m) => m.state === 'working') ||
     orderedMembers[0] ||
     null;
@@ -178,6 +191,8 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   };
 
   const inspectMember = (memberName: string, nextTab = 'activity') => {
+    // A graph/roster click is what switches the left main conversation to that member.
+    if (dshSessionId) s.focusSwarmMember(dshSessionId, memberName);
     s.setRightPaneState({ tab: nextTab, memberName });
     const target = orderedMembers.find((m) => m.name === memberName);
     if (target?.sessionId) void s.loadSessionHistory(target.sessionId);
@@ -223,9 +238,15 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     return entry?.members.find((member) => member.name === item.memberName) ?? null;
   };
 
+  /** Same rule as a graph click: navigating from the inbox focuses that member's main chat. */
+  const focusInboxMember = (memberName: string | null): void => {
+    if (dshSessionId && memberName) s.focusSwarmMember(dshSessionId, memberName);
+  };
+
   /** One-click jump from the inbox to the node on the work graph (activity when it has a session). */
   const locateInboxItem = (item: SwarmInboxItem): void => {
     const member = inboxMember(item);
+    focusInboxMember(item.memberName);
     s.setRightPaneState({
       ...(item.swarmId ? { swarmId: item.swarmId } : {}),
       memberName: item.memberName,
@@ -272,6 +293,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     }
     if (action.kind === 'reply_blocker') {
       const memberName = action.memberName || SWARM_COORDINATOR;
+      focusInboxMember(action.memberName);
       setBoardMember(memberName);
       setPostTarget(memberName);
       setPostText('@' + memberName + ' ');
@@ -290,6 +312,9 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
         }
         body = verdict + '\n\n' + text;
       }
+      // #14: the activity tab highlights the focused member, so the diff stays visible only when
+      // that member is focused too.
+      focusInboxMember(action.memberName);
       setDiffState({ member: action.memberName, text: body });
       s.setRightPaneState({
         swarmId: action.swarmId,

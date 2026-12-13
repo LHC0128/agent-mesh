@@ -139,7 +139,7 @@ const READ_BOARD_TOOL: SwarmMcpToolDefinition = {
 const SPAWN_TOOL: SwarmMcpToolDefinition = {
   name: 'swarm_spawn',
   description:
-    'Spawn a worker member with a brief (non-blocking). Pass the same join_group id across parallel spawns to Fork-Join (0-token wait until all workers complete, then wake once). End your turn after dispatching; never call wait_agent or poll for swarm replies. Depth is limited to 2; members at depth 2 cannot spawn.',
+    'Spawn a worker member with a brief (non-blocking). The swarm enforces a hard active-worker concurrency quota: check swarm_status for activeWorkerCount/maxActiveWorkers and retire a worker before exceeding it (an over-quota spawn is rejected without creating anything). Pass the same join_group id across parallel spawns to Fork-Join (0-token wait until all workers complete, then wake once). End your turn after dispatching; never call wait_agent or poll for swarm replies. Depth is limited to 2; members at depth 2 cannot spawn.',
   inputSchema: {
     type: 'object',
     properties: {

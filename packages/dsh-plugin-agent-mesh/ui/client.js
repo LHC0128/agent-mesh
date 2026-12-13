@@ -445,6 +445,28 @@ body[data-ds-dark-theme]{
 .am-mesh-head{display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-4);padding:0 var(--am-space-1);min-height:26px}
 .am-mesh-id{display:inline-flex;align-items:center;gap:7px;min-width:0;font-size:var(--am-text-sm);font-weight:600;color:var(--dsw-alias-label-secondary,#4b5563)}
 .am-mesh-id .am-dim{font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* left main conversation focused on one swarm member */
+.am-focus-bar{display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-4);flex-wrap:wrap;padding:8px 11px;border-radius:var(--am-radius-md);border:0.5px solid color-mix(in srgb,var(--am-accent) 38%,transparent);background:var(--am-accent-tint);font-size:var(--am-text-sm);color:var(--dsw-alias-label-primary,#111827);flex:none}
+.am-focus-main{display:flex;align-items:center;gap:var(--am-space-3);min-width:0;flex:1 1 220px}
+.am-focus-face{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;flex:none;border-radius:var(--am-radius-pill);background:var(--dsw-alias-bg-base,#fff);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));overflow:hidden}
+.am-focus-text{display:flex;flex-direction:column;gap:2px;min-width:0}
+.am-focus-title{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:600;min-width:0}
+.am-focus-meta{font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-focus-composer{display:flex;flex-direction:column;gap:var(--am-space-2);padding:10px 14px;border-radius:var(--am-radius-lg);border:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.32));background:var(--am-fill-subtle);flex:none}
+.am-focus-note{font-size:var(--am-text-sm);line-height:1.55;color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-focus-input{flex:1 1 auto;height:34px;min-width:0;padding:0 var(--am-space-2);border:0;border-radius:var(--am-radius-sm);background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-tertiary,#6b7280);font-family:inherit;font-size:var(--am-text-md);outline:none}
+.am-focus-input:disabled{opacity:1;cursor:not-allowed}
+/* folded system prompt wrappers: compact summary by default, original text on demand */
+.am-sys-wrap{display:flex;flex-direction:column;margin:6px 0;border-radius:var(--am-radius-md);border:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.34));background:var(--am-fill-subtle);overflow:hidden}
+.am-sys-wrap-head{display:flex;align-items:center;min-width:0}
+.am-sys-wrap-toggle{display:flex;align-items:center;gap:6px;width:100%;min-width:0;padding:6px 10px;border:0;background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-family:inherit;font-size:var(--am-text-xs);line-height:1.4;text-align:left;cursor:pointer}
+.am-sys-wrap-toggle:hover{background:var(--am-fill-strong)}
+.am-sys-wrap-caret{flex:none}
+.am-sys-wrap-title{font-weight:600;white-space:nowrap}
+.am-sys-wrap-meta{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary,#6b7280);font-weight:400}
+.am-sys-wrap-action{margin-left:auto;flex:none;text-decoration:underline}
+.am-sys-wrap-raw{margin:0;padding:8px 10px 10px;max-height:240px;overflow:auto;white-space:pre-wrap;word-break:break-word;border-top:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.3));color:var(--dsw-alias-label-secondary,#4b5563);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:var(--am-text-xs);line-height:1.5}
+.am-sys-wrap-text{white-space:pre-wrap}
 .am-mesh-body{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;overscroll-behavior:contain;display:flex;flex-direction:column;gap:var(--am-space-7);padding:4px 6px 10px;scrollbar-width:thin;scrollbar-color:var(--dsw-alias-border-l2,rgba(128,128,128,.26)) transparent}
 .am-mesh-body::-webkit-scrollbar{width:8px;height:8px}
 .am-mesh-body::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:content-box;border-radius:var(--am-radius-pill);background-color:var(--dsw-alias-border-l2,rgba(128,128,128,.26))}
@@ -1975,6 +1997,22 @@ button.am-board-pill:hover{filter:brightness(.96)}
   }
   __name(skillCatalogStatusNode, "skillCatalogStatusNode");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/swarm-shared.ts
+  var SWARM_COORDINATOR = "coordinator";
+  function depthLabel(depth) {
+    return depth === 0 ? "协调者" : depth === 1 ? "成员" : "子 Agent";
+  }
+  __name(depthLabel, "depthLabel");
+  var AUTONOMY_LABELS = {
+    autonomous: "全自动",
+    supervised: "受控 · 提案待批",
+    manual_step: "手动 · 批准停驻"
+  };
+  function autonomyLabel(mode) {
+    return AUTONOMY_LABELS[mode || "autonomous"] || AUTONOMY_LABELS.autonomous;
+  }
+  __name(autonomyLabel, "autonomyLabel");
+
   // packages/dsh-plugin-agent-mesh/ui/src/store.ts
   function memberVersionKey(swarmId, memberName) {
     return `${swarmId}:${memberName}`;
@@ -1989,6 +2027,10 @@ button.am-board-pill:hover{filter:brightness(.96)}
     return detail?.members.find((member) => member.name === memberName) ?? null;
   }
   __name(findSwarmMember, "findSwarmMember");
+  function findSwarmCoordinator(detail) {
+    return detail.members.find((member) => member.role === "coordinator") ?? detail.members.find((member) => member.name === SWARM_COORDINATOR) ?? null;
+  }
+  __name(findSwarmCoordinator, "findSwarmCoordinator");
   var store = {
     adapters: [],
     settings: null,
@@ -2033,6 +2075,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
     rightSwarmId: null,
     rightSwarmTab: "graph",
     rightInspectMember: null,
+    memberFocusBySession: /* @__PURE__ */ new Map(),
     swarmDraftBySession: /* @__PURE__ */ new Map(),
     composerDrafts: /* @__PURE__ */ new Map(),
     heroAnchors: /* @__PURE__ */ new Map(),
@@ -2290,6 +2333,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         const data = await apiJson("/agent-mesh/api/swarms");
         this.swarms = data.swarms || [];
         this.recovered = data.recovered || [];
+        this.pruneSwarmFocus();
         this.notify();
       } catch (error) {
         this.reportError(error, "读取协同失败");
@@ -2425,6 +2469,54 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return this.swarms.find(
         (entry) => candidateIds.has(entry.coordinatorSessionId) || (entry.members || []).some((m) => m.sessionId && candidateIds.has(m.sessionId))
       ) || null;
+    },
+    focusedSwarmMember(dshSessionId) {
+      const detail = this.findSwarmForSession(dshSessionId);
+      if (!detail) return null;
+      const coordinator = findSwarmCoordinator(detail);
+      const focus = this.memberFocusBySession.get(dshSessionId);
+      if (!focus || focus.swarmId !== detail.swarm.id) return coordinator;
+      const member = detail.members.find((item) => item.name === focus.memberName);
+      if (!member || member.role === "coordinator" || member.name === SWARM_COORDINATOR) {
+        return coordinator;
+      }
+      return member;
+    },
+    focusedMemberName(dshSessionId) {
+      return this.focusedSwarmMember(dshSessionId)?.name || "";
+    },
+    focusSwarmMember(dshSessionId, memberName) {
+      const detail = this.findSwarmForSession(dshSessionId);
+      if (!detail || !memberName) return false;
+      const member = detail.members.find((item) => item.name === memberName);
+      if (!member) return false;
+      const isCoordinator = member.role === "coordinator" || member.name === SWARM_COORDINATOR;
+      if (isCoordinator) {
+        this.memberFocusBySession.delete(dshSessionId);
+      } else {
+        this.memberFocusBySession.set(dshSessionId, {
+          swarmId: detail.swarm.id,
+          memberName: member.name
+        });
+      }
+      this.notify();
+      if (!isCoordinator && member.sessionId) void this.loadSessionHistory(member.sessionId);
+      return true;
+    },
+    clearSwarmFocus(dshSessionId) {
+      if (this.memberFocusBySession.delete(dshSessionId)) this.notify();
+    },
+    pruneSwarmFocus() {
+      let changed = false;
+      for (const [dshSessionId, focus] of [...this.memberFocusBySession.entries()]) {
+        const detail = this.swarms.find((entry) => entry.swarm.id === focus.swarmId);
+        const member = detail?.members.find((item) => item.name === focus.memberName);
+        if (!detail || !member || member.role === "coordinator" || member.name === SWARM_COORDINATOR) {
+          this.memberFocusBySession.delete(dshSessionId);
+          changed = true;
+        }
+      }
+      return changed;
     },
     setRightPaneState(patch) {
       if (patch.mode) this.rightPaneMode = patch.mode;
@@ -2707,6 +2799,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         this.swarms = this.swarms.filter((item) => item.swarm.id !== swarmId);
         this.swarmWarnings.delete(swarmId);
       }
+      this.pruneSwarmFocus();
       this.scheduleNotify();
       return true;
     },
@@ -3494,22 +3587,6 @@ button.am-board-pill:hover{filter:brightness(.96)}
     return out;
   }
   __name(sortMembersTree, "sortMembersTree");
-
-  // packages/dsh-plugin-agent-mesh/ui/src/swarm-shared.ts
-  var SWARM_COORDINATOR = "coordinator";
-  function depthLabel(depth) {
-    return depth === 0 ? "协调者" : depth === 1 ? "成员" : "子 Agent";
-  }
-  __name(depthLabel, "depthLabel");
-  var AUTONOMY_LABELS = {
-    autonomous: "全自动",
-    supervised: "受控 · 提案待批",
-    manual_step: "手动 · 批准停驻"
-  };
-  function autonomyLabel(mode) {
-    return AUTONOMY_LABELS[mode || "autonomous"] || AUTONOMY_LABELS.autonomous;
-  }
-  __name(autonomyLabel, "autonomyLabel");
 
   // packages/dsh-plugin-agent-mesh/ui/src/components/board.ts
   var POST_KIND_LABELS = {
@@ -4710,6 +4787,145 @@ ${newText.slice(0, 4e3)}`);
   }
   __name(describeToolContent, "describeToolContent");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-wrappers.ts
+  var SYSTEM_WRAPPER_TAGS = [
+    "swarm_protocol",
+    "swarm_charter",
+    "swarm_board_delta",
+    "swarm_board_pointer",
+    "protocol_supplement",
+    "role_instructions",
+    "review_contract",
+    "rollover_handoff"
+  ];
+  function wrapperPattern() {
+    return new RegExp(
+      "<(" + SYSTEM_WRAPPER_TAGS.join("|") + ")(\\s[^>]*)?>([\\s\\S]*?)<\\/\\1>",
+      "g"
+    );
+  }
+  __name(wrapperPattern, "wrapperPattern");
+  function splitSystemWrappers(text) {
+    const source = String(text ?? "");
+    const segments = [];
+    const pushText = /* @__PURE__ */ __name((value) => {
+      const trimmed = value.trim();
+      if (trimmed) segments.push({ kind: "text", text: trimmed });
+    }, "pushText");
+    let last = 0;
+    for (const match of source.matchAll(wrapperPattern())) {
+      const index = match.index ?? 0;
+      pushText(source.slice(last, index));
+      const raw = match[0];
+      const tag = match[1];
+      segments.push({
+        kind: "wrapper",
+        tag,
+        attrs: match[2] ?? "",
+        body: match[3] ?? "",
+        raw
+      });
+      last = index + raw.length;
+    }
+    pushText(source.slice(last));
+    return segments;
+  }
+  __name(splitSystemWrappers, "splitSystemWrappers");
+  var SYSTEM_WRAPPER_LABELS = {
+    swarm_protocol: "协作协议",
+    swarm_charter: "共享契约",
+    swarm_board_delta: "看板增量",
+    swarm_board_pointer: "看板指针",
+    protocol_supplement: "协议补充",
+    role_instructions: "角色说明",
+    review_contract: "评审契约",
+    rollover_handoff: "会话交接"
+  };
+  function systemWrapperLabel(tag) {
+    return SYSTEM_WRAPPER_LABELS[tag] || tag;
+  }
+  __name(systemWrapperLabel, "systemWrapperLabel");
+  function attributeValue(attrs, name) {
+    const match = new RegExp("\\b" + name + '="([^"]*)"').exec(attrs);
+    return match?.[1] || "";
+  }
+  __name(attributeValue, "attributeValue");
+  function summarizeSystemWrapper(tag, attrs, body) {
+    const label = systemWrapperLabel(tag);
+    const subject = attributeValue(attrs, "name") || attributeValue(attrs, "member") || attributeValue(attrs, "role");
+    const range = tag === "swarm_board_delta" ? ` #${attributeValue(attrs, "from_seq")}-#${attributeValue(attrs, "to_seq")}` : "";
+    const lines = body.split("\n").filter((line) => line.trim().length > 0).length;
+    return `${label}${subject ? ` · ${subject}` : ""}${range} · ${lines} 行`;
+  }
+  __name(summarizeSystemWrapper, "summarizeSystemWrapper");
+  function SystemWrapperCard(props) {
+    const [open, setOpen] = React.useState(false);
+    const label = systemWrapperLabel(props.tag);
+    return h(
+      "div",
+      {
+        className: "am-sys-wrap",
+        "data-tag": props.tag,
+        "data-open": String(open),
+        "data-role": "system-wrapper"
+      },
+      h(
+        "div",
+        { className: "am-sys-wrap-head" },
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-sys-wrap-toggle",
+            "aria-expanded": String(open),
+            title: open ? "收起系统包装原文" : "展开系统包装原文（只读展示，不改动原始数据）",
+            onClick: /* @__PURE__ */ __name(() => setOpen((value) => !value), "onClick")
+          },
+          h("span", { className: "am-sys-wrap-caret" }, open ? "▾" : "▸"),
+          h("span", { className: "am-sys-wrap-title" }, `系统注入 · ${label}`),
+          h(
+            "span",
+            { className: "am-sys-wrap-meta" },
+            summarizeSystemWrapper(props.tag, props.attrs || "", props.body)
+          ),
+          h("span", { className: "am-sys-wrap-action" }, open ? "收起原文" : "展开原文")
+        )
+      ),
+      open ? h("pre", { className: "am-sys-wrap-raw" }, props.raw) : null
+    );
+  }
+  __name(SystemWrapperCard, "SystemWrapperCard");
+  function renderSystemAwareMarkdown(text, markdown, streaming = false) {
+    const segments = splitSystemWrappers(text);
+    if (!segments.some((segment) => segment.kind === "wrapper")) {
+      return text ? [h(markdown, { text, streaming })] : [];
+    }
+    return segments.map(
+      (segment, index) => segment.kind === "wrapper" ? h(SystemWrapperCard, {
+        key: `wrapper-${index}`,
+        tag: segment.tag,
+        attrs: segment.attrs,
+        body: segment.body,
+        raw: segment.raw
+      }) : h(markdown, { key: `text-${index}`, text: segment.text, streaming })
+    );
+  }
+  __name(renderSystemAwareMarkdown, "renderSystemAwareMarkdown");
+  function renderSystemAwareText(text) {
+    const segments = splitSystemWrappers(text);
+    if (!segments.some((segment) => segment.kind === "wrapper")) return [text];
+    return segments.map(
+      (segment, index) => segment.kind === "wrapper" ? h(SystemWrapperCard, {
+        key: `wrapper-${index}`,
+        tag: segment.tag,
+        attrs: segment.attrs,
+        body: segment.body,
+        raw: segment.raw
+      }) : h("span", { key: `text-${index}`, className: "am-sys-wrap-text" }, segment.text)
+    );
+  }
+  __name(renderSystemAwareText, "renderSystemAwareText");
+
   // packages/dsh-plugin-agent-mesh/ui/src/components/transcript.ts
   function PlanBlock(props) {
     const entries = props.entries || [];
@@ -4873,7 +5089,8 @@ ${newText.slice(0, 4e3)}`);
     React.useEffect(() => {
       props.onGrow?.();
     });
-    return h(getMarkdown(), { text, streaming: typing });
+    const nodes = renderSystemAwareMarkdown(text, getMarkdown(), typing);
+    return nodes.length === 1 ? nodes[0] : h(React.Fragment, null, ...nodes);
   }
   __name(StreamingAnswer, "StreamingAnswer");
   function TypingDots(props) {
@@ -5011,7 +5228,7 @@ ${newText.slice(0, 4e3)}`);
         return h(
           "div",
           { key: item.key, className: "am-msg user" },
-          hasSegments ? m.segments.map(
+          ...hasSegments ? m.segments.map(
             (seg, idx) => seg.type === "agent" || seg.type === "member" ? h(
               "span",
               {
@@ -5025,7 +5242,7 @@ ${newText.slice(0, 4e3)}`);
               h("span", null, seg.label),
               seg.meta ? h("span", { className: "am-mention-meta" }, `· ${seg.meta}`) : null
             ) : seg.text
-          ) : m.text,
+          ) : renderSystemAwareText(m.text),
           m.attachments && m.attachments.length ? h(
             "div",
             { className: "am-attach-row" },
@@ -5057,12 +5274,14 @@ ${newText.slice(0, 4e3)}`);
         h(
           "div",
           { className: "am-msg-body" },
-          m.streaming || streamBacklog(streamKey) > 0 ? h(StreamingAnswer, {
-            scope: streamScope,
-            message: m,
-            active: Boolean(m.streaming),
-            onGrow: requestStickToBottom
-          }) : h(getMarkdown(), { text: m.text })
+          ...m.streaming || streamBacklog(streamKey) > 0 ? [
+            h(StreamingAnswer, {
+              scope: streamScope,
+              message: m,
+              active: Boolean(m.streaming),
+              onGrow: requestStickToBottom
+            })
+          ] : renderSystemAwareMarkdown(m.text, getMarkdown())
         )
       );
     }, "renderItem");
@@ -8140,7 +8359,6 @@ ${newText.slice(0, 4e3)}`);
       orderedMembers,
       inspectedMember,
       coldResumeEnabled,
-      tab,
       pending,
       selectVersion,
       run,
@@ -8513,7 +8731,8 @@ ${newText.slice(0, 4e3)}`);
           member,
           detail,
           compact: false,
-          selected: inspectedMember?.name === member.name && tab === "activity",
+          // Focus owns the highlight: the roster marks the same member the left pane shows.
+          selected: inspectedMember?.name === member.name,
           pending,
           coldResumeEnabled,
           selectedVersion: s.selectedMemberVersion(swarm.id, member.name),
@@ -8722,6 +8941,7 @@ ${newText.slice(0, 4e3)}`);
   function SwarmWorkbench(props) {
     const s = useMeshStore();
     const full = props.variant === "full";
+    const dshSessionId = props.sessionId || s.splitSessionId || String(getSessionsService()?.list?.getSnapshot?.()?.current || "");
     const [boardFilter, setBoardFilter] = React.useState("all");
     const [boardMember, setBoardMember] = React.useState("");
     const [boardQuery, setBoardQuery] = React.useState("");
@@ -8760,7 +8980,10 @@ ${newText.slice(0, 4e3)}`);
       setPostText(`@${member.name} 先用 ${invoke} 与我确认目标与边界，确认后再按分工开始。`);
       setTab("board");
     }, "alignWithSkill");
-    const inspectedMember = orderedMembers.find((m) => m.name === s.rightInspectMember) || orderedMembers.find((m) => m.state === "working") || orderedMembers[0] || null;
+    const focusMemberName = dshSessionId ? s.focusedMemberName(dshSessionId) : "";
+    const focusMember = focusMemberName ? orderedMembers.find((member) => member.name === focusMemberName) || null : null;
+    const focusDrivesHighlight = Boolean(focusMember && focusMember.role !== "coordinator");
+    const inspectedMember = (focusDrivesHighlight ? focusMember : orderedMembers.find((m) => m.name === s.rightInspectMember) || focusMember) || orderedMembers.find((m) => m.state === "working") || orderedMembers[0] || null;
     React.useEffect(() => {
       if (tab === "activity" && inspectedMember?.sessionId) {
         void s.loadSessionHistory(inspectedMember.sessionId);
@@ -8791,6 +9014,7 @@ ${newText.slice(0, 4e3)}`);
       });
     }, "resumeRecovered");
     const inspectMember = /* @__PURE__ */ __name((memberName, nextTab = "activity") => {
+      if (dshSessionId) s.focusSwarmMember(dshSessionId, memberName);
       s.setRightPaneState({ tab: nextTab, memberName });
       const target = orderedMembers.find((m) => m.name === memberName);
       if (target?.sessionId) void s.loadSessionHistory(target.sessionId);
@@ -8828,8 +9052,12 @@ ${text}` });
       const entry = s.swarms.find((candidate) => candidate.swarm.id === item.swarmId);
       return entry?.members.find((member) => member.name === item.memberName) ?? null;
     }, "inboxMember");
+    const focusInboxMember = /* @__PURE__ */ __name((memberName) => {
+      if (dshSessionId && memberName) s.focusSwarmMember(dshSessionId, memberName);
+    }, "focusInboxMember");
     const locateInboxItem = /* @__PURE__ */ __name((item) => {
       const member = inboxMember(item);
+      focusInboxMember(item.memberName);
       s.setRightPaneState({
         ...item.swarmId ? { swarmId: item.swarmId } : {},
         memberName: item.memberName,
@@ -8866,6 +9094,7 @@ ${text}` });
       }
       if (action.kind === "reply_blocker") {
         const memberName = action.memberName || SWARM_COORDINATOR;
+        focusInboxMember(action.memberName);
         setBoardMember(memberName);
         setPostTarget(memberName);
         setPostText("@" + memberName + " ");
@@ -8884,6 +9113,7 @@ ${text}` });
           }
           body = verdict + "\n\n" + text;
         }
+        focusInboxMember(action.memberName);
         setDiffState({ member: action.memberName, text: body });
         s.setRightPaneState({
           swarmId: action.swarmId,
@@ -9419,6 +9649,139 @@ ${text}` });
   }
   __name(RightPaneSwarm, "RightPaneSwarm");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-focus.ts
+  function describeMemberScope(member, cwd) {
+    return [
+      displayAdapterName(member.adapterId),
+      member.model ? `模型 ${member.model}` : null,
+      member.reasoningEffort ? `推理 ${localizeOption(EFFORT_LABELS, member.reasoningEffort, member.reasoningEffort)}` : null,
+      member.branch ? `工作树 ${shorten(member.branch, 28)}` : member.workspaceMode === "inherit" ? "工作区 当前目录" : "工作区 独立工作树",
+      cwd ? shorten(cwd, 48) : null,
+      member.permission === "read_only" ? "只读" : null
+    ].filter(Boolean).join(" · ");
+  }
+  __name(describeMemberScope, "describeMemberScope");
+  function SwarmMemberFocusView(props) {
+    const s = useMeshStore();
+    const member = props.member;
+    const memberSessionId = member.sessionId || "";
+    const [diffText, setDiffText] = React.useState("");
+    const [diffPending, setDiffPending] = React.useState(false);
+    const feed = memberSessionId ? s.sessionFeedBySessionId.get(memberSessionId) || [] : [];
+    const activity = memberSessionId ? s.activityBySession.get(memberSessionId) || null : null;
+    const plan = activity?.plan || [];
+    const liveView = memberSessionId ? s.sessions.find((entry) => entry.session?.id === memberSessionId) || null : null;
+    const cwd = liveView?.session?.cwd || member.worktreePath || s.settings?.defaultCwd || "";
+    const historyRequested = memberSessionId ? s.hydratedFeedSessions.has(memberSessionId) : false;
+    const canDiff = Boolean(memberSessionId && (member.branch || member.worktreePath));
+    React.useEffect(() => {
+      if (memberSessionId) void s.loadSessionHistory(memberSessionId);
+    }, [memberSessionId]);
+    const openDiff = /* @__PURE__ */ __name(async () => {
+      if (!memberSessionId || diffPending) return;
+      setDiffPending(true);
+      try {
+        setDiffText(await loadSessionDiff(memberSessionId));
+      } catch (error) {
+        s.reportError(error, "读取成员 Diff 失败");
+      } finally {
+        setDiffPending(false);
+      }
+    }, "openDiff");
+    const emptyText = !memberSessionId ? "该成员尚未建立活动会话，暂无会话轨迹。" : historyRequested ? `@${member.name} 的会话暂无已保存的输出；开始工作后会在这里实时展示工具调用与回复。` : `正在读取 @${member.name} 的会话轨迹…`;
+    const body = feed.length > 0 ? h(TranscriptView, {
+      messages: feed,
+      adapterId: member.adapterId,
+      pair: `focus:${memberSessionId || member.name}`,
+      ...memberSessionId ? { streamScope: `feed:${memberSessionId}` } : {},
+      className: "am-mesh-body"
+    }) : h("div", { className: "am-empty-card" }, emptyText);
+    return h(
+      "div",
+      { className: "am-mesh am-root am-mesh-focus", "data-focus-member": member.name },
+      h(
+        "div",
+        {
+          className: "am-focus-bar",
+          "data-role": "member-focus-bar",
+          "data-member": member.name,
+          "data-adapter": member.adapterId,
+          "data-state": member.state
+        },
+        h(
+          "div",
+          { className: "am-focus-main" },
+          h("span", { className: "am-focus-face" }, h(AgentFace, { adapterId: member.adapterId, size: 22 })),
+          h(
+            "div",
+            { className: "am-focus-text" },
+            h(
+              "div",
+              { className: "am-focus-title" },
+              h("span", null, `@${member.name}`),
+              h("span", { className: "am-tag" }, depthLabel(member.depth)),
+              h(StatusPill, { status: member.state }),
+              member.branch ? h(BranchIcon, { size: 13 }) : null
+            ),
+            h("div", { className: "am-focus-meta" }, describeMemberScope(member, cwd))
+          )
+        ),
+        h(
+          "div",
+          { className: "am-ctrl-group", style: { flexWrap: "nowrap" } },
+          canDiff ? h(
+            "button",
+            {
+              type: "button",
+              className: "am-btn tiny",
+              "data-role": "member-focus-diff",
+              disabled: diffPending,
+              title: "读取该成员工作树的 Diff（只读，不触发任何 Agent 调用）",
+              onClick: /* @__PURE__ */ __name(() => void openDiff(), "onClick")
+            },
+            diffPending ? "读取中…" : "Diff"
+          ) : null,
+          h(
+            "button",
+            {
+              type: "button",
+              className: "am-btn tiny primary",
+              "data-role": "member-focus-back",
+              title: "回到协调者主会话",
+              onClick: /* @__PURE__ */ __name(() => props.onBack(), "onClick")
+            },
+            "返回协调者"
+          )
+        )
+      ),
+      plan.length > 0 ? h(PlanBlock, { entries: plan }) : null,
+      diffText ? h("pre", { className: "am-diff-box" }, diffText) : null,
+      body,
+      h(
+        "div",
+        { className: "am-focus-composer", "data-role": "member-focus-composer" },
+        h(
+          "div",
+          { className: "am-focus-note" },
+          `当前聚焦 @${member.name}：只读查看该成员的会话轨迹。发言路由将由后续票接入，请先「返回协调者」再发送消息。`
+        ),
+        h(
+          "div",
+          { className: "am-bar" },
+          h("input", {
+            className: "am-focus-input",
+            value: "",
+            disabled: true,
+            placeholder: `@${member.name} 的发言路由尚未接入`,
+            "aria-label": "发言路由尚未接入，发送已禁用"
+          }),
+          h("button", { type: "button", className: "am-send-circle", disabled: true, title: "请先返回协调者" }, "↑")
+        )
+      )
+    );
+  }
+  __name(SwarmMemberFocusView, "SwarmMemberFocusView");
+
   // packages/dsh-plugin-agent-mesh/ui/src/components/conversation.ts
   var MERGE_STRATEGIES = [
     { id: "merge", label: "merge" },
@@ -9541,6 +9904,8 @@ ${text}` });
     const liveView = boundSessionId ? s.sessions.find((v) => v.session?.id === boundSessionId) : null;
     const liveBoundSessionId = boundSessionId && liveView && liveView.session?.status !== "closed" ? boundSessionId : "";
     const activeSwarm = s.findSwarmForSession(sessionId);
+    const focusedMember = activeSwarm ? s.focusedSwarmMember(sessionId) : null;
+    const focusedWorker = focusedMember && focusedMember.role !== "coordinator" ? focusedMember : null;
     const swarmDraft = s.getSwarmDraft(sessionId);
     const swarmMode = Boolean(activeSwarm || swarmDraft.active);
     const [swarmBusy, setSwarmBusy] = React.useState(false);
@@ -9569,6 +9934,9 @@ ${text}` });
         s.prewarmAgent(active, cwd);
       }
     }, [active, liveBoundSessionId, wsMode, cwd]);
+    React.useEffect(() => {
+      if (focusedWorker?.sessionId) void s.loadSessionHistory(focusedWorker.sessionId);
+    }, [focusedWorker?.sessionId]);
     const currentModelId = s.selectedModelByPair.get(pair) || adapter?.defaultModelId || caps.models?.currentId || "";
     const currentEffortId = s.selectedEffortByPair.get(pair) || adapter?.defaultReasoningEffort || caps.efforts?.currentId || "";
     const currentModeId = s.selectedModeByPair.get(pair) || adapter?.defaultModeId || caps.modes?.currentId || "";
@@ -9692,6 +10060,15 @@ ${text}` });
       observer.observe(card);
       return () => observer.disconnect();
     }, [blankComposer, sessionId, messages.length]);
+    if (focusedWorker) {
+      return h(SwarmMemberFocusView, {
+        member: focusedWorker,
+        onBack: /* @__PURE__ */ __name(() => {
+          s.clearSwarmFocus(sessionId);
+          s.setRightPaneState({ memberName: null });
+        }, "onBack")
+      });
+    }
     const pickAgent = /* @__PURE__ */ __name((adapterId) => {
       if (adapterId === active) return;
       const keepSwarmTakeover = Boolean(swarmMode);
@@ -11955,6 +12332,11 @@ ${text}` });
       MeshConversation,
       MeshComposer,
       RightPaneSwarm,
+      SwarmMemberFocusView,
+      SystemWrapperCard,
+      SYSTEM_WRAPPER_LABELS,
+      splitSystemWrappers,
+      summarizeSystemWrapper,
       SwarmGraphTab,
       SwarmMembersTab,
       SwarmRecoveredList,
