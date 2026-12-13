@@ -16,6 +16,7 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
     inspectedMember,
     tab,
     pending,
+    selectVersion,
     run,
     inspectMember,
     openMemberBoard,
@@ -45,6 +46,9 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
   } = props;
   const proposedMembers = proposals.proposedMembers;
   const parkedMembers = proposals.parkedMembers;
+  const proposalNames = new Set(
+    [...proposedMembers, ...parkedMembers].map((member) => member.name),
+  );
 
   return h(
     'div',
@@ -352,7 +356,7 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
         )
       : null,
     ...orderedMembers
-      .filter((member) => member.state !== 'proposed')
+      .filter((member) => !proposalNames.has(member.name))
       .map((member) =>
       h(SwarmMemberCard, {
         key: member.name,
@@ -363,10 +367,12 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
         compact: false,
         selected: inspectedMember?.name === member.name && tab === 'activity',
         pending,
+        selectedVersion: s.selectedMemberVersion(swarm.id, member.name),
         run,
         onInspect: inspectMember,
         onOpenBoard: openMemberBoard,
         onOpenDiff: openMemberDiff,
+        onSelectVersion: selectVersion,
       }),
     ),
     diffState.text

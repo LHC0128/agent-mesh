@@ -32,6 +32,8 @@ import {
   type SwarmPostResult,
   type SwarmRecord,
   type SwarmRosterEntry,
+  type SwarmSessionVersion,
+  type SwarmSessionVersionInput,
   type SwarmSnapshot,
   type SwarmSpawnInput,
   type SwarmSpawnResult,
@@ -68,6 +70,7 @@ import {
   type SwarmBoardMessageInput,
 } from './store-records.js';
 import { SwarmMemberOps } from './store-members.js';
+import { SwarmHistoryOps, normalizeMemberSessionHistory } from './store-history.js';
 import { SwarmBoardReads } from './store-board.js';
 import { migrateIntent } from './state-migration.js';
 import type {
@@ -111,6 +114,9 @@ export class SwarmStore {
 
   /** Member transitions live in store-members.ts; this is the live-state port they mutate. */
   private readonly memberOps: SwarmMemberOps;
+
+  /** Session-version transitions live in store-history.ts. */
+  private readonly historyOps: SwarmHistoryOps;
 
   /** Board lookups and idempotent replays live in store-board.ts; this is their read port. */
   private readonly boardReads: SwarmBoardReads;
@@ -161,6 +167,19 @@ export class SwarmStore {
       collectRange: (fromSeq, toSeq) => store.collectRange(fromSeq, toSeq),
       findMessageSender: (seq) => store.findMessageSender(seq),
       replaySpawn: (record) => store.replaySpawn(record),
+      ensureMemberSessionVersion: (name, sessionId, seed) =>
+        store.historyOps.ensureSessionVersion(name, sessionId, seed),
+    });
+
+    this.historyOps = new SwarmHistoryOps({
+      get membersByName() {
+        return store.membersByName;
+      },
+      now: () => store.now(),
+      markDirty: () => {
+        store.stateDirty = true;
+      },
+      persist: () => store.persist(),
     });
 
     this.boardReads = new SwarmBoardReads({
@@ -220,6 +239,7 @@ export class SwarmStore {
     // Snapshots written before autonomy modes existed carry no field and load as autonomous.
     store.swarm.autonomyMode = normalizeAutonomyMode(store.swarm.autonomyMode);
     store.setMembers(state.members ?? []);
+    normalizeMemberSessionHistory(store.members);
     store.edges = state.edges ?? [];
     store.joinGroups = (state.joinGroups ?? []).map(cloneJoinGroup);
     store.archivedThroughSeq = Number.isFinite(state.archivedThroughSeq)
@@ -238,6 +258,7 @@ export class SwarmStore {
     store.swarm = legacy.swarm;
     store.swarm.autonomyMode = normalizeAutonomyMode(store.swarm.autonomyMode);
     store.setMembers(legacy.members ?? []);
+    normalizeMemberSessionHistory(store.members);
     store.edges = legacy.edges ?? [];
     store.joinGroups = [];
     store.board = (legacy.board ?? []).slice().sort((a, b) => a.seq - b.seq);
@@ -554,9 +575,40 @@ export class SwarmStore {
 
   async setMemberSession(
     name: string,
-    session: { sessionId?: string | null; worktreePath?: string | null; branch?: string | null },
+    session: {
+      sessionId?: string | null;
+      worktreePath?: string | null;
+      branch?: string | null;
+      worktreeCommit?: string | null;
+      reason?: string | null;
+    },
   ): Promise<SwarmMemberRecord> {
     return this.memberOps.setMemberSession(name, session);
+  }
+
+  /** Cloned session-version history of one member, oldest first. */
+  readMemberVersions(name: string): SwarmSessionVersion[] {
+    return this.historyOps.readMemberVersions(name);
+  }
+
+  /**
+   * Appends the next ACP session attempt of a member, or enriches the row of a session that is
+   * already registered. Never overwrites an existing session id, so old transcripts stay
+   * addressable after a rollover.
+   */
+  async appendSessionVersion(
+    name: string,
+    input: SwarmSessionVersionInput,
+  ): Promise<SwarmSessionVersion> {
+    return this.historyOps.appendSessionVersion(name, input);
+  }
+
+  /**
+   * Points `activeVersion`/`sessionId` at an existing version. Bookkeeping only: the caller
+   * owns the ACP lifecycle, and this never opens or reopens a session.
+   */
+  async setActiveVersion(name: string, version: number): Promise<SwarmMemberRecord> {
+    return this.historyOps.setActiveVersion(name, version);
   }
 
   async setMemberState(

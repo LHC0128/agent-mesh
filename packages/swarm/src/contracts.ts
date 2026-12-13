@@ -45,6 +45,8 @@ export const SWARM_BOARD_LOG_VERSION = 2;
 export const SWARM_BOARD_MAX_LIVE_MESSAGES = 1000;
 /** Oldest messages moved to the archive file in one pass once the live board is over the cap. */
 export const SWARM_BOARD_ARCHIVE_CHUNK = 256;
+/** Upper bound of an operator-supplied rollover reason recorded on a session version. */
+export const SWARM_SESSION_REASON_MAX_CHARS = 240;
 
 export const SWARM_POST_KINDS = [
   'brief',
@@ -90,6 +92,22 @@ export type SwarmStatus = 'active' | 'paused' | 'needs_attention' | 'closed';
 
 export type SwarmTurnOutcome = 'succeeded' | 'failed' | 'cancelled';
 
+/**
+ * One ACP session attempt of a persistent member slot. Versions are append-only: a rollover
+ * appends the fresh session instead of overwriting the previous one, so the old transcript stays
+ * addressable through the member's history.
+ */
+export interface SwarmSessionVersion {
+  /** 1-based, strictly increasing within one member's history. */
+  version: number;
+  sessionId: string;
+  /** HEAD commit of the member's worktree captured when this attempt ended, or null. */
+  worktreeCommit: string | null;
+  /** Why this attempt ended / why the next attempt started (operator supplied or "rollover"). */
+  reason: string | null;
+  createdAt: string;
+}
+
 export interface SwarmMemberRecord {
   name: string;
   memberId: string;
@@ -119,6 +137,10 @@ export interface SwarmMemberRecord {
   brief?: string | null;
   /** Fork-Join barrier id carried by a proposal, registered on approval. */
   joinGroup?: string | null;
+  /** Version of `sessionHistory` the member's top-level `sessionId` currently points at. */
+  activeVersion?: number;
+  /** Append-only ACP session attempts of this member slot, oldest first. */
+  sessionHistory?: SwarmSessionVersion[];
   lastError: string | null;
   createdAt: string;
   updatedAt: string;
@@ -419,8 +441,18 @@ export interface SwarmTurnSettleResult {
   releasedWakes: SwarmPlannedWake[];
 }
 
+/** Input of `SwarmStore.appendSessionVersion()`; the version number is assigned by the store. */
+export interface SwarmSessionVersionInput {
+  sessionId: string;
+  worktreeCommit?: string | null;
+  reason?: string | null;
+  /** Point the member's `activeVersion`/`sessionId` at this record after writing it. */
+  activate?: boolean;
+}
+
 const MEMBER_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const JOIN_GROUP_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$/;
+const COMMIT_ANCHOR_RE = /^[0-9a-f]{7,64}$/;
 
 export function assertMemberName(name: string): void {
   if (!MEMBER_NAME_RE.test(name)) {
@@ -455,6 +487,33 @@ export function assertJoinGroupId(id: string): string {
     throw new SwarmError(
       'INVALID_REQUEST',
       `join_group must match ${JOIN_GROUP_RE.source} (got "${id}").`,
+    );
+  }
+  return trimmed;
+}
+
+/** Git commit anchors are lower-case hex (40 for SHA-1, 64 for SHA-256); null means "unknown". */
+export function assertCommitAnchor(commit: string | null | undefined): string | null {
+  if (commit === undefined || commit === null) return null;
+  const trimmed = commit.trim().toLowerCase();
+  if (!COMMIT_ANCHOR_RE.test(trimmed)) {
+    throw new SwarmError(
+      'INVALID_REQUEST',
+      `Worktree commit anchor must be 7-64 lower-case hex characters (got "${commit}").`,
+    );
+  }
+  return trimmed;
+}
+
+/** Rollover reasons are optional, human-readable and bounded; an empty string means "no reason". */
+export function assertSessionReason(reason: string | null | undefined): string | null {
+  if (reason === undefined || reason === null) return null;
+  const trimmed = reason.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > SWARM_SESSION_REASON_MAX_CHARS) {
+    throw new SwarmError(
+      'INVALID_REQUEST',
+      `Session version reason exceeds ${SWARM_SESSION_REASON_MAX_CHARS} characters (got ${trimmed.length}).`,
     );
   }
   return trimmed;

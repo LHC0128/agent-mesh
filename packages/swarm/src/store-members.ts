@@ -23,6 +23,7 @@ import {
   type SwarmMemberRecord,
   type SwarmMemberState,
   type SwarmRecord,
+  type SwarmSessionVersion,
   type SwarmPlannedWake,
   type SwarmSpawnInput,
   type SwarmSpawnResult,
@@ -62,6 +63,12 @@ export interface SwarmMemberDeps {
   collectRange(fromSeq: number, toSeq: number): SwarmBoardMessage[];
   findMessageSender(seq: number): string | null | undefined;
   replaySpawn(record: SwarmIntentRecord): SwarmSpawnResult;
+  /** Registers the version row for a session that was just assigned to this member. */
+  ensureMemberSessionVersion(
+    name: string,
+    sessionId: string,
+    seed: { worktreeCommit: string | null; reason: string | null },
+  ): SwarmSessionVersion;
 }
 
 /** Member and join-group operations, split out of the store to keep each transition reviewable. */
@@ -125,6 +132,8 @@ export class SwarmMemberOps {
       lastTurnHadExternalEvidence: true,
       sessionTurnCount: 0,
       scopeSummary: summarizeBriefScope(body) || null,
+      activeVersion: 1,
+      sessionHistory: [],
       lastError: null,
       createdAt: iso,
       updatedAt: iso,
@@ -319,6 +328,8 @@ export class SwarmMemberOps {
       scopeSummary: summarizeBriefScope(body) || null,
       brief: body,
       joinGroup: joinGroup ?? null,
+      activeVersion: 1,
+      sessionHistory: [],
       lastError: null,
       createdAt: iso,
       updatedAt: iso,
@@ -693,7 +704,15 @@ export class SwarmMemberOps {
 
   async setMemberSession(
     name: string,
-    session: { sessionId?: string | null; worktreePath?: string | null; branch?: string | null },
+    session: {
+      sessionId?: string | null;
+      worktreePath?: string | null;
+      branch?: string | null;
+      /** Commit anchor captured when this attempt starts (rollover), otherwise null. */
+      worktreeCommit?: string | null;
+      /** Why this attempt was created (rollover), otherwise null. */
+      reason?: string | null;
+    },
   ): Promise<SwarmMemberRecord> {
     const member = this.deps.getMember(name);
     if (session.sessionId !== undefined) {
@@ -701,6 +720,12 @@ export class SwarmMemberOps {
         member.sessionTurnCount = 0;
       }
       member.sessionId = session.sessionId;
+      if (session.sessionId) {
+        this.deps.ensureMemberSessionVersion(name, session.sessionId, {
+          worktreeCommit: session.worktreeCommit ?? null,
+          reason: session.reason ?? null,
+        });
+      }
     }
     if (session.worktreePath !== undefined) member.worktreePath = session.worktreePath;
     if (session.branch !== undefined) member.branch = session.branch;

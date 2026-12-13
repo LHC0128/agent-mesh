@@ -1,6 +1,7 @@
 import type {
   AcpPermissionPolicy,
   AcpPrewarmedSession,
+  AcpTurnEvent,
   McpServer,
 } from '@agent-mesh/acp-core';
 import type {
@@ -18,6 +19,7 @@ import type {
   SwarmPostResult,
   SwarmPriority,
   SwarmRecord,
+  SwarmSessionVersion,
   SwarmSnapshot,
   SwarmStatus,
   SwarmStore,
@@ -158,6 +160,8 @@ export interface SwarmRolloverOptions {
   handoff?: string;
   /** Optional directive posted to wake the member immediately after rollover. */
   resumePrompt?: string;
+  /** Why the rollover happened; recorded on the new session version (default "rollover"). */
+  reason?: string;
 }
 
 export interface SwarmRolloverResult {
@@ -167,6 +171,28 @@ export interface SwarmRolloverResult {
   sessionId: string;
   worktreePath: string | null;
   branch: string | null;
+}
+
+/** Metadata list returned by `GET /swarms/:id/members/:name/versions`. */
+export interface SwarmMemberVersionsView {
+  swarmId: string;
+  memberName: string;
+  activeVersion: number;
+  currentSessionId: string | null;
+  versions: SwarmSessionVersion[];
+}
+
+/**
+ * Read-only transcript of one session version. `source` distinguishes the durable rollover
+ * archive (sidecar JSON) from a still-queryable live/archived ACP session.
+ */
+export interface SwarmMemberVersionTranscript extends SwarmSessionVersion {
+  swarmId: string;
+  memberName: string;
+  activeVersion: number;
+  active: boolean;
+  source: 'archive' | 'live';
+  events: AcpTurnEvent[];
 }
 
 export interface SwarmRetireResult {

@@ -28,6 +28,7 @@ import { SwarmActivityTab } from './swarm-activity-tab.js';
 import { SwarmBoardTab } from './swarm-board-tab.js';
 import { SwarmGraphTab } from './swarm-graph-tab.js';
 import { SwarmMembersTab } from './swarm-members-tab.js';
+import { buildHistoryFeed } from '../swarm-history.js';
 
 interface RightPaneSwarmProps {
   sessionId?: string | null;
@@ -306,6 +307,21 @@ export function RightPaneSwarm(_props: RightPaneSwarmProps) {
     },
   };
 
+  const selectedMemberVersion = inspectedMember
+    ? s.selectedMemberVersion(swarm.id, inspectedMember.name)
+    : 1;
+  const versionView = inspectedMember
+    ? s.memberHistoryView(swarm.id, inspectedMember.name)
+    : null;
+  const versionFeed = versionView
+    ? buildHistoryFeed(versionView.events, versionView.sessionId)
+    : [];
+
+  const selectVersion = (memberName: string, version: number) => {
+    s.selectMemberVersion(swarm.id, memberName, version);
+    s.setRightPaneState({ tab: 'activity', memberName });
+  };
+
   const sendPost = (targetOverride?: string) =>
     run('发送留言', async () => {
       const body = postText.trim();
@@ -536,6 +552,7 @@ export function RightPaneSwarm(_props: RightPaneSwarmProps) {
           inspectedMember,
           tab,
           pending,
+          selectVersion,
           run,
           inspectMember,
           openMemberBoard,
@@ -572,6 +589,10 @@ export function RightPaneSwarm(_props: RightPaneSwarmProps) {
           postText,
           setPostText,
           pending,
+          selectedVersion: selectedMemberVersion,
+          versionView,
+          versionFeed,
+          onSelectVersion: selectVersion,
           sendPost,
           inspectMember,
           openMemberDiff,

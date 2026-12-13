@@ -3,7 +3,7 @@
  * component is a pure render function of the props below, so a future slice can land in one
  * small module without re-reading the whole pane.
  */
-import type { AmCaps, AmPlanEntry } from './ui-models.js';
+import type { AmCaps, AmMemberHistoryView, AmPlanEntry } from './ui-models.js';
 import type { AmChatMessage } from './ui-composer-types.js';
 import type { AdapterDetailView, SwarmDetailView, SwarmMemberRecord, SwarmRecord } from './contracts.js';
 import type { MeshStore } from './ui-types.js';
@@ -70,10 +70,13 @@ export interface SwarmMemberCardProps {
   compact: boolean;
   selected: boolean;
   pending: string;
+  /** Session version the operator is currently viewing (active or a pinned historical one). */
+  selectedVersion: number;
   run: (label: string, action: () => Promise<void>) => Promise<void>;
   onInspect: (memberName: string, nextTab?: string) => void;
   onOpenBoard: (memberName: string) => void;
   onOpenDiff: (member: SwarmMemberRecord) => void;
+  onSelectVersion: (memberName: string, version: number) => void;
 }
 
 export interface SwarmMembersTabProps {
@@ -85,6 +88,7 @@ export interface SwarmMembersTabProps {
   inspectedMember: SwarmMemberRecord | null;
   tab: string;
   pending: string;
+  selectVersion: (memberName: string, version: number) => void;
   run: (label: string, action: () => Promise<void>) => Promise<void>;
   inspectMember: (memberName: string, nextTab?: string) => void;
   openMemberBoard: (memberName: string) => void;
@@ -120,6 +124,11 @@ export interface SwarmActivityTabProps {
   postText: string;
   setPostText: (next: string) => void;
   pending: string;
+  selectedVersion: number;
+  /** Non-null while a historical version is pinned: the tab renders it read-only. */
+  versionView: AmMemberHistoryView | null;
+  versionFeed: AmChatMessage[];
+  onSelectVersion: (memberName: string, version: number) => void;
   sendPost: (targetOverride?: string) => void;
   inspectMember: (memberName: string, nextTab?: string) => void;
   openMemberDiff: (member: SwarmMemberRecord) => void;
