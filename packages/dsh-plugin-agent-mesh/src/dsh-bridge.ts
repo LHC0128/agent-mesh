@@ -228,7 +228,9 @@ export function registerDshSubagentProviders(
  */
 export function toLosslessJson(value: unknown): unknown {
   if (Array.isArray(value)) {
-    return value.map((item) => toLosslessJson(item));
+    // A hole or undefined element would silently become null; emit null so the value DSH receives
+    // is exactly what a JSON round trip yields.
+    return value.map((item) => toLosslessJson(item) ?? null);
   }
   if (value instanceof Date) {
     return value.toISOString();
@@ -236,10 +238,20 @@ export function toLosslessJson(value: unknown): unknown {
   if (typeof value === 'number') {
     return Number.isFinite(value) ? value : null;
   }
+  if (typeof value === 'bigint') {
+    return value.toString();
+  }
+  if (typeof value === 'function' || typeof value === 'symbol') {
+    return undefined;
+  }
   if (value && typeof value === 'object') {
     const plain: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value)) {
-      if (item !== undefined) plain[key] = toLosslessJson(item);
+      const clean = toLosslessJson(item);
+      // JSON has no representation for undefined/function/symbol members; keeping one would make
+      // the round trip lossy, so drop the key entirely.
+      if (clean === undefined) continue;
+      plain[key] = clean;
     }
     return plain;
   }
@@ -557,7 +569,8 @@ export function registerDshMeshTools(
     ctx.tools!.register({
       ...def,
       async execute(args, exec) {
-        return toLosslessJson(await def.execute(args, exec));
+        // `?? null` only catches a tool that returns undefined; every other value keeps its type.
+        return toLosslessJson(await def.execute(args, exec)) ?? null;
       },
       presentCall: (args: unknown) => ({
         card: 'generic',

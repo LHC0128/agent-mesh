@@ -185,6 +185,17 @@ test('full DSH plugin orchestration: subagents, parallel worktrees, diff, merge,
     );
     assert.ok(reviewTurn.text.includes('REVIEW_APPROVED'));
 
+    // 1d. The original agent_list failure needed a session that owns no worktree: assert the whole
+    // call stays lossless once an inherit-mode session exists, not just when the list is empty.
+    const listWithSessions = await listTool.execute({}, execCtx);
+    assert.deepEqual(JSON.parse(JSON.stringify(listWithSessions)), listWithSessions);
+    const inheritViews = listWithSessions.sessions.filter(
+      (view) => view.session.id === reviewView.session.id,
+    );
+    assert.equal(inheritViews.length, 1, 'inherit-mode session must be listed by agent_list');
+    assert.equal(Object.prototype.hasOwnProperty.call(inheritViews[0], 'worktree'), false);
+    assert.equal(inheritViews[0].workspaceMode, 'inherit');
+
     // 6. Omitting dry_run is preflight-only: destructive merge must be opted into explicitly.
     const implicitDryA = await mergeTool.execute({ session_id: viewA.session.id }, execCtx);
     assert.equal(implicitDryA.merged, false);
