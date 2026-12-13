@@ -51,6 +51,9 @@ export const dshAdapter: AdapterDefinition = {
   // the shared source itself. The ACP probe announces no commands at all, so project scope stays
   // link-based until it is measured (docs/ADAPTER_MATRIX.md marks this row as 未实测).
   nativeSkillSourceScopes: ['global'],
+  // Measured: a real ACP probe returned 0 announced commands, so DSH cannot advertise native
+  // skill commands to the catalog. Other adapters stay silent (unknown => treated as true).
+  advertisesSkillCommands: false,
   skillDirs: {
     global: {
       label: 'DeepSeek Harness (global)',

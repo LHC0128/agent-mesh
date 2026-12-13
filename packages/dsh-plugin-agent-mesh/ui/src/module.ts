@@ -15,6 +15,8 @@ import { AgentSwitch, ModelConfigSwitch, PermissionSwitch, WorktreeToggle } from
 import { ExecutionLog, TranscriptView, groupTranscriptItems, groupTranscriptTurns } from './components/transcript.js';
 import { getSwarmTopology } from './components/topology.js';
 import { extractCaps } from './config.js';
+import { commandInsertText, matchCommandItems, skillComposerCommands, skillInvokeText, sortCommandItems } from './skill-catalog-state.js';
+import { SkillBoardTab } from './components/skill-board.js';
 import { store } from './store.js';
 import { MODE_LABELS, PERMISSION_POLICY_OPTIONS, STATUS_LABELS, STATUS_TONES } from './theme.js';
 import { applyAgentMesh } from './app.js';
@@ -29,6 +31,11 @@ import type { AmPluginExports } from './ui-types.js';
 function buildTestables(): Record<string, unknown> {
   return {
     store,
+    commandInsertText,
+    skillInvokeText,
+    matchCommandItems,
+    skillComposerCommands,
+    sortCommandItems,
     apiJson,
     describeError,
     StatusPill,
@@ -64,6 +71,7 @@ function buildTestables(): Record<string, unknown> {
     MeshConversation,
     MeshComposer,
     RightPaneSwarm,
+    SkillBoardTab,
     RightPaneConversation,
     SwarmComposerBar,
     AgentSlotPopover,

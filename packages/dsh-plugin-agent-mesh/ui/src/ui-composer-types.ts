@@ -6,6 +6,7 @@
 import type { AdapterDetailView, MeshSessionView } from './contracts.js';
 import type { AmPlanEntry, AmPromptContent } from './ui-models.js';
 import type { AmSwarmPermission } from './ui-types.js';
+import type { AmSkillConfidence, AmSkillScope } from './skill-catalog-state.js';
 
 
 /* ------------------------------------------------------------------ */
@@ -280,6 +281,14 @@ export type AmComposerMenuItem =
 
 export interface AmComposerCommandItem {
   name: string;
+  /** Raw advertised name; when set the composer inserts it verbatim instead of `/name`. */
+  rawName?: string;
+  /** Prefix-stripped name used for matching and for the menu label. */
+  displayName?: string;
+  /** Discovery confidence of a catalog skill; absent for a command the live session advertised. */
+  confidence?: AmSkillConfidence;
+  /** Where a catalog skill lives; absent for a command the live session advertised. */
+  originScope?: AmSkillScope;
   description?: string;
   input?: { hint?: string; [key: string]: unknown } | null;
   [key: string]: unknown;

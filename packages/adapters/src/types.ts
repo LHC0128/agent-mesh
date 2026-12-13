@@ -68,6 +68,11 @@ export interface AdapterDefinition {
   readonly skillDirs?: AdapterSkillDirs;
   /** Scopes where the CLI already reads `<scope>/.agents/skills` on its own. */
   readonly nativeSkillSourceScopes?: readonly NativeSkillSourceScope[];
+  /**
+   * False only when a real probe proved the agent announces no `available_commands_update`
+   * (0 commands); readers treat an absent flag as true. Never guess `false` from docs.
+   */
+  readonly advertisesSkillCommands?: boolean;
   discover(ctx: AdapterDiscoveryContext): AdapterDiscoveryResult;
   buildLaunchSpec(command: string, ctx: AdapterDiscoveryContext): AcpLaunchSpec;
 }
@@ -83,4 +88,6 @@ export interface DiscoveredAcpAdapter {
   searchedPaths: string[];
   notes?: string;
   quirks?: AdapterQuirks;
+  /** Mirrors {@link AdapterDefinition.advertisesSkillCommands}; absent means unknown (true). */
+  advertisesSkillCommands?: boolean;
 }

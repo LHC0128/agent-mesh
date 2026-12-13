@@ -10,6 +10,7 @@ import { h, React } from '../runtime.js';
 import { ErrorRow, useDismissPopover } from './common.js';
 import { buildSlotMetaSummary, createMentionPillElement, getCaretTriggerInfo, resolveSwarmSlots, serializeEditorNode, sortMembersTree, updateMentionPillElement } from './editor.js';
 import { AgentFace, displayAdapterName } from '../marks.js';
+import { commandInsertText, commandLabel, matchCommandItems, RAW_NAME_STYLE, SKILL_CONFIDENCE_LABELS, SKILL_SCOPE_LABELS, SKILL_SCOPE_STYLE, skillCatalogStatusNode, skillTagStyle } from '../skill-catalog-state.js';
 import { buildPromptContent, formatMention, hostPathFor, MAX_ATTACHMENT_BYTES, readFileAsBase64, searchProjectFiles, TEXT_LIKE, uid } from '../prompt.js';
 import { STATUS_LABELS } from '../theme.js';
 import { AgentSlotPopover, SwarmComposerBar } from './swarm-composer.js';
@@ -345,7 +346,9 @@ export function MeshComposer(props: MeshComposerProps) {
         ...builtIn,
         ...(props.commands || []).filter((entry) => entry.name.toLowerCase() !== 'swarm'),
       ];
-      const matched = allCommands.filter((entry) => entry.name.toLowerCase().startsWith(query));
+      // Both the shown name and the advertised one match, prefix-stripped: a catalog entry for
+      // codex is advertised as `$v1-full`, so typing `v1` has to find it.
+      const matched = matchCommandItems(allCommands, query);
       if (matched.length > 0) {
         setEditingSlotId(null);
         setMenu({
@@ -486,7 +489,7 @@ export function MeshComposer(props: MeshComposerProps) {
     }
     const el = editorRef.current;
     if (el) {
-      el.textContent = `/${command.name} `;
+      el.textContent = commandInsertText(command);
       const range = document.createRange();
       range.selectNodeContents(el);
       range.collapse(false);
@@ -497,7 +500,7 @@ export function MeshComposer(props: MeshComposerProps) {
       }
       syncFromEditor({ pruneRemovedSlots: false });
     } else {
-      setDraft(`/${command.name} `);
+      setDraft(commandInsertText(command));
     }
     setMenu(null);
     requestAnimationFrame(() => editorRef.current?.focus?.());
@@ -662,6 +665,7 @@ export function MeshComposer(props: MeshComposerProps) {
       return h(
         'div',
         { className: 'am-pop', ref: popRef, role: 'listbox', 'aria-label': '可用命令' },
+        skillCatalogStatusNode(adapterId, cwd),
         menu.items.length === 0
           ? h('div', { className: 'am-pop-empty' }, '没有可用命令')
           : menu.items.map((item, index) =>
@@ -678,7 +682,24 @@ export function MeshComposer(props: MeshComposerProps) {
                   onMouseEnter: () => setMenu((prev) => (prev ? { ...prev, index } : prev)),
                   onClick: () => applyCommand(item),
                 },
-                h('span', null, `/${item.name}`),
+                h('span', null, commandLabel(item)),
+                item.rawName && item.rawName !== commandLabel(item)
+                  ? h('span', { className: 'am-cmd-raw', style: RAW_NAME_STYLE }, item.rawName)
+                  : null,
+                item.confidence
+                  ? h(
+                      'span',
+                      { className: 'am-cmd-badge', style: skillTagStyle(item.confidence) },
+                      SKILL_CONFIDENCE_LABELS[item.confidence],
+                    )
+                  : null,
+                item.originScope
+                  ? h(
+                      'span',
+                      { className: 'am-cmd-scope', style: SKILL_SCOPE_STYLE },
+                      SKILL_SCOPE_LABELS[item.originScope],
+                    )
+                  : null,
                 h(
                   'span',
                   { className: 'am-menu-hint' },

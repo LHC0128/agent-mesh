@@ -16,6 +16,9 @@ import { EFFORT_LABELS, STATUS_LABELS } from '../theme.js';
 import { getSwarmTopology, TOPO_STATUS_META } from './topology.js';
 import { getMarkdown } from '../markdown.js';
 import { PlanBlock, TranscriptView } from './transcript.js';
+import { SkillBoardTab } from './skill-board.js';
+import { skillInvokeText } from '../skill-catalog-state.js';
+import type { AmSkillCatalogSkill } from '../skill-catalog-state.js';
 import type { AmMemberSignals, AmTopoEdge, MeshStore } from '../ui-types.js';
 import type { MeshSessionView, SwarmDetailView, SwarmMemberRecord } from '../contracts.js';
 
@@ -53,6 +56,22 @@ export function RightPaneSwarm(_props: RightPaneSwarmProps) {
   const setTab = (nextTab: string) => s.setRightPaneState({ tab: nextTab });
 
   const orderedMembers = detail ? sortMembersTree(detail.members || []) : [];
+  // A member's catalog is keyed by adapter plus the directory that CLI actually runs in.
+  const memberCwd = (member: SwarmMemberRecord): string => {
+    const view = member.sessionId
+      ? s.sessions.find((entry) => entry.session?.id === member.sessionId)
+      : null;
+    if (view?.session?.cwd) return view.session.cwd;
+    if (member.worktreePath) return member.worktreePath;
+    return s.settings?.defaultCwd || '';
+  };
+  // Prefill only: the operator still presses 发送, so a stray click cannot spend a member's turn.
+  const alignWithSkill = (member: SwarmMemberRecord, skill: AmSkillCatalogSkill): void => {
+    const invoke = skillInvokeText(skill.rawName) || skill.displayName;
+    setPostTarget(member.name);
+    setPostText(`@${member.name} 先用 ${invoke} 与我确认目标与边界，确认后再按分工开始。`);
+    setTab('board');
+  };
   const inspectedMember =
     orderedMembers.find((m) => m.name === s.rightInspectMember) ||
     orderedMembers.find((m) => m.state === 'working') ||
@@ -538,6 +557,11 @@ export function RightPaneSwarm(_props: RightPaneSwarmProps) {
         { type: 'button', className: 'am-tab', 'data-active': String(tab === 'activity'), onClick: () => setTab('activity') },
         '实时过程',
       ),
+      h(
+        'button',
+        { type: 'button', className: 'am-tab', 'data-active': String(tab === 'skills'), onClick: () => setTab('skills') },
+        '技能',
+      ),
     ),
     tab === 'graph'
       ? (() => {
@@ -889,7 +913,13 @@ export function RightPaneSwarm(_props: RightPaneSwarmProps) {
           ),
         )
       : null,
-    tab === 'members'
+    tab === 'skills'
+      ? h(SkillBoardTab, {
+          members: orderedMembers,
+          cwdFor: memberCwd,
+          onAlign: alignWithSkill,
+        })
+      : tab === 'members'
       ? h(
           'div',
           { className: 'am-dock-body' },

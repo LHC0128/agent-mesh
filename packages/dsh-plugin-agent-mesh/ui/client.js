@@ -1295,6 +1295,283 @@ button.am-board-pill:hover{filter:brightness(.96)}
   }
   __name(ShieldIcon, "ShieldIcon");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/skill-catalog-state.ts
+  var CATALOG_RETRY_MS = 6e4;
+  var CONFIDENCE_RANK = {
+    confirmed: 0,
+    expected: 1,
+    "scan-only": 2
+  };
+  var SCOPE_RANK = { project: 0, global: 1 };
+  var catalogByKey = /* @__PURE__ */ new Map();
+  var loadingKeys = /* @__PURE__ */ new Set();
+  var attemptedAt = /* @__PURE__ */ new Map();
+  var notifyCatalogChanged = null;
+  function bindSkillCatalogNotifier(fn) {
+    notifyCatalogChanged = fn;
+  }
+  __name(bindSkillCatalogNotifier, "bindSkillCatalogNotifier");
+  function normalizeCatalogCwd(cwd) {
+    const raw = String(cwd || "").trim();
+    if (!raw) return "";
+    const slashed = raw.replace(/\//g, "\\");
+    const drive = /^[A-Za-z]:\\/.exec(slashed);
+    const head = drive ? `${drive[0][0].toUpperCase()}:\\` : "";
+    const parts = [];
+    for (const part of slashed.slice(head.length).split("\\")) {
+      if (!part || part === ".") continue;
+      if (part === "..") {
+        parts.pop();
+        continue;
+      }
+      parts.push(part);
+    }
+    const joined = parts.join("\\");
+    if (head) return `${head}${joined}`;
+    return slashed.startsWith("\\") ? `\\${joined}` : joined;
+  }
+  __name(normalizeCatalogCwd, "normalizeCatalogCwd");
+  function skillCatalogKey(adapterId, cwd) {
+    return `${adapterId}@${normalizeCatalogCwd(cwd)}`;
+  }
+  __name(skillCatalogKey, "skillCatalogKey");
+  function readSkillCatalog(adapterId, cwd) {
+    const normalizedCwd = normalizeCatalogCwd(cwd);
+    if (!adapterId || !normalizedCwd) return null;
+    return catalogByKey.get(skillCatalogKey(adapterId, normalizedCwd)) || null;
+  }
+  __name(readSkillCatalog, "readSkillCatalog");
+  function catalogUrl(adapterId, cwd) {
+    const params = new URLSearchParams({ adapterId, cwd });
+    return `/agent-mesh/api/skills/catalog?${params.toString()}`;
+  }
+  __name(catalogUrl, "catalogUrl");
+  async function ensureSkillCatalog(adapterId, cwd) {
+    const normalizedCwd = normalizeCatalogCwd(cwd);
+    if (!adapterId || !normalizedCwd) return null;
+    const key = skillCatalogKey(adapterId, normalizedCwd);
+    const cached = catalogByKey.get(key);
+    if (cached && cached.updatedAt !== null) return cached;
+    if (loadingKeys.has(key)) return cached ?? null;
+    const attempted = attemptedAt.get(key) || 0;
+    if (attempted > 0 && Date.now() - attempted < CATALOG_RETRY_MS) return cached ?? null;
+    loadingKeys.add(key);
+    attemptedAt.set(key, Date.now());
+    try {
+      const entry = await apiJson(catalogUrl(adapterId, normalizedCwd));
+      catalogByKey.set(key, entry);
+      notifyCatalogChanged?.();
+      return entry;
+    } catch (error) {
+      console.warn("[agent-mesh] skill catalog unavailable:", error);
+      return null;
+    } finally {
+      loadingKeys.delete(key);
+    }
+  }
+  __name(ensureSkillCatalog, "ensureSkillCatalog");
+  async function refreshSkillCatalog(adapterId, cwd) {
+    const normalizedCwd = normalizeCatalogCwd(cwd);
+    if (!adapterId || !normalizedCwd) return null;
+    const key = skillCatalogKey(adapterId, normalizedCwd);
+    loadingKeys.add(key);
+    try {
+      await apiJson("/agent-mesh/api/skills/catalog/refresh", {
+        method: "POST",
+        body: JSON.stringify({ adapterId, cwd: normalizedCwd })
+      });
+      const entry = await apiJson(catalogUrl(adapterId, normalizedCwd));
+      catalogByKey.set(key, entry);
+      attemptedAt.delete(key);
+      notifyCatalogChanged?.();
+      return entry;
+    } catch (error) {
+      console.warn("[agent-mesh] skill catalog refresh failed:", error);
+      return null;
+    } finally {
+      loadingKeys.delete(key);
+    }
+  }
+  __name(refreshSkillCatalog, "refreshSkillCatalog");
+  function useSkillCatalog(adapterId, cwd) {
+    React.useEffect(() => {
+      if (!adapterId || !cwd) return;
+      void ensureSkillCatalog(adapterId, cwd);
+    }, [adapterId, cwd]);
+    return readSkillCatalog(adapterId, cwd);
+  }
+  __name(useSkillCatalog, "useSkillCatalog");
+  function stripSkillPrefix(rawName) {
+    return String(rawName || "").replace(/^[\s$/]+/, "").trim();
+  }
+  __name(stripSkillPrefix, "stripSkillPrefix");
+  function commandLabel(item) {
+    const display = String(item.displayName || "") || stripSkillPrefix(String(item.rawName || ""));
+    return display || `/${item.name}`;
+  }
+  __name(commandLabel, "commandLabel");
+  function commandInsertText(item) {
+    const text = skillInvokeText(String(item.rawName || "")) || `/${item.name}`;
+    return `${text} `;
+  }
+  __name(commandInsertText, "commandInsertText");
+  function skillInvokeText(rawName) {
+    const raw = String(rawName || "").trim();
+    if (!raw) return "";
+    return /^[$/]/.test(raw) ? raw : `/${raw}`;
+  }
+  __name(skillInvokeText, "skillInvokeText");
+  function matchCommandItems(items, query) {
+    const needle = String(query || "").toLowerCase();
+    if (!needle) return items.slice();
+    return items.filter((item) => {
+      const names = [item.displayName, item.rawName, item.name].filter(
+        (value) => typeof value === "string" && value.length > 0
+      );
+      return names.some((name) => {
+        const lower = name.toLowerCase();
+        return lower.startsWith(needle) || stripSkillPrefix(name).toLowerCase().startsWith(needle);
+      });
+    });
+  }
+  __name(matchCommandItems, "matchCommandItems");
+  function commandRank(item) {
+    const confidence = item.confidence ? CONFIDENCE_RANK[item.confidence] ?? 3 : 3;
+    const scope = item.originScope ? SCOPE_RANK[item.originScope] ?? 0 : 0;
+    return confidence * 10 + scope;
+  }
+  __name(commandRank, "commandRank");
+  function sortCommandItems(items) {
+    return items.slice().sort((a, b) => commandRank(a) - commandRank(b) || commandLabel(a).localeCompare(commandLabel(b)));
+  }
+  __name(sortCommandItems, "sortCommandItems");
+  function catalogCommandItem(skill, advertisesCommands) {
+    const rawName = String(skill.rawName || "");
+    return {
+      name: rawName,
+      rawName,
+      displayName: String(skill.displayName || "") || stripSkillPrefix(rawName),
+      description: skill.description || "",
+      // A CLI that never advertises commands cannot confirm anything; a server bug must not paint
+      // a scan-only find as a confirmed skill.
+      confidence: advertisesCommands ? skill.confidence : "scan-only",
+      originScope: skill.originScope
+    };
+  }
+  __name(catalogCommandItem, "catalogCommandItem");
+  function sessionCommandItem(command) {
+    const rawName = String(command.name || "");
+    return { ...command, name: rawName, rawName, displayName: stripSkillPrefix(rawName) };
+  }
+  __name(sessionCommandItem, "sessionCommandItem");
+  function skillComposerCommands(entry, sessionCommands) {
+    const items = [];
+    const seen = /* @__PURE__ */ new Set();
+    const advertisesCommands = entry?.advertisesCommands !== false;
+    for (const skill of entry && Array.isArray(entry.skills) ? entry.skills : []) {
+      const item = catalogCommandItem(skill, advertisesCommands);
+      const key = String(item.rawName || "").toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      items.push(item);
+    }
+    const merged = sortCommandItems(items);
+    for (const command of sessionCommands || []) {
+      const key = String(command.name || "").toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      merged.push(sessionCommandItem(command));
+    }
+    return merged;
+  }
+  __name(skillComposerCommands, "skillComposerCommands");
+  var SKILL_CONFIDENCE_LABELS = {
+    confirmed: "已确认",
+    expected: "预计",
+    "scan-only": "仅目录"
+  };
+  var SKILL_SCOPE_LABELS = {
+    global: "全局",
+    project: "项目"
+  };
+  var CONFIDENCE_TONES = {
+    confirmed: { color: "#15803d", border: "rgba(34,197,94,.45)", background: "rgba(34,197,94,.12)" },
+    expected: { color: "#b45309", border: "rgba(245,158,11,.50)", background: "rgba(245,158,11,.12)" },
+    "scan-only": { color: "#6b7280", border: "rgba(128,128,128,.34)", background: "transparent" }
+  };
+  function skillTagStyle(confidence) {
+    const tone = CONFIDENCE_TONES[confidence] || CONFIDENCE_TONES["scan-only"];
+    return {
+      marginLeft: "6px",
+      padding: "0 5px",
+      borderRadius: "999px",
+      border: `0.5px solid ${tone.border}`,
+      background: tone.background,
+      color: tone.color,
+      fontSize: "11px",
+      fontWeight: "600",
+      lineHeight: "16px",
+      flex: "none"
+    };
+  }
+  __name(skillTagStyle, "skillTagStyle");
+  var SKILL_SCOPE_STYLE = {
+    marginLeft: "4px",
+    fontSize: "11px",
+    color: "var(--dsw-alias-label-tertiary,#6b7280)",
+    flex: "none"
+  };
+  var RAW_NAME_STYLE = {
+    marginLeft: "6px",
+    fontSize: "11px",
+    fontFamily: "ui-monospace,SFMono-Regular,Consolas,monospace",
+    color: "var(--dsw-alias-label-tertiary,#6b7280)",
+    flex: "none"
+  };
+  var STATUS_ROW_STYLE = {
+    display: "flex",
+    alignItems: "center",
+    gap: "8px"
+  };
+  var REFRESH_STYLE = {
+    marginLeft: "auto",
+    fontSize: "11px"
+  };
+  function skillCatalogStatusNode(adapterId, cwd) {
+    const entry = readSkillCatalog(adapterId, cwd);
+    if (!entry) return null;
+    const count = Array.isArray(entry.skills) ? entry.skills.length : 0;
+    if (entry.updatedAt === null) {
+      return h(
+        "div",
+        { className: "am-pop-empty", style: STATUS_ROW_STYLE },
+        h("span", null, "未采集：尚未缓存该 CLI 的 Skill 清单"),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            style: REFRESH_STYLE,
+            onClick: /* @__PURE__ */ __name(() => void refreshSkillCatalog(adapterId, cwd), "onClick")
+          },
+          "刷新"
+        )
+      );
+    }
+    if (entry.advertisesCommands === false) {
+      return h(
+        "div",
+        { className: "am-pop-empty", style: STATUS_ROW_STYLE },
+        `该 CLI 不通告命令，仅目录扫描可列（${count} 项）`
+      );
+    }
+    if (count === 0) {
+      return h("div", { className: "am-pop-empty", style: STATUS_ROW_STYLE }, "已确认：当前无可用 Skill");
+    }
+    return null;
+  }
+  __name(skillCatalogStatusNode, "skillCatalogStatusNode");
+
   // packages/dsh-plugin-agent-mesh/ui/src/store.ts
   var store = {
     adapters: [],
@@ -2225,6 +2502,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       if (this.sseState !== "open") await this.refreshState();
     }
   };
+  bindSkillCatalogNotifier(() => store.notify());
   function mergeSavedTranscripts(target, records) {
     let restored = false;
     for (const [dshSessionId, record] of Object.entries(records)) {
@@ -3800,6 +4078,137 @@ ${newText.slice(0, 4e3)}`);
   }
   __name(ApprovalQueueRows, "ApprovalQueueRows");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/components/skill-board.ts
+  var CONFIDENCE_RANK2 = { confirmed: 0, expected: 1, "scan-only": 2 };
+  var CARD_STYLE = {
+    display: "flex",
+    flexDirection: "column",
+    gap: "6px",
+    padding: "10px",
+    border: "0.5px solid var(--dsw-alias-border-neutral,rgba(128,128,128,.28))",
+    borderRadius: "10px",
+    background: "var(--dsw-alias-bg-elevated,rgba(127,127,127,.04))"
+  };
+  var ROW_STYLE = {
+    display: "flex",
+    alignItems: "baseline",
+    gap: "6px",
+    padding: "3px 0"
+  };
+  var NAME_STYLE = {
+    fontFamily: "ui-monospace,SFMono-Regular,Consolas,monospace",
+    fontSize: "12px",
+    flex: "none"
+  };
+  var DESC_STYLE = {
+    fontSize: "11px",
+    color: "var(--dsw-alias-label-tertiary,#6b7280)",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    flex: "1 1 auto",
+    minWidth: "0"
+  };
+  function sortSkills(skills) {
+    return skills.slice().sort((a, b) => {
+      const rank = (CONFIDENCE_RANK2[a.confidence] ?? 9) - (CONFIDENCE_RANK2[b.confidence] ?? 9);
+      if (rank !== 0) return rank;
+      const scope = (a.originScope === "project" ? 0 : 1) - (b.originScope === "project" ? 0 : 1);
+      if (scope !== 0) return scope;
+      return a.displayName.localeCompare(b.displayName);
+    });
+  }
+  __name(sortSkills, "sortSkills");
+  function memberCard(member, cwd, onAlign) {
+    const entry = readSkillCatalog(member.adapterId, cwd);
+    const skills = sortSkills(Array.isArray(entry?.skills) ? entry.skills : []);
+    const counts = { confirmed: 0, expected: 0, "scan-only": 0 };
+    for (const skill of skills) counts[skill.confidence] = (counts[skill.confidence] || 0) + 1;
+    const summary = skills.length === 0 ? "暂无条目" : `已确认 ${counts.confirmed} · 预计 ${counts.expected} · 仅目录 ${counts["scan-only"]}`;
+    return h(
+      "div",
+      { key: member.memberId, style: CARD_STYLE },
+      h(
+        "div",
+        { style: { display: "flex", alignItems: "center", gap: "6px" } },
+        h(AgentFace, { adapterId: member.adapterId, size: 16 }),
+        h("strong", { style: { fontSize: "12px" } }, `@${member.name}`),
+        h("span", { className: "am-notice", style: { fontSize: "11px" } }, displayAdapterName(member.adapterId)),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            style: { marginLeft: "auto" },
+            title: "重新扫描该 Agent 在当前目录能看到的 Skill",
+            onClick: /* @__PURE__ */ __name(() => void refreshSkillCatalog(member.adapterId, cwd), "onClick")
+          },
+          "刷新"
+        )
+      ),
+      h("div", { className: "am-notice", style: { fontSize: "11px" } }, `${summary} · ${shorten(cwd || "（无工作目录）", 64)}`),
+      skillCatalogStatusNode(member.adapterId, cwd),
+      skills.map(
+        (skill) => h(
+          "div",
+          { key: `${member.memberId}:${skill.rawName}`, style: ROW_STYLE },
+          h("span", { style: NAME_STYLE }, skill.displayName),
+          h("span", { style: skillTagStyle(skill.confidence) }, SKILL_CONFIDENCE_LABELS[skill.confidence] || skill.confidence),
+          skill.originScope ? h("span", { style: SKILL_SCOPE_STYLE }, SKILL_SCOPE_LABELS[skill.originScope] || skill.originScope) : null,
+          h("span", { style: DESC_STYLE, title: skill.description || skill.rawName }, skill.description || "—"),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "am-btn tiny",
+              title: `把一条对齐留言预填到看板输入框：${skillInvokeText(skill.rawName)}`,
+              onClick: /* @__PURE__ */ __name(() => onAlign(member, skill), "onClick")
+            },
+            "对齐"
+          )
+        )
+      )
+    );
+  }
+  __name(memberCard, "memberCard");
+  function SkillBoardTab(props) {
+    const s = useMeshStore();
+    const { members, cwdFor, onAlign } = props;
+    const pairs = members.map((member) => `${member.adapterId}\0${cwdFor(member)}`);
+    const pairKey = pairs.join("");
+    React.useEffect(() => {
+      for (const member of members) {
+        const cwd = cwdFor(member);
+        if (member.adapterId && cwd) void ensureSkillCatalog(member.adapterId, cwd);
+      }
+    }, [pairKey]);
+    return h(
+      "div",
+      { className: "am-dock-body", style: { display: "flex", flexDirection: "column", gap: "8px" } },
+      h(
+        "div",
+        { className: "am-head-row" },
+        h("span", { className: "am-notice" }, "每个 Agent 自己通告的可用 Skill；「对齐」只预填留言，不直接发送"),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            onClick: /* @__PURE__ */ __name(() => {
+              for (const member of members) {
+                const cwd = cwdFor(member);
+                if (member.adapterId && cwd) void refreshSkillCatalog(member.adapterId, cwd);
+              }
+            }, "onClick")
+          },
+          "全部刷新"
+        )
+      ),
+      members.length === 0 ? h("span", { className: "am-notice" }, "协同里还没有成员。") : members.map((member) => memberCard(member, cwdFor(member), onAlign))
+    );
+  }
+  __name(SkillBoardTab, "SkillBoardTab");
+
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm.ts
   function RightPaneSwarm(_props) {
     const s = useMeshStore();
@@ -3826,6 +4235,18 @@ ${newText.slice(0, 4e3)}`);
     const tab = s.rightSwarmTab || "graph";
     const setTab = /* @__PURE__ */ __name((nextTab) => s.setRightPaneState({ tab: nextTab }), "setTab");
     const orderedMembers = detail ? sortMembersTree(detail.members || []) : [];
+    const memberCwd = /* @__PURE__ */ __name((member) => {
+      const view = member.sessionId ? s.sessions.find((entry) => entry.session?.id === member.sessionId) : null;
+      if (view?.session?.cwd) return view.session.cwd;
+      if (member.worktreePath) return member.worktreePath;
+      return s.settings?.defaultCwd || "";
+    }, "memberCwd");
+    const alignWithSkill = /* @__PURE__ */ __name((member, skill) => {
+      const invoke = skillInvokeText(skill.rawName) || skill.displayName;
+      setPostTarget(member.name);
+      setPostText(`@${member.name} 先用 ${invoke} 与我确认目标与边界，确认后再按分工开始。`);
+      setTab("board");
+    }, "alignWithSkill");
     const inspectedMember = orderedMembers.find((m) => m.name === s.rightInspectMember) || orderedMembers.find((m) => m.state === "working") || orderedMembers[0] || null;
     React.useEffect(() => {
       if (tab === "activity" && inspectedMember?.sessionId) {
@@ -4239,6 +4660,11 @@ ${newText.slice(0, 4e3)}`);
           "button",
           { type: "button", className: "am-tab", "data-active": String(tab === "activity"), onClick: /* @__PURE__ */ __name(() => setTab("activity"), "onClick") },
           "实时过程"
+        ),
+        h(
+          "button",
+          { type: "button", className: "am-tab", "data-active": String(tab === "skills"), onClick: /* @__PURE__ */ __name(() => setTab("skills"), "onClick") },
+          "技能"
         )
       ),
       tab === "graph" ? (() => {
@@ -4554,7 +4980,11 @@ ${newText.slice(0, 4e3)}`);
           )
         )
       ) : null,
-      tab === "members" ? h(
+      tab === "skills" ? h(SkillBoardTab, {
+        members: orderedMembers,
+        cwdFor: memberCwd,
+        onAlign: alignWithSkill
+      }) : tab === "members" ? h(
         "div",
         { className: "am-dock-body" },
         h(
@@ -6468,7 +6898,7 @@ ${newText.slice(0, 4e3)}`);
           ...builtIn,
           ...(props.commands || []).filter((entry) => entry.name.toLowerCase() !== "swarm")
         ];
-        const matched = allCommands.filter((entry) => entry.name.toLowerCase().startsWith(query));
+        const matched = matchCommandItems(allCommands, query);
         if (matched.length > 0) {
           setEditingSlotId(null);
           setMenu({
@@ -6596,7 +7026,7 @@ ${newText.slice(0, 4e3)}`);
       }
       const el = editorRef.current;
       if (el) {
-        el.textContent = `/${command.name} `;
+        el.textContent = commandInsertText(command);
         const range = document.createRange();
         range.selectNodeContents(el);
         range.collapse(false);
@@ -6607,7 +7037,7 @@ ${newText.slice(0, 4e3)}`);
         }
         syncFromEditor({ pruneRemovedSlots: false });
       } else {
-        setDraft(`/${command.name} `);
+        setDraft(commandInsertText(command));
       }
       setMenu(null);
       requestAnimationFrame(() => editorRef.current?.focus?.());
@@ -6754,6 +7184,7 @@ ${newText.slice(0, 4e3)}`);
         return h(
           "div",
           { className: "am-pop", ref: popRef, role: "listbox", "aria-label": "可用命令" },
+          skillCatalogStatusNode(adapterId, cwd),
           menu.items.length === 0 ? h("div", { className: "am-pop-empty" }, "没有可用命令") : menu.items.map(
             (item, index) => h(
               "button",
@@ -6768,7 +7199,18 @@ ${newText.slice(0, 4e3)}`);
                 onMouseEnter: /* @__PURE__ */ __name(() => setMenu((prev) => prev ? { ...prev, index } : prev), "onMouseEnter"),
                 onClick: /* @__PURE__ */ __name(() => applyCommand(item), "onClick")
               },
-              h("span", null, `/${item.name}`),
+              h("span", null, commandLabel(item)),
+              item.rawName && item.rawName !== commandLabel(item) ? h("span", { className: "am-cmd-raw", style: RAW_NAME_STYLE }, item.rawName) : null,
+              item.confidence ? h(
+                "span",
+                { className: "am-cmd-badge", style: skillTagStyle(item.confidence) },
+                SKILL_CONFIDENCE_LABELS[item.confidence]
+              ) : null,
+              item.originScope ? h(
+                "span",
+                { className: "am-cmd-scope", style: SKILL_SCOPE_STYLE },
+                SKILL_SCOPE_LABELS[item.originScope]
+              ) : null,
               h(
                 "span",
                 { className: "am-menu-hint" },
@@ -7144,7 +7586,8 @@ ${newText.slice(0, 4e3)}`);
     const messages = s.messagesByPair.get(pair) || [];
     const cwd = liveView?.session?.cwd || resolveSessionCwd(appCtx, sessionId);
     const promptCaps = liveView?.session?.agentCapabilities?.promptCapabilities ?? null;
-    const commands = boundSessionId ? s.commandsBySession.get(boundSessionId) || [] : [];
+    const catalog = useSkillCatalog(active, cwd || s.settings?.defaultCwd || "");
+    const commands = skillComposerCommands(catalog, boundSessionId ? s.commandsBySession.get(boundSessionId) || [] : []);
     const queue = s.queueByPair.get(pair) || [];
     const plan = s.planByPair.get(pair) || [];
     const notices = s.noticesByPair.get(pair) || [];
@@ -9437,6 +9880,11 @@ ${newText.slice(0, 4e3)}`);
   function buildTestables() {
     return {
       store,
+      commandInsertText,
+      skillInvokeText,
+      matchCommandItems,
+      skillComposerCommands,
+      sortCommandItems,
       apiJson,
       describeError,
       StatusPill,
@@ -9472,6 +9920,7 @@ ${newText.slice(0, 4e3)}`);
       MeshConversation,
       MeshComposer,
       RightPaneSwarm,
+      SkillBoardTab,
       RightPaneConversation,
       SwarmComposerBar,
       AgentSlotPopover,

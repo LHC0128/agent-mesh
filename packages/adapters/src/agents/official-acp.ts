@@ -26,6 +26,7 @@ export interface OfficialAcpAdapterSpec {
   readonly readyNote: string;
   readonly skillDirs?: AdapterSkillDirs;
   readonly nativeSkillSourceScopes?: readonly NativeSkillSourceScope[];
+  readonly advertisesSkillCommands?: boolean;
 }
 
 function homeCandidates(relativePaths: readonly string[] | undefined, homeDir: string): string[] {
@@ -77,6 +78,9 @@ export function defineOfficialAcpAdapter(spec: OfficialAcpAdapterSpec): AdapterD
     ...(spec.skillDirs ? { skillDirs: spec.skillDirs } : {}),
     ...(spec.nativeSkillSourceScopes
       ? { nativeSkillSourceScopes: spec.nativeSkillSourceScopes }
+      : {}),
+    ...(spec.advertisesSkillCommands !== undefined
+      ? { advertisesSkillCommands: spec.advertisesSkillCommands }
       : {}),
     discover(ctx: AdapterDiscoveryContext) {
       const searchedPaths = [...new Set(candidatesFor(spec, stem, ctx).filter(Boolean))];

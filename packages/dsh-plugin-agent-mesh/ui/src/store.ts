@@ -12,6 +12,7 @@ import { SSE_DOWN_TEXT } from './theme.js';
 import { appCtx } from './host.js';
 import { displayAdapterName } from './marks.js';
 import { React } from './runtime.js';
+import { bindSkillCatalogNotifier } from './skill-catalog-state.js';
 import type { ManagedAcpSession, MeshSessionView, SessionBindingRecord, SwarmDetailView } from './contracts.js';
 
 export const store: MeshStore = {
@@ -1045,6 +1046,9 @@ export const store: MeshStore = {
     if (this.sseState !== 'open') await this.refreshState();
   },
 };
+
+// The discovered skill catalog keeps its own cache; a finished load repaints the panel here.
+bindSkillCatalogNotifier(() => store.notify());
 
 
 /**
