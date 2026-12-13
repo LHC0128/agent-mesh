@@ -14,6 +14,7 @@ const els = {
     state: document.getElementById('json-state'),
     swarms: document.getElementById('json-swarms'),
   },
+  buildBanner: document.getElementById('build-banner'),
 };
 
 async function apiJson(url, options = {}) {
@@ -44,6 +45,41 @@ function showError(text) {
 }
 
 els.globalError.addEventListener('click', () => showError(''));
+
+function formatStamp(ms) {
+  if (typeof ms !== 'number' || !Number.isFinite(ms)) return '未知';
+  return new Date(ms).toLocaleString('zh-CN', { hour12: false });
+}
+
+/**
+ * The host imports dist once and never replaces running code, so this banner is the only surface
+ * that can say "the process is still on the old build" without restarting anything.
+ */
+function renderBuild(build) {
+  if (!build || typeof build !== 'object') {
+    els.buildBanner.hidden = true;
+    return;
+  }
+  els.buildBanner.hidden = false;
+  els.buildBanner.className = 'status-banner build-banner';
+  if (build.status === 'stale') {
+    els.buildBanner.classList.add('err');
+    els.buildBanner.textContent =
+      '运行中代码已过期：磁盘于 ' + formatStamp(build.diskNewestMtimeMs) + ' 构建，进程加载的是 ' +
+      formatStamp(build.loadedNewestMtimeMs) + ' 的版本 —— 重启 DeepSeek Harness，' +
+      '或在插件页把 Agent Mesh 那一行关掉再打开。';
+    return;
+  }
+  if (build.status === 'current') {
+    els.buildBanner.classList.add('ok');
+    els.buildBanner.textContent =
+      '运行中代码 = 磁盘代码（构建于 ' + formatStamp(build.diskNewestMtimeMs) + '）。';
+    return;
+  }
+  els.buildBanner.classList.add('warn');
+  els.buildBanner.textContent =
+    '无法判断构建新旧：dist 不可读（进程加载于 ' + (build.loadedAt || '未知') + '）。';
+}
 
 const CHECKS = [
   {
@@ -92,6 +128,7 @@ async function runCheck(check) {
     } else {
       results.set(check.id, { tone: 'ok', text: `200 · ${ms}ms` });
       els.json[check.id].textContent = JSON.stringify(data, null, 2);
+      if (check.id === 'state') renderBuild(data.build);
     }
   } catch (error) {
     results.set(check.id, {

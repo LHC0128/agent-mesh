@@ -224,6 +224,21 @@ button {
   cursor: pointer;
 }
 
+.build-banner.ok {
+  border-color: rgba(4, 120, 87, 0.45);
+  color: #047857;
+}
+
+.build-banner.warn {
+  border-color: rgba(180, 83, 9, 0.5);
+  color: #b45309;
+}
+
+.build-banner.err {
+  border-color: rgba(185, 28, 28, 0.45);
+  color: #b91c1c;
+}
+
 .meta-text {
   font-size: var(--am-text-sm);
   color: var(--muted);

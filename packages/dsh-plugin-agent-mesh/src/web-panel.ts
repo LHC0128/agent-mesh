@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AcpPermissionPolicy, AcpPromptContent } from '@agent-mesh/acp-core';
 import type { CordisLikeContext } from './dsh-bridge.js';
 import { isAcpPermissionPolicy } from './permissions.js';
+import { readBuildInfo } from './build-info.js';
 import {
   normalizePromptContent,
   type AgentMeshPluginConfig,
@@ -171,6 +172,7 @@ function buildStateSnapshot(service: AgentMeshService, options: { lite?: boolean
     sessions: lite ? sessions.map(liteSessionView) : sessions,
     pendingApprovals: service.listPendingApprovals(),
     bindings,
+    build: readBuildInfo(),
   };
 }
 
