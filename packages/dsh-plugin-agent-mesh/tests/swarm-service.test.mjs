@@ -127,6 +127,13 @@ async function createHarness(options = {}) {
         command: process.execPath,
         args: [fakeSwarmAgent],
       },
+      dshLike: {
+        id: 'dshLike',
+        title: 'Fake DSH-like Adapter',
+        tier: 'native-acp',
+        command: process.execPath,
+        args: [fakeSwarmAgent, '--model-config-option'],
+      },
     },
   });
   const swarm = new SwarmService(service, { swarmDir, now });
@@ -513,7 +520,7 @@ test('shutdown restores changed models, closes member sessions and keeps worktre
       beforeShutdown.filter((record) => record.type === 'set_config_option' && /model/i.test(record.configId))
         .length,
       0,
-      'a model is never changed through session/set_config_option',
+      'this adapter has no model config option, so its model must go through session/set_model',
     );
 
     const pending = harness.swarm.listPendingRestores(started.swarm.id);
@@ -551,6 +558,104 @@ test('shutdown restores changed models, closes member sessions and keeps worktre
     const persisted = JSON.parse(await fs.readFile(started.filePath, 'utf8'));
     assert.equal(persisted.swarm.status, 'closed');
     assert.ok(harness.events.some((event) => event.type === 'swarm_shutdown'));
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('a model advertised as a config option is applied and restored through session/set_config_option', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.service.updateSettings({
+      defaultPermissionPolicy: 'auto_allow',
+      defaultWorkspaceMode: 'inherit',
+      adapters: {
+        dshLike: {
+          defaultModelId: 'fake-model-b',
+          workspaceMode: 'inherit',
+        },
+      },
+    });
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'auto_allow',
+    });
+    const started = await harness.swarm.start({
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'config-option model\nNATIVE_TOOL@coordinator',
+      allowedAdapters: ['coord', 'dshLike'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+
+    const coordinatorLog = await coordinatorRecord(harness, coordinator.session.acpSessionId);
+    const entry = swarmEntry(coordinatorLog);
+    assert.ok(entry, 'expected the coordinator swarm MCP endpoint');
+    const spawned = await mcpTool(entry, 'swarm_spawn', {
+      idempotency_key: 'config-option-model',
+      name: 'w-cfg',
+      brief: 'cfg model work',
+      adapter_id: 'dshLike',
+      permission: 'workspace_full',
+      model: '',
+    });
+    assert.equal(spawned.isError, false, spawned.text);
+    await harness.swarm.idle(started.swarm.id);
+
+    const member = harness.swarm.detail(started.swarm.id).members.find((m) => m.name === 'w-cfg');
+    assert.ok(member, 'the worker must exist');
+    assert.notEqual(member.state, 'failed', member.lastError ?? 'member failed');
+    assert.equal(member.model, 'fake-model-b', 'an empty model must fall back to the adapter default');
+
+    const memberView = harness.service.getSession(member.sessionId);
+    assert.ok(memberView, 'the member session must still be open');
+    const acpSessionId = memberView.session.acpSessionId;
+    const logs = await harness.logs();
+    const modelOptionCalls = logs.filter(
+      (record) =>
+        record.type === 'set_config_option' &&
+        record.sessionId === acpSessionId &&
+        record.configId === 'model',
+    );
+    assert.deepEqual(
+      modelOptionCalls.map((record) => record.value),
+      ['fake-model-b'],
+      'the model must be applied through the advertised config option',
+    );
+    assert.equal(
+      logs.filter((record) => record.type === 'set_model' && record.sessionId === acpSessionId).length,
+      0,
+      'session/set_model must not be sent to an adapter that only advertises a model config option',
+    );
+
+    const pending = harness.swarm.listPendingRestores(started.swarm.id);
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].kind, 'model');
+    assert.equal(pending[0].previousValue, 'fake-model-a');
+    assert.equal(pending[0].appliedValue, 'fake-model-b');
+
+    const result = await harness.swarm.shutdown(started.swarm.id);
+    assert.equal(result.restoreFailures.length, 0, JSON.stringify(result.restoreFailures));
+    assert.equal(result.restored.length, 1);
+
+    const after = await harness.logs();
+    assert.deepEqual(
+      after
+        .filter(
+          (record) =>
+            record.type === 'set_config_option' &&
+            record.sessionId === acpSessionId &&
+            record.configId === 'model',
+        )
+        .map((record) => record.value),
+      ['fake-model-b', 'fake-model-a'],
+      'the original config-option model must be restored',
+    );
+    assert.equal(
+      after.filter((record) => record.type === 'set_model' && record.sessionId === acpSessionId).length,
+      0,
+      'restore must use the same capability-aware transport',
+    );
   } finally {
     await harness.dispose();
   }

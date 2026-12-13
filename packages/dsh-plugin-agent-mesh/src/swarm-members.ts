@@ -305,7 +305,11 @@ export async function applyMemberPreferences(
   if (member.model) {
     const current = currentModelId(session);
     if (current !== member.model) {
-      await host.service.setModel(sessionId, member.model, { transport: 'session_set_model' });
+      // Let the session choose: adapters that publish the model as a config option (e.g. dsh)
+      // implement only `session/set_config_option`; `session/set_model` is an extension other
+      // CLIs may not have. `auto` uses the advertised config option and falls back to the
+      // extension only when there is none.
+      await host.service.setModel(sessionId, member.model);
       recordRestore(host, rt, {
         swarmId: rt.id,
         memberName,
@@ -411,9 +415,7 @@ export async function restorePreferences(
 
     try {
       if (first.kind === 'model') {
-        await host.service.setModel(liveSessionId, first.previousValue, {
-          transport: 'session_set_model',
-        });
+        await host.service.setModel(liveSessionId, first.previousValue);
       } else if (first.configId) {
         await host.service.setConfigOption(liveSessionId, first.configId, first.previousValue);
       } else {

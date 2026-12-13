@@ -8,6 +8,8 @@ import readline from 'node:readline';
 const logDir = process.env.FAKE_SWARM_LOG_DIR;
 const logFile = logDir ? path.join(logDir, `agent-${process.pid}.jsonl`) : null;
 const disableLoadSession = process.env.FAKE_SWARM_DISABLE_LOAD_SESSION === '1';
+// Opt-in: advertise the model as a config option (like dsh) instead of only `models`.
+const modelConfigOption = process.argv.includes('--model-config-option');
 // Opt-in delays so tests can prove that N sessions are created / closed in parallel.
 const sessionNewDelayMs = Number(process.env.FAKE_SWARM_SESSION_NEW_DELAY_MS ?? 0);
 const sessionCloseDelayMs = Number(process.env.FAKE_SWARM_SESSION_CLOSE_DELAY_MS ?? 0);
@@ -73,6 +75,21 @@ function createSessionState(sessionId, params) {
       ],
     },
     configOptions: [
+      ...(modelConfigOption
+        ? [
+            {
+              id: 'model',
+              name: 'Model',
+              type: 'select',
+              category: 'model',
+              currentValue: 'fake-model-a',
+              options: [
+                { value: 'fake-model-a', name: 'Fake Model A' },
+                { value: 'fake-model-b', name: 'Fake Model B' },
+              ],
+            },
+          ]
+        : []),
       {
         id: 'thought_level',
         name: 'Thought Level',
