@@ -15,6 +15,7 @@ import type {
 } from '@agent-mesh/swarm-mcp';
 
 import { applyMemberPreferences, createMemberSession } from './swarm-members.js';
+import { scheduleBoardRefresh } from './swarm-board-file.js';
 import { matchSlotPreference, resolveMemberDefaults } from './swarm-slots.js';
 import type { SwarmHost } from './swarm-host.js';
 import { unbindToken } from './swarm-tokens.js';
@@ -432,5 +433,8 @@ export async function memberSpawn(
     if (released.length > 0) scheduleWakes(host, rt, released);
     host.notifyIdleChanged();
     throw error;
+  } finally {
+    // The roster changed (spawned/ready/failed): refresh the read-only board once, coalesced.
+    scheduleBoardRefresh(host, rt);
   }
 }

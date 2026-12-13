@@ -6,6 +6,7 @@ import type { ManagedWorktree } from '@agent-mesh/worktree-manager';
 import { toAcpPermission } from './permissions.js';
 import type { MeshSessionView } from './service.js';
 import type { SwarmHost } from './swarm-host.js';
+import { recordStructureChange } from './swarm-board-file.js';
 import { applyMemberPreferences } from './swarm-members.js';
 import { createSwarmMcpServerEntry } from './swarm-mcp-gateway.js';
 import { issueMemberToken, unbindToken } from './swarm-tokens.js';
@@ -182,6 +183,14 @@ export async function rolloverMember(
     previousSessionId,
     sessionId: newSessionId,
     timestamp: host.timestamp(),
+  });
+  // A session change is a roster topology change (#9): other members get one short diff line in
+  // their next delta, and the live board is refreshed with the new session/branch.
+  await recordStructureChange(host, rt, {
+    kind: 'rolled_over',
+    memberName: member.name,
+    role: updated.role,
+    adapterId: updated.adapterId,
   });
 
   const resumePrompt = options.resumePrompt?.trim();

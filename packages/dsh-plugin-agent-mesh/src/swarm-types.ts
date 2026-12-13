@@ -310,6 +310,17 @@ export interface SwarmRuntime {
   gateIntents: Map<string, SwarmGateIntentCache>;
   /** Rendered overlay diagnostics already surfaced, so unchanged warnings are not repeated. */
   promptOverlayDiagnostics?: Set<string>;
+  /**
+   * Project-relative path of the read-only live board, injected as a pointer on a member's first
+   * turn only. `null` when the swarm id cannot be mapped inside the project root.
+   */
+  boardRelativePath: string | null;
+  /** Coalescing timer of the live-board writer; `undefined`/`null` means nothing is pending. */
+  boardTimer?: NodeJS.Timeout | null;
+  /** Serialized live-board write chain: every refresh runs after the previous one finished. */
+  boardWriteChain?: Promise<void>;
+  /** Last live-board diagnostic already emitted, so a permanently broken path warns once. */
+  boardLastWarning?: string | null;
   protocolSentSessions: Set<string>;
   pendingHandoffs: Map<string, string>;
   slotPreferences: TrackedSlotPreference[];

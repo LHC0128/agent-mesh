@@ -10,6 +10,7 @@ import {
   assertPostBody,
   computeEpochWakeLimit,
   permissionRank,
+  sanitizeMemberSummary,
   summarizeBriefScope,
   type SwarmBoardMessage,
   type SwarmJoinGroup,
@@ -19,6 +20,8 @@ import {
   type SwarmPlannedWake,
   type SwarmSpawnInput,
   type SwarmSpawnResult,
+  type SwarmStructureEvent,
+  type SwarmStructureEventInput,
   type SwarmTurnEnvelope,
   type SwarmTurnSettleInput,
   type SwarmTurnSettleResult,
@@ -54,6 +57,10 @@ export interface SwarmMemberDeps {
   collectRange(fromSeq: number, toSeq: number): SwarmBoardMessage[];
   findMessageSender(seq: number): string | null | undefined;
   replaySpawn(record: SwarmIntentRecord): SwarmSpawnResult;
+  /** Structure events recorded after `seq` (the member's delivered cursor). */
+  readStructureEventsAfter(seq: number): SwarmStructureEvent[];
+  /** Appends one roster topology change; the caller persists when it decides to. */
+  appendStructureEvent(input: SwarmStructureEventInput): SwarmStructureEvent;
 }
 
 /** Member and join-group operations, split out of the store to keep each transition reviewable. */
@@ -154,6 +161,15 @@ export class SwarmMemberOps {
     };
     this.deps.members.push(member);
     this.deps.membersByName.set(member.name, member);
+    // Record the spawn before fixing the new member's cursor, so the member does not receive
+    // its own spawn in its first delta while every other member does.
+    const spawnEvent = this.deps.appendStructureEvent({
+      kind: 'spawned',
+      memberName: member.name,
+      role: member.role,
+      adapterId: member.adapterId,
+    });
+    member.structureSeenSeq = spawnEvent.seq;
     this.deps.markDirty();
 
     const briefMessage = this.deps.createMessage({
@@ -239,6 +255,8 @@ export class SwarmMemberOps {
       messages: kept.map(cloneMessage),
       foldedCount: folded.length,
       foldedSeqRange: folded.length > 0 ? [folded[0].seq, folded[folded.length - 1].seq] : null,
+      structureEvents: this.deps.readStructureEventsAfter(member.structureSeenSeq ?? 0),
+      structureThroughSeq: this.deps.swarm.structureSeq ?? 0,
     };
   }
 
@@ -248,6 +266,11 @@ export class SwarmMemberOps {
       throw new SwarmError('STATE_CONFLICT', `Member "${name}" is killed.`);
     }
 
+    // The host extracts the summary deterministically from the ACP turn result (0 model calls);
+    // the store is the only place that sanitizes and caps it, so every persisted summary is clean.
+    if (input.summary !== undefined) {
+      member.lastSummary = sanitizeMemberSummary(input.summary);
+    }
     if (input.outcome !== 'failed') {
       this.releaseCompletedOwnedJoinGroups(member);
     }
@@ -345,6 +368,14 @@ export class SwarmMemberOps {
       for (const child of this.deps.members) {
         if (child.spawnedBy === current.name) queue.push(child);
       }
+    }
+    for (const killedMember of killed) {
+      this.deps.appendStructureEvent({
+        kind: 'retired',
+        memberName: killedMember.name,
+        role: killedMember.role,
+        adapterId: killedMember.adapterId,
+      });
     }
     const killedNames = new Set(killed.map((entry) => entry.name));
     for (let i = this.deps.joinGroups.length - 1; i >= 0; i -= 1) {

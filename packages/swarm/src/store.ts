@@ -8,9 +8,12 @@ import {
   SWARM_COORDINATOR_NAME,
   SWARM_MAX_MENTIONS,
   SWARM_STATE_FILE_VERSION,
+  SWARM_STRUCTURE_DETAIL_MAX_CHARS,
+  SWARM_STRUCTURE_EVENT_MAX,
   SwarmError,
   assertJoinGroupId,
   assertPostBody,
+  sanitizeSwarmText,
   type SwarmBoardMessage,
   type SwarmBoardQuery,
   type SwarmBoardStats,
@@ -30,6 +33,8 @@ import {
   type SwarmSpawnInput,
   type SwarmSpawnResult,
   type SwarmStatus,
+  type SwarmStructureEvent,
+  type SwarmStructureEventInput,
   type SwarmTurnEnvelope,
   type SwarmTurnSettleInput,
   type SwarmTurnSettleResult,
@@ -58,6 +63,7 @@ import {
   cloneSkipped,
   cloneSwarm,
   cloneWake,
+  normalizeStructureEvents,
   projectRoster,
   type SwarmBoardMessageInput,
 } from './store-records.js';
@@ -155,6 +161,8 @@ export class SwarmStore {
       collectRange: (fromSeq, toSeq) => store.collectRange(fromSeq, toSeq),
       findMessageSender: (seq) => store.findMessageSender(seq),
       replaySpawn: (record) => store.replaySpawn(record),
+      readStructureEventsAfter: (seq) => store.readStructureEventsAfter(seq),
+      appendStructureEvent: (input) => store.appendStructureEvent(input),
     });
 
     this.boardReads = new SwarmBoardReads({
@@ -211,6 +219,7 @@ export class SwarmStore {
     const state = parsed;
     const store = new SwarmStore(options.filePath, options.now ?? (() => new Date()), options);
     store.swarm = state.swarm;
+    store.normalizeStructureState();
     store.setMembers(state.members ?? []);
     store.edges = state.edges ?? [];
     store.joinGroups = (state.joinGroups ?? []).map(cloneJoinGroup);
@@ -228,6 +237,7 @@ export class SwarmStore {
   ): Promise<SwarmStore> {
     const store = new SwarmStore(options.filePath, options.now ?? (() => new Date()), options);
     store.swarm = legacy.swarm;
+    store.normalizeStructureState();
     store.setMembers(legacy.members ?? []);
     store.edges = legacy.edges ?? [];
     store.joinGroups = [];
@@ -536,6 +546,30 @@ export class SwarmStore {
     return this.memberOps.killMember(name);
   }
 
+  /**
+   * Records one roster topology change (proposal, approval, spawn, pause, resume, retire,
+   * rollover). Public so host workflows that are not part of this store (#3 approvals, #5
+   * pause/retire) can register their transition with zero model calls: every other member's
+   * next turn receives a short structural diff at the tail of its `<swarm_board_delta>`.
+   */
+  async recordStructureEvent(input: SwarmStructureEventInput): Promise<SwarmStructureEvent> {
+    const event = this.appendStructureEvent(input);
+    await this.persist();
+    return event;
+  }
+
+  /** Advances a member's structure cursor after its prompt actually carried the diff. */
+  async markStructureSeen(name: string, seq: number): Promise<SwarmMemberRecord> {
+    const member = this.getMember(name);
+    const target = Number.isFinite(seq) ? Math.max(0, Math.floor(seq)) : 0;
+    if (target <= (member.structureSeenSeq ?? 0)) return cloneMember(member);
+    member.structureSeenSeq = target;
+    member.updatedAt = this.now().toISOString();
+    this.stateDirty = true;
+    await this.persist();
+    return cloneMember(member);
+  }
+
   async refillBudget(extra: number = SWARM_BUDGET_REFILL_DEFAULT): Promise<SwarmSnapshot> {
     if (!Number.isFinite(extra) || extra <= 0) {
       throw new SwarmError('INVALID_REQUEST', 'Budget refill must be a positive number.');
@@ -579,6 +613,54 @@ export class SwarmStore {
 
   private createMessage(input: SwarmBoardMessageInput): SwarmBoardMessage {
     return buildBoardMessage(this.swarm, this.now, input);
+  }
+
+  /**
+   * Restores structure-change state from disk. A missing counter restarts at zero and the head
+   * is re-derived from the retained events, so a torn or hand-edited file can never make
+   * `structureSeq` run backwards (which would make deltas repeat forever).
+   */
+  private normalizeStructureState(): void {
+    const events = normalizeStructureEvents(this.swarm.structureEvents);
+    this.swarm.structureEvents = events;
+    const rawHead = this.swarm.structureSeq;
+    const head = typeof rawHead === 'number' && Number.isFinite(rawHead) ? Math.max(0, Math.floor(rawHead)) : 0;
+    const lastSeq = events.reduce((max, event) => Math.max(max, event.seq), 0);
+    this.swarm.structureSeq = Math.max(head, lastSeq);
+  }
+
+  private appendStructureEvent(input: SwarmStructureEventInput): SwarmStructureEvent {
+    const events = this.swarm.structureEvents ?? [];
+    this.swarm.structureEvents = events;
+    const seq = (this.swarm.structureSeq ?? 0) + 1;
+    // The name is rendered into a prompt line later, so control characters and newlines must
+    // never survive here even if a future caller (#3 proposals) passes something odd.
+    const memberName = sanitizeSwarmText(input.memberName, 64);
+    if (!memberName) {
+      throw new SwarmError('INVALID_REQUEST', 'A structure event needs a non-empty member name.');
+    }
+    const member = this.membersByName.get(memberName);
+    const event: SwarmStructureEvent = {
+      seq,
+      kind: input.kind,
+      memberName,
+      role: input.role ?? member?.role ?? null,
+      adapterId: input.adapterId ?? member?.adapterId ?? null,
+      detail: sanitizeSwarmText(input.detail, SWARM_STRUCTURE_DETAIL_MAX_CHARS),
+      createdAt: this.now().toISOString(),
+    };
+    events.push(event);
+    if (events.length > SWARM_STRUCTURE_EVENT_MAX) {
+      events.splice(0, events.length - SWARM_STRUCTURE_EVENT_MAX);
+    }
+    this.swarm.structureSeq = seq;
+    this.stateDirty = true;
+    return { ...event };
+  }
+
+  private readStructureEventsAfter(seq: number): SwarmStructureEvent[] {
+    const events = this.swarm.structureEvents ?? [];
+    return events.filter((event) => event.seq > seq).map((event) => ({ ...event }));
   }
 
   private appendMessage(message: SwarmBoardMessage): SwarmBoardLogEntry {

@@ -37,6 +37,14 @@ export const SWARM_RATE_LIMIT_MAX_WAKES = 12;
 export const SWARM_EPOCH_WAKE_LIMIT_MIN = 30;
 export const SWARM_EPOCH_WAKE_LIMIT_MAX = 100;
 export const SWARM_BUDGET_REFILL_DEFAULT = 20;
+/** Longest per-turn progress summary persisted on a member (control chars stripped, whitespace collapsed). */
+export const SWARM_LAST_SUMMARY_MAX_CHARS = 200;
+/** Longest optional free-form detail kept on one structure-change event. */
+export const SWARM_STRUCTURE_DETAIL_MAX_CHARS = 120;
+/** Upper bound of retained structure-change events; the oldest are dropped first. */
+export const SWARM_STRUCTURE_EVENT_MAX = 100;
+/** Upper bound of structure-change lines appended to one `<swarm_board_delta>` tail. */
+export const SWARM_BOARD_DELTA_MAX_STRUCTURE_EVENTS = 8;
 /** On-disk state file format written by `SwarmStore` (board messages live in a separate JSONL log). */
 export const SWARM_STATE_FILE_VERSION = 2;
 /** Record version of a single line in the append-only board log. */
@@ -80,6 +88,43 @@ export type SwarmStatus = 'active' | 'paused' | 'needs_attention' | 'closed';
 
 export type SwarmTurnOutcome = 'succeeded' | 'failed' | 'cancelled';
 
+/**
+ * Roster topology change recorded by the host with zero model calls. A member receives the
+ * events that happened after its own cursor as a short tail on its next turn, so the fixed
+ * protocol/charter prefix of the conversation is never rewritten (KV-cache friendly).
+ */
+export const SWARM_STRUCTURE_EVENT_KINDS = [
+  'proposed',
+  'approved',
+  'spawned',
+  'paused',
+  'resumed',
+  'retired',
+  'rolled_over',
+] as const;
+export type SwarmStructureEventKind = (typeof SWARM_STRUCTURE_EVENT_KINDS)[number];
+
+export interface SwarmStructureEvent {
+  /** Monotonic across the swarm; a member's `structureSeenSeq` is its delivered cursor. */
+  seq: number;
+  kind: SwarmStructureEventKind;
+  memberName: string;
+  role: SwarmRole | null;
+  adapterId: string | null;
+  /** Optional short qualifier (already sanitized); line rendering keeps this bounded. */
+  detail: string | null;
+  createdAt: string;
+}
+
+/** Input accepted by `SwarmStore.recordStructureEvent()`; role/adapter default to the member's. */
+export interface SwarmStructureEventInput {
+  kind: SwarmStructureEventKind;
+  memberName: string;
+  role?: SwarmRole | null;
+  adapterId?: string | null;
+  detail?: string | null;
+}
+
 export interface SwarmMemberRecord {
   name: string;
   memberId: string;
@@ -105,6 +150,13 @@ export interface SwarmMemberRecord {
   sessionTurnCount?: number;
   /** Compact one-line summary of the member's brief, used in shared `<swarm_charter>` division maps. */
   scopeSummary?: string | null;
+  /**
+   * Latest clean one-line progress summary derived from the member's last completed turn
+   * (host-side extraction, zero model calls). Rendered into the read-only live board.
+   */
+  lastSummary?: string | null;
+  /** Highest structure-event sequence this member already received in a turn delta. */
+  structureSeenSeq?: number;
   lastError: string | null;
   createdAt: string;
   updatedAt: string;
@@ -174,6 +226,10 @@ export interface SwarmRecord {
   epochWakeLimit: number;
   maxActiveWorkers: number;
   boardHeadSeq: number;
+  /** Last structure-event sequence handed out (bounded ring in `structureEvents`). */
+  structureSeq?: number;
+  /** Bounded log of roster topology changes; older events are dropped past the cap. */
+  structureEvents?: SwarmStructureEvent[];
   createdAt: string;
   updatedAt: string;
 }
@@ -334,12 +390,18 @@ export interface SwarmTurnEnvelope {
   messages: SwarmBoardMessage[];
   foldedCount: number;
   foldedSeqRange: [number, number] | null;
+  /** Topology changes after this member's cursor; rendered as a short tail inside the delta. */
+  structureEvents?: SwarmStructureEvent[];
+  /** Structure sequence the envelope was built from (the cursor to record after delivery). */
+  structureThroughSeq?: number;
 }
 
 export interface SwarmTurnSettleInput {
   outcome: SwarmTurnOutcome;
   hadExternalEvidence?: boolean;
   error?: string | null;
+  /** Raw per-turn progress summary; the store sanitizes and caps it before persisting. */
+  summary?: string | null;
 }
 
 export interface SwarmTurnSettleResult {
@@ -406,6 +468,31 @@ export function summarizeBriefScope(brief: string): string {
   if (!firstLine) return '';
   if (firstLine.length <= SWARM_SCOPE_SUMMARY_MAX_CHARS) return firstLine;
   return `${firstLine.slice(0, SWARM_SCOPE_SUMMARY_MAX_CHARS - 1)}…`;
+}
+
+/**
+ * Normalizes host-extracted text (turn summary, structure detail) for prompt/board rendering:
+ * control characters become spaces, whitespace collapses, and the result is capped. Sanitizing
+ * here (not in the prompt builder) keeps every persisted summary already clean.
+ */
+export function sanitizeSwarmText(
+  raw: string | null | undefined,
+  maxChars: number = SWARM_LAST_SUMMARY_MAX_CHARS,
+): string | null {
+  if (raw === null || raw === undefined) return null;
+  const cleaned = raw
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return null;
+  const limit = Math.max(1, Math.floor(maxChars));
+  if (cleaned.length <= limit) return cleaned;
+  return `${cleaned.slice(0, limit - 1)}…`;
+}
+
+/** Sanitizes one turn's progress summary to `SWARM_LAST_SUMMARY_MAX_CHARS` characters. */
+export function sanitizeMemberSummary(raw: string | null | undefined): string | null {
+  return sanitizeSwarmText(raw, SWARM_LAST_SUMMARY_MAX_CHARS);
 }
 
 export function canonicalPairKey(a: string, b: string): string {
