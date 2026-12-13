@@ -10,7 +10,7 @@ import { MeshConversation } from './components/conversation.js';
 import { displayAdapterName } from './marks.js';
 import type { AmAskResponse } from './ui-models.js';
 import type { AmRightPanePatch } from './ui-composer-types.js';
-import { RIGHT_TAB_ID } from './theme.js';
+import { BOARD_PANEL_KEY, RIGHT_TAB_ID } from './theme.js';
 import type { SessionBindingSummary } from './contracts.js';
 export let takeoverDispose: (() => void) | null | undefined = null;
 
@@ -712,5 +712,23 @@ export function openRightPane(options: AmRightPanePatch = {}): string {
     return '当前界面没有可用的右侧面板。';
   } catch (error) {
     return describeError(error, '打开右侧面板失败');
+  }
+}
+
+
+/**
+ * Ask the host to show the plugin's full-canvas page (the "放大" affordance of the work graph).
+ * When the layout service is missing the dock stays the only surface reachable from here, so the
+ * caller keeps working instead of pretending a page opened.
+ */
+export function openBoardPage(): boolean {
+  const layout = getLayoutService();
+  if (typeof layout?.selectPanel !== 'function') return false;
+  try {
+    layout.selectPanel(BOARD_PANEL_KEY);
+    return true;
+  } catch (error) {
+    store.setError(describeError(error, '打开全屏协同页失败'));
+    return false;
   }
 }

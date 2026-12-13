@@ -184,6 +184,8 @@ export async function start(
     turnNativeSubagentSpawns: new Map(),
     unblockingWait: new Set(),
     turns: new Set(),
+    pausingMembers: new Set(),
+    gates: new Map(),
     restores: [],
     lastBudgetKey: '',
     closing: false,
@@ -259,6 +261,7 @@ async function abandonRuntime(
   rt.nativeSubagentBalance.clear();
   rt.turnNativeSubagentSpawns.clear();
   rt.unblockingWait.clear();
+  rt.pausingMembers.clear();
   for (const token of Array.from(rt.tokens)) unbindToken(host, token);
   rt.tokens.clear();
   host.runtimes.delete(rt.id);
@@ -378,7 +381,9 @@ async function performShutdown(
       }
     })();
     if (member?.worktreePath) keptWorktrees.push(member.worktreePath);
-    if (memberName === SWARM_COORDINATOR_NAME) continue;
+    // The host entry conversation owns a normally started coordinator; a cold-resumed
+    // coordinator session was spawned by this runtime, so shutdown must close it too.
+    if (memberName === SWARM_COORDINATOR_NAME && !rt.coldResumedAt) continue;
     closes.push(
       host.service.closeSession(sessionId).then(
         () => {
@@ -406,6 +411,8 @@ async function performShutdown(
   rt.nativeSubagentBalance.clear();
   rt.turnNativeSubagentSpawns.clear();
   rt.unblockingWait.clear();
+  rt.pausingMembers.clear();
+  rt.gates.clear();
   await slotCleanup;
 
   // The final roster view (every state after the closes) must reach disk before the store closes;

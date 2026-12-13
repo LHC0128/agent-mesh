@@ -104,6 +104,11 @@ export interface SwarmHostSpawnInput {
   reasoningEffort?: string | null;
   permission?: SwarmPermission;
   workspaceMode?: SwarmWorkspaceMode;
+  /**
+   * Parent the new member is spawned by (defaults to the coordinator). The node card's
+   * "+ 子节点" action prefills it so the graph keeps its auto-layered parent → child edges.
+   */
+  spawnedBy?: string;
   idempotencyKey?: string;
 }
 
@@ -202,6 +207,41 @@ export interface SwarmRetireResult {
   keptWorktrees: string[];
 }
 
+/**
+ * Last deterministic WorktreeGate run of one member, kept in the *runtime* only (never on the
+ * persisted member record): a state file must not be able to fake a passed gate. The node card
+ * shows its green badge only when `passed` and the member's worktree still holds unmerged work.
+ */
+export interface SwarmMemberGate {
+  /** Board post kind the gate verified (review_request / result). */
+  kind: SwarmPostKind;
+  passed: boolean;
+  durationMs: number;
+  failedCommand: string | null;
+  /** Files the gate saw as modified/untracked in the member's worktree. */
+  changedFiles: number;
+  /** Uncommitted files or commits after the worktree base: the work still needs a diff/merge. */
+  unmerged: boolean;
+  at: string;
+}
+
+/** Outcome of the single-member pause/resume control plane. */
+export interface SwarmPauseResult {
+  swarmId: string;
+  member: SwarmMemberRecord;
+  /** True when a running ACP turn was cancelled before the member was stopped. */
+  cancelledTurn: boolean;
+  /** resume only: a wake was scheduled because an undelivered message is still pending. */
+  wakeScheduled: boolean;
+  /**
+   * Cold resume only: the ACP session the explicit operator resume started (a resumed node that
+   * came back from an interrupted state file owns no session until this action connects it).
+   */
+  sessionId?: string;
+  worktreePath?: string | null;
+  branch?: string | null;
+}
+
 export interface SwarmDetailView {
   swarm: SwarmRecord;
   members: SwarmMemberRecord[];
@@ -212,6 +252,41 @@ export interface SwarmDetailView {
   pendingRestores: SwarmPendingRestore[];
   coordinatorSessionId: string;
   filePath: string;
+  /** Worktree health captured by explicit cold resume, keyed by member name. */
+  worktreeHealth?: Record<string, SwarmWorktreeHealth>;
+  /** Present only on a runtime mounted by explicit cold resume from an interrupted state file. */
+  coldResume?: SwarmColdResumeView;
+  /**
+   * Members whose last WorktreeGate passed while their worktree still has unmerged work, keyed by
+   * member name. Runtime state only; absent for swarms without `verifyCommands`.
+   */
+  gates?: Record<string, SwarmMemberGate>;
+}
+
+/** Health of one member's on-disk worktree at cold-resume time. */
+export type SwarmWorktreeHealthState = 'ok' | 'missing' | 'invalid';
+
+export interface SwarmWorktreeHealth {
+  state: SwarmWorktreeHealthState;
+  /** Operator-facing diagnostic; null only for `ok`. */
+  message: string | null;
+}
+
+/** Zero-ACP mount of an interrupted swarm: what was normalized, never which model ran. */
+export interface SwarmColdResumeView {
+  /** ISO timestamp of the explicit operator resume. */
+  resumedAt: string;
+  /** Old ACP session attempts moved into `sessionHistory` (none reopened). */
+  archivedSessions: number;
+}
+
+/** Result of lazily starting one recovered member's ACP session (explicit operator action). */
+export interface SwarmColdMemberResumeResult {
+  swarmId: string;
+  member: SwarmMemberRecord;
+  sessionId: string;
+  worktreePath: string | null;
+  branch: string | null;
 }
 
 /**
@@ -248,6 +323,9 @@ export type SwarmEvent =
       members: SwarmMemberRecord[];
       budget: SwarmSnapshot['budget'];
       coordinatorSessionId: string;
+      /** Cold resume only: worktree diagnostics and the zero-ACP mount marker. */
+      worktreeHealth?: Record<string, SwarmWorktreeHealth>;
+      coldResume?: SwarmColdResumeView;
       timestamp: string;
     }
   | {
@@ -390,10 +468,27 @@ export interface SwarmRuntime {
   turnNativeSubagentSpawns: Map<string, Set<string>>;
   unblockingWait: Set<string>;
   turns: Set<Promise<void>>;
+  /** Members with a pause in flight: wake scheduling and turn claiming are frozen meanwhile. */
+  pausingMembers: Set<string>;
+  /** Last deterministic gate per member (runtime only, never persisted). */
+  gates: Map<string, SwarmMemberGate>;
   restores: SwarmPendingRestore[];
   lastBudgetKey: string;
   closing: boolean;
   shutdownPromise?: Promise<SwarmShutdownResult>;
+  /** Set only by explicit cold resume: this runtime was mounted from an interrupted state file. */
+  coldResumedAt?: string;
+  /** Old session attempts archived by that cold resume (displayed on the detail view). */
+  coldResumeArchivedSessions?: number;
+  /** Members an explicit operator action may start a fresh ACP session for. Never automatic. */
+  coldResumedMembers?: Set<string>;
+  /**
+   * Members normalized from a pending proposal: their brief never reached the board before the
+   * crash, so the explicit resume publishes it first (equivalent to the #3 approve-and-start path).
+   */
+  coldResumePendingBriefs?: Set<string>;
+  /** Worktree health captured at cold resume, keyed by member name. */
+  worktreeHealth?: Map<string, SwarmWorktreeHealth>;
 }
 
 export interface SwarmServiceOptions {

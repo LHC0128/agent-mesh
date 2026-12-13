@@ -185,6 +185,29 @@ export async function handleSwarmRoutes(
     return true;
   }
 
+  // Explicit cold resume: mounts an interrupted state file with zero ACP/zero prompts.
+  const recoveredResumeMatch =
+    /^\/agent-mesh\/api\/swarms\/recovered\/([^/]+)\/resume$/.exec(pathname);
+  if (recoveredResumeMatch && method === 'POST') {
+    if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
+    const swarmId = decodePathSegment(recoveredResumeMatch[1], 'swarm id');
+    const detail = await swarmService.resumeRecoveredSwarm(swarmId);
+    sendJson(res, 200, detail);
+    return true;
+  }
+
+  // Same lazy member start, addressed through the recovered route for clients that only know the
+  // interrupted id. After the mount above the swarm is live, so both paths hit one implementation.
+  const recoveredMemberResumeMatch =
+    /^\/agent-mesh\/api\/swarms\/recovered\/([^/]+)\/members\/([^/]+)\/resume$/.exec(pathname);
+  if (recoveredMemberResumeMatch && method === 'POST') {
+    if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
+    const swarmId = decodePathSegment(recoveredMemberResumeMatch[1], 'swarm id');
+    const memberName = decodePathSegment(recoveredMemberResumeMatch[2], 'member name');
+    sendJson(res, 200, await swarmService.resumeColdMember(swarmId, memberName));
+    return true;
+  }
+
   const swarmDetailMatch = /^\/agent-mesh\/api\/swarms\/([^/]+)$/.exec(pathname);
   if (swarmDetailMatch && method === 'GET') {
     if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
@@ -365,6 +388,8 @@ export async function handleSwarmRoutes(
       adapterId: requiredString(body, 'adapterId'),
       brief: requiredString(body, 'brief'),
       ...(optionalString(body, 'name') ? { name: optionalString(body, 'name') } : {}),
+      // "+ 子节点" prefills the parent; omitted keeps the historical coordinator parent.
+      ...(optionalString(body, 'spawnedBy') ? { spawnedBy: optionalString(body, 'spawnedBy') } : {}),
       ...(optionalString(body, 'model') ? { model: optionalString(body, 'model') } : {}),
       ...(optionalString(body, 'reasoningEffort')
         ? { reasoningEffort: optionalString(body, 'reasoningEffort') }
@@ -376,6 +401,24 @@ export async function handleSwarmRoutes(
         : {}),
     });
     sendJson(res, 201, spawned);
+    return true;
+  }
+
+  const swarmPauseMatch = /^\/agent-mesh\/api\/swarms\/([^/]+)\/members\/([^/]+)\/(pause|resume)$/.exec(
+    pathname,
+  );
+  if (swarmPauseMatch && method === 'POST') {
+    if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
+    const swarmId = decodePathSegment(swarmPauseMatch[1], 'swarm id');
+    const memberName = decodePathSegment(swarmPauseMatch[2], 'member name');
+    const action = swarmPauseMatch[3];
+    // Both actions are idempotent in one direction only; the store decides, and a coordinator
+    // target is a structured 400 (INVALID_REQUEST) instead of a silent no-op.
+    const result =
+      action === 'resume'
+        ? await swarmService.resumeMember(swarmId, memberName)
+        : await swarmService.pauseMember(swarmId, memberName);
+    sendJson(res, 200, result);
     return true;
   }
 
@@ -440,5 +483,9 @@ export async function handleSwarmRoutes(
     sendJson(res, 200, result);
     return true;
   }
+
+  // NOTE: `/swarms/:id/members/:name/resume` is owned by the #5 pause/resume route above; that
+  // handler also starts the ACP session of a cold-resumed node (see swarm-pause.ts), so a single
+  // operator action serves both panes without a second resume endpoint.
   return false;
 }

@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { AgentMeshService, SwarmService, apply } from '../dist/index.js';
+import { AgentMeshService, SwarmService, apply, registerDshWebPanel } from '../dist/index.js';
 
 const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -1340,6 +1340,413 @@ test('a member with no explicit preference inherits the adapter/global defaults 
         .map((record) => record.value),
       ['high'],
       'the inherited reasoning effort is applied through session/set_config_option',
+    );
+  } finally {
+    await harness.dispose();
+  }
+});
+
+/** Wires the real swarm routes behind an http.server so HTTP status codes are exercised end to end. */
+async function startPanelServer(harness) {
+  const exactRoutes = new Map();
+  const prefixRoutes = new Map();
+  const disposers = [];
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const exact = exactRoutes.get(url.pathname);
+    if (exact) {
+      await exact.handler(req, res);
+      return;
+    }
+    for (const [prefix, route] of prefixRoutes) {
+      if (url.pathname.startsWith(prefix)) {
+        await route.handler(req, res);
+        return;
+      }
+    }
+    res.writeHead(404).end('not found');
+  });
+  const webServer = {
+    register(route) {
+      const table = route.kind === 'exact' ? exactRoutes : prefixRoutes;
+      table.set(route.path, route);
+      return () => table.delete(route.path);
+    },
+  };
+  const ctx = {
+    webServer,
+    logger: { warn() {} },
+    on() {
+      return () => {};
+    },
+    inject() {
+      return () => {};
+    },
+  };
+  disposers.push(...registerDshWebPanel(ctx, harness.service, { configFile: null }, harness.swarm));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    baseUrl: `http://127.0.0.1:${server.address().port}`,
+    post(path, body = {}) {
+      return fetch(`${this.baseUrl}${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    },
+    async dispose() {
+      for (const dispose of disposers) dispose();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+test('pausing a working member cancels its ACP turn, stops it and blocks every later wake', async () => {
+  const harness = await createHarness();
+  try {
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'auto_allow',
+    });
+    const started = await harness.swarm.start({
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'pause control plane\nNATIVE_TOOL@coordinator',
+      allowedAdapters: ['coord', 'worker'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+
+    // Host-side spawn (no idle wait): the point is to pause the member *while* its turn runs.
+    await harness.swarm.spawnMember(started.swarm.id, {
+      adapterId: 'worker',
+      name: 'w1',
+      brief: 'long running work\nSLEEP_MS@w1:5000',
+      permission: 'workspace_full',
+      workspaceMode: 'inherit',
+    });
+    const worker = await waitFor(
+      async () =>
+        harness.swarm
+          .detail(started.swarm.id)
+          .members.find((member) => member.name === 'w1' && member.sessionId),
+      { label: 'the worker session' },
+    );
+    const workerAcpSessionId = harness.service.getSession(worker.sessionId).session.acpSessionId;
+    // The pause must land while the turn is really running, otherwise "cancel first" proves nothing.
+    await waitFor(
+      async () =>
+        (await harness.logs()).find(
+          (record) => record.type === 'prompt' && record.sessionId === workerAcpSessionId,
+        ),
+      { label: 'the worker turn to start' },
+    );
+    assert.equal(harness.swarm.detail(started.swarm.id).members.find((m) => m.name === 'w1').state, 'working');
+
+    const paused = await harness.swarm.pauseMember(started.swarm.id, 'w1');
+    assert.equal(paused.member.state, 'stopped', 'a paused member is stopped');
+    assert.equal(paused.cancelledTurn, true, 'the in-flight ACP turn must be cancelled before the state flips');
+    assert.equal(
+      harness.swarm.detail(started.swarm.id).members.find((m) => m.name === 'w1').state,
+      'stopped',
+    );
+    await waitFor(
+      async () =>
+        (await harness.logs()).find(
+          (record) => record.type === 'cancel' && record.sessionId === workerAcpSessionId,
+        ),
+      { label: 'the ACP session/cancel of the paused member' },
+    );
+    assert.ok(
+      harness.events.some(
+        (event) =>
+          event.type === 'swarm_member_state' &&
+          event.member.name === 'w1' &&
+          event.member.state === 'stopped',
+      ),
+      'the stop is streamed as the existing member_state event',
+    );
+
+    // A mention that arrives while the member is paused must arm no wake at all.
+    await harness.swarm.send(started.swarm.id, {
+      body: 'new task for the paused member',
+      mentions: ['w1'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+    const pausedPrompts = (await harness.logs()).filter(
+      (record) => record.type === 'prompt' && record.sessionId === workerAcpSessionId,
+    );
+    assert.equal(pausedPrompts.length, 1, 'a stopped member must never be woken by a board post');
+
+    const swarmRecord = harness.swarm.detail(started.swarm.id).swarm;
+    assert.ok(
+      (swarmRecord.structureEvents ?? []).some(
+        (event) => event.kind === 'paused' && event.memberName === 'w1',
+      ),
+      'the pause is recorded as a #9 structure event',
+    );
+
+    // Idempotent: a double click on 暂停 keeps the same state and cancels nothing.
+    const again = await harness.swarm.pauseMember(started.swarm.id, 'w1');
+    assert.equal(again.member.state, 'stopped');
+    assert.equal(again.cancelledTurn, false);
+
+    // Resume continues from the suspended cursor: the undelivered message wakes the member once.
+    const resumed = await harness.swarm.resumeMember(started.swarm.id, 'w1');
+    assert.equal(resumed.member.state, 'waiting');
+    assert.equal(resumed.wakeScheduled, true, 'an undelivered message must re-arm exactly one wake');
+    await harness.swarm.idle(started.swarm.id);
+    const resumedPrompts = (await harness.logs()).filter(
+      (record) => record.type === 'prompt' && record.sessionId === workerAcpSessionId,
+    );
+    assert.equal(resumedPrompts.length, 2, 'the paused backlog is delivered on resume');
+    assert.ok(resumedPrompts[1].text.includes('new task for the paused member'));
+    assert.ok(
+      harness.swarm.detail(started.swarm.id).swarm.structureEvents.some(
+        (event) => event.kind === 'resumed' && event.memberName === 'w1',
+      ),
+      'the resume is recorded as a #9 structure event',
+    );
+    assert.equal(
+      harness.swarm.detail(started.swarm.id).members.find((m) => m.name === 'w1').state,
+      'waiting',
+    );
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('pause/resume fail closed for the coordinator, an unknown member, a killed member and a non-paused resume', async () => {
+  const harness = await createHarness();
+  try {
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'auto_allow',
+    });
+    const started = await harness.swarm.start({
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'pause guards\nNATIVE_TOOL@coordinator',
+      allowedAdapters: ['coord', 'worker'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+    const swarmId = started.swarm.id;
+
+    await assert.rejects(
+      () => harness.swarm.pauseMember(swarmId, 'coordinator'),
+      (error) => error.code === 'INVALID_REQUEST' && /coordinator/.test(error.message),
+      'the operator entry conversation must never be paused',
+    );
+    await assert.rejects(
+      () => harness.swarm.resumeMember(swarmId, 'coordinator'),
+      (error) => error.code === 'INVALID_REQUEST',
+    );
+    await assert.rejects(
+      () => harness.swarm.pauseMember(swarmId, 'ghost'),
+      (error) => error.code === 'NOT_FOUND',
+    );
+
+    const worker = await harness.swarm.spawnMember(swarmId, {
+      adapterId: 'worker',
+      name: 'w1',
+      brief: 'idle worker',
+      permission: 'workspace_full',
+      workspaceMode: 'inherit',
+    });
+    assert.ok(worker && worker.name === 'w1');
+    await harness.swarm.idle(swarmId);
+
+    await assert.rejects(
+      () => harness.swarm.resumeMember(swarmId, 'w1'),
+      (error) => error.code === 'STATE_CONFLICT',
+      'resuming a member that was never paused is a state conflict, not a silent no-op',
+    );
+
+    await harness.swarm.pauseMember(swarmId, 'w1');
+    await harness.swarm.retireMember(swarmId, 'w1');
+    await assert.rejects(
+      () => harness.swarm.pauseMember(swarmId, 'w1'),
+      (error) => error.code === 'STATE_CONFLICT',
+      'a killed member is terminal',
+    );
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('pause/resume HTTP routes reuse the same state machine with fail-closed status codes', async () => {
+  const harness = await createHarness();
+  let panel;
+  try {
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'auto_allow',
+    });
+    const started = await harness.swarm.start({
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'pause routes\nNATIVE_TOOL@coordinator',
+      allowedAdapters: ['coord', 'worker'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+    const swarmId = started.swarm.id;
+    const base = `/agent-mesh/api/swarms/${swarmId}/members`;
+
+    await harness.swarm.spawnMember(swarmId, {
+      adapterId: 'worker',
+      name: 'w1',
+      brief: 'idle worker',
+      permission: 'workspace_full',
+      workspaceMode: 'inherit',
+    });
+    await harness.swarm.idle(swarmId);
+    panel = await startPanelServer(harness);
+
+    const unknown = await panel.post(`${base}/ghost/pause`);
+    assert.equal(unknown.status, 404, 'an unknown member is a 404');
+    assert.equal((await unknown.json()).code, 'NOT_FOUND');
+
+    const coordinatorPause = await panel.post(`${base}/coordinator/pause`);
+    assert.equal(coordinatorPause.status, 400, 'the coordinator pause is a structured 400');
+    assert.equal((await coordinatorPause.json()).code, 'INVALID_REQUEST');
+
+    const nonPausedResume = await panel.post(`${base}/w1/resume`);
+    assert.equal(nonPausedResume.status, 409, 'resuming a running member is a state conflict');
+
+    const pause = await panel.post(`${base}/w1/pause`);
+    assert.equal(pause.status, 200);
+    const paused = await pause.json();
+    assert.equal(paused.member.state, 'stopped');
+    assert.equal(paused.cancelledTurn, false);
+
+    const resume = await panel.post(`${base}/w1/resume`);
+    assert.equal(resume.status, 200);
+    assert.equal((await resume.json()).member.state, 'waiting');
+
+    await harness.swarm.retireMember(swarmId, 'w1');
+    const killed = await panel.post(`${base}/w1/pause`);
+    assert.equal(killed.status, 409, 'a killed member cannot be paused');
+    assert.equal((await killed.json()).code, 'STATE_CONFLICT');
+  } finally {
+    if (panel) await panel.dispose();
+    await harness.dispose();
+  }
+});
+
+test('a passed worktree gate with unmerged work is exposed as detail evidence, never as a member field', async () => {
+  const harness = await createHarness();
+  try {
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'auto_allow',
+    });
+    const started = await harness.swarm.start({
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'gate evidence\nNATIVE_TOOL@coordinator',
+      allowedAdapters: ['coord', 'worker'],
+      verifyCommands: ['node -e "1"'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+
+    const worker = await spawnWorker(harness, started.swarm.id, {
+      name: 'w1',
+      brief: 'idle work',
+      workspaceMode: 'worktree',
+    });
+    await harness.swarm.idle(started.swarm.id);
+    assert.ok(worker.worktreePath, 'the worker must own an isolated worktree');
+    await fs.writeFile(path.join(worker.worktreePath, 'pending-change.txt'), 'needs merge\n', 'utf8');
+
+    await harness.swarm.send(started.swarm.id, {
+      body: 'SWARM_CALL@w1:swarm_post:{"idempotency_key":"result-w1","kind":"result","body":"work is done","mentions":["coordinator"]}',
+      mentions: ['w1'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+
+    const detail = harness.swarm.detail(started.swarm.id);
+    const gate = detail.gates?.w1;
+    assert.ok(gate, 'the gate evidence must reach the detail view');
+    assert.equal(gate.passed, true);
+    assert.equal(gate.unmerged, true, 'the worktree still holds work that needs a diff/merge');
+    assert.ok(gate.changedFiles >= 1);
+    assert.equal(gate.kind, 'result');
+
+    const memberRecord = detail.members.find((member) => member.name === 'w1');
+    assert.equal('gates' in memberRecord, false, 'gate evidence must not become a member field');
+    const stateRaw = await fs.readFile(detail.filePath, 'utf8');
+    assert.equal(stateRaw.includes('unmerged'), false, 'gate evidence is never persisted');
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('host spawn accepts spawnedBy so a node card can add a child at depth 2', async () => {
+  const harness = await createHarness();
+  try {
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'auto_allow',
+    });
+    const started = await harness.swarm.start({
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'child nodes\nNATIVE_TOOL@coordinator',
+      allowedAdapters: ['coord', 'worker'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+    const swarmId = started.swarm.id;
+
+    const parent = await harness.swarm.spawnMember(swarmId, {
+      adapterId: 'worker',
+      name: 'w1',
+      brief: 'parent work',
+      permission: 'workspace_full',
+      workspaceMode: 'inherit',
+    });
+    assert.equal(parent.spawnedBy, 'coordinator');
+
+    const child = await harness.swarm.spawnMember(swarmId, {
+      adapterId: 'worker',
+      name: 'w1-child',
+      brief: 'child work',
+      permission: 'workspace_full',
+      workspaceMode: 'inherit',
+      spawnedBy: 'w1',
+    });
+    assert.equal(child.spawnedBy, 'w1');
+    assert.equal(child.depth, 2, 'a child of a depth-1 member is depth 2');
+
+    await assert.rejects(
+      () =>
+        harness.swarm.spawnMember(swarmId, {
+          adapterId: 'worker',
+          name: 'too-deep',
+          brief: 'depth limit',
+          permission: 'workspace_full',
+          workspaceMode: 'inherit',
+          spawnedBy: 'w1-child',
+        }),
+      (error) => error.code === 'DEPTH_LIMIT',
+      'depth 2 can never spawn another member',
+    );
+    await assert.rejects(
+      () =>
+        harness.swarm.spawnMember(swarmId, {
+          adapterId: 'worker',
+          name: 'orphan',
+          brief: 'unknown parent',
+          permission: 'workspace_full',
+          workspaceMode: 'inherit',
+          spawnedBy: 'ghost',
+        }),
+      (error) => error.code === 'NOT_FOUND',
+    );
+    await harness.swarm.idle(swarmId);
+    const members = harness.swarm.detail(swarmId).members;
+    assert.equal(
+      members.find((member) => member.name === 'w1-child').spawnedBy,
+      'w1',
+      'the parent edge is kept so the graph stays layered by actual spawns',
     );
   } finally {
     await harness.dispose();
