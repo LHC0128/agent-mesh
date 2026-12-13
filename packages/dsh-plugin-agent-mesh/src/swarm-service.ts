@@ -26,6 +26,7 @@ import {
 } from './swarm-mcp-gateway.js';
 import type { SwarmHost } from './swarm-host.js';
 import { memberPost, memberReadBoard, memberSpawn, memberStatus, resolveMemberToken } from './swarm-member-tools.js';
+import { pauseMember, resumeMember } from './swarm-pause.js';
 import {
   approveProposals,
   discardProposals,
@@ -65,6 +66,7 @@ import {
   type SwarmMcpLogRecord,
   type SwarmMemberVersionsView,
   type SwarmMemberVersionTranscript,
+  type SwarmPauseResult,
   type SwarmPendingRestore,
   type SwarmRetireResult,
   type SwarmRolloverOptions,
@@ -90,8 +92,10 @@ export type {
   SwarmHostPostInput,
   SwarmHostSpawnInput,
   SwarmMcpLogRecord,
+  SwarmMemberGate,
   SwarmMemberVersionsView,
   SwarmMemberVersionTranscript,
+  SwarmPauseResult,
   SwarmPendingRestore,
   SwarmRestoreFailure,
   SwarmRetireResult,
@@ -350,6 +354,8 @@ export class SwarmService implements SessionMcpProvider {
       pendingRestores: [...rt.restores],
       coordinatorSessionId: rt.coordinatorSessionId,
       filePath: rt.filePath,
+      // Runtime-only gate evidence: never persisted on the member, so a state file cannot fake it.
+      ...(rt.gates.size > 0 ? { gates: Object.fromEntries(rt.gates) } : {}),
     };
   }
 
@@ -449,13 +455,25 @@ export class SwarmService implements SessionMcpProvider {
       input.permission ??
       (swarm.permissionCeiling === 'read_only' ? 'read_only' : defaults.permission);
 
+    // "+ 子节点": the operator picks the parent node on the work graph. The parent is validated
+    // exactly like a coordinator spawn (it must exist, be alive and be below the depth ceiling),
+    // and the existing memberSpawn flow performs the spawn: no second spawn channel is created.
+    const spawnedBy = (input.spawnedBy ?? '').trim() || SWARM_COORDINATOR_NAME;
+    const parent = rt.store.getMember(spawnedBy);
+    if (parent.depth >= 2) {
+      throw new SwarmError(
+        'DEPTH_LIMIT',
+        `Member "${parent.name}" is at depth 2 and cannot spawn further members.`,
+      );
+    }
+
     return memberSpawn(
       this.host,
       {
         swarmId: rt.id,
-        memberName: SWARM_COORDINATOR_NAME,
-        role: 'coordinator',
-        depth: 0,
+        memberName: parent.name,
+        role: parent.role,
+        depth: parent.depth,
       },
       {
         name,
@@ -468,6 +486,19 @@ export class SwarmService implements SessionMcpProvider {
         idempotency_key: input.idempotencyKey?.trim() || `host-spawn-${randomUUID()}`,
       },
     );
+  }
+
+  /**
+   * Stops one member: cancels its running ACP turn, waits for the turn to settle, then records
+   * `stopped` so every later wake is skipped. The coordinator is refused (INVALID_REQUEST).
+   */
+  async pauseMember(swarmId: string, memberName: string): Promise<SwarmPauseResult> {
+    return pauseMember(this.host, swarmId, memberName);
+  }
+
+  /** Returns a paused member to `waiting` and re-arms one wake when a message is still pending. */
+  async resumeMember(swarmId: string, memberName: string): Promise<SwarmPauseResult> {
+    return resumeMember(this.host, swarmId, memberName);
   }
 
   /** Switches the operator autonomy gate; later swarm_spawn calls honour the new mode. */

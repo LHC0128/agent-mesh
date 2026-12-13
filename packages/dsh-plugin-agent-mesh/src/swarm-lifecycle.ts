@@ -184,6 +184,8 @@ export async function start(
     turnNativeSubagentSpawns: new Map(),
     unblockingWait: new Set(),
     turns: new Set(),
+    pausingMembers: new Set(),
+    gates: new Map(),
     restores: [],
     lastBudgetKey: '',
     closing: false,
@@ -259,6 +261,7 @@ async function abandonRuntime(
   rt.nativeSubagentBalance.clear();
   rt.turnNativeSubagentSpawns.clear();
   rt.unblockingWait.clear();
+  rt.pausingMembers.clear();
   for (const token of Array.from(rt.tokens)) unbindToken(host, token);
   rt.tokens.clear();
   host.runtimes.delete(rt.id);
@@ -406,6 +409,8 @@ async function performShutdown(
   rt.nativeSubagentBalance.clear();
   rt.turnNativeSubagentSpawns.clear();
   rt.unblockingWait.clear();
+  rt.pausingMembers.clear();
+  rt.gates.clear();
   await slotCleanup;
 
   // The final roster view (every state after the closes) must reach disk before the store closes;
