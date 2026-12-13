@@ -45,6 +45,19 @@ const DESTRUCTIVE_BOOL_KEYS = new Set([
 ]);
 const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', '.tmp', 'bench']);
 
+/**
+ * A nested checkout is a Git worktree: `.git` there is a file pointing at the real git dir. Its
+ * AGENTS.md/CLAUDE.md are copies of this checkout's rules, so scanning them reports the same rule
+ * surface twice — and makes any session that works in a worktree break the gate.
+ */
+function isNestedWorktree(abs) {
+  try {
+    return fs.statSync(path.join(abs, '.git')).isFile();
+  } catch {
+    return false;
+  }
+}
+
 function toPosix(p) {
   return p.split(path.sep).join('/');
 }
@@ -55,7 +68,7 @@ function walk(absDir, accept) {
   for (const entry of fs.readdirSync(absDir, { withFileTypes: true })) {
     const abs = path.join(absDir, entry.name);
     if (entry.isDirectory()) {
-      if (SKIP_DIRS.has(entry.name)) continue;
+      if (SKIP_DIRS.has(entry.name) || isNestedWorktree(abs)) continue;
       out.push(...walk(abs, accept));
     } else if (accept(entry.name)) {
       out.push(abs);
