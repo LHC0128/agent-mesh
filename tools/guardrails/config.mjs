@@ -87,6 +87,9 @@ export const ROOT_MARKDOWN_ALLOWLIST = ['AGENTS.md', 'CLAUDE.md', 'README.md', '
 export const AI_RULE_SURFACE = {
   'AGENTS.md': 2600,
   'CLAUDE.md': 700,
+  // The project verification skill is an AI-facing runtime recipe, not a second rule book; the
+  // budget keeps it from growing into one. Behavior belongs in code/tests, not in this file.
+  '.agents/skills/verify-agent-mesh/SKILL.md': 7000,
 };
 
 /** Root commands docs may advertise; the only supported entry point. */

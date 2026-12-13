@@ -336,6 +336,7 @@ expectClean(
     ruleFiles: [
       { rel: 'AGENTS.md', text: 'pnpm check' },
       { rel: 'CLAUDE.md', text: 'see AGENTS.md' },
+      { rel: '.agents/skills/verify-agent-mesh/SKILL.md', text: 'verification recipe' },
     ],
     rootDocs: [
       { rel: 'AGENTS.md', text: 'pnpm check' },
