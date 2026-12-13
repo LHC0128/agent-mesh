@@ -1,0 +1,112 @@
+/**
+ * Single-member pause/resume control plane (#5). One operator click must be able to stop one
+ * working node without touching the rest of the swarm: the running ACP turn is cancelled first,
+ * the kernel state is set to `stopped` afterwards, and every wake path is frozen for the member
+ * while that happens, so a cancelled turn's own requeue can never resurrect it.
+ */
+import { SWARM_COORDINATOR_NAME, SwarmError, type SwarmMemberRecord } from '@agent-mesh/swarm';
+
+import { scheduleBoardRefresh } from './swarm-board-file.js';
+import type { SwarmHost } from './swarm-host.js';
+import { emitMember, scheduleWake } from './swarm-turns.js';
+import type { SwarmPauseResult, SwarmRuntime } from './swarm-types.js';
+import { requireRuntime } from './swarm-util.js';
+
+function requirePausableRuntime(host: SwarmHost, swarmId: string): SwarmRuntime {
+  const rt = requireRuntime(host.runtimes, swarmId);
+  if (rt.closing || host.isDisposed()) {
+    throw new SwarmError('STATE_CONFLICT', `Swarm ${swarmId} is closing.`);
+  }
+  return rt;
+}
+
+/** Clears one member's pending wake timer; returns true when a timer was actually removed. */
+function clearMemberWake(host: SwarmHost, rt: SwarmRuntime, memberName: string): boolean {
+  const entry = rt.timers.get(memberName);
+  if (!entry) return false;
+  clearTimeout(entry.timer);
+  rt.timers.delete(memberName);
+  host.notifyIdleChanged();
+  return true;
+}
+
+/**
+ * Pauses one worker/helper. Ordering is the whole point: cancel the running turn and wait for it
+ * to settle *before* the state flips, because `endTurn` of a cancelled turn recomputes
+ * queued/waiting and would otherwise overwrite the stop (and re-arm a wake).
+ */
+export async function pauseMember(
+  host: SwarmHost,
+  swarmId: string,
+  memberName: string,
+): Promise<SwarmPauseResult> {
+  const rt = requirePausableRuntime(host, swarmId);
+  const member = rt.store.getMember(memberName);
+  assertControllable(member, 'paused');
+  if (member.state === 'stopped') {
+    return { swarmId: rt.id, member, cancelledTurn: false, wakeScheduled: false };
+  }
+  if (member.state === 'spawning') {
+    throw new SwarmError(
+      'STATE_CONFLICT',
+      `Member "${memberName}" is still starting its ACP session; pause it once it is ready.`,
+    );
+  }
+
+  // Freeze this member synchronously: a wake timer that fires from here on must not start a turn
+  // between the cancel and the state write.
+  rt.pausingMembers.add(memberName);
+  const cancelledTurn = rt.inFlight.has(memberName);
+  try {
+    clearMemberWake(host, rt, memberName);
+    // Cancels the in-flight ACP turn (if any) and waits for its turn promise to settle.
+    await host.waitForMemberIdle(rt, memberName);
+    // A requeue from the cancelled turn may have re-armed a timer while we were waiting.
+    clearMemberWake(host, rt, memberName);
+    const paused = await rt.store.pauseMember(memberName);
+    emitMember(host, rt, paused);
+    return { swarmId: rt.id, member: paused, cancelledTurn, wakeScheduled: false };
+  } finally {
+    rt.pausingMembers.delete(memberName);
+    scheduleBoardRefresh(host, rt);
+    host.notifyIdleChanged();
+  }
+}
+
+/**
+ * Resumes one paused member: back to `waiting`, then one wake is re-armed only when a message is
+ * still undelivered (`pendingWakeSeq > deliveredSeq`), so the paused backlog is pushed forward
+ * exactly once instead of being silently dropped.
+ */
+export async function resumeMember(
+  host: SwarmHost,
+  swarmId: string,
+  memberName: string,
+): Promise<SwarmPauseResult> {
+  const rt = requirePausableRuntime(host, swarmId);
+  const member = rt.store.getMember(memberName);
+  assertControllable(member, 'resumed');
+  const resumed = await rt.store.resumeMember(memberName);
+  emitMember(host, rt, resumed);
+  const wakeScheduled = resumed.pendingWakeSeq > resumed.deliveredSeq;
+  if (wakeScheduled) scheduleWake(host, rt, memberName, 0);
+  scheduleBoardRefresh(host, rt);
+  host.notifyIdleChanged();
+  return { swarmId: rt.id, member: resumed, cancelledTurn: false, wakeScheduled };
+}
+
+/**
+ * Fail-closed operator gate shared by both actions. The kernel refuses these too; checking here
+ * keeps the HTTP error precise before any host-side cancellation work happens.
+ */
+function assertControllable(member: SwarmMemberRecord, action: 'paused' | 'resumed'): void {
+  if (member.role === 'coordinator' || member.name === SWARM_COORDINATOR_NAME) {
+    throw new SwarmError(
+      'INVALID_REQUEST',
+      `Member "${member.name}" is the coordinator; pause/resume only applies to workers and sub-agents.`,
+    );
+  }
+  if (member.state === 'killed') {
+    throw new SwarmError('STATE_CONFLICT', `Member "${member.name}" is killed and cannot be ${action}.`);
+  }
+}

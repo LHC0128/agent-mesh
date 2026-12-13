@@ -104,6 +104,11 @@ export interface SwarmHostSpawnInput {
   reasoningEffort?: string | null;
   permission?: SwarmPermission;
   workspaceMode?: SwarmWorkspaceMode;
+  /**
+   * Parent the new member is spawned by (defaults to the coordinator). The node card's
+   * "+ 子节点" action prefills it so the graph keeps its auto-layered parent → child edges.
+   */
+  spawnedBy?: string;
   idempotencyKey?: string;
 }
 
@@ -202,6 +207,34 @@ export interface SwarmRetireResult {
   keptWorktrees: string[];
 }
 
+/**
+ * Last deterministic WorktreeGate run of one member, kept in the *runtime* only (never on the
+ * persisted member record): a state file must not be able to fake a passed gate. The node card
+ * shows its green badge only when `passed` and the member's worktree still holds unmerged work.
+ */
+export interface SwarmMemberGate {
+  /** Board post kind the gate verified (review_request / result). */
+  kind: SwarmPostKind;
+  passed: boolean;
+  durationMs: number;
+  failedCommand: string | null;
+  /** Files the gate saw as modified/untracked in the member's worktree. */
+  changedFiles: number;
+  /** Uncommitted files or commits after the worktree base: the work still needs a diff/merge. */
+  unmerged: boolean;
+  at: string;
+}
+
+/** Outcome of the single-member pause/resume control plane. */
+export interface SwarmPauseResult {
+  swarmId: string;
+  member: SwarmMemberRecord;
+  /** True when a running ACP turn was cancelled before the member was stopped. */
+  cancelledTurn: boolean;
+  /** resume only: a wake was scheduled because an undelivered message is still pending. */
+  wakeScheduled: boolean;
+}
+
 export interface SwarmDetailView {
   swarm: SwarmRecord;
   members: SwarmMemberRecord[];
@@ -212,6 +245,11 @@ export interface SwarmDetailView {
   pendingRestores: SwarmPendingRestore[];
   coordinatorSessionId: string;
   filePath: string;
+  /**
+   * Members whose last WorktreeGate passed while their worktree still has unmerged work, keyed by
+   * member name. Runtime state only; absent for swarms without `verifyCommands`.
+   */
+  gates?: Record<string, SwarmMemberGate>;
 }
 
 /**
@@ -390,6 +428,10 @@ export interface SwarmRuntime {
   turnNativeSubagentSpawns: Map<string, Set<string>>;
   unblockingWait: Set<string>;
   turns: Set<Promise<void>>;
+  /** Members with a pause in flight: wake scheduling and turn claiming are frozen meanwhile. */
+  pausingMembers: Set<string>;
+  /** Last deterministic gate per member (runtime only, never persisted). */
+  gates: Map<string, SwarmMemberGate>;
   restores: SwarmPendingRestore[];
   lastBudgetKey: string;
   closing: boolean;

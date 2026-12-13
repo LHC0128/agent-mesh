@@ -27,6 +27,8 @@ export type {
   RecoveredSwarmView,
   SwarmDetailView,
   SwarmEvent,
+  SwarmMemberGate,
+  SwarmPauseResult,
   SwarmPendingRestore,
   SwarmSlotPreference,
   SwarmStartInput,

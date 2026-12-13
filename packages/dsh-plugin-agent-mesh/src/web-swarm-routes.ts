@@ -365,6 +365,8 @@ export async function handleSwarmRoutes(
       adapterId: requiredString(body, 'adapterId'),
       brief: requiredString(body, 'brief'),
       ...(optionalString(body, 'name') ? { name: optionalString(body, 'name') } : {}),
+      // "+ 子节点" prefills the parent; omitted keeps the historical coordinator parent.
+      ...(optionalString(body, 'spawnedBy') ? { spawnedBy: optionalString(body, 'spawnedBy') } : {}),
       ...(optionalString(body, 'model') ? { model: optionalString(body, 'model') } : {}),
       ...(optionalString(body, 'reasoningEffort')
         ? { reasoningEffort: optionalString(body, 'reasoningEffort') }
@@ -376,6 +378,24 @@ export async function handleSwarmRoutes(
         : {}),
     });
     sendJson(res, 201, spawned);
+    return true;
+  }
+
+  const swarmPauseMatch = /^\/agent-mesh\/api\/swarms\/([^/]+)\/members\/([^/]+)\/(pause|resume)$/.exec(
+    pathname,
+  );
+  if (swarmPauseMatch && method === 'POST') {
+    if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
+    const swarmId = decodePathSegment(swarmPauseMatch[1], 'swarm id');
+    const memberName = decodePathSegment(swarmPauseMatch[2], 'member name');
+    const action = swarmPauseMatch[3];
+    // Both actions are idempotent in one direction only; the store decides, and a coordinator
+    // target is a structured 400 (INVALID_REQUEST) instead of a silent no-op.
+    const result =
+      action === 'resume'
+        ? await swarmService.resumeMember(swarmId, memberName)
+        : await swarmService.pauseMember(swarmId, memberName);
+    sendJson(res, 200, result);
     return true;
   }
 
