@@ -14,7 +14,7 @@ import { appCtx } from './host.js';
 import { displayAdapterName } from './marks.js';
 import { React } from './runtime.js';
 import { bindSkillCatalogNotifier } from './skill-catalog-state.js';
-import type { ManagedAcpSession, MeshSessionView, RecoveredSwarmView, SessionBindingRecord, SwarmDetailView, SwarmMemberRecord } from './contracts.js';
+import type { ManagedAcpSession, MeshSessionView, RecoveredSwarmView, SessionBindingRecord, SwarmDetailView, SwarmMemberRecord, SwarmProposalUpdateInput } from './contracts.js';
 
 function memberVersionKey(swarmId: string, memberName: string): string {
   return `${swarmId}:${memberName}`;
@@ -404,6 +404,27 @@ export const store: MeshStore = {
     );
     if (this.sseState !== 'open') await this.refreshSwarms();
     return result;
+  },
+
+  /** Persists one operator edit of a proposed ghost card (#4). */
+  async updateSwarmProposal(
+    swarmId: string,
+    memberName: string,
+    patch: SwarmProposalUpdateInput,
+  ) {
+    const data = await apiJson<{ member: SwarmMemberRecord }>(
+      `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/members/${encodeURIComponent(memberName)}/proposal`,
+      { method: 'PATCH', body: JSON.stringify(patch) },
+    );
+    return data.member;
+  },
+
+  /** Single-card delete of one proposed ghost; the endpoint is proposed-only by design. */
+  async deleteSwarmProposal(swarmId: string, memberName: string) {
+    return apiJson<{ discardedNames: string[] }>(
+      `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/members/${encodeURIComponent(memberName)}/proposal`,
+      { method: 'DELETE' },
+    );
   },
 
   getSwarmDraft(sessionId) {

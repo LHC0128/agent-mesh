@@ -15,6 +15,7 @@ import { SwarmSection, SwarmWorkbench, buildSpawnPayload } from './components/sw
 import { SwarmGraphTab } from './components/swarm-graph-tab.js';
 import { SwarmMembersTab } from './components/swarm-members-tab.js';
 import { SwarmMemberCard } from './components/swarm-member-card.js';
+import { SwarmProposalCard } from './components/swarm-proposal-card.js';
 import { SwarmColdResumeNotice, SwarmRecoveredList, SwarmWorktreeHealthRows } from './components/swarm-recovered.js';
 import { AgentSwitch, ModelConfigSwitch, PermissionSwitch, WorktreeToggle } from './components/switches.js';
 import { ExecutionLog, TranscriptView, groupTranscriptItems, groupTranscriptTurns } from './components/transcript.js';
@@ -69,6 +70,7 @@ function buildTestables(): Record<string, unknown> {
     buildSpawnPayload,
     SwarmStartForm,
     SwarmMemberCard,
+    SwarmProposalCard,
     SwarmTopology: getSwarmTopology(),
     memberSignals,
     directedEdges,

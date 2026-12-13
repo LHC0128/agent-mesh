@@ -253,6 +253,7 @@ async function createHarness(options = {}) {
     goal: 'autonomy goal NATIVE_TOOL@coordinator',
     allowedAdapters: ['coord', 'worker'],
     autonomyMode: options.autonomyMode ?? 'autonomous',
+    ...(options.permissionCeiling ? { permissionCeiling: options.permissionCeiling } : {}),
   });
   assert.equal(startRes.status, 201, JSON.stringify(startRes.body));
   const swarmId = startRes.body.swarm.id;
@@ -461,6 +462,338 @@ test('approving a batch starts every proposal, binds the shared join_group and w
     await harness.dispose();
   }
 });
+
+function normalizedPath(value) {
+  return path.resolve(String(value)).toLowerCase();
+}
+
+function assertProposalFailure(response, status, code) {
+  assert.equal(response.status, status, JSON.stringify(response.body));
+  assert.equal(response.body?.code, code, JSON.stringify(response.body));
+}
+
+async function proposeGhost(entry, name, brief, extra = {}) {
+  const result = await mcpTool(entry, 'swarm_spawn', {
+    idempotency_key: `proposal-${name}`,
+    name,
+    brief,
+    adapter_id: 'worker',
+    permission: 'workspace_full',
+    workspace_mode: 'worktree',
+    ...extra,
+  });
+  assert.equal(result.isError, false, result.text);
+  assert.equal(result.json.state, 'proposed', result.text);
+  return result.json;
+}
+
+test('proposal PATCH edits every field atomically while single DELETE removes only one ghost', async () => {
+  const harness = await createHarness({ autonomyMode: 'supervised' });
+  try {
+    const entry = await harness.coordinatorEntry();
+    await proposeGhost(entry, 'alpha', 'alpha initial brief', { join_group: 'batch-edit' });
+    await proposeGhost(entry, 'beta', 'beta initial brief', { join_group: 'batch-edit' });
+    const proposalUrl = (name) =>
+      `/agent-mesh/api/swarms/${harness.swarmId}/members/${name}/proposal`;
+    const beforeEdit = await stableRepoEvidence(harness.repo, harness);
+
+    const patched = await harness.api('PATCH', proposalUrl('alpha'), {
+      adapterId: 'coord',
+      model: 'fake-model-b',
+      reasoningEffort: 'high',
+      permission: 'read_only',
+      workspaceMode: 'inherit',
+      brief: 'alpha revised brief',
+    });
+    assert.equal(patched.status, 200, JSON.stringify(patched.body));
+    assert.equal(patched.body.member.adapterId, 'coord');
+    assert.equal(patched.body.member.model, 'fake-model-b');
+    assert.equal(patched.body.member.reasoningEffort, 'high');
+    assert.equal(patched.body.member.permission, 'read_only');
+    assert.equal(patched.body.member.workspaceMode, 'inherit');
+    assert.equal(patched.body.member.brief, 'alpha revised brief');
+    assert.equal(patched.body.member.state, 'proposed');
+
+    const alpha = harness.swarm
+      .detail(harness.swarmId)
+      .members.find((member) => member.name === 'alpha');
+    assert.equal(alpha.brief, 'alpha revised brief', 'the edit must be persisted, not only returned');
+    assert.equal(alpha.adapterId, 'coord');
+    assert.equal(alpha.model, 'fake-model-b');
+    assert.equal(alpha.reasoningEffort, 'high');
+    assert.equal(alpha.permission, 'read_only');
+    assert.equal(alpha.workspaceMode, 'inherit');
+    assert.equal(alpha.sessionId, null, 'editing a proposal never creates a session');
+    assert.equal(alpha.worktreePath, null, 'editing a proposal never creates a worktree');
+
+    // A rejected multi-field patch must not leave the earlier valid field applied in memory.
+    const atomic = await harness.api('PATCH', proposalUrl('alpha'), {
+      brief: 'atomic brief must not stick',
+      adapterId: 'missing-adapter',
+    });
+    assertProposalFailure(atomic, 400, 'INVALID_REQUEST');
+    const afterAtomic = harness.swarm
+      .detail(harness.swarmId)
+      .members.find((member) => member.name === 'alpha');
+    assert.equal(afterAtomic.brief, 'alpha revised brief', 'a rejected patch must be atomic');
+    assert.equal(afterAtomic.adapterId, 'coord');
+
+    const invalidCases = [
+      [{ permission: 'root' }, 'invalid permission enum'],
+      [{ workspaceMode: 'sandbox' }, 'invalid workspace enum'],
+      [{ brief: '' }, 'empty brief'],
+      [{ name: 'renamed' }, 'name is immutable'],
+      [{ joinGroup: 'other-batch' }, 'unknown field is not silently dropped'],
+      [{ model: '' }, 'empty model'],
+      [{ reasoningEffort: '' }, 'empty effort'],
+      [{ adapterId: 'missing-adapter' }, 'adapter outside allowedAdapters'],
+      [{ permission: 'read_only', workspaceMode: 'worktree' }, 'read_only cannot use a worktree'],
+      [{}, 'empty patch'],
+    ];
+    for (const [body, label] of invalidCases) {
+      const failed = await harness.api('PATCH', proposalUrl('alpha'), body);
+      assertProposalFailure(failed, 400, 'INVALID_REQUEST');
+      assert.ok(failed.body.error, label);
+    }
+    assertProposalFailure(
+      await harness.api('PATCH', proposalUrl('coordinator'), { brief: 'not a proposal' }),
+      409,
+      'STATE_CONFLICT',
+    );
+
+    const beforeDelete = await stableRepoEvidence(harness.repo, harness);
+    const deleted = await harness.api('DELETE', proposalUrl('beta'));
+    assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
+    assert.deepEqual(deleted.body.discardedNames, ['beta']);
+    const afterDelete = await stableRepoEvidence(harness.repo, harness);
+    assert.equal(afterDelete.sessions, beforeDelete.sessions);
+    assert.equal(afterDelete.worktrees, beforeDelete.worktrees);
+    const roster = harness.swarm.detail(harness.swarmId).members;
+    assert.ok(
+      roster.some((member) => member.name === 'alpha'),
+      'deleting one ghost must not touch the rest of the batch',
+    );
+    assert.equal(roster.some((member) => member.name === 'beta'), false);
+    assertProposalFailure(await harness.api('DELETE', proposalUrl('beta')), 404, 'NOT_FOUND');
+    assertProposalFailure(
+      await harness.api('DELETE', proposalUrl('coordinator')),
+      409,
+      'STATE_CONFLICT',
+    );
+
+    // A manual_step approval parks the ghost; a single-card delete no longer applies to it.
+    await proposeGhost(entry, 'parked-one', 'parked brief');
+    const parked = await harness.api(
+      'POST',
+      `/agent-mesh/api/swarms/${harness.swarmId}/proposals/approve`,
+      { names: ['parked-one'], mode: 'waiting' },
+    );
+    assert.equal(parked.status, 200, JSON.stringify(parked.body));
+    assertProposalFailure(
+      await harness.api('DELETE', proposalUrl('parked-one')),
+      409,
+      'STATE_CONFLICT',
+    );
+    assertProposalFailure(
+      await harness.api('PATCH', proposalUrl('parked-one'), { brief: 'too late' }),
+      409,
+      'STATE_CONFLICT',
+    );
+    assert.equal(beforeEdit.sessions, afterDelete.sessions);
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('approval starts an edited ghost with its edited adapter, model, effort, permission, workspace and brief', async () => {
+  const harness = await createHarness({ autonomyMode: 'supervised' });
+  try {
+    const entry = await harness.coordinatorEntry();
+    await proposeGhost(entry, 'edited-inherit', 'initial inherit brief', {
+      model: 'fake-model-a',
+      reasoning_effort: 'low',
+    });
+    await proposeGhost(entry, 'edited-worktree', 'initial worktree brief', {
+      adapter_id: 'coord',
+      permission: 'read_only',
+      workspace_mode: 'inherit',
+    });
+    const proposalUrl = (name) =>
+      `/agent-mesh/api/swarms/${harness.swarmId}/members/${name}/proposal`;
+
+    const inheritPatch = await harness.api('PATCH', proposalUrl('edited-inherit'), {
+      adapterId: 'coord',
+      model: 'fake-model-b',
+      reasoningEffort: 'high',
+      permission: 'read_only',
+      workspaceMode: 'inherit',
+      brief: 'edited inherit brief v2',
+    });
+    assert.equal(inheritPatch.status, 200, JSON.stringify(inheritPatch.body));
+    const inheritApproval = await harness.api(
+      'POST',
+      `/agent-mesh/api/swarms/${harness.swarmId}/proposals/approve`,
+      { names: ['edited-inherit'], mode: 'start' },
+    );
+    assert.equal(inheritApproval.status, 200, JSON.stringify(inheritApproval.body));
+    assert.deepEqual(inheritApproval.body.failed, []);
+    await harness.swarm.idle(harness.swarmId);
+
+    const afterInherit = harness.swarm.detail(harness.swarmId);
+    const inherited = afterInherit.members.find((member) => member.name === 'edited-inherit');
+    assert.ok(inherited.sessionId, 'approval must create the ACP session');
+    assert.equal(inherited.adapterId, 'coord');
+    assert.equal(inherited.model, 'fake-model-b');
+    assert.equal(inherited.reasoningEffort, 'high');
+    assert.equal(inherited.permission, 'read_only');
+    assert.equal(inherited.workspaceMode, 'inherit');
+    assert.equal(inherited.brief, 'edited inherit brief v2');
+    assert.equal(inherited.worktreePath, null, 'the edited inherit mode must not create a worktree');
+
+    const inheritedView = harness.service.getSession(inherited.sessionId);
+    assert.equal(inheritedView.session.adapterId, 'coord', 'the edited adapter must own the session');
+    assert.equal(inheritedView.workspaceMode, 'inherit');
+    assert.equal(inheritedView.worktree, undefined);
+    assert.equal(normalizedPath(inheritedView.session.cwd), normalizedPath(harness.repo));
+    assert.equal(inheritedView.session.metadata?.permissionPolicy, 'read_only');
+    const logsAfterInherit = await harness.logs();
+    const acpInherit = inheritedView.session.acpSessionId;
+    assert.ok(
+      logsAfterInherit.some(
+        (record) =>
+          record.type === 'set_model' &&
+          record.sessionId === acpInherit &&
+          record.modelId === 'fake-model-b',
+      ),
+      'the edited model must be applied through the real ACP set_model seam',
+    );
+    assert.ok(
+      logsAfterInherit.some(
+        (record) =>
+          record.type === 'set_config_option' &&
+          record.sessionId === acpInherit &&
+          record.configId === 'thought_level' &&
+          record.value === 'high',
+      ),
+      'the edited reasoning effort must be applied through the real ACP config seam',
+    );
+    const inheritPrompts = logsAfterInherit.filter(
+      (record) => record.type === 'prompt' && record.sessionId === acpInherit,
+    );
+    assert.equal(inheritPrompts.length, 1);
+    assert.match(inheritPrompts[0].text, /edited inherit brief v2/);
+    assert.doesNotMatch(inheritPrompts[0].text, /initial inherit brief/);
+    const inheritBriefs = afterInherit.board.filter(
+      (message) => message.kind === 'brief' && message.mentions.includes('edited-inherit'),
+    );
+    assert.ok(inheritBriefs.some((message) => message.body.includes('edited inherit brief v2')));
+    assert.ok(inheritBriefs.every((message) => !message.body.includes('initial inherit brief')));
+
+    const worktreePatch = await harness.api('PATCH', proposalUrl('edited-worktree'), {
+      adapterId: 'worker',
+      model: 'fake-model-b',
+      reasoningEffort: 'high',
+      permission: 'workspace_full',
+      workspaceMode: 'worktree',
+      brief: 'edited worktree brief v2',
+    });
+    assert.equal(worktreePatch.status, 200, JSON.stringify(worktreePatch.body));
+    const worktreeApproval = await harness.api(
+      'POST',
+      `/agent-mesh/api/swarms/${harness.swarmId}/proposals/approve`,
+      { names: ['edited-worktree'], mode: 'start' },
+    );
+    assert.equal(worktreeApproval.status, 200, JSON.stringify(worktreeApproval.body));
+    assert.deepEqual(worktreeApproval.body.failed, []);
+    await harness.swarm.idle(harness.swarmId);
+
+    const afterWorktree = harness.swarm.detail(harness.swarmId);
+    const worktreeMember = afterWorktree.members.find((member) => member.name === 'edited-worktree');
+    assert.ok(worktreeMember.sessionId);
+    assert.equal(worktreeMember.adapterId, 'worker');
+    assert.equal(worktreeMember.model, 'fake-model-b');
+    assert.equal(worktreeMember.reasoningEffort, 'high');
+    assert.equal(worktreeMember.permission, 'workspace_full');
+    assert.equal(worktreeMember.workspaceMode, 'worktree');
+    assert.equal(worktreeMember.brief, 'edited worktree brief v2');
+    assert.ok(worktreeMember.worktreePath, 'the edited worktree mode must create a real worktree');
+    assert.ok(worktreeMember.branch);
+    const worktreeStat = await fs.stat(worktreeMember.worktreePath);
+    assert.equal(worktreeStat.isDirectory(), true);
+    const worktreeView = harness.service.getSession(worktreeMember.sessionId);
+    assert.equal(worktreeView.session.adapterId, 'worker');
+    assert.equal(worktreeView.workspaceMode, 'worktree');
+    assert.ok(worktreeView.worktree);
+    assert.equal(
+      normalizedPath(worktreeView.session.cwd),
+      normalizedPath(worktreeMember.worktreePath),
+      'the session must run inside the real temporary Git worktree',
+    );
+    assert.equal(
+      worktreeView.session.metadata?.permissionPolicy,
+      'auto_allow',
+      'workspace_full maps to the ACP auto_allow policy on the real session',
+    );
+    const porcelain = await git(harness.repo, ['worktree', 'list', '--porcelain']);
+    const worktreePaths = porcelain
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith('worktree '))
+      .map((line) => normalizedPath(line.slice('worktree '.length).trim()));
+    assert.ok(
+      worktreePaths.includes(normalizedPath(worktreeMember.worktreePath)),
+      'the approved member worktree must exist in the real Git repository',
+    );
+    const worktreeLogs = await harness.logs();
+    const acpWorktree = worktreeView.session.acpSessionId;
+    assert.ok(
+      worktreeLogs.some(
+        (record) =>
+          record.type === 'set_model' &&
+          record.sessionId === acpWorktree &&
+          record.modelId === 'fake-model-b',
+      ),
+    );
+    assert.ok(
+      worktreeLogs.some(
+        (record) =>
+          record.type === 'set_config_option' &&
+          record.sessionId === acpWorktree &&
+          record.configId === 'thought_level' &&
+          record.value === 'high',
+      ),
+    );
+    const worktreePrompts = worktreeLogs.filter(
+      (record) => record.type === 'prompt' && record.sessionId === acpWorktree,
+    );
+    assert.equal(worktreePrompts.length, 1);
+    assert.match(worktreePrompts[0].text, /edited worktree brief v2/);
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('a proposal permission cannot exceed the swarm ceiling and is rejected as INVALID_REQUEST', async () => {
+  const harness = await createHarness({ autonomyMode: 'supervised', permissionCeiling: 'read_only' });
+  try {
+    const entry = await harness.coordinatorEntry();
+    await proposeGhost(entry, 'capped', 'capped brief', {
+      permission: 'read_only',
+      workspace_mode: 'inherit',
+    });
+    const proposalUrl = `/agent-mesh/api/swarms/${harness.swarmId}/members/capped/proposal`;
+    const escalated = await harness.api('PATCH', proposalUrl, { permission: 'workspace_full' });
+    assertProposalFailure(escalated, 400, 'INVALID_REQUEST');
+    const capped = harness.swarm
+      .detail(harness.swarmId)
+      .members.find((member) => member.name === 'capped');
+    assert.equal(capped.permission, 'read_only', 'the refused escalation must not be stored');
+    const harmless = await harness.api('PATCH', proposalUrl, { brief: 'capped brief v2' });
+    assert.equal(harmless.status, 200, JSON.stringify(harmless.body));
+  } finally {
+    await harness.dispose();
+  }
+});
+
 
 test('manual_step approval parks the member in waiting with no session and no first turn', async () => {
   const harness = await createHarness({ autonomyMode: 'manual_step' });

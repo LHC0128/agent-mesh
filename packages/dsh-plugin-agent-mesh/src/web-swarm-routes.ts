@@ -5,6 +5,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { SwarmAutonomyMode, SwarmPostKind, SwarmProposalUpdateInput } from '@agent-mesh/swarm';
+import { SwarmError } from '@agent-mesh/swarm';
 import type { SwarmService } from './swarm-service.js';
 import {
   HttpError,
@@ -48,6 +49,73 @@ function readMemberNameList(body: Record<string, unknown>): string[] | undefined
     throw new HttpError(400, "Field 'names' must not be an empty list.");
   }
   return names;
+}
+
+const PROPOSAL_PATCH_FIELDS = [
+  'brief',
+  'adapterId',
+  'model',
+  'reasoningEffort',
+  'permission',
+  'workspaceMode',
+] as const;
+
+/** Proposal-route rejections carry the machine code the panel shows next to the ghost card. */
+function proposalInvalid(message: string): never {
+  throw new SwarmError('INVALID_REQUEST', message);
+}
+
+function proposalString(value: unknown, key: string): string {
+  if (typeof value !== 'string' || !value.trim()) {
+    proposalInvalid(`Field '${key}' must be a non-empty string.`);
+  }
+  return value;
+}
+
+function proposalNullableString(value: unknown, key: string): string | null {
+  if (value === null) return null;
+  if (typeof value !== 'string' || !value.trim()) {
+    proposalInvalid(`Field '${key}' must be a non-empty string or null.`);
+  }
+  return value;
+}
+
+/**
+ * Strict field whitelist of an operator proposal edit. The member name is immutable, so every
+ * unknown key (including 'name') is rejected instead of being silently dropped.
+ */
+function readProposalPatch(body: Record<string, unknown>): SwarmProposalUpdateInput {
+  const allowed = new Set<string>(PROPOSAL_PATCH_FIELDS);
+  for (const key of Object.keys(body)) {
+    if (!allowed.has(key)) {
+      proposalInvalid(
+        `Field '${key}' is not editable on a proposal (allowed: ${PROPOSAL_PATCH_FIELDS.join(', ')}).`,
+      );
+    }
+  }
+  const patch: SwarmProposalUpdateInput = {};
+  if ('brief' in body) patch.brief = proposalString(body.brief, 'brief');
+  if ('adapterId' in body) patch.adapterId = proposalString(body.adapterId, 'adapterId');
+  if ('model' in body) patch.model = proposalNullableString(body.model, 'model');
+  if ('reasoningEffort' in body) {
+    patch.reasoningEffort = proposalNullableString(body.reasoningEffort, 'reasoningEffort');
+  }
+  if ('permission' in body) {
+    if (body.permission !== 'read_only' && body.permission !== 'workspace_full') {
+      proposalInvalid("Field 'permission' must be read_only or workspace_full.");
+    }
+    patch.permission = body.permission;
+  }
+  if ('workspaceMode' in body) {
+    if (body.workspaceMode !== 'inherit' && body.workspaceMode !== 'worktree') {
+      proposalInvalid("Field 'workspaceMode' must be inherit or worktree.");
+    }
+    patch.workspaceMode = body.workspaceMode;
+  }
+  if (Object.keys(patch).length === 0) {
+    proposalInvalid('A proposal patch requires at least one editable field.');
+  }
+  return patch;
 }
 
 /** decodeURIComponent throws URIError on a malformed `%` escape; that is a 400, not a 500. */
@@ -278,48 +346,24 @@ export async function handleSwarmRoutes(
 
   const swarmProposalMatch =
     /^\/agent-mesh\/api\/swarms\/([^/]+)\/members\/([^/]+)\/proposal$/.exec(pathname);
+  if (swarmProposalMatch && method === 'DELETE') {
+    if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
+    const swarmId = decodePathSegment(swarmProposalMatch[1], 'swarm id');
+    const memberName = decodePathSegment(swarmProposalMatch[2], 'member name');
+    // Single-card delete: only a proposed ghost is eligible, and only this member is removed.
+    sendJson(res, 200, await swarmService.discardProposal(swarmId, memberName));
+    return true;
+  }
   if (swarmProposalMatch && method === 'PATCH') {
     if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
-    const swarmId = decodeURIComponent(swarmProposalMatch[1]);
-    const memberName = decodeURIComponent(swarmProposalMatch[2]);
+    const swarmId = decodePathSegment(swarmProposalMatch[1], 'swarm id');
+    const memberName = decodePathSegment(swarmProposalMatch[2], 'member name');
     const body = await readJsonBody(req);
-    const patch: SwarmProposalUpdateInput = {};
-    let touched = false;
-    if ('brief' in body) {
-      patch.brief = requiredString(body, 'brief');
-      touched = true;
-    }
-    if ('adapterId' in body) {
-      patch.adapterId = requiredString(body, 'adapterId');
-      touched = true;
-    }
-    if ('model' in body) {
-      patch.model = body.model === null ? null : requiredString(body, 'model');
-      touched = true;
-    }
-    if ('reasoningEffort' in body) {
-      patch.reasoningEffort =
-        body.reasoningEffort === null ? null : requiredString(body, 'reasoningEffort');
-      touched = true;
-    }
-    if ('permission' in body && body.permission !== undefined) {
-      if (body.permission !== 'read_only' && body.permission !== 'workspace_full') {
-        throw new HttpError(400, "Field 'permission' must be read_only or workspace_full.");
-      }
-      patch.permission = body.permission;
-      touched = true;
-    }
-    if ('workspaceMode' in body && body.workspaceMode !== undefined) {
-      if (body.workspaceMode !== 'inherit' && body.workspaceMode !== 'worktree') {
-        throw new HttpError(400, "Field 'workspaceMode' must be inherit or worktree.");
-      }
-      patch.workspaceMode = body.workspaceMode;
-      touched = true;
-    }
-    if (!touched) {
-      throw new HttpError(400, 'A proposal patch requires at least one editable field.');
-    }
-    const member = await swarmService.updateProposal(swarmId, memberName, patch);
+    const member = await swarmService.updateProposal(
+      swarmId,
+      memberName,
+      readProposalPatch(body),
+    );
     sendJson(res, 200, { member });
     return true;
   }

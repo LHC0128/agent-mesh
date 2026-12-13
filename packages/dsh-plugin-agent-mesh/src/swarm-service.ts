@@ -29,6 +29,7 @@ import { memberPost, memberReadBoard, memberSpawn, memberStatus, resolveMemberTo
 import { pauseMember, resumeMember } from './swarm-pause.js';
 import {
   approveProposals,
+  discardProposal,
   discardProposals,
   setAutonomyMode,
   updateProposal,
@@ -595,6 +596,14 @@ export class SwarmService implements SessionMcpProvider {
     input: SwarmDiscardProposalsInput,
   ): Promise<SwarmDiscardProposalsResult> {
     return discardProposals(this.host, swarmId, input);
+  }
+
+  /** Deletes exactly one proposed member; every other state is a structured conflict. */
+  async discardProposal(
+    swarmId: string,
+    memberName: string,
+  ): Promise<SwarmDiscardProposalsResult> {
+    return discardProposal(this.host, swarmId, memberName);
   }
 
   async refill(swarmId: string, extra: number = SWARM_BUDGET_REFILL_DEFAULT): Promise<SwarmSnapshot> {

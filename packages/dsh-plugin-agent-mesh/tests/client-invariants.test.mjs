@@ -3091,9 +3091,12 @@ test('the work graph and member roster render dashed proposals with batch approv
     setFeedback: (next) => actions.push(['feedback', next]),
     proposedMembers: [proposed],
     parkedMembers: [parked],
+    proposalAdapters: ADAPTERS,
     approve: (names, mode) => actions.push(['approve', names, mode]),
     discard: (names) => actions.push(['discard', names]),
     startParked: (name) => actions.push(['startParked', name]),
+    updateProposal: (name, patch) => actions.push(['updateProposal', name, patch]),
+    deleteProposal: (name) => actions.push(['deleteProposal', name]),
   };
   const graphElements = renderTree(SwarmGraphTab, {
     swarm: detail.swarm,
@@ -3194,6 +3197,218 @@ test('the work graph and member roster render dashed proposals with batch approv
     'the batch park action must be reachable from the member roster',
   );
 });
+
+test('a dashed ghost card expands into an inline editor that saves every field and deletes only itself', () => {
+  const { SwarmProposalCard } = loadClientModule().__testables;
+  const member = {
+    name: 'ghost',
+    memberId: 'm9',
+    role: 'worker',
+    depth: 1,
+    spawnedBy: 'coordinator',
+    adapterId: 'qoder',
+    model: 'mmodel_latest',
+    reasoningEffort: 'low',
+    permission: 'workspace_full',
+    workspaceMode: 'worktree',
+    sessionId: null,
+    worktreePath: null,
+    branch: null,
+    state: 'proposed',
+    deliveredSeq: 2,
+    ackedSeq: 2,
+    pendingWakeSeq: 2,
+    brief: '起草迁移方案',
+    joinGroup: 'batch-1',
+    lastError: null,
+    updatedAt: '2026-12-11T00:04:00.000Z',
+  };
+  const calls = [];
+  const props = {
+    member,
+    adapters: ADAPTERS.filter((adapter) => adapter.found),
+    pending: '',
+    onSave: (name, patch) => calls.push(['save', name, patch]),
+    onDelete: (name) => calls.push(['delete', name]),
+    onApprove: (name, mode) => calls.push(['approve', name, mode]),
+  };
+
+  createdElements.length = 0;
+  hookIndex = 0;
+  hookState.length = 0;
+  SwarmProposalCard(props);
+  assert.equal(
+    createdElements.some((el) => el.props['data-role'] === 'proposal-editor'),
+    false,
+    'a ghost card starts collapsed',
+  );
+  const toggle = findElement(createdElements, (el) => el.props['data-role'] === 'proposal-edit-toggle');
+  assert.ok(toggle, 'the card header must be the expand affordance');
+  toggle.props.onClick();
+
+  createdElements.length = 0;
+  hookIndex = 0; // same hookState: this is a re-render of the same ghost card
+  SwarmProposalCard(props);
+  const editor = findElement(createdElements, (el) => el.props['data-role'] === 'proposal-editor');
+  assert.ok(editor, 'clicking the dashed card must expand the inline editor');
+  const field = (name) =>
+    findElement(createdElements, (el) => el.props['data-field'] === name);
+  assert.equal(field('adapterId').props.value, 'qoder');
+  assert.equal(field('model').props.value, 'mmodel_latest');
+  assert.equal(field('reasoningEffort').props.value, 'low');
+  assert.equal(field('permission').props.value, 'workspace_full');
+  assert.equal(field('workspaceMode').props.value, 'worktree');
+  assert.equal(field('brief').props.value, '起草迁移方案');
+
+  field('adapterId').props.onChange({ target: { value: 'antigravity' } });
+  field('model').props.onChange({ target: { value: 'fake-model-b' } });
+  field('reasoningEffort').props.onChange({ target: { value: 'high' } });
+  field('permission').props.onChange({ target: { value: 'read_only' } });
+  field('workspaceMode').props.onChange({ target: { value: 'inherit' } });
+  field('brief').props.onChange({ target: { value: '修订后的迁移简报' } });
+
+  createdElements.length = 0;
+  hookIndex = 0;
+  SwarmProposalCard(props);
+  assert.equal(field('adapterId').props.value, 'antigravity');
+  assert.equal(field('permission').props.value, 'read_only');
+  assert.equal(field('workspaceMode').props.value, 'inherit');
+  assert.equal(field('brief').props.value, '修订后的迁移简报');
+  findElement(createdElements, (el) => el.props['data-action'] === 'save-proposal').props.onClick();
+  assert.deepEqual(calls.pop(), [
+    'save',
+    'ghost',
+    {
+      adapterId: 'antigravity',
+      model: 'fake-model-b',
+      reasoningEffort: 'high',
+      permission: 'read_only',
+      workspaceMode: 'inherit',
+      brief: '修订后的迁移简报',
+    },
+  ]);
+
+  findElement(createdElements, (el) => el.props['data-action'] === 'delete-proposal').props.onClick();
+  assert.deepEqual(calls.pop(), ['delete', 'ghost']);
+  findElement(createdElements, (el) => el.props['data-action'] === 'approve-proposal').props.onClick();
+  assert.deepEqual(calls.pop(), ['approve', 'ghost', 'start']);
+  findElement(createdElements, (el) => el.props['data-action'] === 'park-proposal').props.onClick();
+  assert.deepEqual(calls.pop(), ['approve', 'ghost', 'waiting']);
+
+  findElement(createdElements, (el) => el.props['data-action'] === 'collapse-proposal').props.onClick();
+  createdElements.length = 0;
+  hookIndex = 0;
+  SwarmProposalCard(props);
+  assert.equal(
+    createdElements.some((el) => el.props['data-role'] === 'proposal-editor'),
+    false,
+    'cancel must collapse the drawer without saving',
+  );
+});
+
+test('the workflow PATCHes and single-DELETEs a ghost card and surfaces a structured rejection', async () => {
+  const { store, SwarmWorkbench, SwarmProposalCard, RightPaneConversation } =
+    loadClientModule().__testables;
+  seedStore(store);
+  const detail = store.swarms[0];
+  detail.members.push({
+    name: 'ghost',
+    memberId: 'm9',
+    role: 'worker',
+    depth: 1,
+    spawnedBy: 'coordinator',
+    adapterId: 'qoder',
+    model: null,
+    reasoningEffort: null,
+    permission: 'workspace_full',
+    workspaceMode: 'worktree',
+    sessionId: null,
+    worktreePath: null,
+    branch: null,
+    state: 'proposed',
+    deliveredSeq: 2,
+    ackedSeq: 2,
+    pendingWakeSeq: 2,
+    brief: '待审草案',
+    lastError: null,
+    updatedAt: '2026-12-11T00:04:00.000Z',
+  });
+  store.rightSwarmId = detail.swarm.id;
+  store.rightSwarmTab = 'graph';
+  store.setError('');
+
+  const patchUrl = `/agent-mesh/api/swarms/${detail.swarm.id}/members/ghost/proposal`;
+  const fetcher = stubFetch((url, options) => {
+    if (url === patchUrl && options.method === 'PATCH') {
+      return {
+        ok: false,
+        status: 409,
+        json: async () => ({
+          error: 'Member "ghost" is not a pending proposal (state: waiting).',
+          code: 'STATE_CONFLICT',
+        }),
+      };
+    }
+    return jsonResponse({ swarms: store.swarms, recovered: [] });
+  });
+  try {
+    const tree = renderTree(SwarmWorkbench, { variant: 'full' });
+    const card = findElement(tree, (el) => el.type === SwarmProposalCard);
+    assert.ok(card, 'the workbench must render the shared ghost card');
+    card.props.onSave('ghost', {
+      adapterId: 'antigravity',
+      model: 'fake-model-b',
+      reasoningEffort: 'high',
+      permission: 'read_only',
+      workspaceMode: 'inherit',
+      brief: '修订后的迁移简报',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const patchCall = fetcher.calls.find(
+      (entry) => entry.url === patchUrl && entry.options.method === 'PATCH',
+    );
+    assert.ok(patchCall, 'the editor save must call the PATCH proposal route');
+    assert.deepEqual(JSON.parse(patchCall.options.body), {
+      adapterId: 'antigravity',
+      model: 'fake-model-b',
+      reasoningEffort: 'high',
+      permission: 'read_only',
+      workspaceMode: 'inherit',
+      brief: '修订后的迁移简报',
+    });
+    assert.match(store.lastError, /保存草案修改失败/);
+    assert.match(store.lastError, /not a pending proposal/);
+    const paneTree = renderTree(RightPaneConversation, { sessionId: 'dsh-1' });
+    const errorRow = findElement(paneTree, (el) => el.props.className === 'am-error-inline');
+    assert.ok(errorRow, 'the shared error row must make the rejected edit visible');
+    assert.match(textOf(errorRow), /not a pending proposal/);
+
+    fetcher.restore();
+    const deleteFetcher = stubFetch((url, options) => {
+      if (url === patchUrl && options.method === 'DELETE') {
+        return jsonResponse({ discardedNames: ['ghost'] });
+      }
+      return jsonResponse({ swarms: store.swarms, recovered: [] });
+    });
+    try {
+      card.props.onDelete('ghost');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const deleteCall = deleteFetcher.calls.find(
+        (entry) => entry.url === patchUrl && entry.options.method === 'DELETE',
+      );
+      assert.ok(deleteCall, 'the single-card delete button must call the DELETE proposal route');
+      assert.ok(
+        deleteFetcher.calls.some((entry) => entry.url === '/agent-mesh/api/swarms'),
+        'a successful delete must refresh the work graph',
+      );
+    } finally {
+      deleteFetcher.restore();
+    }
+  } finally {
+    fetcher.restore();
+  }
+});
+
 
 
 
@@ -3773,9 +3988,12 @@ test('the work graph pauses members over HTTP, prefills + 子节点 and reuses o
         setFeedback() {},
         proposedMembers: [],
         parkedMembers: [],
+        proposalAdapters: [],
         approve() {},
         discard() {},
         startParked() {},
+        updateProposal() {},
+        deleteProposal() {},
       },
       orderedMembers: detail.members,
       inspectedMember: detail.members[1],
