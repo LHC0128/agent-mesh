@@ -500,6 +500,28 @@ test('proposal PATCH edits every field atomically while single DELETE removes on
   const harness = await createHarness({ autonomyMode: 'supervised' });
   try {
     const entry = await harness.coordinatorEntry();
+    // The operator's "+ 派发新成员" form uses this host route; in a controlled mode it must only
+    // add a proposal, with the same zero-session/zero-worktree guarantee as a member proposal.
+    const manualDraft = await harness.api(
+      'POST',
+      `/agent-mesh/api/swarms/${harness.swarmId}/members`,
+      {
+        adapterId: 'worker',
+        brief: 'manual draft brief',
+        name: 'manual-draft',
+        permission: 'workspace_full',
+        workspaceMode: 'worktree',
+      },
+    );
+    assert.equal(manualDraft.status, 201, JSON.stringify(manualDraft.body));
+    assert.equal(manualDraft.body.state, 'proposed');
+    const manualMember = harness.swarm
+      .detail(harness.swarmId)
+      .members.find((member) => member.name === 'manual-draft');
+    assert.ok(manualMember);
+    assert.equal(manualMember.sessionId, null);
+    assert.equal(manualMember.worktreePath, null);
+
     await proposeGhost(entry, 'alpha', 'alpha initial brief', { join_group: 'batch-edit' });
     await proposeGhost(entry, 'beta', 'beta initial brief', { join_group: 'batch-edit' });
     const proposalUrl = (name) =>
