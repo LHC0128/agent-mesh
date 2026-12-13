@@ -293,6 +293,10 @@ export function keepRowsVisible(): void {
     if (isDshSessionArchived(id, snap, archivedIds)) continue;
     const row = byId[id];
     if (!row) continue;
+    // Marking a bound row "engaged" turns the host's blank session into a started conversation,
+    // which ends the hero phase and docks the composer to the page bottom. An unsent conversation
+    // stays blank; the first turn nudges it once it has a message.
+    if (store.messageCount(id) === 0) continue;
     store.nudgedIds.add(id);
     try {
       // Engagement (not a running turn): mark the row as a real conversation, then clear running.

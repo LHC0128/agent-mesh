@@ -4,7 +4,7 @@
  */
 import type { AmServerEvent, AmSwarmActionResponse, AmSwarmSpawnResult, MeshStore } from './ui-types.js';
 import { apiJson, deleteBinding, describeError, sessionUrl } from './api.js';
-import { clearBoundPairsForDsh, closeAcpSessionSafe, collectAcpSessionsForDsh, keepRowsVisible, markDshSessionTouched, persistBinding, pruneDeadBindings, renameDshSession, resolveSessionCwd, syncTakeover } from './actions.js';
+import { clearBoundPairsForDsh, closeAcpSessionSafe, collectAcpSessionsForDsh, keepRowsVisible, markDshSessionTouched, persistBinding, pruneDeadBindings, resolveSessionCwd, syncTakeover } from './actions.js';
 import type { AmMemberVersionTranscript, AmProbeReport, AmSkillSyncInspectionReport, AmStateSnapshot, AmSwarmEvent, AmSwarmsResponse, AmTurnEvent } from './ui-models.js';
 import { swarmPermissionFromPolicy } from './config.js';
 import type { AmFeedInput, AmSessionActivity, AmSwarmDraftSlot } from './ui-composer-types.js';
@@ -1329,9 +1329,6 @@ export const store: MeshStore = {
       cwd,
       workspaceMode: this.getWorkspaceMode(sessionId),
     });
-    if (this.messageCount(sessionId) === 0) {
-      await renameDshSession(sessionId, displayAdapterName(adapterId));
-    }
     if (this.sseState !== 'open') await this.refreshState();
   },
 };

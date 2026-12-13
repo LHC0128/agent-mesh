@@ -3187,9 +3187,6 @@ button.am-board-pill:hover{filter:brightness(.96)}
         cwd,
         workspaceMode: this.getWorkspaceMode(sessionId)
       });
-      if (this.messageCount(sessionId) === 0) {
-        await renameDshSession(sessionId, displayAdapterName(adapterId));
-      }
       if (this.sseState !== "open") await this.refreshState();
     }
   };
@@ -11133,6 +11130,7 @@ ${text}` });
       if (isDshSessionArchived(id, snap, archivedIds)) continue;
       const row = byId[id];
       if (!row) continue;
+      if (store.messageCount(id) === 0) continue;
       store.nudgedIds.add(id);
       try {
         sessions.handleSessionStatus(id, true);
