@@ -149,3 +149,72 @@ test('a corrupt session history is rejected instead of silently repointed', asyn
   await fs.writeFile(filePath, JSON.stringify(state), 'utf8');
   await assert.rejects(() => SwarmStore.open({ filePath }), /activeVersion 2 is not present/);
 });
+
+test('archiveActiveSession seals the dead attempt so a cold resume can append a fresh version', async () => {
+  const { store, filePath, advance } = await makeStore();
+  await spawnWorker(store);
+  await store.setMemberSession('w1', {
+    sessionId: 'sess-v1',
+    worktreePath: 'D:/tmp/wt',
+    branch: 'agent-mesh/w1',
+  });
+  // Turns belong to the attempt: sealing it must reset the per-session counter.
+  store.getMember('w1').sessionTurnCount = 3;
+
+  advance(1000);
+  const sealed = await store.archiveActiveSession('w1', {
+    worktreeCommit: 'b'.repeat(40),
+    reason: 'cold_resume',
+  });
+  assert.equal(sealed.version, 1);
+  assert.equal(sealed.sessionId, 'sess-v1');
+  assert.equal(sealed.reason, 'cold_resume');
+  assert.equal(sealed.worktreeCommit, 'b'.repeat(40));
+
+  let member = store.getMember('w1');
+  assert.equal(member.sessionId, null, 'the sealed attempt must not stay addressable as live');
+  assert.equal(member.activeVersion, 1, 'activeVersion keeps pointing at the last sealed attempt');
+  assert.equal(member.sessionTurnCount, 0);
+  assert.equal(member.sessionHistory.length, 1);
+
+  // Idempotent: a member without a session is a no-op, so a repeated cold resume cannot duplicate rows.
+  assert.equal(await store.archiveActiveSession('w1', { reason: 'cold_resume' }), null);
+  assert.equal(store.getMember('w1').sessionHistory.length, 1);
+
+  // The sealed state must reopen: sessionId null with activeVersion present is a legal snapshot.
+  const reopened = await SwarmStore.open({ filePath });
+  const reopenedWorker = reopened.getMember('w1');
+  assert.equal(reopenedWorker.sessionId, null);
+  assert.equal(reopenedWorker.activeVersion, 1);
+  assert.deepEqual(
+    reopenedWorker.sessionHistory.map((entry) => [entry.version, entry.sessionId, entry.reason]),
+    [[1, 'sess-v1', 'cold_resume']],
+  );
+
+  // The next explicit session becomes version 2; the sealed transcript stays addressable.
+  advance(1000);
+  await reopened.setMemberSession('w1', {
+    sessionId: 'sess-v2',
+    worktreeCommit: 'c'.repeat(40),
+    reason: 'cold_resume',
+  });
+  member = reopened.getMember('w1');
+  assert.equal(member.sessionId, 'sess-v2');
+  assert.equal(member.activeVersion, 2);
+  assert.deepEqual(
+    reopened.readMemberVersions('w1').map((entry) => [entry.version, entry.sessionId]),
+    [
+      [1, 'sess-v1'],
+      [2, 'sess-v2'],
+    ],
+  );
+
+  // A non-string sessionId is corrupt state, never a session key.
+  const state = JSON.parse(await fs.readFile(filePath, 'utf8'));
+  state.members.find((entry) => entry.name === 'w1').sessionId = 42;
+  await fs.writeFile(filePath, JSON.stringify(state), 'utf8');
+  await assert.rejects(
+    () => SwarmStore.open({ filePath }),
+    /sessionId must be null or a non-empty string/,
+  );
+});

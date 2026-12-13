@@ -26,6 +26,7 @@ import {
 } from './swarm-mcp-gateway.js';
 import type { SwarmHost } from './swarm-host.js';
 import { memberPost, memberReadBoard, memberSpawn, memberStatus, resolveMemberToken } from './swarm-member-tools.js';
+import { pauseMember, resumeMember } from './swarm-pause.js';
 import {
   approveProposals,
   discardProposals,
@@ -38,6 +39,7 @@ import {
   readMemberVersionTranscript,
 } from './swarm-history.js';
 import { rolloverMember } from './swarm-rollover.js';
+import { mountRecoveredSwarm, resumeRecoveredTargets } from './swarm-cold-resume.js';
 import {
   appendSlotBlock,
   normalizeMemberName,
@@ -56,6 +58,7 @@ import {
   type RecoveredSwarmView,
   type SwarmApproveProposalsInput,
   type SwarmApproveProposalsResult,
+  type SwarmColdMemberResumeResult,
   type SwarmDetailView,
   type SwarmDiscardProposalsInput,
   type SwarmDiscardProposalsResult,
@@ -65,6 +68,7 @@ import {
   type SwarmMcpLogRecord,
   type SwarmMemberVersionsView,
   type SwarmMemberVersionTranscript,
+  type SwarmPauseResult,
   type SwarmPendingRestore,
   type SwarmRetireResult,
   type SwarmRolloverOptions,
@@ -83,6 +87,8 @@ export type {
   RecoveredSwarmView,
   SwarmApproveProposalsInput,
   SwarmApproveProposalsResult,
+  SwarmColdMemberResumeResult,
+  SwarmColdResumeView,
   SwarmDiscardProposalsInput,
   SwarmDiscardProposalsResult,
   SwarmDetailView,
@@ -90,8 +96,10 @@ export type {
   SwarmHostPostInput,
   SwarmHostSpawnInput,
   SwarmMcpLogRecord,
+  SwarmMemberGate,
   SwarmMemberVersionsView,
   SwarmMemberVersionTranscript,
+  SwarmPauseResult,
   SwarmPendingRestore,
   SwarmRestoreFailure,
   SwarmRetireResult,
@@ -101,6 +109,8 @@ export type {
   SwarmShutdownResult,
   SwarmSlotPreference,
   SwarmStartInput,
+  SwarmWorktreeHealth,
+  SwarmWorktreeHealthState,
 } from './swarm-types.js';
 export {
   buildTurnPrompt,
@@ -337,6 +347,9 @@ export class SwarmService implements SessionMcpProvider {
     // One snapshot, not one per field: loop edges have no narrow read in @agent-mesh/swarm.
     const snapshot = rt.store.snapshot();
     const head = snapshot.swarm.boardHeadSeq;
+    const worktreeHealth = rt.worktreeHealth
+      ? Object.fromEntries(rt.worktreeHealth.entries())
+      : {};
     return {
       swarm: snapshot.swarm,
       members: snapshot.members,
@@ -350,6 +363,17 @@ export class SwarmService implements SessionMcpProvider {
       pendingRestores: [...rt.restores],
       coordinatorSessionId: rt.coordinatorSessionId,
       filePath: rt.filePath,
+      ...(Object.keys(worktreeHealth).length > 0 ? { worktreeHealth } : {}),
+      ...(rt.coldResumedAt
+        ? {
+            coldResume: {
+              resumedAt: rt.coldResumedAt,
+              archivedSessions: rt.coldResumeArchivedSessions ?? 0,
+            },
+          }
+        : {}),
+      // Runtime-only gate evidence: never persisted on the member, so a state file cannot fake it.
+      ...(rt.gates.size > 0 ? { gates: Object.fromEntries(rt.gates) } : {}),
     };
   }
 
@@ -377,6 +401,50 @@ export class SwarmService implements SessionMcpProvider {
     options: RecoveredSwarmBoardOptions = {},
   ): Promise<SwarmBoardMessage[]> {
     return this.recovery.readRecoveredBoard(swarmId, options);
+  }
+
+  /**
+   * Explicit cold resume: re-mounts an interrupted state file as a live runtime with zero ACP
+   * processes and zero model prompts. Every non-terminal member is parked in `waiting`; worktree
+   * health and archived session attempts are reported on the returned detail view.
+   */
+  async resumeRecoveredSwarm(swarmId: string): Promise<SwarmDetailView> {
+    return mountRecoveredSwarm(this.host, swarmId);
+  }
+
+  /**
+   * Explicit per-member continue for a cold-resumed swarm: creates ONE new ACP session, reusing the
+   * recorded worktree and the member's retained board cursor. Failure stays structured instead of
+   * silently falling back to the project root.
+   *
+   * Delegates to the unified pause/resume implementation so the dock, the full work bench and the
+   * recovered alias all share one operator action and one failure path.
+   */
+  async resumeColdMember(
+    swarmId: string,
+    memberName: string,
+  ): Promise<SwarmColdMemberResumeResult> {
+    const rt = this.requireRuntime(swarmId);
+    if (!rt.coldResumedAt) {
+      throw new SwarmError(
+        'STATE_CONFLICT',
+        `Swarm ${swarmId} was not mounted by cold resume; nothing was parked to resume.`,
+      );
+    }
+    const result = await resumeMember(this.host, swarmId, memberName);
+    if (!result.sessionId) {
+      throw new SwarmError(
+        'STATE_CONFLICT',
+        `Member "${memberName}" is not a sessionless cold-resumed node; use pause/resume instead.`,
+      );
+    }
+    return {
+      swarmId: result.swarmId,
+      member: result.member,
+      sessionId: result.sessionId,
+      worktreePath: result.worktreePath ?? null,
+      branch: result.branch ?? null,
+    };
   }
 
   listPendingRestores(swarmId?: string): SwarmPendingRestore[] {
@@ -407,8 +475,13 @@ export class SwarmService implements SessionMcpProvider {
       ...(input.replyToSeq !== undefined ? { replyToSeq: input.replyToSeq } : {}),
       ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
     });
-    afterPost(this.host, rt, result);
-    return result;
+    // Operator-origin only: a message to a cold-resumed member is an explicit request to bring it
+    // back, so its session is started here. Member-origin posts never reach this path.
+    const wakes = await resumeRecoveredTargets(this.host, rt, result.plannedWakes);
+    const posted =
+      wakes.length === result.plannedWakes.length ? result : { ...result, plannedWakes: wakes };
+    afterPost(this.host, rt, posted);
+    return posted;
   }
 
   /**
@@ -449,13 +522,25 @@ export class SwarmService implements SessionMcpProvider {
       input.permission ??
       (swarm.permissionCeiling === 'read_only' ? 'read_only' : defaults.permission);
 
+    // "+ 子节点": the operator picks the parent node on the work graph. The parent is validated
+    // exactly like a coordinator spawn (it must exist, be alive and be below the depth ceiling),
+    // and the existing memberSpawn flow performs the spawn: no second spawn channel is created.
+    const spawnedBy = (input.spawnedBy ?? '').trim() || SWARM_COORDINATOR_NAME;
+    const parent = rt.store.getMember(spawnedBy);
+    if (parent.depth >= 2) {
+      throw new SwarmError(
+        'DEPTH_LIMIT',
+        `Member "${parent.name}" is at depth 2 and cannot spawn further members.`,
+      );
+    }
+
     return memberSpawn(
       this.host,
       {
         swarmId: rt.id,
-        memberName: SWARM_COORDINATOR_NAME,
-        role: 'coordinator',
-        depth: 0,
+        memberName: parent.name,
+        role: parent.role,
+        depth: parent.depth,
       },
       {
         name,
@@ -468,6 +553,19 @@ export class SwarmService implements SessionMcpProvider {
         idempotency_key: input.idempotencyKey?.trim() || `host-spawn-${randomUUID()}`,
       },
     );
+  }
+
+  /**
+   * Stops one member: cancels its running ACP turn, waits for the turn to settle, then records
+   * `stopped` so every later wake is skipped. The coordinator is refused (INVALID_REQUEST).
+   */
+  async pauseMember(swarmId: string, memberName: string): Promise<SwarmPauseResult> {
+    return pauseMember(this.host, swarmId, memberName);
+  }
+
+  /** Returns a paused member to `waiting` and re-arms one wake when a message is still pending. */
+  async resumeMember(swarmId: string, memberName: string): Promise<SwarmPauseResult> {
+    return resumeMember(this.host, swarmId, memberName);
   }
 
   /** Switches the operator autonomy gate; later swarm_spawn calls honour the new mode. */

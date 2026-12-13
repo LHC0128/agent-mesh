@@ -23,6 +23,20 @@ const MAX_RECOVERED_SWARM_FILES = 200;
 const RECOVERED_SWARM_CACHE_TTL_MS = 5_000;
 const RECOVERED_BOARD_MAX_LIMIT = 200;
 
+/**
+ * Gate for every recovered-swarm route: the id must be the on-disk `swarm_<16 hex>` shape, so
+ * `../`, absolute paths and host-generated names can never select another file.
+ */
+export function assertRecoveredSwarmId(swarmId: string): string {
+  if (!RECOVERED_SWARM_ID_RE.test(swarmId)) {
+    throw new SwarmError(
+      'INVALID_REQUEST',
+      `Invalid swarm id "${swarmId}"; expected swarm_ followed by 16 lowercase hex characters.`,
+    );
+  }
+  return swarmId;
+}
+
 export class SwarmRecoveryIndex {
   private readonly swarmDir: string;
   private readonly runtimes: Map<string, SwarmRuntime>;
@@ -126,12 +140,7 @@ export class SwarmRecoveryIndex {
     swarmId: string,
     options: RecoveredSwarmBoardOptions = {},
   ): Promise<SwarmBoardMessage[]> {
-    if (!RECOVERED_SWARM_ID_RE.test(swarmId)) {
-      throw new SwarmError(
-        'INVALID_REQUEST',
-        `Invalid swarm id "${swarmId}"; expected swarm_ followed by 16 lowercase hex characters.`,
-      );
-    }
+    assertRecoveredSwarmId(swarmId);
     const query = this.recoveredBoardQuery(options);
     const live = this.runtimes.get(swarmId);
     if (live) return live.store.readBoard(query);

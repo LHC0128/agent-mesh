@@ -311,7 +311,19 @@ export function scheduleWake(
   } catch {
     return;
   }
-  if (member.state === 'killed') return;
+  if (member.state === 'killed' || member.state === 'stopped') return;
+  // A pause is in flight (cancel + state write): arming a timer now would resurrect the member.
+  if (rt.pausingMembers.has(memberName)) return;
+  // Cold resume: a parked node has no session until the operator explicitly starts it. A
+  // model-origin mention must not force a turn (that would fail with "no ACP session"); the
+  // retained board cursor keeps the message for the explicit resume instead.
+  if (
+    rt.coldResumedMembers?.has(memberName) &&
+    !member.sessionId &&
+    !rt.memberSessions.has(memberName)
+  ) {
+    return;
+  }
   // Defer wakes while a newly spawned worker is still creating its ACP session / applying
   // preferences; memberSpawn schedules the wake as soon as the session is bound and ready.
   if (
@@ -350,6 +362,7 @@ async function runTurn(
   host: SwarmHost,
   rt: SwarmRuntime, memberName: string): Promise<void> {
   if (rt.closing || host.isDisposed()) return;
+  if (rt.pausingMembers.has(memberName)) return;
   if (rt.inFlight.has(memberName) || rt.spawningMembers.has(memberName)) return;
   // Claim the member synchronously so a wake that lands while `beginTurn` is still
   // awaited can never start a second concurrent turn (and `idle()` never misses it).

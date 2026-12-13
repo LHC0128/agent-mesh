@@ -9,12 +9,14 @@ import type { SwarmDetailView, SwarmMemberRecord } from './contracts.js';
 export function memberSignals(
   member: SwarmMemberRecord,
   detail: SwarmDetailView,
-  s: MeshStore,
+  s: Pick<MeshStore, 'activityBySession' | 'pendingApprovals'> | null,
 ): AmMemberSignals {
-  const activity = (member.sessionId && s.activityBySession.get(member.sessionId)) || null;
+  // The store is optional so a card can still render (state, branch, gate evidence) without live
+  // session signals; every real pane passes it.
+  const activity = (member.sessionId && s?.activityBySession.get(member.sessionId)) || null;
   const planEntry = (activity?.plan || []).find((entry) => entry.status === 'in_progress');
   const approval =
-    s.pendingApprovals.find((item) => item.sessionId === member.sessionId) || null;
+    s?.pendingApprovals.find((item) => item.sessionId === member.sessionId) || null;
   const board = detail.board || [];
   const undelivered = board.filter(
     (post) =>

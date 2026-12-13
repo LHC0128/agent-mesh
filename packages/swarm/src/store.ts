@@ -35,6 +35,7 @@ import {
   type SwarmPostResult,
   type SwarmRecord,
   type SwarmRosterEntry,
+  type SwarmSessionSealInput,
   type SwarmSessionVersion,
   type SwarmSessionVersionInput,
   type SwarmSnapshot,
@@ -629,12 +630,34 @@ export class SwarmStore {
     return this.historyOps.setActiveVersion(name, version);
   }
 
+  /**
+   * Seals the ACP attempt the host can no longer reach (crash cold resume): the session row is
+   * archived/enriched with the seal reason, `activeVersion` keeps pointing at it and the top-level
+   * `sessionId` is cleared. Never opens, closes or validates a live ACP session.
+   */
+  async archiveActiveSession(
+    name: string,
+    input: SwarmSessionSealInput = {},
+  ): Promise<SwarmSessionVersion | null> {
+    return this.historyOps.archiveActiveSession(name, input);
+  }
+
   async setMemberState(
     name: string,
     state: SwarmMemberState,
     error?: string | null,
   ): Promise<SwarmMemberRecord> {
     return this.memberOps.setMemberState(name, state, error);
+  }
+
+  /** Stops one worker/helper slot without killing it; a stopped member is skipped by every wake. */
+  async pauseMember(name: string): Promise<SwarmMemberRecord> {
+    return this.memberOps.pauseMember(name);
+  }
+
+  /** Returns one paused member to `waiting`; the host re-triggers a wake when work is pending. */
+  async resumeMember(name: string): Promise<SwarmMemberRecord> {
+    return this.memberOps.resumeMember(name);
   }
 
   async killMember(name: string): Promise<{

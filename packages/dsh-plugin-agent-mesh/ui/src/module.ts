@@ -3,7 +3,7 @@
  */
 import { isDshSessionArchived, isDshSessionOpenable, pruneDeadBindings } from './actions.js';
 import { apiJson, closeAcpSession, decideApproval, describeError, describeMerge, loadSessionDiff, mergeSession, runSkillSync, saveSettings, setSessionPermissionPolicy } from './api.js';
-import { SwarmBoard, SwarmCard, SwarmMemberRow, SwarmSection, SwarmStartForm } from './components/board.js';
+import { SwarmStartForm } from './components/board.js';
 import { StatusPill } from './components/common.js';
 import { MeshComposer } from './components/composer.js';
 import { ComposerAgentSwitch, MeshConversation, RightPaneConversation, WorktreeActions } from './components/conversation.js';
@@ -11,8 +11,11 @@ import { matchMentionTrigger, parseMentionedMembers, resolveSwarmSlots, sortMemb
 import { ActiveSessionsSection, AgentProfileCard, AgentRoster } from './components/settings.js';
 import { AgentSlotPopover, SwarmComposerBar } from './components/swarm-composer.js';
 import { RightPaneSwarm, directedEdges, memberSignals } from './components/swarm.js';
+import { SwarmSection, SwarmWorkbench, buildSpawnPayload } from './components/swarm-workbench.js';
 import { SwarmGraphTab } from './components/swarm-graph-tab.js';
 import { SwarmMembersTab } from './components/swarm-members-tab.js';
+import { SwarmMemberCard } from './components/swarm-member-card.js';
+import { SwarmColdResumeNotice, SwarmRecoveredList, SwarmWorktreeHealthRows } from './components/swarm-recovered.js';
 import { AgentSwitch, ModelConfigSwitch, PermissionSwitch, WorktreeToggle } from './components/switches.js';
 import { ExecutionLog, TranscriptView, groupTranscriptItems, groupTranscriptTurns } from './components/transcript.js';
 import { getSwarmTopology } from './components/topology.js';
@@ -62,11 +65,11 @@ function buildTestables(): Record<string, unknown> {
     STATUS_TONES,
     STATUS_LABELS,
     SwarmSection,
+    SwarmWorkbench,
+    buildSpawnPayload,
     SwarmStartForm,
-    SwarmCard,
-    SwarmBoard,
+    SwarmMemberCard,
     SwarmTopology: getSwarmTopology(),
-    SwarmMemberRow,
     memberSignals,
     directedEdges,
     AgentSwitch,
@@ -81,6 +84,9 @@ function buildTestables(): Record<string, unknown> {
     RightPaneSwarm,
     SwarmGraphTab,
     SwarmMembersTab,
+    SwarmRecoveredList,
+    SwarmWorktreeHealthRows,
+    SwarmColdResumeNotice,
     SkillBoardTab,
     RightPaneConversation,
     SwarmComposerBar,

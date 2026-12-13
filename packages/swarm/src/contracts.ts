@@ -512,6 +512,19 @@ export interface SwarmSessionVersionInput {
   activate?: boolean;
 }
 
+/**
+ * Seal of the ACP attempt a host can no longer reach (crash/restart cold resume). The version row
+ * stays in `sessionHistory`, the top-level `sessionId` is cleared and `activeVersion` keeps
+ * pointing at the sealed row, so the next attempt appends a fresh version instead of reviving a
+ * dead process.
+ */
+export interface SwarmSessionSealInput {
+  /** HEAD commit of the member's worktree captured when the attempt was sealed, or null. */
+  worktreeCommit?: string | null;
+  /** Why the attempt ended (cold resume records `cold_resume`). */
+  reason?: string | null;
+}
+
 const MEMBER_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const JOIN_GROUP_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$/;
 const COMMIT_ANCHOR_RE = /^[0-9a-f]{7,64}$/;

@@ -5,7 +5,7 @@
 import { useMeshStore } from './store.js';
 import { h, React } from './runtime.js';
 import { ActiveSessionsSection, AgentRoster, GlobalDefaultsSection, SkillSyncSection } from './components/settings.js';
-import { SwarmSection } from './components/board.js';
+import { SwarmSection } from './components/swarm-workbench.js';
 import { ErrorRow } from './components/common.js';
 import { ApprovalQueueRows } from './components/transcript.js';
 
