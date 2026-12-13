@@ -677,6 +677,21 @@ export function ActiveSessionsSection() {
 }
 
 
+/** One glyph per link state, so a whole CLI's skill inventory fits on a line. */
+const SKILL_STATE_GLYPHS: Record<string, string> = {
+  linked: '✓',
+  native: '○',
+  redundant: '⇄',
+  conflict: '✗',
+  dangling: '－',
+  missing: '＋',
+};
+
+function skillStateGlyph(state: string | undefined): string {
+  if (!state) return '·';
+  return SKILL_STATE_GLYPHS[state] ?? '·';
+}
+
 export function SkillSyncSection() {
   const s = useMeshStore();
   const [scope, setScope] = React.useState<'global' | 'project'>('global');
@@ -720,13 +735,13 @@ export function SkillSyncSection() {
       h(
         'div',
         null,
-        h('div', { className: 'am-row-title' }, '原生目录软链同步'),
+        h('div', { className: 'am-row-title' }, 'Skill 可见性'),
         h(
           'div',
           { className: 'am-row-hint' },
           report
-            ? `源目录：${report.sourceDir} · 发现 ${report.skills.length} 个 Skill`
-            : '将 ~/.agents/skills 映射到各 CLI 原生目录',
+            ? `源目录：${report.sourceDir} · ${report.skills.length} 个 Skill · 每家只走「原生读取」或「软链」其中一条，避免重复注入`
+            : '每家 CLI 要么自己读 ~/.agents/skills，要么靠软链；扫描后逐家标注',
         ),
       ),
       h(
@@ -772,6 +787,16 @@ export function SkillSyncSection() {
       ),
     ),
     statusMsg ? h('div', { className: 'am-notice' }, statusMsg) : null,
+    report && (report.issues || []).length > 0
+      ? h(
+          'div',
+          { className: 'am-notice', style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+          h('strong', null, 'frontmatter 兼容性诊断（会让某些 CLI 直接看不见）'),
+          ...(report.issues || []).map((issue, index) =>
+            h('div', { key: `${issue.name}-${index}` }, `! ${issue.name}：${issue.detail || issue.code || ''}`),
+          ),
+        )
+      : null,
     report
       ? h(
           'div',
@@ -785,11 +810,33 @@ export function SkillSyncSection() {
                 { className: 'am-row-text' },
                 h('div', { className: 'am-row-title' }, t.target.label),
                 h('div', { className: 'am-row-hint' }, t.target.targetDir),
+                (t.entries || []).length > 0
+                  ? h(
+                      'div',
+                      {
+                        className: 'am-row-hint',
+                        style: { display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '4px' },
+                      },
+                      ...(t.entries || []).map((entry) =>
+                        h(
+                          'span',
+                          {
+                            key: `${t.target.id}-${entry.name}`,
+                            title: entry.reason || entry.state || '',
+                            style: { whiteSpace: 'nowrap' },
+                          },
+                          `${skillStateGlyph(entry.state)} ${entry.name}`,
+                        ),
+                      ),
+                    )
+                  : null,
               ),
               h(
                 'span',
                 { className: 'am-notice', style: { whiteSpace: 'nowrap', flex: 'none' } },
-                `已链 ${t.counts.linked} · 缺失 ${t.counts.missing} · 冲突 ${t.counts.conflict}`,
+                t.target.native
+                  ? `原生可见 ${Number(t.counts.native ?? 0)} · 重复 ${Number(t.counts.redundant ?? 0)} · 冲突 ${t.counts.conflict}`
+                  : `已链 ${t.counts.linked} · 缺失 ${t.counts.missing} · 冲突 ${t.counts.conflict}`,
               ),
             ),
           ),

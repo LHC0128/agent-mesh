@@ -5,6 +5,7 @@ import type {
   AdapterDefinition,
   AdapterDiscoveryContext,
   AdapterSkillDirs,
+  NativeSkillSourceScope,
 } from '../types.js';
 
 /** Declarative spec for an agent that ships its own official ACP adapter binary. */
@@ -24,6 +25,7 @@ export interface OfficialAcpAdapterSpec {
   readonly missingNote: string;
   readonly readyNote: string;
   readonly skillDirs?: AdapterSkillDirs;
+  readonly nativeSkillSourceScopes?: readonly NativeSkillSourceScope[];
 }
 
 function homeCandidates(relativePaths: readonly string[] | undefined, homeDir: string): string[] {
@@ -73,6 +75,9 @@ export function defineOfficialAcpAdapter(spec: OfficialAcpAdapterSpec): AdapterD
     tier,
     primary: false,
     ...(spec.skillDirs ? { skillDirs: spec.skillDirs } : {}),
+    ...(spec.nativeSkillSourceScopes
+      ? { nativeSkillSourceScopes: spec.nativeSkillSourceScopes }
+      : {}),
     discover(ctx: AdapterDiscoveryContext) {
       const searchedPaths = [...new Set(candidatesFor(spec, stem, ctx).filter(Boolean))];
       const command = firstExisting(searchedPaths);

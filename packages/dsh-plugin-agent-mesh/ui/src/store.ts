@@ -41,7 +41,12 @@ export const store: MeshStore = {
   deletingBindingIds: new Set(),
   clearingBindingIds: new Set(),
   sessionsLoaded: false,
-  commandsByPair: new Map(),
+  /**
+   * ACP session id -> commands (skills included). Keyed by session, not pair: an
+   * `available_commands_update` arrives right after `session/new`, before any DSH conversation
+   * is bound, so a pair-keyed store drops the frame and the `/` menu stays empty.
+   */
+  commandsBySession: new Map(),
   usageByPair: new Map(),
   tokenTotalsByPair: new Map(),
   planByPair: new Map(),
@@ -272,11 +277,11 @@ export const store: MeshStore = {
     for (const view of this.sessions) {
       const session = view.session;
       if (!session || session.status === 'closed') continue;
+      if (Array.isArray(session.availableCommands)) {
+        this.commandsBySession.set(session.id, session.availableCommands);
+      }
       const pair = this.findPairByBoundSession(session.id);
       if (!pair) continue;
-      if (Array.isArray(session.availableCommands)) {
-        this.commandsByPair.set(pair, session.availableCommands);
-      }
       if (session.usage) this.usageByPair.set(pair, session.usage);
       if (Array.isArray(session.plan)) this.planByPair.set(pair, session.plan);
     }
@@ -890,8 +895,16 @@ export const store: MeshStore = {
   appendTurnEvent(acpSessionId, te) {
     this.trackActivity(acpSessionId, te);
     this.appendSessionFeed(acpSessionId, te);
+    if (!te) return;
+    // Commands land before the binding exists; keep them so the slash menu can list the
+    // CLI's skills as soon as the conversation opens.
+    if (te.type === 'commands_update') {
+      this.commandsBySession.set(acpSessionId, te.commands || []);
+      this.scheduleNotify();
+      return;
+    }
     const pair = this.findPairByBoundSession(acpSessionId);
-    if (!pair || !te) return;
+    if (!pair) return;
     if (te.type === 'thought_delta') {
       this.appendMessage(pair, { role: 'thought', text: te.text, streaming: true });
     } else if (te.type === 'text_delta') {
@@ -921,9 +934,6 @@ export const store: MeshStore = {
       }
     } else if (te.type === 'permission_requested') {
       this.appendMessage(pair, { role: 'tool', text: `等待授权：${te.title}`, status: 'pending' });
-    } else if (te.type === 'commands_update') {
-      this.commandsByPair.set(pair, te.commands || []);
-      this.scheduleNotify();
     } else if (te.type === 'usage') {
       this.usageByPair.set(pair, {
         used: te.used,

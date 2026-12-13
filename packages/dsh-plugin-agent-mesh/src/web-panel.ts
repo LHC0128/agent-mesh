@@ -18,6 +18,14 @@ import { inspectSkillSync, syncSkills, type SkillSyncScope } from '@agent-mesh/s
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const SSE_HEARTBEAT_MS = 25_000;
 const SSE_DELTA_COALESCE_MS = 16;
+/**
+ * How often a running `/ask` writes a byte to its response. One turn can run for many minutes
+ * with nothing to send until it ends, and every hop that times out an idle connection then drops
+ * it: Undici's default 300s header/body timeout, browser and proxy idle timeouts. The panel used
+ * to report `发送失败：连不上本地服务` for a turn that was still running. A newline every 15s
+ * (~4 bytes/minute) keeps the connection provably active and costs nothing.
+ */
+const ASK_HEARTBEAT_MS = 15_000;
 
 class HttpError extends Error {
   constructor(
@@ -445,20 +453,75 @@ export function registerDshWebPanel(
           body.permissionPolicy === 'ask_user'
             ? body.permissionPolicy
             : undefined;
-        const result = await service.quickAsk({
-          adapterId,
-          prompt,
-          content,
-          cwd: optionalString(body, 'cwd'),
-          sessionId: optionalString(body, 'sessionId'),
-          workspaceMode,
-          permissionPolicy,
-          modeId: optionalString(body, 'modeId'),
-          modelId: optionalString(body, 'modelId'),
-          reasoningEffort: optionalString(body, 'reasoningEffort'),
-          reuseSession: typeof body.reuseSession === 'boolean' ? body.reuseSession : true,
-        });
-        sendJson(res, 200, result);
+        // A page that navigates away or reloads closes this request. The turn must not keep
+        // running unwatched afterwards, so the close aborts it through the same signal path the
+        // stop button uses (the agent receives `session/cancel`).
+        const abandon = new AbortController();
+        const onClose = (): void => {
+          if (!res.writableEnded) abandon.abort();
+        };
+        res.on('close', onClose);
+        // Commit the headers before the turn runs and keep writing a newline while it is in
+        // flight (see ASK_HEARTBEAT_MS): a response that stays silent for minutes is dropped by
+        // transports that time out idle connections, and the panel then shows a send failure for
+        // a turn that is still running. Leading whitespace is legal JSON, so the body the client
+        // parses is unchanged.
+        let heartbeat: ReturnType<typeof setInterval> | undefined;
+        try {
+          res.writeHead(200, {
+            'content-type': 'application/json; charset=utf-8',
+            'cache-control': 'no-store',
+            connection: 'keep-alive',
+          });
+          res.flushHeaders();
+          heartbeat = setInterval(() => {
+            if (res.writableEnded || res.destroyed) return;
+            try {
+              res.write('\n');
+            } catch {
+              // The client is already gone; 'close' aborts the turn, the timer has nothing to do.
+              if (heartbeat) clearInterval(heartbeat);
+              heartbeat = undefined;
+            }
+          }, ASK_HEARTBEAT_MS);
+          heartbeat.unref();
+          const result = await service.quickAsk({
+            adapterId,
+            prompt,
+            content,
+            cwd: optionalString(body, 'cwd'),
+            sessionId: optionalString(body, 'sessionId'),
+            workspaceMode,
+            permissionPolicy,
+            modeId: optionalString(body, 'modeId'),
+            modelId: optionalString(body, 'modelId'),
+            reasoningEffort: optionalString(body, 'reasoningEffort'),
+            reuseSession: typeof body.reuseSession === 'boolean' ? body.reuseSession : true,
+            requestKey: optionalString(body, 'requestKey'),
+            signal: abandon.signal,
+          });
+          // The client is gone: writing to a closed response is not a result anybody reads.
+          if (!abandon.signal.aborted && !res.writableEnded) res.end(JSON.stringify(result));
+        } catch (error) {
+          // Headers are already out, so the failure travels as a body the client unwraps instead
+          // of as an HTTP status; the panel turns `error` into the same plain-language message.
+          if (!abandon.signal.aborted && !res.writableEnded) {
+            res.end(
+              JSON.stringify({ error: error instanceof Error ? error.message : String(error) }),
+            );
+          }
+        } finally {
+          if (heartbeat) clearInterval(heartbeat);
+          res.off('close', onClose);
+        }
+        return;
+      }
+
+      if (pathname === '/agent-mesh/api/ask/cancel' && method === 'POST') {
+        const body = await readJsonBody(req);
+        const requestKey = optionalString(body, 'requestKey');
+        const cancelled = requestKey ? service.cancelPendingAsk(requestKey) : false;
+        sendJson(res, 200, { ok: true, cancelled });
         return;
       }
 
@@ -1014,6 +1077,16 @@ export function registerDshWebPanel(
 
       sendJson(res, 404, { error: `Unknown Agent Mesh endpoint: ${method} ${pathname}` });
     } catch (error) {
+      // The /ask stream commits its headers before the turn runs, so an error can surface after
+      // the status line is gone; writing a status then would throw on the finished response.
+      if (res.headersSent) {
+        if (!res.writableEnded) {
+          res.end(
+            JSON.stringify({ error: error instanceof Error ? error.message : String(error) }),
+          );
+        }
+        return;
+      }
       if (error instanceof HttpError) {
         sendJson(res, error.status, { error: error.message });
         return;

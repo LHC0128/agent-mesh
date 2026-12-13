@@ -1,6 +1,11 @@
 /**
  * transcript rows: plan blocks, the message timeline and the collapsible execution log.
  * Raw tool calls and thinking fold into one collapsed area per burst so answers stay readable.
+ *
+ * The timeline is grouped into turns (one user prompt plus everything the agent did for it),
+ * which is what establishes the visual hierarchy: turns sit far apart, records inside a turn
+ * stay close together. A turn owns its live status while it runs and its completion summary
+ * once it stops.
  */
 import type { AmPermissionResolution, AmPlanEntry } from '../ui-models.js';
 import { h, memoComponent, React } from '../runtime.js';
@@ -111,6 +116,206 @@ export function groupTranscriptItems(messages: AmChatMessage[]): AmTranscriptIte
 }
 
 
+/** One user prompt plus every answer/record that belongs to it. */
+export interface AmTurnView {
+  key: string;
+  items: AmTranscriptItem[];
+  user?: AmChatMessage;
+}
+
+
+/**
+ * Groups timeline items into turns. A user message always starts a new turn; records that arrive
+ * without a preceding prompt (a panel notice, a restored error) form their own leading turn, so no
+ * message is ever dropped by the grouping.
+ */
+export function groupTranscriptTurns(items: AmTranscriptItem[]): AmTurnView[] {
+  const turns: AmTurnView[] = [];
+  for (const item of items) {
+    const user = item.kind === 'message' && item.message.role === 'user' ? item.message : null;
+    let turn = turns[turns.length - 1];
+    if (!turn || user) {
+      turn = { key: `turn:${item.key}`, items: [] };
+      turns.push(turn);
+    }
+    turn.items.push(item);
+    if (user) turn.user = user;
+  }
+  return turns;
+}
+
+
+interface AmTurnSummary {
+  tools: number;
+  failed: number;
+  chars: number;
+  errored: boolean;
+}
+
+
+/** What the turn actually did, used by the completion row ("结果摘要"). */
+function summarizeTurn(turn: AmTurnView): AmTurnSummary {
+  const summary: AmTurnSummary = { tools: 0, failed: 0, chars: 0, errored: false };
+  for (const item of turn.items) {
+    if (item.kind === 'log') {
+      for (const entry of item.entries) {
+        if (entry.role !== 'tool') continue;
+        summary.tools += 1;
+        if (FAILED_TOOL_STATUSES.has(String(entry.status || ''))) summary.failed += 1;
+      }
+      continue;
+    }
+    const message = item.message;
+    if (message.role === 'tool') {
+      summary.tools += 1;
+      if (FAILED_TOOL_STATUSES.has(String(message.status || ''))) summary.failed += 1;
+    } else if (message.role === 'assistant') {
+      summary.chars += message.text.length;
+    } else if (message.role === 'error') {
+      summary.errored = true;
+    }
+  }
+  return summary;
+}
+
+
+/** Turns that already produced something worth a completion row (a bare prompt is not a task). */
+function turnHasOutcome(turn: AmTurnView): boolean {
+  return turn.items.some(
+    (item) => item.kind === 'log' || (item.kind === 'message' && item.message.role !== 'user'),
+  );
+}
+
+
+function clip(value: unknown, max: number): string {
+  const text = String(value ?? '').replace(/\s+/g, ' ').trim();
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+
+/** Short, human duration: 640ms / 8.4s / 2m 05s. */
+function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  if (ms < 1000) return `${Math.max(100, Math.round(ms / 100) * 100)}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  const minutes = Math.floor(ms / 60_000);
+  const seconds = Math.round((ms % 60_000) / 1000);
+  return `${minutes}m ${String(seconds).padStart(2, '0')}s`;
+}
+
+
+function formatChars(count: number): string {
+  if (count < 1000) return String(count);
+  return `${(count / 1000).toFixed(count < 10_000 ? 1 : 0)}k`;
+}
+
+
+/** The live phase label: what the agent is doing right now inside this turn. */
+function describeLivePhase(turn: AmTurnView): string {
+  const last = turn.items[turn.items.length - 1];
+  const record =
+    last?.kind === 'log'
+      ? last.entries[last.entries.length - 1]
+      : last?.kind === 'message'
+        ? last.message
+        : null;
+  if (!record) return '正在思考…';
+  if (record.role === 'assistant') {
+    return record.streaming ? '正在输出回复…' : '正在整理结果…';
+  }
+  if (record.role === 'tool') {
+    if (record.status === 'pending' || record.status === 'in_progress') {
+      return `正在执行 · ${clip(record.text, 40)}`;
+    }
+    return '正在处理结果…';
+  }
+  if (record.role === 'thought') return '正在思考…';
+  return '正在生成回复…';
+}
+
+
+/**
+ * Live durations survive React re-renders and pane switches, keyed by the turn's stable key.
+ * Restored transcripts have no wall clock to replay, so their turns simply omit the duration.
+ */
+const turnDurations = new Map<string, number>();
+
+
+/** The blinking caret that makes a streaming answer read as live output, even on its last line. */
+function StreamingCaret() {
+  return h('span', { className: 'am-stream-caret', 'aria-hidden': 'true' });
+}
+
+
+/** Three-dot typing indicator used before the first token of a turn arrives. */
+function TypingDots(props: { label: string; liveMs?: number }) {
+  return h(
+    'span',
+    { className: 'am-typing' },
+    h(
+      'span',
+      { className: 'am-typing-dots', 'aria-hidden': 'true' },
+      h('span'),
+      h('span'),
+      h('span'),
+    ),
+    h('span', { className: 'am-typing-label' }, props.label),
+    props.liveMs && props.liveMs > 0
+      ? h('span', { className: 'am-turn-status-time' }, formatDuration(props.liveMs))
+      : null,
+  );
+}
+
+
+function TurnCompletion(props: { summary: AmTurnSummary; durationMs?: number }) {
+  const failed = props.summary.errored || props.summary.failed > 0;
+  const parts: AmNode[] = [
+    h('span', { className: 'am-turn-done-mark', 'aria-hidden': 'true' }, failed ? '!' : '✓'),
+    h('span', { className: 'am-turn-done-title' }, failed ? '执行失败' : '完成'),
+  ];
+  const append = (text: string): void => {
+    parts.push(h('span', { className: 'am-turn-done-sep', 'aria-hidden': 'true' }, '·'));
+    parts.push(h('span', null, text));
+  };
+  if (props.durationMs && props.durationMs > 0) append(`用时 ${formatDuration(props.durationMs)}`);
+  if (props.summary.tools > 0) append(`工具 ${props.summary.tools} 次`);
+  if (props.summary.failed > 0) append(`${props.summary.failed} 项失败`);
+  if (props.summary.chars > 0) append(`回复 ${formatChars(props.summary.chars)} 字`);
+  return h(
+    'div',
+    {
+      className: 'am-turn-done',
+      'data-state': failed ? 'failed' : 'done',
+      role: 'status',
+    },
+    ...parts,
+  );
+}
+
+
+/** The turn's running state: phase label, spinner and the elapsed time ticking upward. */
+function TurnRunning(props: { turn: AmTurnView; adapterId: string; liveMs: number }) {
+  const phase = describeLivePhase(props.turn);
+  if (!turnHasOutcome(props.turn)) {
+    return h(
+      'div',
+      { className: 'am-msg assistant', 'data-typing': 'true' },
+      h('span', { className: 'am-msg-face' }, h(AgentFace, { adapterId: props.adapterId, size: 22 })),
+      h('div', { className: 'am-msg-body' }, h(TypingDots, { label: phase, liveMs: props.liveMs })),
+    );
+  }
+  return h(
+    'div',
+    { className: 'am-turn-status', role: 'status', 'aria-live': 'polite' },
+    h('span', { className: 'am-typing-pulse', 'aria-hidden': 'true' }),
+    h('span', { className: 'am-turn-status-phase' }, phase),
+    props.liveMs > 0
+      ? h('span', { className: 'am-turn-status-time' }, formatDuration(props.liveMs))
+      : null,
+  );
+}
+
+
 export function TranscriptView(props: {
   messages: AmChatMessage[];
   adapterId: string;
@@ -122,6 +327,14 @@ export function TranscriptView(props: {
   const stickyRef = React.useRef<boolean | null>(null);
   if (stickyRef.current === null) stickyRef.current = true;
   const [showJump, setShowJump] = React.useState(false);
+  // The tick only requests a repaint; the elapsed time itself is derived on render below.
+  const [, setClock] = React.useState(0);
+
+  React.useEffect(() => {
+    if (!props.busy) return undefined;
+    const timer = globalThis.setInterval(() => setClock(Date.now()), 500);
+    return () => globalThis.clearInterval(timer);
+  }, [props.busy]);
 
   const handleScroll = () => {
     const el = bodyRef.current;
@@ -131,18 +344,113 @@ export function TranscriptView(props: {
     setShowJump((prev) => (prev === !nearBottom ? prev : !nearBottom));
   };
 
+  const lastMessage = props.messages[props.messages.length - 1];
   React.useEffect(() => {
     if (stickyRef.current) {
       bottomRef.current?.scrollIntoView?.({ block: 'end' });
     }
-  }, [props.messages.length, props.messages[props.messages.length - 1]?.text, props.busy]);
+  }, [props.messages.length, lastMessage?.text, props.busy]);
 
-  const lastMsg = props.messages[props.messages.length - 1];
-  const waitingFirstToken = Boolean(props.busy) && !(lastMsg?.role === 'assistant' && lastMsg?.streaming);
   const items = groupTranscriptItems(props.messages);
+  const turns = groupTranscriptTurns(items);
   const lastItem = items[items.length - 1];
   // Only the trailing burst is still running; older bursts are finished records.
   const runningKey = props.busy && lastItem?.kind === 'log' ? lastItem.key : '';
+  const activeTurn = turns[turns.length - 1];
+
+  // Wall-clock timing for the running turn. The refs live outside state so a repaint never resets
+  // the start, and the measured duration is kept per turn key for the completion row.
+  const startRef = React.useRef<number | null>(null);
+  const timingKeyRef = React.useRef('');
+  if (props.busy && activeTurn) {
+    if (timingKeyRef.current !== activeTurn.key) {
+      timingKeyRef.current = activeTurn.key;
+      startRef.current = Date.now();
+    } else if (startRef.current === null) {
+      startRef.current = Date.now();
+    }
+  } else if (!props.busy && startRef.current !== null) {
+    const elapsed = Date.now() - startRef.current;
+    if (timingKeyRef.current && elapsed > 0) turnDurations.set(timingKeyRef.current, elapsed);
+    startRef.current = null;
+  }
+  const liveMs = props.busy && startRef.current !== null ? Date.now() - startRef.current : 0;
+
+  const renderItem = (item: AmTranscriptItem): AmNode => {
+    if (item.kind === 'log') {
+      return h(ExecutionLog, {
+        key: item.key,
+        entries: item.entries,
+        failed: item.failed,
+        running: item.key === runningKey,
+      });
+    }
+    const m = item.message;
+    if (m.role === 'user') {
+      const hasSegments = Array.isArray(m.segments) && m.segments.length > 0;
+      return h(
+        'div',
+        { key: item.key, className: 'am-msg user' },
+        hasSegments
+          ? m.segments!.map((seg, idx) =>
+              seg.type === 'agent' || seg.type === 'member'
+                ? h(
+                    'span',
+                    {
+                      key: `seg-${idx}`,
+                      className: 'am-mention-pill in-msg',
+                      'data-kind': seg.type === 'member' ? 'member' : 'adapter',
+                      'data-adapter': seg.adapterId || '',
+                      title:
+                        seg.type === 'agent'
+                          ? `智能体：${seg.label}${seg.meta ? ` (${seg.meta})` : ''}`
+                          : `协同成员：@${seg.memberName || seg.label}`,
+                    },
+                    h(AgentLogo, { adapterId: seg.adapterId || 'dsh', size: 13 }),
+                    h('span', null, seg.label),
+                    seg.meta ? h('span', { className: 'am-mention-meta' }, `· ${seg.meta}`) : null,
+                  )
+                : seg.text,
+            )
+          : m.text,
+        m.attachments && m.attachments.length
+          ? h(
+              'div',
+              { className: 'am-attach-row' },
+              ...m.attachments.map((attachment, index) =>
+                h(
+                  'span',
+                  { key: index, className: 'am-chip' },
+                  attachment.preview ? h('img', { src: attachment.preview, alt: '' }) : null,
+                  h('span', { className: 'am-chip-name' }, attachment.name),
+                ),
+              ),
+            )
+          : null,
+      );
+    }
+    if (m.role === 'tool') {
+      // Panel notices have no toolCallId, so they are not folded into the execution log.
+      return h(getToolRow(), { key: item.key, message: m });
+    }
+    if (m.role === 'error') {
+      return h('div', { key: item.key, className: 'am-msg error', role: 'alert' }, m.text);
+    }
+    return h(
+      'div',
+      {
+        key: item.key,
+        className: 'am-msg assistant',
+        'data-streaming': m.streaming ? 'true' : 'false',
+      },
+      h('span', { className: 'am-msg-face' }, h(AgentFace, { adapterId: props.adapterId, size: 22 })),
+      h(
+        'div',
+        { className: 'am-msg-body' },
+        h(getMarkdown(), { text: m.text, streaming: Boolean(m.streaming) }),
+      ),
+    );
+  };
 
   return h(
     'div',
@@ -150,86 +458,33 @@ export function TranscriptView(props: {
     h(
       'div',
       { ref: bodyRef, className: props.className || 'am-mesh-body', onScroll: handleScroll },
-      ...items.map((item) => {
-        if (item.kind === 'log') {
-          return h(ExecutionLog, {
-            key: item.key,
-            entries: item.entries,
-            failed: item.failed,
-            running: item.key === runningKey,
-          });
-        }
-        const m = item.message;
-        if (m.role === 'user') {
-          const hasSegments = Array.isArray(m.segments) && m.segments.length > 0;
-          return h(
-            'div',
-            { key: item.key, className: 'am-msg user' },
-            hasSegments
-              ? m.segments!.map((seg, idx) =>
-                  seg.type === 'agent' || seg.type === 'member'
-                    ? h(
-                        'span',
-                        {
-                          key: `seg-${idx}`,
-                          className: 'am-mention-pill in-msg',
-                          'data-kind': seg.type === 'member' ? 'member' : 'adapter',
-                          'data-adapter': seg.adapterId || '',
-                          title:
-                            seg.type === 'agent'
-                              ? `智能体：${seg.label}${seg.meta ? ` (${seg.meta})` : ''}`
-                              : `协同成员：@${seg.memberName || seg.label}`,
-                        },
-                        h(AgentLogo, { adapterId: seg.adapterId || 'dsh', size: 13 }),
-                        h('span', null, seg.label),
-                        seg.meta ? h('span', { className: 'am-mention-meta' }, `· ${seg.meta}`) : null,
-                      )
-                    : seg.text,
-                )
-              : m.text,
-            m.attachments && m.attachments.length
-              ? h(
-                  'div',
-                  { className: 'am-attach-row' },
-                  ...m.attachments.map((attachment, index) =>
-                    h(
-                      'span',
-                      { key: index, className: 'am-chip' },
-                      attachment.preview ? h('img', { src: attachment.preview, alt: '' }) : null,
-                      h('span', { className: 'am-chip-name' }, attachment.name),
-                    ),
-                  ),
-                )
-              : null,
+      ...turns.map((turn, index) => {
+        const isLast = index === turns.length - 1;
+        const isActive = Boolean(props.busy) && isLast;
+        const children: AmNode[] = turn.items.map(renderItem);
+        if (isActive) {
+          children.push(
+            h(TurnRunning, { key: 'running', turn, adapterId: props.adapterId, liveMs }),
           );
-        }
-        if (m.role === 'tool') {
-          // Panel notices have no toolCallId, so they are not folded into the execution log.
-          return h(getToolRow(), { key: item.key, message: m });
-        }
-        if (m.role === 'error') {
-          return h('div', { key: item.key, className: 'am-msg error' }, m.text);
+        } else if (isLast && turnHasOutcome(turn)) {
+          children.push(
+            h(TurnCompletion, {
+              key: 'done',
+              summary: summarizeTurn(turn),
+              durationMs: turnDurations.get(turn.key),
+            }),
+          );
         }
         return h(
           'div',
-          { key: item.key, className: 'am-msg assistant' },
-          h(AgentFace, { adapterId: props.adapterId, size: 22 }),
-          h('div', { className: 'am-msg-body' }, h(getMarkdown(), { text: m.text })),
+          {
+            key: turn.key,
+            className: 'am-turn',
+            'data-state': isActive ? 'running' : 'done',
+          },
+          ...children,
         );
       }),
-      waitingFirstToken
-        ? h(
-            'div',
-            { className: 'am-msg assistant' },
-            h(AgentFace, { adapterId: props.adapterId, size: 22 }),
-            h(
-              'div',
-              { className: 'am-typing' },
-              h('span', { className: 'am-typing-pulse' }),
-              h('span', null, '正在响应…'),
-            ),
-          )
-        : null,
       h('div', { ref: bottomRef }),
     ),
     showJump

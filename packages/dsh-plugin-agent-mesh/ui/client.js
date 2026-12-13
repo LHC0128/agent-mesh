@@ -81,6 +81,13 @@ ${data.diffText || "(暂无代码变更)"}`;
     });
   }
   __name(cancelSession, "cancelSession");
+  async function cancelAsk(requestKey) {
+    return apiJson("/agent-mesh/api/ask/cancel", {
+      method: "POST",
+      body: JSON.stringify({ requestKey })
+    });
+  }
+  __name(cancelAsk, "cancelAsk");
   async function setSessionModel(sessionId, modelId) {
     return apiJson(sessionUrl(sessionId, "/model"), {
       method: "POST",
@@ -390,7 +397,7 @@ ${data.diffText || "(暂无代码变更)"}`;
   };
   function cssTemplate() {
     const CSS = `
-:root,.am-root{--am-radius-xs:6px;--am-radius-sm:8px;--am-radius-md:12px;--am-radius-lg:16px;--am-radius-pill:999px;--am-text-xs:11px;--am-text-sm:12px;--am-text-md:13px;--am-text-lg:14px;--am-text-xl:16px;--am-space-1:4px;--am-space-2:6px;--am-space-3:8px;--am-space-4:10px;--am-space-5:12px;--am-space-6:16px}
+:root,.am-root{--am-radius-xs:6px;--am-radius-sm:8px;--am-radius-md:12px;--am-radius-lg:16px;--am-radius-pill:999px;--am-text-2xs:10px;--am-text-xs:11px;--am-text-sm:12px;--am-text-md:13px;--am-text-lg:14px;--am-text-xl:16px;--am-space-1:4px;--am-space-2:6px;--am-space-3:8px;--am-space-4:10px;--am-space-5:12px;--am-space-6:16px;--am-space-7:20px}
 .am-root{font-family:var(--dsw-font-family-sans,inherit);color:var(--dsw-alias-label-primary,#111827)}
 .am-root button,.am-root select,.am-root textarea,.am-root input,.am-inline-tools,.am-inline-tools button,.am-menu,.am-menu button,.am-cfg-card,.am-cfg-card button{font-family:inherit}
 .am-inline-tools{display:inline-flex;align-items:center;gap:2px;font-family:var(--dsw-font-family-sans,inherit)}
@@ -403,17 +410,25 @@ ${data.diffText || "(暂无代码变更)"}`;
 .am-mesh-head{display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-4);padding:0 var(--am-space-1);min-height:26px}
 .am-mesh-id{display:inline-flex;align-items:center;gap:7px;min-width:0;font-size:var(--am-text-sm);font-weight:600;color:var(--dsw-alias-label-secondary,#4b5563)}
 .am-mesh-id .am-dim{font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-mesh-body{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:var(--am-space-4);padding:2px 4px 6px}
-.am-empty{margin:auto;font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);text-align:center}
+.am-mesh-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:var(--am-space-7);padding:4px 6px 10px;scrollbar-width:thin;scrollbar-color:var(--dsw-alias-border-l2,rgba(128,128,128,.26)) transparent}
+.am-mesh-body::-webkit-scrollbar{width:8px;height:8px}
+.am-mesh-body::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:content-box;border-radius:var(--am-radius-pill);background-color:var(--dsw-alias-border-l2,rgba(128,128,128,.26))}
+.am-mesh-body::-webkit-scrollbar-thumb:hover{background-color:var(--dsw-alias-label-tertiary,rgba(128,128,128,.42))}
+.am-empty-state{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--am-space-3);margin:auto;padding:36px 20px;text-align:center;animation:am-fade-in .3s ease-out}
+.am-empty-face{display:inline-flex;align-items:center;justify-content:center;width:56px;height:56px;margin-bottom:2px;border-radius:var(--am-radius-pill);background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.09))}
+.am-empty-title{font-size:var(--am-text-lg);font-weight:600;color:var(--dsw-alias-label-primary,#111827)}
+.am-empty-hint{max-width:340px;font-size:var(--am-text-sm);line-height:1.6;color:var(--dsw-alias-label-tertiary,#6b7280)}
 
-.am-msg{font-size:var(--am-text-md);line-height:1.6;word-break:break-word}
-.am-msg.user{align-self:flex-end;max-width:82%;padding:8px 13px;border-radius:var(--am-radius-lg);background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.12));color:var(--dsw-alias-label-primary,#111827);white-space:pre-wrap}
-.am-msg.assistant{max-width:100%;color:var(--dsw-alias-label-primary,#111827);display:flex;gap:var(--am-space-3);align-items:flex-start}
+.am-msg{font-size:var(--am-text-md);line-height:1.65;word-break:break-word}
+.am-msg.user{position:relative;align-self:flex-end;max-width:min(76%,560px);padding:9px 14px;border-radius:16px 16px 5px 16px;background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.12));color:var(--dsw-alias-label-primary,#111827);white-space:pre-wrap;transition:background .16s ease}
+.am-msg.user:hover{background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.17))}
+.am-msg.assistant{position:relative;max-width:100%;color:var(--dsw-alias-label-primary,#111827);display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:var(--am-space-4);align-items:start}
 .am-msg.error{font-size:var(--am-text-sm);color:#dc2626;padding:2px 4px}
-.am-md p{margin:0 0 8px}
+.am-md p{margin:0 0 9px}
 .am-md p:last-child{margin-bottom:0}
+.am-md strong{font-weight:600}
 .am-md code{padding:1px 5px;border-radius:var(--am-radius-xs);background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.14));font:12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace}
-.am-md pre{margin:0 0 8px;padding:var(--am-space-4) var(--am-space-5);border-radius:var(--am-radius-md);background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.1));overflow:auto}
+.am-md pre{margin:0;padding:var(--am-space-4) var(--am-space-5);border-radius:var(--am-radius-md);background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.1));overflow:auto}
 .am-md pre code{padding:0;background:transparent;font-size:var(--am-text-sm);line-height:1.5}
 .am-md a{color:inherit;text-decoration:underline}
 .am-think{font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
@@ -579,7 +594,8 @@ ${data.diffText || "(暂无代码变更)"}`;
 .am-mascot{display:inline-block;flex:none;background-repeat:no-repeat;background-size:100% 100%;image-rendering:pixelated}
 .am-composer-top{position:absolute;left:12px;top:-12px;display:inline-flex;align-items:center;gap:var(--am-space-2);height:24px;padding:0 9px 0 3px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,#fff);font-size:var(--am-text-xs);font-weight:500;color:var(--dsw-alias-label-secondary,#4b5563);max-width:72%}
 .am-composer-top .am-dim{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400}
-.am-msg.assistant .am-msg-body{flex:1;min-width:0}
+.am-msg.assistant .am-msg-body{flex:1;min-width:0;padding-top:1px}
+.am-msg.assistant .am-md{overflow-wrap:anywhere}
 .am-msg.user .am-attach-row{justify-content:flex-end;margin-top:6px}
 
 /* attachments, mention/command menus, queue */
@@ -637,6 +653,32 @@ ${data.diffText || "(暂无代码变更)"}`;
 .am-exec-log-running{display:inline-flex;align-items:center;gap:5px;color:var(--dsw-alias-label-tertiary,#6b7280)}
 .am-exec-log-body{margin-top:var(--am-space-2);padding-top:var(--am-space-2);border-top:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16));display:flex;flex-direction:column;gap:var(--am-space-2);max-height:360px;overflow:auto}
 .am-exec-log-body .am-tool{padding:1px 0}
+/* transcript turns: spacing carries the hierarchy, one prompt plus its records is one turn */
+.am-turn{display:flex;flex-direction:column;gap:var(--am-space-3);min-width:0;animation:am-rise .22s ease-out both}
+.am-msg-face{flex:none;display:inline-flex}
+.am-typing-label{color:var(--dsw-alias-label-secondary,#4b5563);font-weight:500}
+.am-typing-dots{display:inline-flex;align-items:center;gap:3px}
+.am-typing-dots span{width:5px;height:5px;border-radius:50%;background:currentColor;opacity:.35;animation:am-bounce 1.25s ease-in-out infinite}
+.am-typing-dots span:nth-child(2){animation-delay:.15s}
+.am-typing-dots span:nth-child(3){animation-delay:.3s}
+.am-turn-status{display:flex;align-items:center;gap:var(--am-space-2);min-height:20px;margin-left:calc(22px + var(--am-space-4));font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);animation:am-fade-in .18s ease-out}
+.am-turn-status-phase{font-weight:500;color:var(--dsw-alias-label-secondary,#4b5563);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-turn-status-time{font-size:var(--am-text-xs);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-turn-done{display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-height:20px;margin-left:calc(22px + var(--am-space-4));font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280);opacity:.82;transition:opacity .15s ease;animation:am-fade-in .22s ease-out}
+.am-turn-done:hover{opacity:1}
+.am-turn-done-mark{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;flex:none;border-radius:50%;background:rgba(34,197,94,.13);color:#15803d;font-size:9px;font-weight:700}
+.am-turn-done-title{font-weight:600;color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-turn-done[data-state="failed"]{color:#b91c1c;opacity:.95}
+.am-turn-done[data-state="failed"] .am-turn-done-title{color:#b91c1c}
+.am-turn-done[data-state="failed"] .am-turn-done-mark{background:rgba(220,38,38,.12);color:#dc2626}
+.am-turn-done-sep{opacity:.45}
+.am-turn-done-time{font-variant-numeric:tabular-nums}
+.am-stream-caret{display:inline-block;width:2px;height:1em;margin-left:2px;vertical-align:-2px;border-radius:1px;background:currentColor;animation:am-caret 1.05s steps(1,end) infinite}
+@keyframes am-rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@keyframes am-fade-in{from{opacity:0}to{opacity:1}}
+@keyframes am-spin{to{transform:rotate(360deg)}}
+@keyframes am-bounce{0%,60%,100%{transform:translateY(0);opacity:.35}30%{transform:translateY(-3px);opacity:.9}}
+@keyframes am-caret{0%,45%{opacity:.15}50%,100%{opacity:.8}}
 .am-meter{display:inline-flex;align-items:center;gap:var(--am-space-2);font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280)}
 .am-meter-bar{width:54px;height:4px;border-radius:var(--am-radius-xs);background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.22));overflow:hidden;flex:none}
 .am-meter-fill{height:100%;background:var(--dsw-alias-label-secondary,#4b5563)}
@@ -774,10 +816,14 @@ button.am-board-pill:hover{filter:brightness(.96)}
 .am-code-copy{position:absolute;top:6px;right:6px;height:22px;padding:0 7px;border-radius:var(--am-radius-xs);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-xs);cursor:pointer;opacity:.75;transition:opacity .12s}
 .am-code-copy:hover{opacity:1;color:var(--dsw-alias-label-primary,#111827)}
 .am-scroll-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
-.am-scroll-bottom{position:absolute;right:12px;bottom:10px;z-index:10;height:26px;padding:0 10px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.32));background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-xs);font-weight:500;cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,.12)}
-.am-typing{display:inline-flex;align-items:center;gap:6px;font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);padding:2px 0}
-.am-typing-pulse{width:6px;height:6px;border-radius:var(--am-radius-pill);background:currentColor;animation:am-pulse 1.1s ease-in-out infinite}
-@keyframes am-pulse{0%,100%{opacity:.25;transform:scale(.85)}50%{opacity:1;transform:scale(1.15)}}
+.am-scroll-bottom{position:absolute;left:50%;bottom:10px;z-index:10;transform:translateX(-50%);display:inline-flex;align-items:center;height:28px;padding:0 12px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-xs);font-weight:500;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.08);transition:transform .15s ease,background .15s ease}
+.am-scroll-bottom:hover{transform:translateX(-50%) translateY(-1px);background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.1))}
+.am-typing{display:inline-flex;align-items:center;gap:7px;min-height:20px;font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);padding:0}
+.am-typing-pulse{display:inline-block;width:9px;height:9px;flex:none;border-radius:var(--am-radius-pill);border:1.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.38));border-top-color:var(--dsw-alias-label-secondary,#4b5563);animation:am-spin .9s linear infinite}
+@media (prefers-reduced-motion:reduce){.am-turn,.am-turn-done,.am-turn-status{animation:none}.am-typing-pulse{animation-duration:2.6s}.am-stream-caret{animation:none;opacity:.65}.am-scroll-bottom{transition:none}}
+@media (max-width:720px){.am-mesh{gap:var(--am-space-2)}.am-mesh-body{gap:18px;padding:4px 2px 8px}.am-msg.user{max-width:88%}.am-msg.assistant{column-gap:var(--am-space-3)}.am-turn{gap:var(--am-space-2)}}
+@media (max-width:560px){.am-bar{flex-wrap:wrap;row-gap:6px;padding:0 var(--am-space-3) var(--am-space-2);min-height:36px}.am-bar > .am-ctrl-group{flex:1 1 auto}.am-bar > .am-ctrl-group:last-child{flex:none;margin-left:auto}.am-bar .am-tool-btn,.am-bar .am-switch{padding:0 6px}.am-code-copy{display:none}}
+@media (max-width:480px){.am-msg.user{max-width:92%;padding:8px 12px;border-radius:14px 14px 5px 14px}.am-msg.assistant{grid-template-columns:minmax(0,1fr)}.am-msg.assistant .am-msg-face{display:none}.am-turn-status,.am-turn-done{margin-left:0}.am-turn-done{font-size:var(--am-text-2xs);gap:4px}}
 `;
     return CSS;
   }
@@ -1277,7 +1323,12 @@ button.am-board-pill:hover{filter:brightness(.96)}
     deletingBindingIds: /* @__PURE__ */ new Set(),
     clearingBindingIds: /* @__PURE__ */ new Set(),
     sessionsLoaded: false,
-    commandsByPair: /* @__PURE__ */ new Map(),
+    /**
+     * ACP session id -> commands (skills included). Keyed by session, not pair: an
+     * `available_commands_update` arrives right after `session/new`, before any DSH conversation
+     * is bound, so a pair-keyed store drops the frame and the `/` menu stays empty.
+     */
+    commandsBySession: /* @__PURE__ */ new Map(),
     usageByPair: /* @__PURE__ */ new Map(),
     tokenTotalsByPair: /* @__PURE__ */ new Map(),
     planByPair: /* @__PURE__ */ new Map(),
@@ -1491,11 +1542,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
       for (const view of this.sessions) {
         const session = view.session;
         if (!session || session.status === "closed") continue;
+        if (Array.isArray(session.availableCommands)) {
+          this.commandsBySession.set(session.id, session.availableCommands);
+        }
         const pair = this.findPairByBoundSession(session.id);
         if (!pair) continue;
-        if (Array.isArray(session.availableCommands)) {
-          this.commandsByPair.set(pair, session.availableCommands);
-        }
         if (session.usage) this.usageByPair.set(pair, session.usage);
         if (Array.isArray(session.plan)) this.planByPair.set(pair, session.plan);
       }
@@ -2038,8 +2089,14 @@ button.am-board-pill:hover{filter:brightness(.96)}
     appendTurnEvent(acpSessionId, te) {
       this.trackActivity(acpSessionId, te);
       this.appendSessionFeed(acpSessionId, te);
+      if (!te) return;
+      if (te.type === "commands_update") {
+        this.commandsBySession.set(acpSessionId, te.commands || []);
+        this.scheduleNotify();
+        return;
+      }
       const pair = this.findPairByBoundSession(acpSessionId);
-      if (!pair || !te) return;
+      if (!pair) return;
       if (te.type === "thought_delta") {
         this.appendMessage(pair, { role: "thought", text: te.text, streaming: true });
       } else if (te.type === "text_delta") {
@@ -2069,9 +2126,6 @@ button.am-board-pill:hover{filter:brightness(.96)}
         }
       } else if (te.type === "permission_requested") {
         this.appendMessage(pair, { role: "tool", text: `等待授权：${te.title}`, status: "pending" });
-      } else if (te.type === "commands_update") {
-        this.commandsByPair.set(pair, te.commands || []);
-        this.scheduleNotify();
       } else if (te.type === "usage") {
         this.usageByPair.set(pair, {
           used: te.used,
@@ -3045,14 +3099,23 @@ button.am-board-pill:hover{filter:brightness(.96)}
     );
   }
   __name(CopyCodeButton, "CopyCodeButton");
+  function streamCaret(key) {
+    return h("span", { key, className: "am-stream-caret", "aria-hidden": "true" });
+  }
+  __name(streamCaret, "streamCaret");
   var MarkdownInner = /* @__PURE__ */ __name(function Markdown(props) {
     const parsed = parseMarkdownBlocks(props.text);
-    const blocks = parsed.map((block) => {
+    if (parsed.length === 0 && props.streaming) {
+      return h("div", { className: "am-md" }, h("p", null, streamCaret("stream-caret")));
+    }
+    const blocks = parsed.map((block, index) => {
+      const last = index === parsed.length - 1;
+      const caret = props.streaming && last ? streamCaret("stream-caret") : null;
       if (block.type === "code") {
         return h(
           "div",
           { key: block.key, className: "am-code-wrap" },
-          h("pre", null, h("code", null, block.code)),
+          h("pre", null, h("code", null, block.code, caret)),
           h(CopyCodeButton, { code: block.code })
         );
       }
@@ -3066,7 +3129,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
             h("br"),
             ...renderTokens(lineTokens, `${block.key}-${lineIndex}`)
           )
-        )
+        ),
+        caret
       );
     });
     return h("div", { className: "am-md" }, ...blocks);
@@ -3289,12 +3353,160 @@ ${newText.slice(0, 4e3)}`);
     return items;
   }
   __name(groupTranscriptItems, "groupTranscriptItems");
+  function groupTranscriptTurns(items) {
+    const turns = [];
+    for (const item of items) {
+      const user = item.kind === "message" && item.message.role === "user" ? item.message : null;
+      let turn = turns[turns.length - 1];
+      if (!turn || user) {
+        turn = { key: `turn:${item.key}`, items: [] };
+        turns.push(turn);
+      }
+      turn.items.push(item);
+      if (user) turn.user = user;
+    }
+    return turns;
+  }
+  __name(groupTranscriptTurns, "groupTranscriptTurns");
+  function summarizeTurn(turn) {
+    const summary = { tools: 0, failed: 0, chars: 0, errored: false };
+    for (const item of turn.items) {
+      if (item.kind === "log") {
+        for (const entry of item.entries) {
+          if (entry.role !== "tool") continue;
+          summary.tools += 1;
+          if (FAILED_TOOL_STATUSES.has(String(entry.status || ""))) summary.failed += 1;
+        }
+        continue;
+      }
+      const message = item.message;
+      if (message.role === "tool") {
+        summary.tools += 1;
+        if (FAILED_TOOL_STATUSES.has(String(message.status || ""))) summary.failed += 1;
+      } else if (message.role === "assistant") {
+        summary.chars += message.text.length;
+      } else if (message.role === "error") {
+        summary.errored = true;
+      }
+    }
+    return summary;
+  }
+  __name(summarizeTurn, "summarizeTurn");
+  function turnHasOutcome(turn) {
+    return turn.items.some(
+      (item) => item.kind === "log" || item.kind === "message" && item.message.role !== "user"
+    );
+  }
+  __name(turnHasOutcome, "turnHasOutcome");
+  function clip(value, max) {
+    const text = String(value ?? "").replace(/\s+/g, " ").trim();
+    return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  }
+  __name(clip, "clip");
+  function formatDuration(ms) {
+    if (!Number.isFinite(ms) || ms <= 0) return "";
+    if (ms < 1e3) return `${Math.max(100, Math.round(ms / 100) * 100)}ms`;
+    if (ms < 6e4) return `${(ms / 1e3).toFixed(1)}s`;
+    const minutes = Math.floor(ms / 6e4);
+    const seconds = Math.round(ms % 6e4 / 1e3);
+    return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
+  }
+  __name(formatDuration, "formatDuration");
+  function formatChars(count) {
+    if (count < 1e3) return String(count);
+    return `${(count / 1e3).toFixed(count < 1e4 ? 1 : 0)}k`;
+  }
+  __name(formatChars, "formatChars");
+  function describeLivePhase(turn) {
+    const last = turn.items[turn.items.length - 1];
+    const record = last?.kind === "log" ? last.entries[last.entries.length - 1] : last?.kind === "message" ? last.message : null;
+    if (!record) return "正在思考…";
+    if (record.role === "assistant") {
+      return record.streaming ? "正在输出回复…" : "正在整理结果…";
+    }
+    if (record.role === "tool") {
+      if (record.status === "pending" || record.status === "in_progress") {
+        return `正在执行 · ${clip(record.text, 40)}`;
+      }
+      return "正在处理结果…";
+    }
+    if (record.role === "thought") return "正在思考…";
+    return "正在生成回复…";
+  }
+  __name(describeLivePhase, "describeLivePhase");
+  var turnDurations = /* @__PURE__ */ new Map();
+  function TypingDots(props) {
+    return h(
+      "span",
+      { className: "am-typing" },
+      h(
+        "span",
+        { className: "am-typing-dots", "aria-hidden": "true" },
+        h("span"),
+        h("span"),
+        h("span")
+      ),
+      h("span", { className: "am-typing-label" }, props.label),
+      props.liveMs && props.liveMs > 0 ? h("span", { className: "am-turn-status-time" }, formatDuration(props.liveMs)) : null
+    );
+  }
+  __name(TypingDots, "TypingDots");
+  function TurnCompletion(props) {
+    const failed = props.summary.errored || props.summary.failed > 0;
+    const parts = [
+      h("span", { className: "am-turn-done-mark", "aria-hidden": "true" }, failed ? "!" : "✓"),
+      h("span", { className: "am-turn-done-title" }, failed ? "执行失败" : "完成")
+    ];
+    const append = /* @__PURE__ */ __name((text) => {
+      parts.push(h("span", { className: "am-turn-done-sep", "aria-hidden": "true" }, "·"));
+      parts.push(h("span", null, text));
+    }, "append");
+    if (props.durationMs && props.durationMs > 0) append(`用时 ${formatDuration(props.durationMs)}`);
+    if (props.summary.tools > 0) append(`工具 ${props.summary.tools} 次`);
+    if (props.summary.failed > 0) append(`${props.summary.failed} 项失败`);
+    if (props.summary.chars > 0) append(`回复 ${formatChars(props.summary.chars)} 字`);
+    return h(
+      "div",
+      {
+        className: "am-turn-done",
+        "data-state": failed ? "failed" : "done",
+        role: "status"
+      },
+      ...parts
+    );
+  }
+  __name(TurnCompletion, "TurnCompletion");
+  function TurnRunning(props) {
+    const phase = describeLivePhase(props.turn);
+    if (!turnHasOutcome(props.turn)) {
+      return h(
+        "div",
+        { className: "am-msg assistant", "data-typing": "true" },
+        h("span", { className: "am-msg-face" }, h(AgentFace, { adapterId: props.adapterId, size: 22 })),
+        h("div", { className: "am-msg-body" }, h(TypingDots, { label: phase, liveMs: props.liveMs }))
+      );
+    }
+    return h(
+      "div",
+      { className: "am-turn-status", role: "status", "aria-live": "polite" },
+      h("span", { className: "am-typing-pulse", "aria-hidden": "true" }),
+      h("span", { className: "am-turn-status-phase" }, phase),
+      props.liveMs > 0 ? h("span", { className: "am-turn-status-time" }, formatDuration(props.liveMs)) : null
+    );
+  }
+  __name(TurnRunning, "TurnRunning");
   function TranscriptView(props) {
     const bodyRef = React.useRef(null);
     const bottomRef = React.useRef(null);
     const stickyRef = React.useRef(null);
     if (stickyRef.current === null) stickyRef.current = true;
     const [showJump, setShowJump] = React.useState(false);
+    const [, setClock] = React.useState(0);
+    React.useEffect(() => {
+      if (!props.busy) return void 0;
+      const timer = globalThis.setInterval(() => setClock(Date.now()), 500);
+      return () => globalThis.clearInterval(timer);
+    }, [props.busy]);
     const handleScroll = /* @__PURE__ */ __name(() => {
       const el = bodyRef.current;
       if (!el) return;
@@ -3302,90 +3514,130 @@ ${newText.slice(0, 4e3)}`);
       stickyRef.current = nearBottom;
       setShowJump((prev) => prev === !nearBottom ? prev : !nearBottom);
     }, "handleScroll");
+    const lastMessage = props.messages[props.messages.length - 1];
     React.useEffect(() => {
       if (stickyRef.current) {
         bottomRef.current?.scrollIntoView?.({ block: "end" });
       }
-    }, [props.messages.length, props.messages[props.messages.length - 1]?.text, props.busy]);
-    const lastMsg = props.messages[props.messages.length - 1];
-    const waitingFirstToken = Boolean(props.busy) && !(lastMsg?.role === "assistant" && lastMsg?.streaming);
+    }, [props.messages.length, lastMessage?.text, props.busy]);
     const items = groupTranscriptItems(props.messages);
+    const turns = groupTranscriptTurns(items);
     const lastItem = items[items.length - 1];
     const runningKey = props.busy && lastItem?.kind === "log" ? lastItem.key : "";
+    const activeTurn = turns[turns.length - 1];
+    const startRef = React.useRef(null);
+    const timingKeyRef = React.useRef("");
+    if (props.busy && activeTurn) {
+      if (timingKeyRef.current !== activeTurn.key) {
+        timingKeyRef.current = activeTurn.key;
+        startRef.current = Date.now();
+      } else if (startRef.current === null) {
+        startRef.current = Date.now();
+      }
+    } else if (!props.busy && startRef.current !== null) {
+      const elapsed = Date.now() - startRef.current;
+      if (timingKeyRef.current && elapsed > 0) turnDurations.set(timingKeyRef.current, elapsed);
+      startRef.current = null;
+    }
+    const liveMs = props.busy && startRef.current !== null ? Date.now() - startRef.current : 0;
+    const renderItem = /* @__PURE__ */ __name((item) => {
+      if (item.kind === "log") {
+        return h(ExecutionLog, {
+          key: item.key,
+          entries: item.entries,
+          failed: item.failed,
+          running: item.key === runningKey
+        });
+      }
+      const m = item.message;
+      if (m.role === "user") {
+        const hasSegments = Array.isArray(m.segments) && m.segments.length > 0;
+        return h(
+          "div",
+          { key: item.key, className: "am-msg user" },
+          hasSegments ? m.segments.map(
+            (seg, idx) => seg.type === "agent" || seg.type === "member" ? h(
+              "span",
+              {
+                key: `seg-${idx}`,
+                className: "am-mention-pill in-msg",
+                "data-kind": seg.type === "member" ? "member" : "adapter",
+                "data-adapter": seg.adapterId || "",
+                title: seg.type === "agent" ? `智能体：${seg.label}${seg.meta ? ` (${seg.meta})` : ""}` : `协同成员：@${seg.memberName || seg.label}`
+              },
+              h(AgentLogo, { adapterId: seg.adapterId || "dsh", size: 13 }),
+              h("span", null, seg.label),
+              seg.meta ? h("span", { className: "am-mention-meta" }, `· ${seg.meta}`) : null
+            ) : seg.text
+          ) : m.text,
+          m.attachments && m.attachments.length ? h(
+            "div",
+            { className: "am-attach-row" },
+            ...m.attachments.map(
+              (attachment, index) => h(
+                "span",
+                { key: index, className: "am-chip" },
+                attachment.preview ? h("img", { src: attachment.preview, alt: "" }) : null,
+                h("span", { className: "am-chip-name" }, attachment.name)
+              )
+            )
+          ) : null
+        );
+      }
+      if (m.role === "tool") {
+        return h(getToolRow(), { key: item.key, message: m });
+      }
+      if (m.role === "error") {
+        return h("div", { key: item.key, className: "am-msg error", role: "alert" }, m.text);
+      }
+      return h(
+        "div",
+        {
+          key: item.key,
+          className: "am-msg assistant",
+          "data-streaming": m.streaming ? "true" : "false"
+        },
+        h("span", { className: "am-msg-face" }, h(AgentFace, { adapterId: props.adapterId, size: 22 })),
+        h(
+          "div",
+          { className: "am-msg-body" },
+          h(getMarkdown(), { text: m.text, streaming: Boolean(m.streaming) })
+        )
+      );
+    }, "renderItem");
     return h(
       "div",
       { className: "am-scroll-wrap" },
       h(
         "div",
         { ref: bodyRef, className: props.className || "am-mesh-body", onScroll: handleScroll },
-        ...items.map((item) => {
-          if (item.kind === "log") {
-            return h(ExecutionLog, {
-              key: item.key,
-              entries: item.entries,
-              failed: item.failed,
-              running: item.key === runningKey
-            });
-          }
-          const m = item.message;
-          if (m.role === "user") {
-            const hasSegments = Array.isArray(m.segments) && m.segments.length > 0;
-            return h(
-              "div",
-              { key: item.key, className: "am-msg user" },
-              hasSegments ? m.segments.map(
-                (seg, idx) => seg.type === "agent" || seg.type === "member" ? h(
-                  "span",
-                  {
-                    key: `seg-${idx}`,
-                    className: "am-mention-pill in-msg",
-                    "data-kind": seg.type === "member" ? "member" : "adapter",
-                    "data-adapter": seg.adapterId || "",
-                    title: seg.type === "agent" ? `智能体：${seg.label}${seg.meta ? ` (${seg.meta})` : ""}` : `协同成员：@${seg.memberName || seg.label}`
-                  },
-                  h(AgentLogo, { adapterId: seg.adapterId || "dsh", size: 13 }),
-                  h("span", null, seg.label),
-                  seg.meta ? h("span", { className: "am-mention-meta" }, `· ${seg.meta}`) : null
-                ) : seg.text
-              ) : m.text,
-              m.attachments && m.attachments.length ? h(
-                "div",
-                { className: "am-attach-row" },
-                ...m.attachments.map(
-                  (attachment, index) => h(
-                    "span",
-                    { key: index, className: "am-chip" },
-                    attachment.preview ? h("img", { src: attachment.preview, alt: "" }) : null,
-                    h("span", { className: "am-chip-name" }, attachment.name)
-                  )
-                )
-              ) : null
+        ...turns.map((turn, index) => {
+          const isLast = index === turns.length - 1;
+          const isActive = Boolean(props.busy) && isLast;
+          const children = turn.items.map(renderItem);
+          if (isActive) {
+            children.push(
+              h(TurnRunning, { key: "running", turn, adapterId: props.adapterId, liveMs })
             );
-          }
-          if (m.role === "tool") {
-            return h(getToolRow(), { key: item.key, message: m });
-          }
-          if (m.role === "error") {
-            return h("div", { key: item.key, className: "am-msg error" }, m.text);
+          } else if (isLast && turnHasOutcome(turn)) {
+            children.push(
+              h(TurnCompletion, {
+                key: "done",
+                summary: summarizeTurn(turn),
+                durationMs: turnDurations.get(turn.key)
+              })
+            );
           }
           return h(
             "div",
-            { key: item.key, className: "am-msg assistant" },
-            h(AgentFace, { adapterId: props.adapterId, size: 22 }),
-            h("div", { className: "am-msg-body" }, h(getMarkdown(), { text: m.text }))
+            {
+              key: turn.key,
+              className: "am-turn",
+              "data-state": isActive ? "running" : "done"
+            },
+            ...children
           );
         }),
-        waitingFirstToken ? h(
-          "div",
-          { className: "am-msg assistant" },
-          h(AgentFace, { adapterId: props.adapterId, size: 22 }),
-          h(
-            "div",
-            { className: "am-typing" },
-            h("span", { className: "am-typing-pulse" }),
-            h("span", null, "正在响应…")
-          )
-        ) : null,
         h("div", { ref: bottomRef })
       ),
       showJump ? h(
@@ -6735,10 +6987,11 @@ ${newText.slice(0, 4e3)}`);
               {
                 type: "button",
                 className: "am-send-circle",
-                title: "停止当前回合",
+                title: props.stopping ? "正在中断…" : "停止当前回合",
+                disabled: Boolean(props.stopping),
                 onClick: /* @__PURE__ */ __name(() => props.onCancel(), "onClick")
               },
-              "■"
+              props.stopping ? "…" : "■"
             ) : h(
               "button",
               {
@@ -6873,6 +7126,7 @@ ${newText.slice(0, 4e3)}`);
     const active = s.targetFor(sessionId);
     const [diffOpen, setDiffOpen] = React.useState(false);
     const [splitError, setSplitError] = React.useState("");
+    const [cancelling, setCancelling] = React.useState(false);
     const pair = `${sessionId}:${active}`;
     const adapter = s.adapters.find((a) => a.id === active);
     const boundSessionId = s.boundSessionByPair.get(pair);
@@ -6890,7 +7144,7 @@ ${newText.slice(0, 4e3)}`);
     const messages = s.messagesByPair.get(pair) || [];
     const cwd = liveView?.session?.cwd || resolveSessionCwd(appCtx, sessionId);
     const promptCaps = liveView?.session?.agentCapabilities?.promptCapabilities ?? null;
-    const commands = s.commandsByPair.get(pair) || [];
+    const commands = boundSessionId ? s.commandsBySession.get(boundSessionId) || [] : [];
     const queue = s.queueByPair.get(pair) || [];
     const plan = s.planByPair.get(pair) || [];
     const notices = s.noticesByPair.get(pair) || [];
@@ -6972,11 +7226,20 @@ ${newText.slice(0, 4e3)}`);
       if (s.sseState !== "open") await s.refreshState();
     }, "handlePermissionChange");
     const cancelTurn = /* @__PURE__ */ __name(async () => {
-      if (!liveBoundSessionId) return;
+      if (cancelling) return;
+      setCancelling(true);
       try {
+        const stopped = await cancelAsk(pair);
+        if (stopped?.cancelled) return;
+        if (!liveBoundSessionId) {
+          s.setError("没有正在运行的回合可中断（可能刚结束）。");
+          return;
+        }
         await cancelSession(liveBoundSessionId);
       } catch (error) {
         s.reportError(error, "中断失败");
+      } finally {
+        setCancelling(false);
       }
     }, "cancelTurn");
     const closeConversation = /* @__PURE__ */ __name(async () => {
@@ -7237,8 +7500,14 @@ ${newText.slice(0, 4e3)}`);
       h(NoticeRows, { notices, onDismiss: /* @__PURE__ */ __name((id) => s.dismissNotice(pair, id), "onDismiss") }),
       messages.length > 0 ? h(TranscriptView, { messages, adapterId: active, busy: busy || swarmBusy }) : h(
         "div",
-        { className: "am-empty" },
-        `直接与 ${displayAdapterName(active, adapter?.title)} 对话，上下文独立保存。`
+        { className: "am-empty-state" },
+        h("span", { className: "am-empty-face" }, h(AgentFace, { adapterId: active, size: 40 })),
+        h("div", { className: "am-empty-title" }, `与 ${displayAdapterName(active, adapter?.title)} 对话`),
+        h(
+          "div",
+          { className: "am-empty-hint" },
+          "上下文独立保存，可随时切换 Agent，或用 ⚡ 协同 让多个 Agent 并行处理同一目标。"
+        )
       ),
       diffOpen && diffText ? h("pre", { className: "am-diff-box" }, diffText) : null,
       relatedApprovals.length > 0 ? h(ApprovalQueueRows, { approvals: relatedApprovals }) : null,
@@ -7248,6 +7517,7 @@ ${newText.slice(0, 4e3)}`);
         adapterTitle: adapter?.title,
         pair,
         busy: busy || swarmBusy,
+        stopping: cancelling,
         cwd,
         promptCaps,
         commands,
@@ -7821,9 +8091,12 @@ ${newText.slice(0, 4e3)}`);
           modelId: modelId || void 0,
           reasoningEffort: reasoningEffort || void 0,
           modeId: modeId || void 0,
-          permissionPolicy: permissionPolicy || void 0
+          permissionPolicy: permissionPolicy || void 0,
+          // Lets the stop button reach this turn before its session id comes back.
+          requestKey: pair
         })
       });
+      if (data.error) throw new Error(data.error);
       if (data.sessionId) {
         store.boundSessionByPair.set(pair, data.sessionId);
       }
@@ -8559,6 +8832,19 @@ ${newText.slice(0, 4e3)}`);
     );
   }
   __name(ActiveSessionsSection, "ActiveSessionsSection");
+  var SKILL_STATE_GLYPHS = {
+    linked: "✓",
+    native: "○",
+    redundant: "⇄",
+    conflict: "✗",
+    dangling: "－",
+    missing: "＋"
+  };
+  function skillStateGlyph(state) {
+    if (!state) return "·";
+    return SKILL_STATE_GLYPHS[state] ?? "·";
+  }
+  __name(skillStateGlyph, "skillStateGlyph");
   function SkillSyncSection() {
     const s = useMeshStore();
     const [scope, setScope] = React.useState("global");
@@ -8598,11 +8884,11 @@ ${newText.slice(0, 4e3)}`);
         h(
           "div",
           null,
-          h("div", { className: "am-row-title" }, "原生目录软链同步"),
+          h("div", { className: "am-row-title" }, "Skill 可见性"),
           h(
             "div",
             { className: "am-row-hint" },
-            report ? `源目录：${report.sourceDir} · 发现 ${report.skills.length} 个 Skill` : "将 ~/.agents/skills 映射到各 CLI 原生目录"
+            report ? `源目录：${report.sourceDir} · ${report.skills.length} 个 Skill · 每家只走「原生读取」或「软链」其中一条，避免重复注入` : "每家 CLI 要么自己读 ~/.agents/skills，要么靠软链；扫描后逐家标注"
           )
         ),
         h(
@@ -8646,6 +8932,14 @@ ${newText.slice(0, 4e3)}`);
         )
       ),
       statusMsg ? h("div", { className: "am-notice" }, statusMsg) : null,
+      report && (report.issues || []).length > 0 ? h(
+        "div",
+        { className: "am-notice", style: { display: "flex", flexDirection: "column", gap: "4px" } },
+        h("strong", null, "frontmatter 兼容性诊断（会让某些 CLI 直接看不见）"),
+        ...(report.issues || []).map(
+          (issue, index) => h("div", { key: `${issue.name}-${index}` }, `! ${issue.name}：${issue.detail || issue.code || ""}`)
+        )
+      ) : null,
       report ? h(
         "div",
         { className: "am-list" },
@@ -8657,12 +8951,30 @@ ${newText.slice(0, 4e3)}`);
               "div",
               { className: "am-row-text" },
               h("div", { className: "am-row-title" }, t.target.label),
-              h("div", { className: "am-row-hint" }, t.target.targetDir)
+              h("div", { className: "am-row-hint" }, t.target.targetDir),
+              (t.entries || []).length > 0 ? h(
+                "div",
+                {
+                  className: "am-row-hint",
+                  style: { display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "4px" }
+                },
+                ...(t.entries || []).map(
+                  (entry) => h(
+                    "span",
+                    {
+                      key: `${t.target.id}-${entry.name}`,
+                      title: entry.reason || entry.state || "",
+                      style: { whiteSpace: "nowrap" }
+                    },
+                    `${skillStateGlyph(entry.state)} ${entry.name}`
+                  )
+                )
+              ) : null
             ),
             h(
               "span",
               { className: "am-notice", style: { whiteSpace: "nowrap", flex: "none" } },
-              `已链 ${t.counts.linked} · 缺失 ${t.counts.missing} · 冲突 ${t.counts.conflict}`
+              t.target.native ? `原生可见 ${Number(t.counts.native ?? 0)} · 重复 ${Number(t.counts.redundant ?? 0)} · 冲突 ${t.counts.conflict}` : `已链 ${t.counts.linked} · 缺失 ${t.counts.missing} · 冲突 ${t.counts.conflict}`
             )
           )
         )
@@ -9132,6 +9444,7 @@ ${newText.slice(0, 4e3)}`);
       TranscriptView,
       ExecutionLog,
       groupTranscriptItems,
+      groupTranscriptTurns,
       loadSessionDiff,
       mergeSession,
       closeAcpSession,

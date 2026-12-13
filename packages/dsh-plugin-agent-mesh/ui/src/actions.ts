@@ -548,8 +548,14 @@ export async function sendToExternalAgent(opts: AmSendOptions): Promise<boolean>
         reasoningEffort: reasoningEffort || undefined,
         modeId: modeId || undefined,
         permissionPolicy: permissionPolicy || undefined,
+        // Lets the stop button reach this turn before its session id comes back.
+        requestKey: pair,
       }),
     });
+
+    // `/ask` streams its answer, so a turn that fails after the headers went out reports the
+    // failure in the body instead of the status line; the fetch itself succeeded.
+    if (data.error) throw new Error(data.error);
 
     if (data.sessionId) {
       store.boundSessionByPair.set(pair, data.sessionId);

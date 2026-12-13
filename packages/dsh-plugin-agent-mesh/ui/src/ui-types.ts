@@ -548,7 +548,8 @@ export interface MeshStore {
   deletingBindingIds: Set<string>;
   clearingBindingIds: Set<string>;
   sessionsLoaded: boolean;
-  commandsByPair: Map<string, AmAvailableCommand[]>;
+  /** ACP session id -> commands (skills included); survives the session/new binding race. */
+  commandsBySession: Map<string, AmAvailableCommand[]>;
   usageByPair: Map<string, AmUsageSnapshot>;
   tokenTotalsByPair: Map<string, AmTokenTotals>;
   planByPair: Map<string, AmPlanEntry[]>;

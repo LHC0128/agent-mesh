@@ -14,6 +14,13 @@ export interface AdapterSkillDirs {
 }
 
 /**
+ * Scope in which the CLI discovers `<scope>/.agents/skills` by itself, without any link.
+ * Linking such a target would register the very same skill twice inside that CLI, so the flag
+ * may only be declared for scopes proven by a real probe (docs/ADAPTER_MATRIX.md).
+ */
+export type NativeSkillSourceScope = 'global' | 'project';
+
+/**
  * Host-side quirks observed outside ACP capability negotiation.
  * Runtime capabilities (modes/models/MCP/loadSession) are still negotiated live via ACP.
  */
@@ -59,6 +66,8 @@ export interface AdapterDefinition {
   readonly notes?: string;
   readonly quirks?: AdapterQuirks;
   readonly skillDirs?: AdapterSkillDirs;
+  /** Scopes where the CLI already reads `<scope>/.agents/skills` on its own. */
+  readonly nativeSkillSourceScopes?: readonly NativeSkillSourceScope[];
   discover(ctx: AdapterDiscoveryContext): AdapterDiscoveryResult;
   buildLaunchSpec(command: string, ctx: AdapterDiscoveryContext): AcpLaunchSpec;
 }

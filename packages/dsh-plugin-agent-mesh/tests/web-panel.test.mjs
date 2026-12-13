@@ -506,6 +506,190 @@ test('web-panel forwards attachment content blocks and rejects unsupported ones'
     await fs.rm(cfgDir, { recursive: true, force: true }).catch(() => {});
   }
 });
+test('web-panel cancels the first turn of a conversation through its request key', async () => {
+  const { server, ctx, disposers } = createFakeWebHost();
+  const cfgDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-web-cfg-'));
+  const configFile = path.join(cfgDir, 'config.json');
+
+  const service = apply(ctx, {
+    configFile,
+    customSpecs: {
+      'slow-worker': {
+        id: 'slow-worker',
+        title: 'Slow Worker',
+        tier: 'native-acp',
+        command: process.execPath,
+        args: [fakeAcpServer],
+      },
+    },
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const post = (target, body) =>
+    fetch(`${baseUrl}${target}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  const runningSessionId = async () => {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const state = await (await fetch(`${baseUrl}/agent-mesh/api/state`)).json();
+      const running = state.sessions.find((view) => view.session.status === 'running');
+      if (running) return running.session.id;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return '';
+  };
+  const settleToIdle = async () => {
+    for (let attempt = 0; attempt < 80; attempt += 1) {
+      const state = await (await fetch(`${baseUrl}/agent-mesh/api/state`)).json();
+      if (!state.sessions.some((view) => view.session.status === 'running')) return true;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return false;
+  };
+
+  try {
+    // A conversation's first turn has no ACP session id in the panel yet, so the request key is
+    // the only handle the stop button has. Without it the click was a silent no-op.
+    const pendingAsk = post('/agent-mesh/api/ask', {
+      adapterId: 'slow-worker',
+      prompt: 'SLOW_CANCEL',
+      requestKey: 'dsh-session:slow-worker',
+    });
+    const sessionId = await runningSessionId();
+    assert.ok(sessionId, 'the slow turn must be running before it is cancelled');
+
+    const cancelRes = await post('/agent-mesh/api/ask/cancel', {
+      requestKey: 'dsh-session:slow-worker',
+    });
+    assert.equal(cancelRes.status, 200);
+    assert.equal((await cancelRes.json()).cancelled, true);
+
+    const askJson = await (await pendingAsk).json();
+    assert.equal(askJson.turn.stopReason, 'cancelled');
+    assert.equal(askJson.sessionId, sessionId);
+    assert.match(askJson.turn.thoughts, /working/);
+
+    const unknown = await post('/agent-mesh/api/ask/cancel', { requestKey: 'nobody' });
+    assert.equal((await unknown.json()).cancelled, false);
+
+    // A page that reloads mid-turn closes the request; the agent must not keep working unwatched.
+    // The response headers arrive before the turn runs, so the abort surfaces while the body is
+    // being read rather than as a rejected `fetch`.
+    const abandoned = new AbortController();
+    const abandonedAsk = await fetch(`${baseUrl}/agent-mesh/api/ask`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        adapterId: 'slow-worker',
+        prompt: 'SLOW_CANCEL',
+        requestKey: 'dsh-session:reloaded',
+      }),
+      signal: abandoned.signal,
+    });
+    assert.ok(await runningSessionId(), 'the abandoned turn must be running first');
+    abandoned.abort();
+    await assert.rejects(() => abandonedAsk.text());
+    assert.equal(await settleToIdle(), true, 'a closed ask must cancel its turn');
+  } finally {
+    for (const fn of disposers) await fn();
+    await service.dispose().catch(() => {});
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(cfgDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test('web-panel keeps a long ask alive with heartbeats and reports late failures in the body', async () => {
+  const { server, ctx, disposers } = createFakeWebHost();
+  const cfgDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-web-cfg-'));
+  const configFile = path.join(cfgDir, 'config.json');
+
+  const service = apply(ctx, {
+    configFile,
+    customSpecs: {
+      'slow-worker': {
+        id: 'slow-worker',
+        title: 'Slow Worker',
+        tier: 'native-acp',
+        command: process.execPath,
+        args: [fakeAcpServer],
+      },
+    },
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const post = (target, body) =>
+    fetch(`${baseUrl}${target}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  const runningSessionId = async () => {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const state = await (await fetch(`${baseUrl}/agent-mesh/api/state`)).json();
+      const running = state.sessions.find((view) => view.session.status === 'running');
+      if (running) return running.session.id;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return '';
+  };
+
+  try {
+    // A turn with nothing to say for minutes used to leave the response silent for its whole
+    // duration; transports that time out idle connections dropped it, and the panel showed
+    // 发送失败：连不上本地服务 for a turn that was still running. Headers now go out before the
+    // turn starts, and a newline keeps the body alive while it runs.
+    const askRes = await fetch(`${baseUrl}/agent-mesh/api/ask`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        adapterId: 'slow-worker',
+        prompt: 'SLOW_HOLD',
+        requestKey: 'dsh-session:heartbeat',
+      }),
+    });
+    assert.equal(askRes.status, 200);
+    assert.equal(askRes.headers.get('content-type'), 'application/json; charset=utf-8');
+
+    const reader = askRes.body.getReader();
+    const decoder = new TextDecoder();
+    let body = '';
+    const firstChunk = await reader.read();
+    assert.equal(firstChunk.done, false, 'the running turn must not leave the body silent');
+    body += decoder.decode(firstChunk.value);
+    assert.ok(body.includes('\n'), 'a heartbeat newline arrives while the turn is still running');
+    assert.ok(await runningSessionId(), 'the turn is still running when the heartbeat arrives');
+
+    const cancelled = await post('/agent-mesh/api/ask/cancel', { requestKey: 'dsh-session:heartbeat' });
+    assert.equal((await cancelled.json()).cancelled, true);
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      body += decoder.decode(next.value);
+    }
+    // Leading whitespace is legal JSON, so a client that predates the heartbeat (an
+    // already-loaded tab) still reads the same document.
+    const payload = JSON.parse(body);
+    assert.equal(payload.turn.stopReason, 'cancelled');
+
+    // Once the headers are gone, a failure travels in the body: the fetch itself succeeded.
+    const lateFailure = await post('/agent-mesh/api/ask', {
+      adapterId: 'slow-worker',
+      prompt: 'hello',
+      sessionId: 'missing-session',
+    });
+    assert.equal(lateFailure.status, 200);
+    assert.match((await lateFailure.json()).error, /not found/i);
+  } finally {
+    for (const fn of disposers) await fn();
+    await service.dispose().catch(() => {});
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(cfgDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
 test('rejects shell-syntax verifyCommands at swarm start with a clear 400', async () => {
   const { server, ctx, disposers } = createFakeWebHost();
   const service = apply(ctx, { configFile: null });

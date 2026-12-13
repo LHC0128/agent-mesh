@@ -47,6 +47,10 @@ export const dshAdapter: AdapterDefinition = {
   shortName: 'DeepSeek Harness',
   tier: 'native-acp',
   primary: true,
+  // ~/.dsh/skills is empty while DSH sessions list every ~/.agents/skills entry, so the CLI reads
+  // the shared source itself. The ACP probe announces no commands at all, so project scope stays
+  // link-based until it is measured (docs/ADAPTER_MATRIX.md marks this row as 未实测).
+  nativeSkillSourceScopes: ['global'],
   skillDirs: {
     global: {
       label: 'DeepSeek Harness (global)',

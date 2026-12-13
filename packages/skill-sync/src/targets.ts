@@ -11,6 +11,11 @@ export interface SkillTargetSpec {
   targetDir: string;
   optional: boolean;
   protectedEntries: string[];
+  /**
+   * True when the CLI already discovers the source directory itself for this scope. Such a target
+   * must never receive links (that would register every skill twice) and is reported as `native`.
+   */
+  native: boolean;
   notes?: string;
 }
 
@@ -54,6 +59,7 @@ export function resolveTargetSpecs(options: ResolveTargetsOptions = {}): SkillTa
       targetDir: entry.resolveDir(baseDir),
       optional: entry.optional ?? !definition.primary,
       protectedEntries: [...(entry.protectedEntries ?? [])],
+      native: (definition.nativeSkillSourceScopes ?? []).includes(scope),
       ...(entry.notes ? { notes: entry.notes } : {}),
     });
   }

@@ -14,6 +14,9 @@ export const CODEX_ACP_SPEC: OfficialAcpAdapterSpec = {
   missingNote: '需要安装官方 ACP 适配器 @agentclientprotocol/codex-acp（提供 codex-acp）。',
   readyNote:
     'Official ACP adapter (@agentclientprotocol/codex-acp); uses real HOME and native Codex config.',
+  // Probe: 55 announced commands include a skill that exists only in the probed `.agents/skills`
+  // source, for both the global and the project scope.
+  nativeSkillSourceScopes: ['global', 'project'],
   skillDirs: {
     global: {
       label: 'Codex (global)',

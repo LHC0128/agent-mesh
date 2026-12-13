@@ -105,6 +105,18 @@ export async function cancelSession(sessionId: string): Promise<unknown> {
 }
 
 
+/**
+ * Stops the `/ask` request registered under `requestKey`. This is the only handle a turn has
+ * before its ACP session id is known, so the stop button needs it for a conversation's first turn.
+ */
+export async function cancelAsk(requestKey: string): Promise<{ cancelled?: boolean }> {
+  return apiJson<{ cancelled?: boolean }>('/agent-mesh/api/ask/cancel', {
+    method: 'POST',
+    body: JSON.stringify({ requestKey }),
+  });
+}
+
+
 export async function setSessionModel(
   sessionId: string,
   modelId: string,

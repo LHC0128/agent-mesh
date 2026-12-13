@@ -85,3 +85,51 @@
 - **注意**：该 profile 的 `node_modules` 缺少 `.modules.yaml`（非 pnpm 创建），用 pnpm v12 直接 `pnpm install` 会尝试整体清空并因拒绝访问失败；DSH 插件管理器自带的 pnpm v11.28.5 可正常安装。仓库提供受控入口 `pnpm dsh:profile-install --profile <name> --apply`（DSH 运行态三态探测：`running`/`unknown` 默认拒绝安装，确认后需显式 `--assume-dsh-closed`；必须用 DSH 自带 pnpm；装后校验每个 bundle 可解析）与只读校验 `pnpm dsh:profile-install --profile <name> --verify`；不带 `--apply` 只打印计划。
 - **挂载核验（桌面端实例，端口 `61751`）**：`/agent-mesh/` → `200 text/html`；`/agent-mesh/app.js` → `200`；`/agent-mesh/api/swarms` → `200`；三方只读探针 `dsh` / `qoder` / `antigravity` 全部 `ok`。
 - **桌面端真实 swarm 复验**：经面板 API 创建 Antigravity 统筹会话并启动 swarm，两个 worker（`qoder` / `mmodel_latest`、`dsh`）各自独立 worktree 完成并提交，统筹者交叉 review 后合流回 `main`（`26f6efd`，工作区干净）；预算 `4/36`；关闭时 `restored=1, restoreFailures=[]`，随后 `pnpm probe qoder` 复核当前模型为 `dfmodel`。
+## `.agents/skills` 原生发现实测与同步去重（2026-12-13，零推理探针）
+
+> 方法：在 `~/.agents/skills/` 放一个只在共享源里存在的探针技能 `zz-agent-mesh-probe2`（极简内容，不触发模型），逐家跑 `pnpm probe <id> --json`，看 `available_commands_update` 里是否出现该名字，测完立即删除（源目录回到 15 个技能）。全程不调用 `session/prompt`、不改任何 CLI 配置。
+
+| Agent | 通告命令数 | 探针技能出现 | 结论 | 证据档位 |
+| :--- | :--- | :--- | :--- | :--- |
+| `qoder` | 43 | 是 | 原生读 `~/.agents/skills` | 零推理 probe 实测 |
+| `codex` | 55 | 是 | 原生读 `~/.agents/skills` | 零推理 probe 实测 |
+| `antigravity` | 47 | 是 | 原生读 `~/.agents/skills` | 零推理 probe 实测 |
+| `claude` | 71 | **否** | 不读，必须靠 `~/.claude/skills` 链接 | 零推理 probe 实测（负例） |
+| `dsh` | 0 | 不适用 | ACP 会话不通告命令，此法无法判定；旁证：`~/.dsh/skills` 为空而 DSH 会话列全 15 个共享技能 | **未实测** |
+
+- 落地：`packages/adapters` 中 `dsh` / `qoder` / `codex` / `antigravity` 声明 `nativeSkillSourceScopes: ['global']`；`claude` 故意不声明。
+- `skill-sync` 对 native 目标：不建链接、不建目录；已有指向源的链接标为 `redundant`，**只有显式 `--prune` 才删除**，且只删「本身是符号链接/junction 且 realpath 落在源目录内」的条目。
+- 项目作用域（`<project>/.agents/skills`）四家**均未实测**，因此项目作用域仍按链接处理。
+- 已知边界：`~/.claude/skills` 下现有的 15 个 junction 是**必需**的，不是重复，不要删除。
+
+
+## 共享 Skill 来源实测（2026-12-13，零推理）
+
+> 方法：在探针专用的 `.agents/skills` 源目录里放一个只存在于该源的临时技能，观察 ACP `available_commands_update` 是否通告它，探测后立即删除。全局与项目作用域各测一轮；项目作用域用临时 Git 仓库作为 `cwd`。
+
+| Agent ID | 全局作用域 | 项目作用域 | 声明 `nativeSkillSourceScopes` | 结论 |
+| :--- | :--- | :--- | :--- | :--- |
+| `qoder` | 43 条，**含**探针技能 | 44 条，**含**探针技能 | `['global', 'project']` | 原生读共享源，链接只会造成重复 |
+| `codex` | 55 条，**含**探针技能 | 55 条，**含**探针技能 | `['global', 'project']` | 同上 |
+| `antigravity` | 47 条，**含**探针技能 | 47 条，**含**探针技能 | `['global', 'project']` | 同上 |
+| `claude` | 71 条，**不含** | 71 条，**不含** | 未声明 | 不读共享源，`~/.claude/skills` 与 `<project>/.claude/skills` 链接是刚需 |
+| `dsh` | 通告 0 条命令，无法判定 | 同上 | `['global']` | 全局按 `~/.dsh/skills` 为空而技能可用旁证判定；**项目作用域未实测**，仍走链接 |
+
+- 后果：`pnpm skills:sync` 对声明为原生的作用域不再建链接、不再建目录，已存在的指向源目录的链接标 `redundant`，只有显式 `--prune` 才删除；`.claude/skills` 下的链接保持原样。
+- 未实测项：`dsh` 的项目作用域；`claude`/`codex` 等对 `SKILL.md` frontmatter 的兼容性差异（例如 `disable-model-invocation` 是否被忽略）。
+
+## SKILL.md frontmatter 兼容性对照（2026-12-13，零推理）
+
+> 方法：在 `~/.agents/skills` 造 4 个只在该源存在的变体技能（改字段、不改行为），用 `pnpm probe` 观察 `available_commands_update` 里**列不列、名字叫什么、description 是什么**；测完已删除。claude 需要软链才能读，临时建了 4 个 junction 并已移除。
+
+| 变体 | `qoder` (47→) | `codex` (57→) | `antigravity` (50→) | `claude` (75→) |
+| :--- | :--- | :--- | :--- | :--- |
+| `v1-full`（name+description+`allowed-tools`+`disable-model-invocation: true`） | 列出 | 列出（名字前缀 `$`） | 列出 | 列出 |
+| `v2-unknown`（含 `x-custom-flag`、`model` 等未知键） | 列出 | 列出 | 列出 | 列出 |
+| `v3-nodesc`（无 description） | 列出，description 回退为正文首行 | **不列出** | 列出，description 为空串 | 列出，description 回退为正文首行 |
+| `v4-mismatch`（目录名 ≠ frontmatter `name`） | **不列出** | 列出，名字用 frontmatter name 并加 `$` 前缀 | 列出，名字用 frontmatter name | 列出，名字用 frontmatter name |
+
+- 结论：**缺 `description` 会让 Codex 完全看不见该技能**；**目录名与 `name` 不一致会让 Qoder 完全看不见该技能**。这两类问题以前只会表现为「某个 agent 里没有这个技能」，现在由 `skill-sync` 扫描出 `issues`（`missing-description` / `name-mismatch`）并在面板里直接点名。
+- Codex 的 `$` 前缀是它的 skill 调用语法（`$skill-name`），不是解析异常。
+- `allowed-tools`、`disable-model-invocation` 等字段在四家都能被解析且不妨碍列出；**是否真的阻止模型自动调用未实测**（需要真实推理调用，本轮不做）。
+- 未实测：`dsh` 在 ACP profile 下的 frontmatter 规则（它不通告命令，无法用同一方法观测）。

@@ -81,13 +81,13 @@ test('source scan turns unreadable entries into warnings and keeps scanning', as
     assert.equal(dryRun.warnings.length, 1);
     assert.ok(dryRun.warnings[0].includes(blockedSkillMd), dryRun.warnings[0]);
     assert.ok(
-      dryRun.actions.some((a) => a.targetId === 'qoder' && a.skillName === 'good-skill' && a.action === 'would_link'),
+      dryRun.actions.some((a) => a.targetId === 'claude' && a.skillName === 'good-skill' && a.action === 'would_link'),
     );
-    const qoderLinkExists = await fs
-      .lstat(path.join(root, 'home', '.qoder-cn', 'skills', 'good-skill'))
+    const claudeLinkExists = await fs
+      .lstat(path.join(root, 'home', '.claude', 'skills', 'good-skill'))
       .then(() => true)
       .catch(() => false);
-    assert.equal(qoderLinkExists, false);
+    assert.equal(claudeLinkExists, false);
     assert.ok(await fs.stat(path.join(goodSkill, 'SKILL.md')));
   } finally {
     await fs.rm(root, { recursive: true, force: true }).catch(() => {});
@@ -100,11 +100,11 @@ test('target inspection distinguishes dangling symlinks (expected) from realpath
     const sourceDir = path.join(root, 'source');
     await createSkill(sourceDir, 'alpha-skill');
     const homeDir = path.join(root, 'home');
-    const qoderDir = path.join(homeDir, '.qoder-cn', 'skills');
-    await fs.mkdir(qoderDir, { recursive: true });
+    const claudeDir = path.join(homeDir, '.claude', 'skills');
+    await fs.mkdir(claudeDir, { recursive: true });
     const goneTarget = path.join(root, 'gone-target');
     await fs.mkdir(goneTarget);
-    const linkPath = path.join(qoderDir, 'alpha-skill');
+    const linkPath = path.join(claudeDir, 'alpha-skill');
     await fs.symlink(goneTarget, linkPath, linkType);
     await fs.rm(goneTarget, { recursive: true, force: true });
 
@@ -114,10 +114,10 @@ test('target inspection distinguishes dangling symlinks (expected) from realpath
       homeDir,
       includeOptional: true,
     });
-    const expectedQoder = expected.targets.find((t) => t.target.id === 'qoder');
-    assert.ok(expectedQoder);
-    assert.equal(expectedQoder.warnings.length, 0);
-    const expectedEntry = expectedQoder.entries.find((e) => e.name === 'alpha-skill');
+    const expectedTarget = expected.targets.find((t) => t.target.id === 'claude');
+    assert.ok(expectedTarget);
+    assert.equal(expectedTarget.warnings.length, 0);
+    const expectedEntry = expectedTarget.entries.find((e) => e.name === 'alpha-skill');
     assert.equal(expectedEntry?.state, 'conflict');
     assert.equal(expectedEntry?.reason, 'Existing symlink points to a missing target.');
 
@@ -133,13 +133,13 @@ test('target inspection distinguishes dangling symlinks (expected) from realpath
       includeOptional: true,
       fsHooks,
     });
-    const failedQoder = failed.targets.find((t) => t.target.id === 'qoder');
-    assert.ok(failedQoder);
-    assert.equal(failedQoder.warnings.length, 1);
-    assert.ok(failedQoder.warnings[0].includes(linkPath), failedQoder.warnings[0]);
-    assert.match(failedQoder.warnings[0], /EACCES/);
+    const failedTarget = failed.targets.find((t) => t.target.id === 'claude');
+    assert.ok(failedTarget);
+    assert.equal(failedTarget.warnings.length, 1);
+    assert.ok(failedTarget.warnings[0].includes(linkPath), failedTarget.warnings[0]);
+    assert.match(failedTarget.warnings[0], /EACCES/);
     assert.ok(failed.warnings.some((w) => w.includes(linkPath)), JSON.stringify(failed.warnings));
-    const failedEntry = failedQoder.entries.find((e) => e.name === 'alpha-skill');
+    const failedEntry = failedTarget.entries.find((e) => e.name === 'alpha-skill');
     assert.equal(failedEntry?.state, 'conflict');
     assert.match(String(failedEntry?.reason), /EACCES/);
   } finally {
@@ -153,10 +153,10 @@ test('unreadable target directory yields a warning without interrupting inspecti
     const sourceDir = path.join(root, 'source');
     await createSkill(sourceDir, 'alpha-skill');
     const homeDir = path.join(root, 'home');
-    const qoderDir = path.join(homeDir, '.qoder-cn', 'skills');
-    await fs.mkdir(qoderDir, { recursive: true });
+    const claudeDir = path.join(homeDir, '.claude', 'skills');
+    await fs.mkdir(claudeDir, { recursive: true });
     const { fsHooks } = withHooks((operation, targetPath) =>
-      operation === 'readdir' && targetPath === qoderDir
+      operation === 'readdir' && targetPath === claudeDir
         ? fsError('EACCES', 'readdir', targetPath)
         : undefined,
     );
@@ -168,14 +168,14 @@ test('unreadable target directory yields a warning without interrupting inspecti
       includeOptional: true,
       fsHooks,
     });
-    const qoderReport = report.targets.find((t) => t.target.id === 'qoder');
-    assert.ok(qoderReport);
-    assert.equal(qoderReport.exists, true);
-    assert.equal(qoderReport.warnings.length, 1);
-    assert.ok(qoderReport.warnings[0].includes(qoderDir), qoderReport.warnings[0]);
-    assert.match(qoderReport.warnings[0], /EACCES/);
-    assert.equal(qoderReport.counts.missing, 1);
-    assert.ok(report.warnings.some((w) => w.includes(qoderDir)), JSON.stringify(report.warnings));
+    const targetReport = report.targets.find((t) => t.target.id === 'claude');
+    assert.ok(targetReport);
+    assert.equal(targetReport.exists, true);
+    assert.equal(targetReport.warnings.length, 1);
+    assert.ok(targetReport.warnings[0].includes(claudeDir), targetReport.warnings[0]);
+    assert.match(targetReport.warnings[0], /EACCES/);
+    assert.equal(targetReport.counts.missing, 1);
+    assert.ok(report.warnings.some((w) => w.includes(claudeDir)), JSON.stringify(report.warnings));
 
     const dryRun = await syncSkills({
       scope: 'global',
@@ -186,13 +186,13 @@ test('unreadable target directory yields a warning without interrupting inspecti
       fsHooks,
     });
     assert.equal(dryRun.dryRun, true);
-    assert.ok(dryRun.warnings.some((w) => w.includes(qoderDir)), JSON.stringify(dryRun.warnings));
+    assert.ok(dryRun.warnings.some((w) => w.includes(claudeDir)), JSON.stringify(dryRun.warnings));
     assert.ok(
       dryRun.actions.some(
-        (a) => a.targetId === 'qoder' && a.skillName === 'alpha-skill' && a.action === 'would_link',
+        (a) => a.targetId === 'claude' && a.skillName === 'alpha-skill' && a.action === 'would_link',
       ),
     );
-    assert.deepEqual(await fs.readdir(qoderDir), []);
+    assert.deepEqual(await fs.readdir(claudeDir), []);
   } finally {
     await fs.rm(root, { recursive: true, force: true }).catch(() => {});
   }

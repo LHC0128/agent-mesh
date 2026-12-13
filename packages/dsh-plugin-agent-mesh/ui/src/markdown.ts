@@ -127,14 +127,28 @@ export function CopyCodeButton(props: { code: string }) {
 }
 
 
-const MarkdownInner = function Markdown(props: { text: string }) {
+/**
+ * The trailing caret is injected into the last rendered block so a streaming answer keeps its
+ * cursor exactly where the next token will land, instead of dropping it on a new line.
+ */
+function streamCaret(key: string): AmNode {
+  return h('span', { key, className: 'am-stream-caret', 'aria-hidden': 'true' });
+}
+
+
+const MarkdownInner = function Markdown(props: { text: string; streaming?: boolean }) {
   const parsed = parseMarkdownBlocks(props.text);
-  const blocks = parsed.map((block) => {
+  if (parsed.length === 0 && props.streaming) {
+    return h('div', { className: 'am-md' }, h('p', null, streamCaret('stream-caret')));
+  }
+  const blocks = parsed.map((block, index) => {
+    const last = index === parsed.length - 1;
+    const caret = props.streaming && last ? streamCaret('stream-caret') : null;
     if (block.type === 'code') {
       return h(
         'div',
         { key: block.key, className: 'am-code-wrap' },
-        h('pre', null, h('code', null, block.code)),
+        h('pre', null, h('code', null, block.code, caret)),
         h(CopyCodeButton, { code: block.code }),
       );
     }
@@ -151,6 +165,7 @@ const MarkdownInner = function Markdown(props: { text: string }) {
               ...renderTokens(lineTokens, `${block.key}-${lineIndex}`),
             ),
       ),
+      caret,
     );
   });
   return h('div', { className: 'am-md' }, ...blocks);

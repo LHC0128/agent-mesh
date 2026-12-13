@@ -235,6 +235,8 @@ export interface AmAskTurn {
 
 
 export interface AmAskResponse {
+  /** Set when the turn fails after the streamed response has already started. */
+  error?: string;
   sessionId?: string;
   adapterId?: string;
   reused?: boolean;
@@ -304,6 +306,10 @@ export interface AmSkillSyncEntry {
   source?: string;
   target?: string;
   status?: string;
+  /** Per-CLI link state reported by the scan (linked / native / redundant / conflict / dangling / missing). */
+  state?: string;
+  reason?: string;
+  linkPath?: string;
   optional?: boolean;
   [key: string]: unknown;
 }
@@ -314,16 +320,44 @@ export interface AmDiscoveredSkill {
   name: string;
   sourcePath?: string;
   realPath?: string;
+  /** Set when the frontmatter `name` field differs from the directory name (Qoder hides these). */
+  declaredName?: string;
+  /** False when SKILL.md has no frontmatter description (Codex hides these). */
+  hasDescription?: boolean;
+  [key: string]: unknown;
+}
+
+
+/** Source-side frontmatter problem that makes a skill invisible to at least one probed CLI. */
+export interface AmSkillCompatIssue {
+  name: string;
+  code?: 'missing-description' | 'name-mismatch';
+  detail?: string;
   [key: string]: unknown;
 }
 
 
 /** One target CLI directory in a scan report. */
 export interface AmSkillSyncTargetReport {
-  target: { id: string; label: string; targetDir: string; [key: string]: unknown };
+  target: {
+    id: string;
+    label: string;
+    targetDir: string;
+    /** The CLI reads the shared source itself, so links would duplicate it. */
+    native?: boolean;
+    [key: string]: unknown;
+  };
   exists?: boolean;
   entries?: AmSkillSyncEntry[];
-  counts: { linked: number; missing: number; conflict: number; dangling?: number; [key: string]: unknown };
+  counts: {
+    linked: number;
+    missing: number;
+    conflict: number;
+    dangling?: number;
+    native?: number;
+    redundant?: number;
+    [key: string]: unknown;
+  };
   warnings?: string[];
   [key: string]: unknown;
 }
@@ -336,6 +370,7 @@ export interface AmSkillSyncInspectionReport {
   sourceExists?: boolean;
   skills: AmDiscoveredSkill[];
   warnings?: string[];
+  issues?: AmSkillCompatIssue[];
   targets: AmSkillSyncTargetReport[];
   [key: string]: unknown;
 }
@@ -359,6 +394,7 @@ export interface AmSkillSyncResult {
   sourceDir?: string;
   skills?: AmDiscoveredSkill[];
   warnings?: string[];
+  issues?: AmSkillCompatIssue[];
   actions?: AmSkillSyncAction[];
   inspectionAfter?: AmSkillSyncInspectionReport | null;
   [key: string]: unknown;

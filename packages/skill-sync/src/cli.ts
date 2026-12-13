@@ -84,10 +84,14 @@ async function main(): Promise<void> {
   for (const warning of report.warnings) {
     console.warn(`[skill-sync] warning: ${warning}`);
   }
+  for (const issue of report.issues) {
+    console.log(`  ! ${issue.name}: ${issue.code} — ${issue.detail}`);
+  }
   for (const t of report.targets) {
     const c = t.counts;
+    const nativeMark = t.target.native ? ' [native source, no links needed]' : '';
     console.log(
-      `  * ${t.target.id} (${t.target.targetDir}) [exists=${t.exists}] -> linked=${c.linked} missing=${c.missing} conflict=${c.conflict} dangling=${c.dangling}`,
+      `  * ${t.target.id} (${t.target.targetDir}) [exists=${t.exists}]${nativeMark} -> linked=${c.linked} native=${c.native} missing=${c.missing} redundant=${c.redundant} conflict=${c.conflict} dangling=${c.dangling}`,
     );
     for (const entry of t.entries) {
       if (entry.state !== 'linked') {

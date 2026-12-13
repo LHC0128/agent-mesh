@@ -2312,3 +2312,160 @@ test('raw tool calls and thinking fold into one collapsed execution log per burs
   assert.match(ruleBody(css, '.am-exec-log-alert'), /#dc2626/, 'the error badge must use the danger colour');
   assert.match(ruleBody(css, '.am-exec-log-body'), /overflow:auto/, 'the expanded record list must scroll instead of flooding the pane');
 });
+
+test('ACP commands and skills survive the session/new binding race and reach the slash menu', () => {
+  const moduleExports = loadClientModule();
+  const ctx = createFakeCtx(SESSION_SERVICES);
+  moduleExports.apply(ctx);
+  const { store, MeshConversation, MeshComposer } = moduleExports.__testables;
+
+  // 1. Qoder announces available_commands_update right after session/new, before any DSH
+  //    conversation is bound to the ACP session. Pair-keyed storage would drop that frame.
+  const snapshotWithoutBinding = {
+    adapters: ADAPTERS,
+    settings: { defaultWorkspaceMode: 'inherit', defaultPermissionPolicy: 'ask_user' },
+    sessions: [
+      {
+        session: {
+          id: 'acp-cmd-1',
+          adapterId: 'qoder',
+          status: 'idle',
+          cwd: 'D:/repo',
+          updatedAt: '2026-12-11T00:00:00.000Z',
+        },
+      },
+    ],
+    pendingApprovals: [],
+    bindings: {},
+  };
+  store.applySnapshot(snapshotWithoutBinding);
+  assert.equal(store.findPairByBoundSession('acp-cmd-1'), null, 'precondition: nothing is bound yet');
+
+  store.appendTurnEvent('acp-cmd-1', {
+    type: 'commands_update',
+    sessionId: 'acp-cmd-1',
+    commands: [{ name: 'in-your-own-words', description: 'Restate the request' }],
+  });
+  assert.equal(
+    (store.commandsBySession.get('acp-cmd-1') || []).length,
+    1,
+    'commands must be kept by ACP session id even when no DSH conversation is bound',
+  );
+
+  // 2. Binding later must not lose them: the composer hands them to the slash menu.
+  store.applySnapshot({
+    ...snapshotWithoutBinding,
+    bindings: {
+      'dsh-1': {
+        adapterId: 'qoder',
+        acpSessionId: 'acp-cmd-1',
+        title: 'Qoder CLI',
+        cwd: 'D:/repo',
+        workspaceMode: 'inherit',
+        messages: [],
+      },
+    },
+  });
+  assert.equal(store.findPairByBoundSession('acp-cmd-1'), 'dsh-1:qoder');
+
+  const elements = renderTree(MeshConversation, { sessionId: 'dsh-1' });
+  const composer = findElement(elements, (el) => el.type === MeshComposer);
+  assert.ok(composer, 'MeshConversation must render the composer');
+  assert.deepEqual(
+    (composer.props.commands || []).map((entry) => entry.name),
+    ['in-your-own-words'],
+    'the CLI-announced skill must be offered in the composer slash menu',
+  );
+});
+
+test('chat transcript groups prompts into turns with live execution status and a completion summary', async () => {
+  const source = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
+  const css = extractCssTemplate(source);
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const { TranscriptView, groupTranscriptItems, groupTranscriptTurns } = moduleExports.__testables;
+
+  const flatText = (element) =>
+    (element?.children || [])
+      .map((child) => {
+        if (child === null || child === undefined || child === false) return '';
+        return typeof child === 'string' ? child : textOf(child);
+      })
+      .join('');
+
+  const messages = [
+    { id: 'u1', role: 'user', text: '修复类型错误' },
+    { id: 'c1', role: 'tool', toolCallId: 'tc-1', text: 'read parser.ts', status: 'completed' },
+    { id: 's1', role: 'assistant', text: '已修复。' },
+    { id: 'u2', role: 'user', text: '再补两个用例' },
+    { id: 'c2', role: 'tool', toolCallId: 'tc-2', text: 'read parser.test.ts', status: 'failed' },
+    { id: 's2', role: 'assistant', text: '正在补充…', streaming: true },
+  ];
+
+  // Turns: every prompt opens one; the records that follow belong to it.
+  const turns = groupTranscriptTurns(groupTranscriptItems(messages));
+  assert.equal(turns.length, 2, 'every user prompt must start a turn');
+  assert.deepEqual(turns[0].items.map((item) => item.kind), ['message', 'log', 'message']);
+  assert.equal(turns[1].user?.id, 'u2', 'the turn must own the prompt that started it');
+
+  // A finished turn: one muted row with status, tool count, failure count and reply size.
+  const doneTree = renderTree(TranscriptView, { messages: messages.slice(0, 3), adapterId: 'qoder' });
+  const done = findElement(doneTree, (el) => el.props.className === 'am-turn-done');
+  assert.ok(done, 'a finished turn must render a completion summary');
+  assert.equal(done.props['data-state'], 'done');
+  const doneText = flatText(done);
+  assert.match(doneText, /完成/);
+  assert.match(doneText, /工具 1 次/);
+  assert.match(doneText, /回复/, 'the summary must include the reply size');
+  assert.equal(
+    findElement(doneTree, (el) => el.props.className === 'am-turn-status'),
+    undefined,
+    'a finished turn must not keep a running indicator',
+  );
+
+  // The streaming turn: caret at the end of the answer plus a live phase/time row.
+  const busyTree = renderTree(TranscriptView, { messages, adapterId: 'qoder', busy: true });
+  assert.ok(
+    busyTree.some((el) => el.props.className === 'am-stream-caret'),
+    'a streaming answer must end with a blinking caret',
+  );
+  const live = findElement(busyTree, (el) => el.props.className === 'am-turn-status');
+  assert.ok(live, 'the running turn must expose execution status');
+  assert.match(flatText(live), /正在输出回复|正在执行|正在思考/);
+  assert.equal(
+    findElement(busyTree, (el) => el.props.className === 'am-turn-done'),
+    undefined,
+    'the running turn must not claim completion',
+  );
+  assert.equal(
+    busyTree.filter((el) => el.props.className === 'am-msg user').length,
+    2,
+    'each prompt stays a right-side bubble',
+  );
+
+  // Before the first token there is a dedicated loading indicator instead of a bare answer.
+  const waitingTree = renderTree(TranscriptView, {
+    messages: [{ id: 'u3', role: 'user', text: '在吗' }],
+    adapterId: 'qoder',
+    busy: true,
+  });
+  const typing = findElement(waitingTree, (el) => el.props['data-typing'] === 'true');
+  assert.ok(typing, 'waiting for the first token must show a loading indicator');
+  assert.ok(
+    findElement(waitingTree, (el) => el.props.className === 'am-typing-dots'),
+    'the loading indicator must render animated dots',
+  );
+
+  // Style contract: separated bubbles, a status column aligned with the answer and a responsive layout.
+  assert.match(ruleBody(css, '.am-msg.user'), /align-self:flex-end/, 'user messages must sit on the right');
+  assert.match(
+    ruleBody(css, '.am-msg.user'),
+    /border-radius:16px 16px 5px 16px/,
+    'the user bubble needs the asymmetric corner that marks the sender',
+  );
+  assert.match(ruleBody(css, '.am-msg.assistant'), /display:grid/, 'assistant rows align avatar and prose on one grid');
+  assert.match(ruleBody(css, '.am-turn-status'), /margin-left:calc/, 'status text aligns with the answer column');
+  assert.match(ruleBody(css, '.am-turn-done'), /font-size:var\(--am-text-xs\)/, 'the completion row stays a quiet meta line');
+  assert.match(css, /@media \(max-width:560px\)/, 'narrow screens must reflow the composer and status rows');
+  assert.match(css, /prefers-reduced-motion/, 'animations must respect the reduced-motion preference');
+});

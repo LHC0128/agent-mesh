@@ -126,6 +126,11 @@ export class AgentMeshService {
   >();
   private readonly meshListeners = new Set<(event: MeshEvent) => void>();
   private readonly pendingApprovals = new Map<string, PendingApprovalRecord>();
+  /**
+   * In-flight `quickAsk` turns addressable by the caller's request key. A turn can be stopped
+   * before its ACP session id is known to the caller, so the key (not the session) is the handle.
+   */
+  private readonly pendingAsks = new Map<string, AbortController>();
   private readonly capabilities: CapabilityCache;
   private readonly unsubManager: () => void;
   private settings: AgentMeshSettings;
@@ -751,8 +756,49 @@ export class AgentMeshService {
     }
   }
 
+  /**
+   * Runs one turn and keeps it cancellable by `options.requestKey` for as long as it is in flight.
+   * Without a key the call behaves exactly like the plain one-shot ask.
+   */
   async quickAsk(options: QuickAskOptions): Promise<QuickAskResult> {
     this.assertNotDisposed();
+    const requestKey = options.requestKey?.trim();
+    if (!requestKey) return this.runQuickAsk(options);
+    if (this.pendingAsks.has(requestKey)) {
+      throw new Error(`A turn is already running for '${requestKey}'.`);
+    }
+    const controller = new AbortController();
+    const external = options.signal;
+    const forwardAbort = () => controller.abort();
+    if (external) {
+      if (external.aborted) forwardAbort();
+      else external.addEventListener('abort', forwardAbort, { once: true });
+    }
+    this.pendingAsks.set(requestKey, controller);
+    try {
+      return await this.runQuickAsk({ ...options, signal: controller.signal });
+    } finally {
+      external?.removeEventListener('abort', forwardAbort);
+      this.pendingAsks.delete(requestKey);
+    }
+  }
+
+  /**
+   * Stops the turn registered under `requestKey`. The abort travels the normal signal path, so the
+   * agent receives `session/cancel` and the waiting `/ask` response resolves with the cancelled
+   * turn instead of hanging. Returns false when nothing was running under that key.
+   */
+  cancelPendingAsk(requestKey: string): boolean {
+    this.assertNotDisposed();
+    const key = requestKey.trim();
+    if (!key) return false;
+    const controller = this.pendingAsks.get(key);
+    if (!controller) return false;
+    controller.abort();
+    return true;
+  }
+
+  private async runQuickAsk(options: QuickAskOptions): Promise<QuickAskResult> {
     const effectiveCwd =
       options.cwd?.trim() || this.settings.defaultCwd.trim() || process.cwd();
 
@@ -1032,6 +1078,10 @@ export class AgentMeshService {
     for (const approvalId of Array.from(this.pendingApprovals.keys())) {
       this.resolveApproval(approvalId, { outcome: 'cancelled' });
     }
+    for (const controller of Array.from(this.pendingAsks.values())) {
+      controller.abort();
+    }
+    this.pendingAsks.clear();
     this.interactiveWarm.disposeAll();
     this.unsubManager();
     this.meshListeners.clear();

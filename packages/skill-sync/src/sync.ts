@@ -13,9 +13,30 @@ export interface DiscoveredSkill {
   name: string;
   sourcePath: string;
   realPath: string;
+  /** Value of the frontmatter `name` field when it differs from the directory name. */
+  declaredName?: string;
+  /** False when SKILL.md has no frontmatter `description`; some CLIs then never list the skill. */
+  hasDescription: boolean;
 }
 
-export type SkillEntryState = 'linked' | 'missing' | 'conflict' | 'dangling';
+/** Source-side problems that make a skill invisible to at least one CLI (measured in probes). */
+export interface SkillCompatIssue {
+  name: string;
+  code: 'missing-description' | 'name-mismatch';
+  detail: string;
+}
+
+/**
+ * - `native`: nothing to do, the CLI reads the source directory by itself.
+ * - `redundant`: a link exists into the source, but the CLI would read it natively as well.
+ */
+export type SkillEntryState =
+  | 'linked'
+  | 'missing'
+  | 'conflict'
+  | 'dangling'
+  | 'native'
+  | 'redundant';
 
 export interface SkillEntryStatus {
   name: string;
@@ -42,10 +63,12 @@ export interface SkillSyncInspectionReport {
   skills: DiscoveredSkill[];
   /** Aggregated scan warnings (source discovery + every target inspection), path + reason included. */
   warnings: string[];
+  /** Source-side frontmatter problems that make a skill invisible to at least one probed CLI. */
+  issues: SkillCompatIssue[];
   targets: TargetInspectionReport[];
 }
 
-export type SkillSyncFsOperation = 'stat' | 'lstat' | 'readdir' | 'realpath' | 'readlink';
+export type SkillSyncFsOperation = 'stat' | 'lstat' | 'readdir' | 'realpath' | 'readlink' | 'readFile';
 
 /**
  * Deterministic fault-injection seam for tests: invoked before every filesystem probe used while
@@ -73,7 +96,15 @@ export interface SyncSkillsOptions extends SkillSyncInspectionOptions {
 export interface SyncActionRecord {
   targetId: string;
   skillName: string;
-  action: 'linked' | 'would_link' | 'pruned' | 'would_prune' | 'skipped_conflict' | 'already_linked';
+  action:
+    | 'linked'
+    | 'would_link'
+    | 'pruned'
+    | 'would_prune'
+    | 'skipped_conflict'
+    | 'skipped_native'
+    | 'kept_redundant'
+    | 'already_linked';
   linkPath: string;
   sourcePath?: string;
   reason?: string;
@@ -85,6 +116,8 @@ export interface SyncSkillsResult {
   skills: DiscoveredSkill[];
   /** Warnings observed by the scan that drove this run (same content as inspection warnings). */
   warnings: string[];
+  /** Frontmatter problems found while scanning the source (same content as inspection issues). */
+  issues: SkillCompatIssue[];
   actions: SyncActionRecord[];
   inspectionAfter: SkillSyncInspectionReport;
 }
@@ -182,6 +215,49 @@ async function probeRealpath(targetPath: string, hooks: SkillSyncFsHooks | undef
 async function probeReadlink(linkPath: string, hooks: SkillSyncFsHooks | undefined): Promise<string> {
   invokeFsHook(hooks, 'readlink', linkPath);
   return fs.readlink(linkPath);
+}
+
+async function probeReadText(filePath: string, hooks: SkillSyncFsHooks | undefined): Promise<string> {
+  invokeFsHook(hooks, 'readFile', filePath);
+  return fs.readFile(filePath, 'utf8');
+}
+
+/** Frontmatter is small; a skill that hides it past this prefix is left to the CLI to judge. */
+const FRONTMATTER_SCAN_LIMIT = 8192;
+
+interface SkillFrontmatter {
+  declaredName?: string;
+  description?: string;
+}
+
+function unquoteFrontmatterValue(value: string): string {
+  const trimmed = value.trim();
+  const quoted =
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")));
+  return quoted ? trimmed.slice(1, -1).trim() : trimmed;
+}
+
+/**
+ * Minimal reader for the fields that change whether a CLI lists a skill at all.
+ * Unknown keys (allowed-tools, disable-model-invocation, vendor fields) are ignored on purpose.
+ */
+export function parseSkillFrontmatter(text: string): SkillFrontmatter {
+  const lines = text.split(/\r?\n/);
+  if (lines.length === 0 || lines[0].trim() !== '---') return {};
+  const frontmatter: SkillFrontmatter = {};
+  for (const line of lines.slice(1)) {
+    if (line.trim() === '---') break;
+    const match = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
+    if (!match) continue;
+    const [, key, rawValue] = match;
+    const value = unquoteFrontmatterValue(rawValue);
+    if (value.length === 0) continue;
+    if (key === 'name') frontmatter.declaredName = value;
+    if (key === 'description') frontmatter.description = value;
+  }
+  return frontmatter;
 }
 
 type LinkResolution =
@@ -298,10 +374,24 @@ export async function discoverSourceSkills(
     }
     if (!mdStat.isFile()) continue;
 
+    let frontmatter: SkillFrontmatter = {};
+    try {
+      const text = await probeReadText(skillMdPath, hooks);
+      frontmatter = parseSkillFrontmatter(text.slice(0, FRONTMATTER_SCAN_LIMIT));
+    } catch (error) {
+      if (!isMissingPathError(error)) {
+        reportWarning(warnings, 'Reading skill frontmatter', skillMdPath, error);
+      }
+    }
+
     skills.push({
       name: entry.name,
       sourcePath: candidateDir,
       realPath: await resolveSourceRealpath(candidateDir, hooks, warnings),
+      hasDescription: frontmatter.description !== undefined,
+      ...(frontmatter.declaredName && frontmatter.declaredName !== entry.name
+        ? { declaredName: frontmatter.declaredName }
+        : {}),
     });
   }
 
@@ -321,6 +411,8 @@ async function inspectTarget(
     missing: 0,
     conflict: 0,
     dangling: 0,
+    native: 0,
+    redundant: 0,
   };
   const entries: SkillEntryStatus[] = [];
   const protectedSet = new Set(target.protectedEntries);
@@ -357,6 +449,17 @@ async function inspectTarget(
     }
 
     if (!stat) {
+      if (target.native) {
+        counts.native += 1;
+        entries.push({
+          name: skill.name,
+          state: 'native',
+          linkPath,
+          sourcePath: skill.sourcePath,
+          reason: 'CLI already discovers the source directory; no link is needed.',
+        });
+        continue;
+      }
       counts.missing += 1;
       entries.push({
         name: skill.name,
@@ -393,6 +496,18 @@ async function inspectTarget(
       }
 
       if (normalizeForCompare(resolved.path) === normalizeForCompare(skill.realPath)) {
+        if (target.native) {
+          counts.redundant += 1;
+          entries.push({
+            name: skill.name,
+            state: 'redundant',
+            linkPath,
+            sourcePath: skill.sourcePath,
+            existingTarget: resolved.path,
+            reason: 'Link duplicates a source the CLI already discovers natively.',
+          });
+          continue;
+        }
         counts.linked += 1;
         entries.push({
           name: skill.name,
@@ -478,6 +593,24 @@ export async function inspectSkillSync(
     targets.map((target) => inspectTarget(target, sourceDir, discovered.skills, options.fsHooks)),
   );
   const warnings = discovered.warnings.concat(...reports.map((report) => report.warnings));
+  const issues: SkillCompatIssue[] = [];
+  for (const skill of discovered.skills) {
+    if (!skill.hasDescription) {
+      issues.push({
+        name: skill.name,
+        code: 'missing-description',
+        detail:
+          'SKILL.md has no frontmatter description; Codex does not list the skill at all, and Antigravity lists it with an empty description.',
+      });
+    }
+    if (skill.declaredName) {
+      issues.push({
+        name: skill.name,
+        code: 'name-mismatch',
+        detail: `Directory name differs from the frontmatter name "${skill.declaredName}"; Qoder does not list the skill at all.`,
+      });
+    }
+  }
 
   return {
     scope,
@@ -485,6 +618,7 @@ export async function inspectSkillSync(
     sourceExists: discovered.exists,
     skills: discovered.skills,
     warnings,
+    issues,
     targets: reports,
   };
 }
@@ -501,7 +635,8 @@ export async function syncSkills(options: SyncSkillsOptions = {}): Promise<SyncS
   for (const report of before.targets) {
     const protectedSet = new Set(report.target.protectedEntries);
     const hasMissing = report.entries.some((e) => e.state === 'missing');
-    if (!dryRun && hasMissing && !report.exists && createMissingTargetDirs) {
+    // A native target needs no directory at all: creating one would only invite duplicate links.
+    if (!report.target.native && !dryRun && hasMissing && !report.exists && createMissingTargetDirs) {
       await fs.mkdir(report.target.targetDir, { recursive: true });
     }
 
@@ -528,6 +663,52 @@ export async function syncSkills(options: SyncSkillsOptions = {}): Promise<SyncS
           sourcePath: entry.sourcePath,
           reason: entry.reason,
         });
+        continue;
+      }
+
+      if (entry.state === 'native') {
+        actions.push({
+          targetId: report.target.id,
+          skillName: entry.name,
+          action: 'skipped_native',
+          linkPath: entry.linkPath,
+          sourcePath: entry.sourcePath,
+          reason: entry.reason,
+        });
+        continue;
+      }
+
+      if (entry.state === 'redundant') {
+        // Removing an existing link is destructive-shaped, so it stays behind the explicit prune flag.
+        if (!prune) {
+          actions.push({
+            targetId: report.target.id,
+            skillName: entry.name,
+            action: 'kept_redundant',
+            linkPath: entry.linkPath,
+            sourcePath: entry.sourcePath,
+            reason: entry.reason,
+          });
+          continue;
+        }
+        if (dryRun) {
+          actions.push({
+            targetId: report.target.id,
+            skillName: entry.name,
+            action: 'would_prune',
+            linkPath: entry.linkPath,
+            reason: entry.reason,
+          });
+        } else {
+          await fs.unlink(entry.linkPath);
+          actions.push({
+            targetId: report.target.id,
+            skillName: entry.name,
+            action: 'pruned',
+            linkPath: entry.linkPath,
+            reason: entry.reason,
+          });
+        }
         continue;
       }
 
@@ -593,6 +774,7 @@ export async function syncSkills(options: SyncSkillsOptions = {}): Promise<SyncS
     sourceDir: before.sourceDir,
     skills: before.skills,
     warnings: before.warnings,
+    issues: before.issues,
     actions,
     inspectionAfter,
   };

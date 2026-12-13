@@ -70,6 +70,12 @@ export interface QuickAskOptions {
   reasoningEffort?: string;
   reuseSession?: boolean;
   signal?: AbortSignal;
+  /**
+   * Caller-scoped key (the panel's `<dshSession>:<adapterId>` pair). Registering it makes the
+   * in-flight turn addressable by `cancelPendingAsk`, which is the only way to stop a turn whose
+   * ACP session id is not known yet (the very first turn of a conversation).
+   */
+  requestKey?: string;
 }
 
 export interface QuickAskResult {

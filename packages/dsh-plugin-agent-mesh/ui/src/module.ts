@@ -12,7 +12,7 @@ import { ActiveSessionsSection, AgentProfileCard, AgentRoster } from './componen
 import { AgentSlotPopover, SwarmComposerBar } from './components/swarm-composer.js';
 import { RightPaneSwarm, directedEdges, memberSignals } from './components/swarm.js';
 import { AgentSwitch, ModelConfigSwitch, PermissionSwitch, WorktreeToggle } from './components/switches.js';
-import { ExecutionLog, TranscriptView, groupTranscriptItems } from './components/transcript.js';
+import { ExecutionLog, TranscriptView, groupTranscriptItems, groupTranscriptTurns } from './components/transcript.js';
 import { getSwarmTopology } from './components/topology.js';
 import { extractCaps } from './config.js';
 import { store } from './store.js';
@@ -36,6 +36,7 @@ function buildTestables(): Record<string, unknown> {
     TranscriptView,
     ExecutionLog,
     groupTranscriptItems,
+    groupTranscriptTurns,
     loadSessionDiff,
     mergeSession,
     closeAcpSession,

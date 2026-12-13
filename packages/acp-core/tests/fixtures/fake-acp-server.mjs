@@ -223,6 +223,31 @@ new AgentSideConnection(
         });
       }
 
+      // A turn that outlives a heartbeat interval, so the panel's streamed `/ask` response can
+      // be observed while it is still running (5s is too short for a 15s heartbeat).
+      if (promptText.includes('SLOW_HOLD')) {
+        await conn.sessionUpdate({
+          sessionId: params.sessionId,
+          update: {
+            sessionUpdate: 'agent_thought_chunk',
+            content: { type: 'text', text: 'holding...' },
+          },
+        });
+        return new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            pendingTurns.delete(params.sessionId);
+            resolve({ stopReason: 'end_turn' });
+          }, 20_000);
+          pendingTurns.set(params.sessionId, {
+            cancel() {
+              clearTimeout(timer);
+              pendingTurns.delete(params.sessionId);
+              resolve({ stopReason: 'cancelled' });
+            },
+          });
+        });
+      }
+
       if (promptText.includes('NEED_PERMISSION_WRITE')) {
         await conn.sessionUpdate({
           sessionId: params.sessionId,

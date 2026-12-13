@@ -20,6 +20,8 @@ interface MeshComposerProps {
   adapterId: string;
   adapterTitle?: string;
   busy?: boolean;
+  /** A stop request is in flight; the button says so instead of silently repeating the click. */
+  stopping?: boolean;
   cwd: string;
   promptCaps?: AmPromptCapabilities | null;
   commands?: AmComposerCommandItem[];
@@ -922,10 +924,11 @@ export function MeshComposer(props: MeshComposerProps) {
               {
                 type: 'button',
                 className: 'am-send-circle',
-                title: '停止当前回合',
+                title: props.stopping ? '正在中断…' : '停止当前回合',
+                disabled: Boolean(props.stopping),
                 onClick: () => props.onCancel(),
               },
-              '■',
+              props.stopping ? '…' : '■',
             )
           : h(
               'button',

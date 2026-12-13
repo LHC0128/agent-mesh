@@ -6,13 +6,13 @@ import type { AmMergeResult, AmSwarmStartInput } from '../ui-models.js';
 import { h, React } from '../runtime.js';
 import { store, useMeshStore } from '../store.js';
 import type { AmDomEvent, AmHostContext, AmMessageInput, AmNode, AmWorkspaceMode } from '../ui-types.js';
-import { cancelSession, closeAcpSession, describeMerge, loadSessionDiff, mergeSession, setSessionConfigOption, setSessionMode, setSessionModel, setSessionPermissionPolicy } from '../api.js';
+import { cancelAsk, cancelSession, closeAcpSession, describeMerge, loadSessionDiff, mergeSession, setSessionConfigOption, setSessionMode, setSessionModel, setSessionPermissionPolicy } from '../api.js';
 import { asPermissionPolicy, extractCaps, localizeOption } from '../config.js';
 import { closeAcpSessionSafe, openRightPane, persistBinding, resolveSessionCwd, sendToExternalAgent, startConversation, steerQueuedItem } from '../actions.js';
 import { appCtx } from '../host.js';
 import type { AmMessageSegment } from '../ui-composer-types.js';
 import { parseMentionedMembers, resolveSwarmSlots } from './editor.js';
-import { AgentMeshNavIcon, BranchIcon, displayAdapterName } from '../marks.js';
+import { AgentFace, AgentMeshNavIcon, BranchIcon, displayAdapterName } from '../marks.js';
 import { EFFORT_LABELS } from '../theme.js';
 import { SWARM_COORDINATOR } from './board.js';
 import { AgentSwitch, ModelConfigSwitch, PermissionSwitch, WorktreeToggle } from './switches.js';
@@ -159,6 +159,7 @@ export function MeshConversation(props: MeshConversationProps) {
   const sessionId = props.matched?.sessionId || props.sessionId;
   const active = s.targetFor(sessionId);      const [diffOpen, setDiffOpen] = React.useState(false);
   const [splitError, setSplitError] = React.useState('');
+  const [cancelling, setCancelling] = React.useState(false);
 
   const pair = `${sessionId}:${active}`;
   const adapter = s.adapters.find((a) => a.id === active);
@@ -180,7 +181,7 @@ export function MeshConversation(props: MeshConversationProps) {
   const messages = s.messagesByPair.get(pair) || [];
   const cwd = liveView?.session?.cwd || resolveSessionCwd(appCtx, sessionId);
   const promptCaps = liveView?.session?.agentCapabilities?.promptCapabilities ?? null;
-  const commands = s.commandsByPair.get(pair) || [];
+  const commands = boundSessionId ? s.commandsBySession.get(boundSessionId) || [] : [];
   const queue = s.queueByPair.get(pair) || [];
   const plan = s.planByPair.get(pair) || [];
   const notices = s.noticesByPair.get(pair) || [];
@@ -283,11 +284,22 @@ export function MeshConversation(props: MeshConversationProps) {
   };
 
   const cancelTurn = async () => {
-    if (!liveBoundSessionId) return;
+    if (cancelling) return;
+    setCancelling(true);
     try {
+      // The turn's own request is the only handle that exists before its session id is known
+      // (a conversation's first turn), so it is asked first and the session is the fallback.
+      const stopped = await cancelAsk(pair);
+      if (stopped?.cancelled) return;
+      if (!liveBoundSessionId) {
+        s.setError('没有正在运行的回合可中断（可能刚结束）。');
+        return;
+      }
       await cancelSession(liveBoundSessionId);
     } catch (error) {
       s.reportError(error, '中断失败');
+    } finally {
+      setCancelling(false);
     }
   };
 
@@ -583,8 +595,14 @@ export function MeshConversation(props: MeshConversationProps) {
       ? h(TranscriptView, { messages, adapterId: active, busy: busy || swarmBusy })
       : h(
           'div',
-          { className: 'am-empty' },
-          `直接与 ${displayAdapterName(active, adapter?.title)} 对话，上下文独立保存。`,
+          { className: 'am-empty-state' },
+          h('span', { className: 'am-empty-face' }, h(AgentFace, { adapterId: active, size: 40 })),
+          h('div', { className: 'am-empty-title' }, `与 ${displayAdapterName(active, adapter?.title)} 对话`),
+          h(
+            'div',
+            { className: 'am-empty-hint' },
+            '上下文独立保存，可随时切换 Agent，或用 ⚡ 协同 让多个 Agent 并行处理同一目标。',
+          ),
         ),
     diffOpen && diffText ? h('pre', { className: 'am-diff-box' }, diffText) : null,
     relatedApprovals.length > 0 ? h(ApprovalQueueRows, { approvals: relatedApprovals }) : null,
@@ -594,6 +612,7 @@ export function MeshConversation(props: MeshConversationProps) {
       adapterTitle: adapter?.title,
       pair,
       busy: busy || swarmBusy,
+      stopping: cancelling,
       cwd,
       promptCaps,
       commands,

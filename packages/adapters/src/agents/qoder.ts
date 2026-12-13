@@ -9,6 +9,10 @@ export const qoderAdapter: AdapterDefinition = {
   shortName: 'Qoder CLI',
   tier: 'native-acp',
   primary: true,
+  // Probe: 43 global + 44 project-scope announced commands both include a skill that exists only
+  // in the probed `.agents/skills` source, while ~/.qoder-cn/skills does not exist at all, so
+  // linking either scope would only add a duplicate source.
+  nativeSkillSourceScopes: ['global', 'project'],
   quirks: {
     persistsModelPreference: true,
     exitOnStdinEof: false,

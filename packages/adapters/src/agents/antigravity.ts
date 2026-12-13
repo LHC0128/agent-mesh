@@ -9,6 +9,9 @@ export const antigravityAdapter: AdapterDefinition = {
   shortName: 'Antigravity',
   tier: 'native-acp',
   primary: true,
+  // Probe: 47 announced commands include a skill that exists only in the probed `.agents/skills`
+  // source, for both the global and the project scope.
+  nativeSkillSourceScopes: ['global', 'project'],
   quirks: {
     exitOnStdinEof: false,
     notes: 'Requires AGY_CLI_DISABLE_AUTO_UPDATE=true to prevent background auto-update popups.',
