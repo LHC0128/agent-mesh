@@ -9,6 +9,12 @@ import {
 
 import type { SwarmHost } from './swarm-host.js';
 import {
+  PromptOverlayResolver,
+  builtinPromptOverlay,
+  resolveUserPromptDir,
+  type PromptOverlayResolution,
+} from './prompt-overlay.js';
+import {
   buildTurnPrompt,
   formatSwarmCharterBlock,
   hadExternalEvidence,
@@ -135,6 +141,39 @@ function unblockWaitingMember(
   void host.service
     .cancel(sessionId)
     .catch((error) => host.service.reportCleanupFailure('cancel-host-wait-turn', error));
+}
+
+/**
+ * Resolves the prompt overlay once per swarm runtime and surfaces every diagnostic through the
+ * existing `swarm_warning` channel. A resolution failure must never fail a turn: it falls back to
+ * the built-in conservative blocks and still emits a visible warning.
+ */
+async function promptOverlayFor(
+  host: SwarmHost,
+  rt: SwarmRuntime,
+): Promise<PromptOverlayResolution> {
+  if (rt.promptOverlay) return rt.promptOverlay;
+  let resolution: PromptOverlayResolution;
+  try {
+    resolution = await new PromptOverlayResolver({
+      projectRoot: rt.projectRoot,
+      userPromptDir: resolveUserPromptDir(host.service.config.configFile),
+    }).resolve();
+  } catch (error) {
+    host.emitWarning(
+      rt.id,
+      `Prompt overlay resolution failed; falling back to built-in prompt blocks: ${errorMessage(error)}`,
+    );
+    resolution = builtinPromptOverlay();
+  }
+  for (const diagnostic of resolution.diagnostics) {
+    host.emitWarning(
+      rt.id,
+      `Prompt overlay [${diagnostic.layer}] ${diagnostic.message}`,
+    );
+  }
+  rt.promptOverlay = resolution;
+  return resolution;
 }
 
 function trackTurnEvent(
@@ -366,10 +405,12 @@ async function executeTurn(
       ? formatSwarmCharterBlock(rt.store.readSwarmRecord(), memberName)
       : null;
     const handoffBlock = rt.pendingHandoffs.get(memberName) ?? null;
+    const promptOverlay = await promptOverlayFor(host, rt);
     const prompt = buildTurnPrompt(member, envelope, {
       includeProtocol,
       charterBlock,
       handoffBlock,
+      promptOverlay: promptOverlay.blocks,
     });
     const turn = await host.service.send(sessionId, prompt, {
       onEvent: (event) => trackTurnEvent(host, rt, memberName, event),
