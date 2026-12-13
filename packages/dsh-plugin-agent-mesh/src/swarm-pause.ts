@@ -7,6 +7,7 @@
 import { SWARM_COORDINATOR_NAME, SwarmError, type SwarmMemberRecord } from '@agent-mesh/swarm';
 
 import { scheduleBoardRefresh } from './swarm-board-file.js';
+import { resumeRecoveredMember } from './swarm-cold-resume.js';
 import type { SwarmHost } from './swarm-host.js';
 import { emitMember, scheduleWake } from './swarm-turns.js';
 import type { SwarmPauseResult, SwarmRuntime } from './swarm-types.js';
@@ -74,9 +75,15 @@ export async function pauseMember(
 }
 
 /**
- * Resumes one paused member: back to `waiting`, then one wake is re-armed only when a message is
- * still undelivered (`pendingWakeSeq > deliveredSeq`), so the paused backlog is pushed forward
- * exactly once instead of being silently dropped.
+ * Resumes one member. For a normally started swarm this is the #5 pause/resume transition: back
+ * to `waiting`, then one wake is re-armed only when a message is still undelivered
+ * (`pendingWakeSeq > deliveredSeq`), so the paused backlog is pushed forward exactly once.
+ *
+ * A cold-resumed node (#8) owns no ACP session at all, so an explicit operator resume is also the
+ * action that connects it: the session is started through the cold-resume path (existing
+ * worktree, member token, retained board cursor) and the pause transition runs first when the
+ * node was stopped. A failed start restores the stopped state instead of leaving a sessionless
+ * `waiting` node behind.
  */
 export async function resumeMember(
   host: SwarmHost,
@@ -85,6 +92,14 @@ export async function resumeMember(
 ): Promise<SwarmPauseResult> {
   const rt = requirePausableRuntime(host, swarmId);
   const member = rt.store.getMember(memberName);
+  if (
+    rt.coldResumedAt &&
+    rt.coldResumedMembers?.has(memberName) &&
+    !member.sessionId &&
+    !rt.memberSessions.has(memberName)
+  ) {
+    return resumeColdResumedMember(host, rt, memberName);
+  }
   assertControllable(member, 'resumed');
   const resumed = await rt.store.resumeMember(memberName);
   emitMember(host, rt, resumed);
@@ -93,6 +108,53 @@ export async function resumeMember(
   scheduleBoardRefresh(host, rt);
   host.notifyIdleChanged();
   return { swarmId: rt.id, member: resumed, cancelledTurn: false, wakeScheduled };
+}
+
+/**
+ * Explicit operator resume of a cold-resumed node: pause transition (when stopped) followed by the
+ * lazy ACP session start. Any failure restores the paused state and propagates the structured
+ * error, because a node that cannot run must not silently become a sessionless `waiting` slot.
+ */
+async function resumeColdResumedMember(
+  host: SwarmHost,
+  rt: SwarmRuntime,
+  memberName: string,
+): Promise<SwarmPauseResult> {
+  const member = rt.store.getMember(memberName);
+  const wasStopped = member.state === 'stopped';
+  if (wasStopped) {
+    const resumed = await rt.store.resumeMember(memberName);
+    emitMember(host, rt, resumed);
+  }
+  try {
+    const started = await resumeRecoveredMember(host, rt.id, memberName);
+    scheduleBoardRefresh(host, rt);
+    host.notifyIdleChanged();
+    return {
+      swarmId: rt.id,
+      member: started.member,
+      cancelledTurn: false,
+      wakeScheduled: started.member.pendingWakeSeq > started.member.deliveredSeq,
+      sessionId: started.sessionId,
+      worktreePath: started.worktreePath,
+      branch: started.branch,
+    };
+  } catch (error) {
+    if (wasStopped) {
+      try {
+        const restored = await rt.store.pauseMember(memberName);
+        emitMember(host, rt, restored);
+      } catch (restoreError) {
+        host.emitWarning(
+          rt.id,
+          `Could not restore the paused state of "${memberName}" after a failed resume: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
+        );
+      }
+    }
+    scheduleBoardRefresh(host, rt);
+    host.notifyIdleChanged();
+    throw error;
+  }
 }
 
 /**

@@ -34,7 +34,9 @@ import { SwarmBoardTab } from './swarm-board-tab.js';
 import { SwarmGraphTab } from './swarm-graph-tab.js';
 import { SwarmMembersTab } from './swarm-members-tab.js';
 import { SwarmStartForm } from './board.js';
+import { SwarmRecoveredList } from './swarm-recovered.js';
 import { buildHistoryFeed } from '../swarm-history.js';
+import type { RecoveredSwarmView } from '../contracts.js';
 
 export interface SwarmWorkbenchProps {
   /** Which surface hosts the workbench. Dock adds the 放大 affordance; full is the page itself. */
@@ -160,6 +162,14 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     }
   };
 
+  // The read-only startup scan only lists interrupted files; this button is the explicit mount.
+  const recovered = s.recovered || [];
+  const resumeRecovered = (view: RecoveredSwarmView) => {
+    void run('恢复到工作图', async () => {
+      await s.resumeRecoveredSwarm(view.swarmId);
+    });
+  };
+
   const inspectMember = (memberName: string, nextTab = 'activity') => {
     s.setRightPaneState({ tab: nextTab, memberName });
     const target = orderedMembers.find((m) => m.name === memberName);
@@ -215,6 +225,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     return h(
       'div',
       { className: 'am-dock-body' },
+      h(SwarmRecoveredList, { recovered, pending, onResume: resumeRecovered }),
       h(
         'div',
         { className: 'am-empty-card' },
@@ -328,6 +339,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   );
   const activeMembers = orderedMembers.filter((member) => member.state !== 'proposed');
   const autonomyMode = swarm.autonomyMode || 'autonomous';
+  const coldResumeEnabled = Boolean(detail.coldResume);
 
   const proposals = {
     autonomyMode,
@@ -594,6 +606,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
         ),
       ),
     ),
+    h(SwarmRecoveredList, { recovered, pending, onResume: resumeRecovered }),
     ...warnings.map((msg, i) =>
       h('div', { key: i, className: 'am-notice-row', 'data-severity': 'warning' }, msg),
     ),
@@ -653,6 +666,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
           onOpenBoard: openMemberBoard,
           onOpenDiff: openMemberDiff,
           onSelectVersion: selectVersion,
+          coldResumeEnabled,
           ...nodeActions,
         })
       : null,
@@ -720,6 +734,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
           spawnNewMember,
           diffState,
           setDiffState,
+          coldResumeEnabled,
           ...nodeActions,
         })
       : null,

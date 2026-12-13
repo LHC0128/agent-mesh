@@ -494,6 +494,8 @@ body[data-ds-dark-theme]{
 .am-proposal-panel{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.42));border-radius:var(--am-radius-md);background:var(--am-fill-subtle)}
 .am-proposal-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .am-proposal-card{display:flex;flex-direction:column;gap:5px;padding:7px 9px;border:1px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.45));border-radius:var(--am-radius-sm);background:transparent}
+.am-recovered-card{display:flex;flex-direction:column;gap:5px;padding:8px 9px;border:0.5px dashed var(--am-warn);border-radius:var(--am-radius-sm);background:transparent}
+.am-topo-roster-item[data-health="missing"],.am-topo-roster-item[data-health="invalid"]{border:0.5px dashed var(--am-danger)}
 .am-proposal-brief{font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563);overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;white-space:pre-wrap}
 .am-tree-row[data-proposed="true"]{border:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.48));background:var(--am-fill-subtle);opacity:.88}
 .am-topo-roster-dot{width:7px;height:7px;border-radius:50%;margin-top:5px;flex:none}

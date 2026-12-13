@@ -580,6 +580,8 @@ export interface MeshStore {
   transcriptsLoaded: boolean;
   transcriptsLoading: Promise<void> | null;
   swarms: SwarmDetailView[];
+  /** Interrupted swarm files the host scanned at startup; mounting one is always explicit. */
+  recovered: RecoveredSwarmView[];
   swarmWarnings: Map<string, string[]>;
   activityBySession: Map<string, AmSessionActivity>;
   listeners: Set<() => void>;
@@ -613,6 +615,7 @@ export interface MeshStore {
   refreshState(): Promise<void>;
   refreshSwarms(): Promise<void>;
   startSwarm(input: AmSwarmStartInput): Promise<SwarmDetailView>;
+  resumeRecoveredSwarm(swarmId: string): Promise<SwarmDetailView>;
   swarmAction(swarmId: string, suffix: string, payload?: unknown): Promise<AmSwarmActionResponse>;
   spawnSwarmMember(swarmId: string, payload: AmDict): Promise<AmSwarmSpawnResult>;
   getSwarmDraft(sessionId: string): AmSwarmDraft;

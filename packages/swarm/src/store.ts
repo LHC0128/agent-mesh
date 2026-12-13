@@ -35,6 +35,7 @@ import {
   type SwarmPostResult,
   type SwarmRecord,
   type SwarmRosterEntry,
+  type SwarmSessionSealInput,
   type SwarmSessionVersion,
   type SwarmSessionVersionInput,
   type SwarmSnapshot,
@@ -619,6 +620,18 @@ export class SwarmStore {
    */
   async setActiveVersion(name: string, version: number): Promise<SwarmMemberRecord> {
     return this.historyOps.setActiveVersion(name, version);
+  }
+
+  /**
+   * Seals the ACP attempt the host can no longer reach (crash cold resume): the session row is
+   * archived/enriched with the seal reason, `activeVersion` keeps pointing at it and the top-level
+   * `sessionId` is cleared. Never opens, closes or validates a live ACP session.
+   */
+  async archiveActiveSession(
+    name: string,
+    input: SwarmSessionSealInput = {},
+  ): Promise<SwarmSessionVersion | null> {
+    return this.historyOps.archiveActiveSession(name, input);
   }
 
   async setMemberState(

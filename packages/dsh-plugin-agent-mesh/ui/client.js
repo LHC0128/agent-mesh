@@ -777,6 +777,8 @@ body[data-ds-dark-theme]{
 .am-proposal-panel{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.42));border-radius:var(--am-radius-md);background:var(--am-fill-subtle)}
 .am-proposal-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .am-proposal-card{display:flex;flex-direction:column;gap:5px;padding:7px 9px;border:1px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.45));border-radius:var(--am-radius-sm);background:transparent}
+.am-recovered-card{display:flex;flex-direction:column;gap:5px;padding:8px 9px;border:0.5px dashed var(--am-warn);border-radius:var(--am-radius-sm);background:transparent}
+.am-topo-roster-item[data-health="missing"],.am-topo-roster-item[data-health="invalid"]{border:0.5px dashed var(--am-danger)}
 .am-proposal-brief{font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563);overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;white-space:pre-wrap}
 .am-tree-row[data-proposed="true"]{border:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.48));background:var(--am-fill-subtle);opacity:.88}
 .am-topo-roster-dot{width:7px;height:7px;border-radius:50%;margin-top:5px;flex:none}
@@ -2012,6 +2014,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
     transcriptsLoaded: false,
     transcriptsLoading: null,
     swarms: [],
+    recovered: [],
     swarmWarnings: /* @__PURE__ */ new Map(),
     activityBySession: /* @__PURE__ */ new Map(),
     listeners: /* @__PURE__ */ new Set(),
@@ -2170,6 +2173,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         this.sessionsLoaded = true;
       }
       if (Array.isArray(data.pendingApprovals)) this.pendingApprovals = data.pendingApprovals;
+      if (Array.isArray(data.recovered)) this.recovered = data.recovered;
       if (data.bindings) {
         this.bindings = data.bindings;
         for (const id of [...this.targetBySession.keys()]) {
@@ -2252,6 +2256,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       try {
         const data = await apiJson("/agent-mesh/api/swarms");
         this.swarms = data.swarms || [];
+        this.recovered = data.recovered || [];
         this.notify();
       } catch (error) {
         this.reportError(error, "读取协同失败");
@@ -2263,6 +2268,21 @@ button.am-board-pill:hover{filter:brightness(.96)}
         body: JSON.stringify(input)
       });
       this.upsertSwarm(detail);
+      this.notify();
+      return detail;
+    },
+    /**
+     * Explicit cold resume of one interrupted swarm. The POST is the only thing that mounts it:
+     * the scan itself never starts a process, and the returned detail replaces the recovered row.
+     */
+    async resumeRecoveredSwarm(swarmId) {
+      const detail = await apiJson(
+        `/agent-mesh/api/swarms/recovered/${encodeURIComponent(swarmId)}/resume`,
+        { method: "POST", body: JSON.stringify({}) }
+      );
+      this.recovered = this.recovered.filter((entry) => entry.swarmId !== swarmId);
+      this.upsertSwarm(detail);
+      this.setRightPaneState({ mode: "swarm", swarmId: detail.swarm.id, tab: "graph", memberName: null });
       this.notify();
       return detail;
     },
@@ -2584,6 +2604,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
       const swarmId = ev.swarmId;
       const entry = this.swarms.find((item) => item.swarm.id === swarmId);
       if (ev.type === "swarm_started") {
+        const coldResume = ev.coldResume ?? entry?.coldResume;
+        const worktreeHealth = ev.worktreeHealth ?? entry?.worktreeHealth;
         this.upsertSwarm({
           swarm: ev.swarm,
           members: ev.members || [],
@@ -2593,7 +2615,9 @@ button.am-board-pill:hover{filter:brightness(.96)}
           pendingRestores: entry?.pendingRestores || [],
           joinGroups: entry?.joinGroups || [],
           coordinatorSessionId: ev.coordinatorSessionId,
-          filePath: entry?.filePath || ""
+          filePath: entry?.filePath || "",
+          ...coldResume ? { coldResume } : {},
+          ...worktreeHealth ? { worktreeHealth } : {}
         });
         this.scheduleNotify();
         return true;
@@ -7285,6 +7309,7 @@ ${newText.slice(0, 4e3)}`);
       compact,
       selected,
       pending,
+      coldResumeEnabled,
       selectedVersion,
       run,
       onInspect,
@@ -7301,6 +7326,7 @@ ${newText.slice(0, 4e3)}`);
     const activeVersion = member.activeVersion ?? 1;
     const viewedVersion = versions.some((entry) => entry.version === selectedVersion) ? selectedVersion : activeVersion;
     const viewed = versions.find((entry) => entry.version === viewedVersion);
+    const health = detail.worktreeHealth?.[member.name];
     const gate = props.gate ?? detail.gates?.[member.name] ?? null;
     const paused = member.state === "stopped";
     const showGreenGate = Boolean(gate?.passed && gate.unmerged && member.worktreePath && member.sessionId);
@@ -7311,6 +7337,12 @@ ${newText.slice(0, 4e3)}`);
     if (signals.blocked) lines.push(["blocked", signals.blocked]);
     if (signals.waitingFor) lines.push(["waiting", `等 @${signals.waitingFor}`]);
     if (member.lastError) lines.push(["blocked", `错误：${member.lastError}`]);
+    if (health && health.state !== "ok") {
+      lines.push([
+        "worktree",
+        `工作树${health.state === "missing" ? "缺失" : "无效"}：${health.message || "未提供诊断"}（不会静默改用主目录）`
+      ]);
+    }
     if (member.state === "proposed") lines.push(["plan", `提案：${member.brief || member.scopeSummary || "待审"}`]);
     if (paused) {
       lines.push([
@@ -7447,6 +7479,18 @@ ${newText.slice(0, 4e3)}`);
           },
           "看板"
         ),
+        coldResumeEnabled && member.state === "waiting" && !member.sessionId ? h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny primary",
+            "data-action": "resume-cold-member",
+            disabled: Boolean(pending),
+            title: health && health.state !== "ok" ? health.message || "工作树异常，继续会被拒绝并给出诊断" : "为该成员创建新 ACP 会话并衔接留言板游标",
+            onClick: /* @__PURE__ */ __name(() => onResume?.(member.name), "onClick")
+          },
+          "继续"
+        ) : null,
         showGreenGate ? h(
           "button",
           {
@@ -7510,6 +7554,98 @@ ${newText.slice(0, 4e3)}`);
   }
   __name(SwarmMemberCard, "SwarmMemberCard");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-recovered.ts
+  function SwarmRecoveredList(props) {
+    const items = props.recovered || [];
+    if (items.length === 0) return null;
+    const busy = props.pending === "恢复到工作图";
+    return h(
+      "div",
+      { className: "am-proposal-panel", "data-role": "recovered-swarms" },
+      h(
+        "div",
+        { className: "am-proposal-head" },
+        h("span", { className: "am-topo-label" }, `中断的协同 ${items.length}`),
+        h("span", { className: "am-dim" }, "重启后不会自动拉起进程；恢复只重新挂载状态、成员与留言板")
+      ),
+      ...items.map(
+        (view) => h(
+          "div",
+          {
+            key: view.swarmId,
+            className: "am-recovered-card",
+            "data-swarm-id": view.swarmId
+          },
+          h(
+            "div",
+            { className: "am-row-title", style: { flexWrap: "wrap" } },
+            shorten(view.title || view.goal || view.swarmId, 40),
+            h(StatusPill, { status: view.status, tone: "warn", label: "已中断" }),
+            h(
+              "span",
+              { className: "am-dim" },
+              `${view.memberCount} 成员 · 留言 #${view.boardHeadSeq} · 原状态 ${view.status}`
+            )
+          ),
+          view.goal ? h("div", { className: "am-proposal-brief" }, shorten(view.goal, 200)) : null,
+          h(
+            "div",
+            { className: "am-row-hint" },
+            `中断于 ${view.updatedAt} · ${view.swarmId} · ${view.filePath}`
+          ),
+          h(
+            "div",
+            { className: "am-ctrl-group" },
+            h(
+              "button",
+              {
+                type: "button",
+                className: "am-btn tiny primary",
+                "data-action": "resume-recovered",
+                disabled: busy,
+                title: "重新挂载成员名册、留言板与仍存在的 Worktree；不会启动任何 ACP 进程或发送模型请求",
+                onClick: /* @__PURE__ */ __name(() => props.onResume(view), "onClick")
+              },
+              busy ? "恢复中…" : "恢复到工作图"
+            )
+          )
+        )
+      )
+    );
+  }
+  __name(SwarmRecoveredList, "SwarmRecoveredList");
+  function SwarmWorktreeHealthRows(props) {
+    const entries = Object.entries(props.health || {}).filter(([, health]) => health.state !== "ok");
+    if (entries.length === 0) return null;
+    return h(
+      "div",
+      { "data-role": "worktree-health", style: { display: "flex", flexDirection: "column", gap: "4px" } },
+      ...entries.map(
+        ([name, health]) => h(
+          "div",
+          {
+            key: name,
+            className: "am-notice-row",
+            "data-severity": "warning",
+            "data-member": name,
+            "data-health": health.state
+          },
+          `@${name} 的工作树${health.state === "missing" ? "缺失" : "无效"}：${health.message || "未提供诊断"}（不会静默改用主目录）`
+        )
+      )
+    );
+  }
+  __name(SwarmWorktreeHealthRows, "SwarmWorktreeHealthRows");
+  function SwarmColdResumeNotice(props) {
+    if (!props.coldResume) return null;
+    return h(
+      "div",
+      { className: "am-notice-row", "data-severity": "info", "data-role": "cold-resume" },
+      `已冷恢复：${props.coldResume.archivedSessions} 个旧会话归档至 sessionHistory，所有非终止成员停驻为 waiting；点「继续」或发送消息才会拉起新会话。`
+    );
+  }
+  __name(SwarmColdResumeNotice, "SwarmColdResumeNotice");
+
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-graph-tab.ts
   function SwarmGraphTab(props) {
     const {
@@ -7523,6 +7659,7 @@ ${newText.slice(0, 4e3)}`);
       setDiffState,
       inspectMember,
       proposals,
+      coldResumeEnabled,
       onPause,
       onResume,
       onAddChild,
@@ -7553,6 +7690,8 @@ ${newText.slice(0, 4e3)}`);
     return h(
       "div",
       { className: "am-dock-body" },
+      h(SwarmColdResumeNotice, { coldResume: detail.coldResume }),
+      h(SwarmWorktreeHealthRows, { health: detail.worktreeHealth }),
       h(
         "div",
         { className: "am-topo-overview" },
@@ -7820,15 +7959,18 @@ ${newText.slice(0, 4e3)}`);
               color: "#9ca3af"
             };
             const turns = Number(member.sessionTurnCount) || 0;
+            const health = detail.worktreeHealth?.[member.name];
+            const canContinue = coldResumeEnabled && member.state === "waiting" && !member.sessionId;
             const scopeText = member.role === "coordinator" ? "统筹目标拆解、派发与结果合流" : member.scopeSummary || "已分配任务（见留言板 brief）";
             return h(
-              "button",
+              "div",
               {
                 key: member.name,
-                type: "button",
+                role: "button",
                 className: "am-topo-roster-item",
                 "data-selected": String(inspectedMember?.name === member.name),
                 "data-proposed": String(member.state === "proposed"),
+                ...health && health.state !== "ok" ? { "data-health": health.state } : {},
                 title: scopeText,
                 onClick: /* @__PURE__ */ __name(() => inspectMember(member.name, "activity"), "onClick")
               },
@@ -7860,9 +8002,28 @@ ${newText.slice(0, 4e3)}`);
                     "span",
                     { className: "am-topo-roster-meta" },
                     member.branch
+                  ) : null,
+                  health && health.state !== "ok" ? h(
+                    "span",
+                    { className: "am-topo-chip", "data-tone": "danger" },
+                    `工作树${health.state === "missing" ? "缺失" : "无效"}`
                   ) : null
                 ),
-                h("span", { className: "am-topo-roster-scope" }, scopeText)
+                h("span", { className: "am-topo-roster-scope" }, scopeText),
+                canContinue ? h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "am-btn tiny primary",
+                    "data-action": "resume-cold-member",
+                    title: health && health.state !== "ok" ? health.message || "工作树异常，继续会被拒绝并给出诊断" : "为该成员创建新 ACP 会话并衔接留言板游标",
+                    onClick: /* @__PURE__ */ __name((event) => {
+                      event.stopPropagation();
+                      onResume?.(member.name);
+                    }, "onClick")
+                  },
+                  "继续"
+                ) : null
               )
             );
           })
@@ -7887,6 +8048,7 @@ ${newText.slice(0, 4e3)}`);
               onOpenBoard: openBoard,
               onOpenDiff: openDiff,
               onSelectVersion: pickVersion,
+              coldResumeEnabled: Boolean(coldResumeEnabled),
               ...onPause ? { onPause } : {},
               ...onResume ? { onResume } : {},
               ...onAddChild ? { onAddChild } : {},
@@ -7922,6 +8084,7 @@ ${newText.slice(0, 4e3)}`);
       detail,
       orderedMembers,
       inspectedMember,
+      coldResumeEnabled,
       tab,
       pending,
       selectVersion,
@@ -8297,6 +8460,7 @@ ${newText.slice(0, 4e3)}`);
           compact: false,
           selected: inspectedMember?.name === member.name && tab === "activity",
           pending,
+          coldResumeEnabled,
           selectedVersion: s.selectedMemberVersion(swarm.id, member.name),
           run,
           onInspect: inspectMember,
@@ -8413,6 +8577,12 @@ ${newText.slice(0, 4e3)}`);
         setPending("");
       }
     }, "run");
+    const recovered = s.recovered || [];
+    const resumeRecovered = /* @__PURE__ */ __name((view) => {
+      void run("恢复到工作图", async () => {
+        await s.resumeRecoveredSwarm(view.swarmId);
+      });
+    }, "resumeRecovered");
     const inspectMember = /* @__PURE__ */ __name((memberName, nextTab = "activity") => {
       s.setRightPaneState({ tab: nextTab, memberName });
       const target = orderedMembers.find((m) => m.name === memberName);
@@ -8460,6 +8630,7 @@ ${text}` });
       return h(
         "div",
         { className: "am-dock-body" },
+        h(SwarmRecoveredList, { recovered, pending, onResume: resumeRecovered }),
         h(
           "div",
           { className: "am-empty-card" },
@@ -8556,6 +8727,7 @@ ${text}` });
     );
     const activeMembers = orderedMembers.filter((member) => member.state !== "proposed");
     const autonomyMode = swarm.autonomyMode || "autonomous";
+    const coldResumeEnabled = Boolean(detail.coldResume);
     const proposals = {
       autonomyMode,
       setAutonomyMode: /* @__PURE__ */ __name((mode) => {
@@ -8785,6 +8957,7 @@ ${text}` });
           )
         )
       ),
+      h(SwarmRecoveredList, { recovered, pending, onResume: resumeRecovered }),
       ...warnings.map(
         (msg, i) => h("div", { key: i, className: "am-notice-row", "data-severity": "warning" }, msg)
       ),
@@ -8840,6 +9013,7 @@ ${text}` });
         onOpenBoard: openMemberBoard,
         onOpenDiff: openMemberDiff,
         onSelectVersion: selectVersion,
+        coldResumeEnabled,
         ...nodeActions
       }) : null,
       tab === "board" ? h(SwarmBoardTab, {
@@ -8901,6 +9075,7 @@ ${text}` });
         spawnNewMember,
         diffState,
         setDiffState,
+        coldResumeEnabled,
         ...nodeActions
       }) : null,
       tab === "activity" ? h(SwarmActivityTab, {
@@ -11504,6 +11679,9 @@ ${text}` });
       RightPaneSwarm,
       SwarmGraphTab,
       SwarmMembersTab,
+      SwarmRecoveredList,
+      SwarmWorktreeHealthRows,
+      SwarmColdResumeNotice,
       SkillBoardTab,
       RightPaneConversation,
       SwarmComposerBar,

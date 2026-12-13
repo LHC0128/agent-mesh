@@ -39,6 +39,7 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
     compact,
     selected,
     pending,
+    coldResumeEnabled,
     selectedVersion,
     run,
     onInspect,
@@ -57,6 +58,7 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
     ? selectedVersion
     : activeVersion;
   const viewed = versions.find((entry) => entry.version === viewedVersion);
+  const health = detail.worktreeHealth?.[member.name];
   // Gate evidence lives on the runtime detail, never on the persisted member record.
   const gate: SwarmMemberGate | null = props.gate ?? detail.gates?.[member.name] ?? null;
   const paused = member.state === 'stopped';
@@ -69,6 +71,12 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
   if (signals.blocked) lines.push(['blocked', signals.blocked]);
   if (signals.waitingFor) lines.push(['waiting', `等 @${signals.waitingFor}`]);
   if (member.lastError) lines.push(['blocked', `错误：${member.lastError}`]);
+  if (health && health.state !== 'ok') {
+    lines.push([
+      'worktree',
+      `工作树${health.state === 'missing' ? '缺失' : '无效'}：${health.message || '未提供诊断'}（不会静默改用主目录）`,
+    ]);
+  }
   if (member.state === 'proposed') lines.push(['plan', `提案：${member.brief || member.scopeSummary || '待审'}`]);
   if (paused) {
     lines.push([
@@ -223,6 +231,23 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
         },
         '看板',
       ),
+      coldResumeEnabled && member.state === 'waiting' && !member.sessionId
+        ? h(
+            'button',
+            {
+              type: 'button',
+              className: 'am-btn tiny primary',
+              'data-action': 'resume-cold-member',
+              disabled: Boolean(pending),
+              title:
+                health && health.state !== 'ok'
+                  ? health.message || '工作树异常，继续会被拒绝并给出诊断'
+                  : '为该成员创建新 ACP 会话并衔接留言板游标',
+              onClick: () => onResume?.(member.name),
+            },
+            '继续',
+          )
+        : null,
       showGreenGate
         ? h(
             'button',

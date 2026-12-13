@@ -8,6 +8,7 @@ import {
   assertCommitAnchor,
   assertSessionReason,
   type SwarmMemberRecord,
+  type SwarmSessionSealInput,
   type SwarmSessionVersion,
   type SwarmSessionVersionInput,
 } from './contracts.js';
@@ -177,5 +178,50 @@ export class SwarmHistoryOps {
     this.applyActiveVersion(member, record);
     await this.deps.persist();
     return cloneMember(member);
+  }
+
+  /**
+   * Seals the attempt the host can no longer reach (crash cold resume): the current session id
+   * becomes/updates its `sessionHistory` row with the seal commit and reason, `activeVersion`
+   * keeps pointing at that row and the top-level `sessionId` is cleared. Nothing is spawned or
+   * closed here; a member without a session is a no-op so a repeated cold resume stays idempotent.
+   */
+  async archiveActiveSession(
+    name: string,
+    input: SwarmSessionSealInput = {},
+  ): Promise<SwarmSessionVersion | null> {
+    const member = this.getMember(name);
+    const sessionId = member.sessionId;
+    if (!sessionId) return null;
+    const worktreeCommit = assertCommitAnchor(input.worktreeCommit);
+    const reason = assertSessionReason(input.reason);
+    const history = member.sessionHistory ?? [];
+    const existing = history.find((entry) => entry.sessionId === sessionId);
+    let record: SwarmSessionVersion;
+    if (existing) {
+      existing.worktreeCommit = worktreeCommit ?? existing.worktreeCommit;
+      existing.reason = reason ?? existing.reason;
+      record = existing;
+    } else {
+      const version = history.reduce((max, entry) => Math.max(max, entry.version), 0) + 1;
+      record = {
+        version,
+        sessionId,
+        worktreeCommit,
+        reason,
+        createdAt: this.deps.now().toISOString(),
+      };
+      member.sessionHistory = [...history, record];
+    }
+    // The sealed attempt is still the most recent one the slot owns, so the pointer stays on it
+    // while the slot itself has no live session until the operator starts a new attempt.
+    member.activeVersion = record.version;
+    member.sessionId = null;
+    // Turns belong to the attempt that just ended; a fresh session starts its own count.
+    member.sessionTurnCount = 0;
+    member.updatedAt = this.deps.now().toISOString();
+    this.deps.markDirty();
+    await this.deps.persist();
+    return cloneSessionVersion(record);
   }
 }

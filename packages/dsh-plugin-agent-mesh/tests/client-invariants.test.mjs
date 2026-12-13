@@ -3487,6 +3487,163 @@ test('member card and activity tab switch session versions in read-only mode wit
   }
 });
 
+test('the work graph lists interrupted swarms, mounts one only on click and offers 继续 per parked node', async () => {
+  const moduleExports = loadClientModule();
+  const ctx = createFakeCtx(SESSION_SERVICES);
+  moduleExports.apply(ctx);
+  const { store, RightPaneSwarm } = moduleExports.__testables;
+  seedStore(store);
+  store.swarms = [];
+  store.rightSwarmId = null;
+
+  const recoveredView = {
+    swarmId: 'swarm_0123456789abcdef',
+    projectId: 'D:/repo',
+    title: '恢复演示',
+    goal: '恢复崩溃前的 parser 协同',
+    status: 'active',
+    displayStatus: 'interrupted',
+    boardHeadSeq: 7,
+    memberCount: 3,
+    createdAt: '2026-12-11T00:00:00.000Z',
+    updatedAt: '2026-12-11T00:10:00.000Z',
+    filePath: 'C:/swarms/swarm_0123456789abcdef.json',
+  };
+  store.recovered = [recoveredView];
+
+  const recoveredElements = renderTree(RightPaneSwarm, { sessionId: 'dsh-1' });
+  const recoveredPanel = findElement(
+    recoveredElements,
+    (element) => element.props['data-role'] === 'recovered-swarms',
+  );
+  assert.ok(recoveredPanel, 'the workspace must list interrupted swarms from the read-only scan');
+  assert.ok(
+    recoveredElements.some(
+      (element) =>
+        element.props.className === 'am-topo-label' && textOf(element) === '中断的协同 1',
+    ),
+    'the panel must count the interrupted swarms',
+  );
+  assert.ok(
+    recoveredElements.some(
+      (element) =>
+        element.props.className === 'am-proposal-brief' &&
+        textOf(element).includes('恢复崩溃前的 parser 协同'),
+    ),
+    'the row must show the goal',
+  );
+  assert.ok(
+    recoveredElements.some(
+      (element) => element.props.className === 'am-dim' && textOf(element).includes('3 成员'),
+    ),
+    'the row must show the member count',
+  );
+  assert.ok(
+    recoveredElements.some(
+      (element) =>
+        element.props.className === 'am-row-hint' &&
+        textOf(element).includes('2026-12-11T00:10:00.000Z'),
+    ),
+    'the row must show updatedAt',
+  );
+  const resumeButton = findElement(
+    recoveredElements,
+    (element) => element.type === 'button' && element.props['data-action'] === 'resume-recovered',
+  );
+  assert.ok(resumeButton, 'every interrupted swarm needs a 恢复到工作图 button');
+  assert.equal(textOf(resumeButton), '恢复到工作图');
+
+  const mountedDetail = swarmDetail();
+  mountedDetail.swarm.id = recoveredView.swarmId;
+  mountedDetail.coordinatorSessionId = '';
+  mountedDetail.coldResume = {
+    resumedAt: '2026-12-11T00:20:00.000Z',
+    archivedSessions: 2,
+  };
+  mountedDetail.worktreeHealth = {
+    'worker-a': { state: 'missing', message: 'worktree directory D:/wt-worker-a no longer exists' },
+  };
+  // A cold-resumed node has no live session and is parked in waiting.
+  mountedDetail.members[1] = {
+    ...mountedDetail.members[1],
+    sessionId: null,
+    state: 'waiting',
+  };
+
+  const fetcher = stubFetch((url) => {
+    if (url === '/agent-mesh/api/swarms') {
+      return jsonResponse({ swarms: [mountedDetail], recovered: [] });
+    }
+    if (url.endsWith('/members/worker-a/resume')) {
+      const started = { ...mountedDetail.members[1], sessionId: 'acp-resumed', state: 'queued' };
+      mountedDetail.members[1] = started;
+      return jsonResponse({
+        swarmId: recoveredView.swarmId,
+        member: started,
+        sessionId: 'acp-resumed',
+        worktreePath: 'D:/wt-worker-a',
+        branch: 'agent-mesh/worker-a',
+      });
+    }
+    if (url.endsWith('/resume')) return jsonResponse(mountedDetail);
+    return jsonResponse({});
+  });
+  try {
+    resumeButton.props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const mountCall = fetcher.calls.find(
+      (call) => call.url === `/agent-mesh/api/swarms/recovered/${recoveredView.swarmId}/resume`,
+    );
+    assert.ok(mountCall, '恢复到工作图 must call the explicit cold-resume endpoint');
+    assert.equal(mountCall.options.method, 'POST');
+    assert.deepEqual(store.recovered, [], 'a mounted swarm leaves the interrupted list');
+    assert.ok(
+      store.swarms.some((entry) => entry.swarm.id === recoveredView.swarmId),
+      'the mounted detail enters the live swarm list',
+    );
+    assert.equal(store.rightSwarmId, recoveredView.swarmId, 'the pane switches to the mounted graph');
+    assert.equal(store.rightSwarmTab, 'graph');
+
+    const graphElements = renderTree(RightPaneSwarm, { sessionId: 'dsh-1' });
+    const healthRows = findElement(
+      graphElements,
+      (element) => element.props['data-role'] === 'worktree-health',
+    );
+    assert.ok(healthRows, 'a missing worktree must render an explicit warning row');
+    const healthText = healthRows.children.map((child) => textOf(child)).join(' ');
+    assert.ok(healthText.includes('@worker-a'), healthText);
+    assert.ok(healthText.includes('缺失'), healthText);
+    assert.ok(
+      graphElements.some((element) => element.props['data-role'] === 'cold-resume'),
+      'the graph must show the zero-ACP cold-resume notice',
+    );
+
+    const continueButton = findElement(
+      graphElements,
+      (element) =>
+        element.type === 'button' && element.props['data-action'] === 'resume-cold-member',
+    );
+    assert.ok(continueButton, 'a parked recovered node must offer 继续');
+    assert.equal(textOf(continueButton), '继续');
+    continueButton.props.onClick({ stopPropagation() {} });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const memberCall = fetcher.calls.find(
+      (call) =>
+        call.url ===
+        `/agent-mesh/api/swarms/${recoveredView.swarmId}/members/worker-a/resume`,
+    );
+    assert.ok(memberCall, '继续 must call the lazy member resume endpoint');
+    assert.equal(memberCall.options.method, 'POST');
+    assert.equal(
+      store.swarms[0].members.find((member) => member.name === 'worker-a').sessionId,
+      'acp-resumed',
+      'the started session is patched back into the roster',
+    );
+  } finally {
+    fetcher.restore();
+  }
+});
+
 
 test('the work graph pauses members over HTTP, prefills + 子节点 and reuses one workbench at both scales', async () => {
   const moduleExports = loadClientModule();

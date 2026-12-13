@@ -381,7 +381,9 @@ async function performShutdown(
       }
     })();
     if (member?.worktreePath) keptWorktrees.push(member.worktreePath);
-    if (memberName === SWARM_COORDINATOR_NAME) continue;
+    // The host entry conversation owns a normally started coordinator; a cold-resumed
+    // coordinator session was spawned by this runtime, so shutdown must close it too.
+    if (memberName === SWARM_COORDINATOR_NAME && !rt.coldResumedAt) continue;
     closes.push(
       host.service.closeSession(sessionId).then(
         () => {
