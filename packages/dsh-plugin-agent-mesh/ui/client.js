@@ -625,6 +625,18 @@ ${data.diffText || "(暂无代码变更)"}`;
 .am-tool-main{display:flex;align-items:center;gap:var(--am-space-2);min-width:0}
 .am-tool-toggle{border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;padding:0 2px;text-decoration:underline}
 .am-tool-detail{width:100%;margin:2px 0 0 14px;padding:var(--am-space-2) var(--am-space-3);border-radius:var(--am-radius-sm);background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.1));font-size:var(--am-text-xs);white-space:pre-wrap;max-height:190px;overflow:auto}
+/* execution log: the single collapsible area for raw tool calls and thinking */
+.am-exec-log{border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));border-radius:var(--am-radius-md);padding:var(--am-space-2) var(--am-space-3);font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-exec-log[data-failed="true"]{border-color:rgba(220,38,38,.4)}
+.am-exec-log-head{display:flex;align-items:center;gap:var(--am-space-2);width:100%;border:0;background:transparent;padding:0;color:inherit;font:inherit;font-size:var(--am-text-sm);cursor:pointer;text-align:left}
+.am-exec-log-head:hover .am-exec-log-title{color:var(--dsw-alias-label-primary,#111827)}
+.am-exec-log-caret{width:12px;flex:none}
+.am-exec-log-title{font-weight:600;color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-exec-log-meta{font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-exec-log-alert{font-weight:600;color:#dc2626}
+.am-exec-log-running{display:inline-flex;align-items:center;gap:5px;color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-exec-log-body{margin-top:var(--am-space-2);padding-top:var(--am-space-2);border-top:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16));display:flex;flex-direction:column;gap:var(--am-space-2);max-height:360px;overflow:auto}
+.am-exec-log-body .am-tool{padding:1px 0}
 .am-meter{display:inline-flex;align-items:center;gap:var(--am-space-2);font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280)}
 .am-meter-bar{width:54px;height:4px;border-radius:var(--am-radius-xs);background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.22));overflow:hidden;flex:none}
 .am-meter-fill{height:100%;background:var(--dsw-alias-label-secondary,#4b5563)}
@@ -1280,6 +1292,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
     swarmDraftBySession: /* @__PURE__ */ new Map(),
     sessionFeedBySessionId: /* @__PURE__ */ new Map(),
     hydratedFeedSessions: /* @__PURE__ */ new Set(),
+    transcriptsLoaded: false,
+    transcriptsLoading: null,
     swarms: [],
     swarmWarnings: /* @__PURE__ */ new Map(),
     activityBySession: /* @__PURE__ */ new Map(),
@@ -1452,9 +1466,6 @@ button.am-board-pill:hover{filter:brightness(.96)}
               (v) => v.session?.id === b.acpSessionId && v.session.status !== "closed"
             );
             if (live) this.boundSessionByPair.set(pair, b.acpSessionId);
-          }
-          if (Array.isArray(b.messages) && b.messages.length > 0 && !this.messagesByPair.has(pair)) {
-            this.messagesByPair.set(pair, b.messages);
           }
           if (b.modelId && !this.selectedModelByPair.has(pair)) {
             this.selectedModelByPair.set(pair, b.modelId);
@@ -1709,6 +1720,40 @@ button.am-board-pill:hover{filter:brightness(.96)}
       } catch {
         this.hydratedFeedSessions.delete(sessionId);
       }
+    },
+    /**
+     * Every state snapshot is lite, and lite strips binding messages. A page that was reloaded or
+     * reopened therefore starts with no transcript in memory while the conversation still sits on
+     * disk. Pulls the saved transcripts once so the pairs that have none can be restored.
+     */
+    hydrateTranscripts() {
+      if (this.transcriptsLoaded) return Promise.resolve();
+      if (this.transcriptsLoading) return this.transcriptsLoading;
+      const run = (async () => {
+        try {
+          const data = await apiJson(
+            "/agent-mesh/api/bindings"
+          );
+          if (mergeSavedTranscripts(this, data.bindings || {})) this.notify();
+          this.transcriptsLoaded = true;
+        } catch (error) {
+          console.warn("[agent-mesh] could not restore saved transcripts:", error);
+        } finally {
+          this.transcriptsLoading = null;
+        }
+      })();
+      this.transcriptsLoading = run;
+      return run;
+    },
+    /** Restores one empty conversation from disk; a DSH-native session has no saved transcript. */
+    ensureTranscript(pair) {
+      if (!pair) return;
+      const split = pair.lastIndexOf(":");
+      const dshSessionId = split > 0 ? pair.slice(0, split) : "";
+      if (!dshSessionId || !this.isExternal(dshSessionId)) return;
+      if ((this.messagesByPair.get(pair)?.length ?? 0) > 0) return;
+      if (this.transcriptsLoaded) return;
+      void this.hydrateTranscripts();
     },
     upsertSwarm(detail) {
       if (!detail?.swarm?.id) return;
@@ -2126,6 +2171,23 @@ button.am-board-pill:hover{filter:brightness(.96)}
       if (this.sseState !== "open") await this.refreshState();
     }
   };
+  function mergeSavedTranscripts(target, records) {
+    let restored = false;
+    for (const [dshSessionId, record] of Object.entries(records)) {
+      const adapterId = record?.adapterId;
+      const messages = Array.isArray(record?.messages) ? record.messages : [];
+      if (!dshSessionId || !adapterId || messages.length === 0) continue;
+      const pair = `${dshSessionId}:${adapterId}`;
+      if ((target.messagesByPair.get(pair)?.length ?? 0) > 0) continue;
+      target.messagesByPair.set(
+        pair,
+        messages.map((message) => ({ ...message }))
+      );
+      restored = true;
+    }
+    return restored;
+  }
+  __name(mergeSavedTranscripts, "mergeSavedTranscripts");
   function shallowEqual(a, b) {
     if (Object.is(a, b)) return true;
     if (Array.isArray(a) && Array.isArray(b)) {
@@ -3015,7 +3077,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
   }
   __name(getMarkdown, "getMarkdown");
   var ThoughtBlockInner = /* @__PURE__ */ __name(function ThoughtBlock(props) {
-    const [open, setOpen] = React.useState(false);
+    const [open, setOpen] = React.useState(Boolean(props.defaultOpen));
     return h(
       "div",
       { className: "am-think" },
@@ -3196,6 +3258,37 @@ ${newText.slice(0, 4e3)}`);
     );
   }
   __name(PlanBlock, "PlanBlock");
+  function isLowLevelRecord(message) {
+    if (message.role === "thought") return true;
+    return message.role === "tool" && Boolean(message.toolCallId);
+  }
+  __name(isLowLevelRecord, "isLowLevelRecord");
+  var FAILED_TOOL_STATUSES = /* @__PURE__ */ new Set(["failed", "error"]);
+  function groupTranscriptItems(messages) {
+    const items = [];
+    let burst = [];
+    const flush = /* @__PURE__ */ __name(() => {
+      if (burst.length === 0) return;
+      items.push({
+        kind: "log",
+        key: `log:${burst[0].id}`,
+        entries: burst,
+        failed: burst.filter((entry) => FAILED_TOOL_STATUSES.has(String(entry.status || ""))).length
+      });
+      burst = [];
+    }, "flush");
+    for (const message of messages) {
+      if (isLowLevelRecord(message)) {
+        burst.push(message);
+        continue;
+      }
+      flush();
+      items.push({ kind: "message", key: `msg:${message.id}`, message });
+    }
+    flush();
+    return items;
+  }
+  __name(groupTranscriptItems, "groupTranscriptItems");
   function TranscriptView(props) {
     const bodyRef = React.useRef(null);
     const bottomRef = React.useRef(null);
@@ -3216,20 +3309,30 @@ ${newText.slice(0, 4e3)}`);
     }, [props.messages.length, props.messages[props.messages.length - 1]?.text, props.busy]);
     const lastMsg = props.messages[props.messages.length - 1];
     const waitingFirstToken = Boolean(props.busy) && !(lastMsg?.role === "assistant" && lastMsg?.streaming);
+    const items = groupTranscriptItems(props.messages);
+    const lastItem = items[items.length - 1];
+    const runningKey = props.busy && lastItem?.kind === "log" ? lastItem.key : "";
     return h(
       "div",
       { className: "am-scroll-wrap" },
       h(
         "div",
         { ref: bodyRef, className: props.className || "am-mesh-body", onScroll: handleScroll },
-        ...props.messages.map((m) => {
-          if (m.role === "thought") return h(getThoughtBlock(), { key: m.id, text: m.text });
-          if (m.role === "tool") return h(getToolRow(), { key: m.id, message: m });
+        ...items.map((item) => {
+          if (item.kind === "log") {
+            return h(ExecutionLog, {
+              key: item.key,
+              entries: item.entries,
+              failed: item.failed,
+              running: item.key === runningKey
+            });
+          }
+          const m = item.message;
           if (m.role === "user") {
             const hasSegments = Array.isArray(m.segments) && m.segments.length > 0;
             return h(
               "div",
-              { key: m.id, className: "am-msg user" },
+              { key: item.key, className: "am-msg user" },
               hasSegments ? m.segments.map(
                 (seg, idx) => seg.type === "agent" || seg.type === "member" ? h(
                   "span",
@@ -3249,22 +3352,25 @@ ${newText.slice(0, 4e3)}`);
                 "div",
                 { className: "am-attach-row" },
                 ...m.attachments.map(
-                  (item, index) => h(
+                  (attachment, index) => h(
                     "span",
                     { key: index, className: "am-chip" },
-                    item.preview ? h("img", { src: item.preview, alt: "" }) : null,
-                    h("span", { className: "am-chip-name" }, item.name)
+                    attachment.preview ? h("img", { src: attachment.preview, alt: "" }) : null,
+                    h("span", { className: "am-chip-name" }, attachment.name)
                   )
                 )
               ) : null
             );
           }
+          if (m.role === "tool") {
+            return h(getToolRow(), { key: item.key, message: m });
+          }
           if (m.role === "error") {
-            return h("div", { key: m.id, className: "am-msg error" }, m.text);
+            return h("div", { key: item.key, className: "am-msg error" }, m.text);
           }
           return h(
             "div",
-            { key: m.id, className: "am-msg assistant" },
+            { key: item.key, className: "am-msg assistant" },
             h(AgentFace, { adapterId: props.adapterId, size: 22 }),
             h("div", { className: "am-msg-body" }, h(getMarkdown(), { text: m.text }))
           );
@@ -3300,24 +3406,28 @@ ${newText.slice(0, 4e3)}`);
   __name(TranscriptView, "TranscriptView");
   var ToolRowInner = /* @__PURE__ */ __name(function ToolRow(props) {
     const message = props.message;
-    const [open, setOpen] = React.useState(false);
+    const [open, setOpen] = React.useState(Boolean(props.detailed));
     const detail = describeToolContent(message.content);
+    const failed = message.status === "failed" || message.status === "error";
+    const running = message.status === "pending" || message.status === "in_progress";
+    const icon = failed ? "✕" : running ? "◐" : message.status === "completed" ? "✓" : "▸";
     return h(
       "div",
       { className: "am-tool", "data-status": message.status || "" },
       h(
         "div",
         { className: "am-tool-main" },
-        h("span", null, message.status === "failed" || message.status === "error" ? "✕" : "▸"),
+        h("span", null, icon),
         h("span", null, message.text),
         detail ? h(
           "button",
           {
             type: "button",
             className: "am-tool-toggle",
+            title: open ? "收起工具返回结果" : `展开工具返回结果：${detail.summary}`,
             onClick: /* @__PURE__ */ __name(() => setOpen((value) => !value), "onClick")
           },
-          open ? "收起" : detail.summary
+          open ? "收起结果" : detail.summary
         ) : null
       ),
       open && detail ? h("pre", { className: "am-tool-detail" }, detail.body) : null
@@ -3328,6 +3438,61 @@ ${newText.slice(0, 4e3)}`);
     return toolRowMemo ??= memoComponent(ToolRowInner);
   }
   __name(getToolRow, "getToolRow");
+  function ExecutionLog(props) {
+    const [open, setOpen] = React.useState(false);
+    const count = props.entries.length;
+    const failed = props.failed;
+    return h(
+      "div",
+      {
+        className: "am-exec-log",
+        "data-open": String(open),
+        "data-failed": String(failed > 0)
+      },
+      h(
+        "button",
+        {
+          type: "button",
+          className: "am-exec-log-head",
+          "aria-expanded": String(open),
+          title: open ? "收起执行日志" : "展开执行日志，查看完整工具调用与思考记录（不影响 Agent 执行）",
+          onClick: /* @__PURE__ */ __name(() => setOpen((value) => !value), "onClick")
+        },
+        h("span", { className: "am-exec-log-caret" }, open ? "▾" : "▸"),
+        h("span", { className: "am-exec-log-title" }, "执行日志"),
+        h("span", { className: "am-exec-log-meta" }, `· ${count} 条`),
+        failed > 0 ? h(
+          "span",
+          {
+            className: "am-exec-log-alert",
+            role: "alert",
+            title: `${failed} 条工具调用失败，展开可查看错误详情`
+          },
+          `⚠ ${failed} 项失败`
+        ) : null,
+        props.running ? h(
+          "span",
+          { className: "am-exec-log-running" },
+          h("span", { className: "am-typing-pulse" }),
+          "运行中"
+        ) : null
+      ),
+      open ? h(
+        "div",
+        { className: "am-exec-log-body" },
+        ...props.entries.map((entry, index) => renderLogRecord(entry, index))
+      ) : null
+    );
+  }
+  __name(ExecutionLog, "ExecutionLog");
+  function renderLogRecord(entry, index) {
+    const key = entry.id || `record-${index}`;
+    if (entry.role === "thought") {
+      return h(getThoughtBlock(), { key, text: entry.text, defaultOpen: true });
+    }
+    return h(getToolRow(), { key, message: entry, detailed: true });
+  }
+  __name(renderLogRecord, "renderLogRecord");
   function ApprovalQueueRows(props) {
     const approvals = props.approvals || [];
     if (approvals.length === 0) return null;
@@ -6733,6 +6898,9 @@ ${newText.slice(0, 4e3)}`);
       s.ensureProbed(active);
     }, [active]);
     React.useEffect(() => {
+      s.ensureTranscript(pair);
+    }, [pair]);
+    React.useEffect(() => {
       if (!liveBoundSessionId && wsMode === "inherit" && cwd) {
         s.prewarmAgent(active, cwd);
       }
@@ -7550,8 +7718,8 @@ ${newText.slice(0, 4e3)}`);
     return created;
   }
   __name(createDshSession, "createDshSession");
-  async function persistBinding(dshSessionId, adapterId, extra) {
-    if (!dshSessionId || dshSessionId === "__hero__") return;
+  var bindingWrites = /* @__PURE__ */ new Map();
+  async function writeBinding(dshSessionId, adapterId, extra) {
     const pair = `${dshSessionId}:${adapterId}`;
     const msgs = (store.messagesByPair.get(pair) || []).map((m) => ({
       id: m.id,
@@ -7563,13 +7731,23 @@ ${newText.slice(0, 4e3)}`);
         method: "POST",
         body: JSON.stringify({
           adapterId,
-          messages: msgs,
+          // Omit an empty transcript: the server merges, and a page that has not restored its
+          // history yet must never overwrite the saved messages with nothing.
+          ...msgs.length > 0 ? { messages: msgs } : {},
           ...extra
         })
       });
     } catch (error) {
       store.reportError(error, "保存会话绑定失败");
     }
+  }
+  __name(writeBinding, "writeBinding");
+  function persistBinding(dshSessionId, adapterId, extra) {
+    if (!dshSessionId || dshSessionId === "__hero__") return Promise.resolve();
+    const previous = (bindingWrites.get(dshSessionId) || Promise.resolve()).catch(() => void 0);
+    const next = previous.then(() => writeBinding(dshSessionId, adapterId, extra));
+    bindingWrites.set(dshSessionId, next);
+    return next;
   }
   __name(persistBinding, "persistBinding");
   async function startConversation(options) {
@@ -7626,6 +7804,7 @@ ${newText.slice(0, 4e3)}`);
       text: prompt,
       ...attachments && attachments.length ? { attachments } : {}
     });
+    void persistBinding(sessionKey, adapterId);
     const firstTitle = prompt.replace(/\s+/g, " ").trim().slice(0, 28) || displayAdapterName(adapterId);
     const startedAt = Date.now();
     let replyChars = 0;
@@ -7681,6 +7860,7 @@ ${newText.slice(0, 4e3)}`);
         role: "error",
         text: describeError(err, "发送失败")
       });
+      void persistBinding(sessionKey, adapterId);
     } finally {
       store.busyPairs.delete(pair);
       const prev = store.statsByPair.get(pair) || { turns: 0, sentChars: 0, recvChars: 0, lastMs: 0 };
@@ -8949,6 +9129,9 @@ ${newText.slice(0, 4e3)}`);
       describeError,
       StatusPill,
       WorktreeActions,
+      TranscriptView,
+      ExecutionLog,
+      groupTranscriptItems,
       loadSessionDiff,
       mergeSession,
       closeAcpSession,

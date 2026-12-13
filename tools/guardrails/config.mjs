@@ -68,6 +68,15 @@ export const PROCESS_EXIT_ALLOWLIST = {
 /** Source files above this line count must be split by responsibility (ratchet: lower it over time). */
 export const MAX_SOURCE_FILE_LINES = 1200;
 
+/**
+ * Contract types that have a summary (lite) variant, mapped to the summary an agent must use.
+ * The full type implies fields the lite payload does not carry, so casting a stripped object back
+ * to it compiles while every consumer reads undefined at runtime ("messages" vanished this way).
+ */
+export const SUMMARY_CONTRACTS = {
+  SessionBindingRecord: 'SessionBindingSummary',
+};
+
 /** UI modules above this line count must be split (the panel is bundled into one artifact, not one file). */
 export const MAX_UI_MODULE_LINES = 1500;
 

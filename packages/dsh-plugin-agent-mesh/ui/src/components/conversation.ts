@@ -189,6 +189,11 @@ export function MeshConversation(props: MeshConversationProps) {
     s.ensureProbed(active);
   }, [active]);
 
+  // Opening a conversation that has nothing in memory restores its saved transcript from disk.
+  React.useEffect(() => {
+    s.ensureTranscript(pair);
+  }, [pair]);
+
   React.useEffect(() => {
     if (!liveBoundSessionId && wsMode === 'inherit' && cwd) {
       s.prewarmAgent(active, cwd);

@@ -641,6 +641,11 @@ test('starting a swarm defaults to the current session, discovered adapters and 
   moduleExports.apply(ctx);
   const { store, SwarmStartForm } = moduleExports.__testables;
   seedStore(store);
+  // The state snapshot carries binding metadata only, so the pane restores the transcript from
+  // the bindings endpoint before the last prompt can be read off it (transcript-restore.test.mjs).
+  store.messagesByPair.set('dsh-1:qoder', [
+    { id: 'm1', role: 'user', text: '把 parser 拆成三个模块' },
+  ]);
 
   const elements = renderComponent(SwarmStartForm, {});
 
@@ -1153,9 +1158,23 @@ test('swarm quick-start, @Agent slot config, hierarchy tree and right-side swarm
         ),
         'activity tab must stream live text output of depth-2 sub-agents',
       );
+      const liveLog = paneElements.find(
+        (el) => typeof el.type === 'function' && el.type.name === 'ExecutionLog',
+      );
+      assert.ok(liveLog, 'activity tab must fold live tool calls into the execution log');
+      assert.deepEqual(
+        liveLog.props.entries.map((entry) => entry.text),
+        ['Run eslint src/parser.ts'],
+        'live tool calls of depth-2 sub-agents must still stream into the folded log',
+      );
       assert.ok(
-        paneElements.some((el) => el.type === 'span' && textOf(el).includes('Run eslint src/parser.ts')),
-        'activity tab must stream live tool calls of depth-2 sub-agents',
+        paneElements.some((el) => el.props.className === 'am-exec-log' && el.props['data-open'] === 'false'),
+        'the sub-agent activity log must default to collapsed so raw rows do not flood the tab',
+      );
+      assert.equal(
+        paneElements.some((el) => el.props.className === 'am-tool'),
+        false,
+        'raw tool rows must not leak into the activity timeline before the log is expanded',
       );
     }
   }
@@ -2078,4 +2097,218 @@ test('AgentRoster uses Plan A card gallery with auto-save profile drawer, collap
   } finally {
     fetcher.restore();
   }
+});
+
+
+test('raw tool calls and thinking fold into one collapsed execution log per burst and stay stable while the agent streams', async () => {
+  const moduleExports = loadClientModule();
+  const ctx = createFakeCtx(SESSION_SERVICES);
+  moduleExports.apply(ctx);
+  const { TranscriptView, ExecutionLog, groupTranscriptItems, store } = moduleExports.__testables;
+
+  const source = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
+  const css = extractCssTemplate(source);
+
+  const messages = [
+    { id: 'u1', role: 'user', text: '构建为什么失败？' },
+    { id: 'k1', role: 'thought', text: '先读构建日志' },
+    {
+      id: 'c1',
+      role: 'tool',
+      toolCallId: 'tc-1',
+      text: 'read build.log',
+      status: 'completed',
+      content: [{ type: 'content', content: { type: 'text', text: 'TS2345: 参数类型不匹配' } }],
+    },
+    {
+      id: 'c2',
+      role: 'tool',
+      toolCallId: 'tc-2',
+      text: 'pwsh pnpm check',
+      status: 'failed',
+      content: [{ type: 'content', content: { type: 'text', text: 'exit code 1' } }],
+    },
+    { id: 's1', role: 'assistant', text: '类型检查失败。' },
+    // Panel status notice: it has no ACP toolCallId, so it is an answer to the user, not raw noise.
+    { id: 'n1', role: 'tool', text: '已向 @worker-a 直接派发任务', status: 'completed' },
+    { id: 'c3', role: 'tool', toolCallId: 'tc-3', text: 'read tsconfig.json', status: 'completed' },
+    { id: 's2', role: 'assistant', text: '原因在 noUnusedLocals。' },
+  ];
+
+  // 1. Grouping: every contiguous run of raw records becomes one log item; answers stay in the
+  // timeline so the conversation keeps its order.
+  const grouped = groupTranscriptItems(messages);
+  assert.deepEqual(
+    grouped.map((item) => item.kind),
+    ['message', 'log', 'message', 'message', 'log', 'message'],
+    'raw tool/thought records must fold into execution-log items between visible messages',
+  );
+  assert.equal(grouped[1].entries.length, 3, 'thinking and tool calls of one burst share a single log');
+  assert.equal(grouped[1].failed, 1, 'failed tool calls must be counted for the collapsed header');
+  assert.equal(grouped[4].key, 'log:c3', 'a burst is identified by its first record (stable React key)');
+  assert.equal(grouped[3].message.text, '已向 @worker-a 直接派发任务', 'panel notices must stay in the timeline');
+
+  // 2. Default collapsed: the timeline mounts only the bar, never the raw rows.
+  const tree = renderTree(TranscriptView, { messages, adapterId: 'dsh' });
+  const logs = tree.filter((el) => el.props.className === 'am-exec-log');
+  assert.equal(logs.length, 2, 'each burst must render exactly one execution-log area');
+  assert.deepEqual(logs.map((el) => el.props['data-open']), ['false', 'false'], 'execution logs must default to collapsed');
+  assert.deepEqual(logs.map((el) => el.props['data-failed']), ['true', 'false'], 'tool failures must flag the collapsed area');
+  assert.equal(
+    tree.filter((el) => el.props.className === 'am-exec-log-body').length,
+    0,
+    'a collapsed log must not mount raw records at all',
+  );
+  assert.equal(
+    tree.filter((el) => el.props.className === 'am-tool').length,
+    1,
+    'only the panel status notice may keep a visible tool row; raw ACP calls must stay folded',
+  );
+  assert.ok(
+    tree.some((el) => el.type === 'span' && textOf(el).includes('已向 @worker-a 直接派发任务')),
+    'panel status notices (no ACP toolCallId) must stay readable without expanding the log',
+  );
+  assert.equal(tree.filter((el) => el.props.className === 'am-msg assistant').length, 2, 'assistant answers must stay in the timeline');
+  assert.deepEqual(
+    tree.filter((el) => el.props.className === 'am-exec-log-title').map(textOf),
+    ['执行日志', '执行日志'],
+  );
+  assert.deepEqual(
+    tree.filter((el) => el.props.className === 'am-exec-log-meta').map(textOf),
+    ['· 3 条', '· 1 条'],
+    'the collapsed header must report how many records are folded away',
+  );
+  const errorBadge = findElement(tree, (el) => el.props.className === 'am-exec-log-alert');
+  assert.ok(errorBadge, 'a failed tool call must surface an error badge on the collapsed header');
+  assert.match(textOf(errorBadge), /1 项失败/);
+
+  // 3. Stability while streaming: an arriving record must neither remount the burst nor expand it.
+  const streamed = [
+    ...messages.slice(0, 4),
+    { id: 'c2b', role: 'tool', toolCallId: 'tc-2b', text: 'grep -n noUnusedLocals', status: 'completed' },
+    ...messages.slice(4),
+  ];
+  assert.equal(
+    groupTranscriptItems(streamed)[1].key,
+    grouped[1].key,
+    'a streaming burst must keep its key, otherwise React remounts the log and resets its state',
+  );
+  const streamedTree = renderTree(TranscriptView, { messages: streamed, adapterId: 'dsh' });
+  assert.equal(
+    streamedTree.filter((el) => el.props.className === 'am-exec-log-body').length,
+    0,
+    'new records must not auto-expand a collapsed execution log',
+  );
+  assert.deepEqual(
+    streamedTree.filter((el) => el.props.className === 'am-exec-log-meta').map(textOf),
+    ['· 4 条', '· 1 条'],
+  );
+
+  // 4. While the agent is still running, the collapsed header says so.
+  const busyTree = renderTree(TranscriptView, {
+    messages: [
+      ...messages.slice(0, 4),
+      { id: 'c4', role: 'tool', toolCallId: 'tc-4', text: '继续执行', status: 'in_progress' },
+    ],
+    adapterId: 'dsh',
+    busy: true,
+  });
+  const runningBadge = findElement(busyTree, (el) => el.props.className === 'am-exec-log-running');
+  assert.ok(runningBadge, 'the collapsed header must show running state while the turn is active');
+  assert.match(textOf(runningBadge), /运行中/);
+
+  // 5. Expansion is pure UI state: no backend call, no store notification, no execution change.
+  const fetcher = stubFetch(() => {
+    throw new Error('toggling the execution log must never call the backend');
+  });
+  const notifications = [];
+  const originalNotify = store.notify;
+  store.notify = () => {
+    notifications.push(1);
+  };
+  try {
+    createdElements.length = 0;
+    hookIndex = 0;
+    hookState.length = 0;
+    ExecutionLog({ entries: grouped[1].entries, failed: grouped[1].failed });
+    assert.equal(
+      createdElements.some((el) => el.props.className === 'am-exec-log-body'),
+      false,
+      'the execution log must start collapsed',
+    );
+    const head = findElement(createdElements, (el) => el.props.className === 'am-exec-log-head');
+    assert.equal(head.props['aria-expanded'], 'false');
+    head.props.onClick();
+    createdElements.length = 0;
+    hookIndex = 0; // same hookState: this is a re-render of the same mounted component
+    ExecutionLog({ entries: grouped[1].entries, failed: grouped[1].failed });
+    assert.equal(
+      findElement(createdElements, (el) => el.props.className === 'am-exec-log-head').props['aria-expanded'],
+      'true',
+      'clicking the header must expand the log',
+    );
+    const expandedBody = findElement(createdElements, (el) => el.props.className === 'am-exec-log-body');
+    assert.ok(expandedBody, 'the expanded log must render the complete record list');
+
+    // 6. Original records survive expansion: thinking text, tool params (title), results and errors.
+    const rows = expandedBody.children.filter((child) => typeof child.type === 'function');
+    assert.equal(rows.length, 3, 'every raw record of the burst must be rendered when expanded');
+    const renderedRows = rows.flatMap((row) => renderComponent(row.type, row.props));
+    assert.deepEqual(
+      renderedRows.filter((el) => el.props.className === 'am-think-body').map(textOf),
+      ['先读构建日志'],
+      'thinking text must be preserved inside the expanded log',
+    );
+    assert.deepEqual(
+      renderedRows.filter((el) => el.props.className === 'am-tool-detail').map(textOf),
+      ['TS2345: 参数类型不匹配', 'exit code 1'],
+      'tool result bodies must stay visible in the expanded log',
+    );
+    assert.ok(
+      renderedRows.some((el) => el.props.className === 'am-tool' && el.props['data-status'] === 'failed'),
+      'a failed tool call must keep its error status in the expanded log',
+    );
+    assert.ok(
+      renderedRows.some((el) => textOf(el).includes('pwsh pnpm check')),
+      'the tool call title (command/params) must be preserved',
+    );
+
+    // 7. Expanding/collapsing stays stable while more records stream in.
+    createdElements.length = 0;
+    hookIndex = 0;
+    ExecutionLog({
+      entries: [
+        ...grouped[1].entries,
+        { id: 'c9', role: 'tool', toolCallId: 'tc-9', text: 'late record', status: 'completed' },
+      ],
+      failed: 1,
+    });
+    assert.ok(
+      findElement(createdElements, (el) => el.props.className === 'am-exec-log-body'),
+      'an expanded log must not collapse when new records arrive',
+    );
+    createdElements.length = 0;
+    hookIndex = 0;
+    hookState.length = 0;
+    ExecutionLog({ entries: grouped[1].entries.slice(0, 1), failed: 0 });
+    createdElements.length = 0;
+    hookIndex = 0;
+    ExecutionLog({ entries: grouped[1].entries, failed: 1 });
+    assert.equal(
+      createdElements.some((el) => el.props.className === 'am-exec-log-body'),
+      false,
+      'a collapsed log must stay collapsed when new records arrive',
+    );
+
+    assert.equal(fetcher.calls.length, 0, 'expanding/collapsing must never touch the backend');
+    assert.equal(notifications.length, 0, 'expanding/collapsing must never touch the mesh store');
+  } finally {
+    store.notify = originalNotify;
+    fetcher.restore();
+  }
+
+  // 8. Styling reuses the panel's existing collapse visual language and stays dependency-free.
+  assert.match(ruleBody(css, '.am-exec-log-head'), /cursor:pointer/, 'the collapsed header must look clickable');
+  assert.match(ruleBody(css, '.am-exec-log-alert'), /#dc2626/, 'the error badge must use the danger colour');
+  assert.match(ruleBody(css, '.am-exec-log-body'), /overflow:auto/, 'the expanded record list must scroll instead of flooding the pane');
 });

@@ -11,7 +11,7 @@ import { displayAdapterName } from './marks.js';
 import type { AmAskResponse } from './ui-models.js';
 import type { AmRightPanePatch } from './ui-composer-types.js';
 import { RIGHT_TAB_ID } from './theme.js';
-import type { SessionBindingRecord } from './contracts.js';
+import type { SessionBindingSummary } from './contracts.js';
 export let takeoverDispose: (() => void) | null | undefined = null;
 
 export let takeoverSignature = '';
@@ -133,7 +133,7 @@ export function clearBoundPairsForDsh(dshSessionId: string): void {
 
 export async function clearBindingAcpSession(
   dshSessionId: string,
-  binding: SessionBindingRecord,
+  binding: SessionBindingSummary,
 ): Promise<void> {
   if (!dshSessionId || !binding?.adapterId || !binding.acpSessionId) return;
   if (store.clearingBindingIds.has(dshSessionId)) return;
@@ -414,12 +414,18 @@ async function createDshSession(cwd?: string): Promise<string | null> {
 }
 
 
-export async function persistBinding(
+/**
+ * Writes are queued per DSH session: the transcript is read when a write actually starts, so a
+ * slow body can never land after a newer one and drop the messages saved in between.
+ */
+const bindingWrites = new Map<string, Promise<void>>();
+
+
+async function writeBinding(
   dshSessionId: string,
   adapterId: string,
   extra?: AmBindingExtra,
 ): Promise<void> {
-  if (!dshSessionId || dshSessionId === '__hero__') return;
   const pair = `${dshSessionId}:${adapterId}`;
   const msgs = (store.messagesByPair.get(pair) || []).map((m) => ({
     id: m.id,
@@ -431,13 +437,28 @@ export async function persistBinding(
       method: 'POST',
       body: JSON.stringify({
         adapterId,
-        messages: msgs,
+        // Omit an empty transcript: the server merges, and a page that has not restored its
+        // history yet must never overwrite the saved messages with nothing.
+        ...(msgs.length > 0 ? { messages: msgs } : {}),
         ...extra,
       }),
     });
   } catch (error) {
     store.reportError(error, '保存会话绑定失败');
   }
+}
+
+
+export function persistBinding(
+  dshSessionId: string,
+  adapterId: string,
+  extra?: AmBindingExtra,
+): Promise<void> {
+  if (!dshSessionId || dshSessionId === '__hero__') return Promise.resolve();
+  const previous = (bindingWrites.get(dshSessionId) || Promise.resolve()).catch(() => undefined);
+  const next = previous.then(() => writeBinding(dshSessionId, adapterId, extra));
+  bindingWrites.set(dshSessionId, next);
+  return next;
 }
 
 
@@ -506,6 +527,8 @@ export async function sendToExternalAgent(opts: AmSendOptions): Promise<boolean>
     text: prompt,
     ...(attachments && attachments.length ? { attachments } : {}),
   });
+  // Save the prompt before the turn starts: reopening the session mid-turn must not lose it.
+  void persistBinding(sessionKey, adapterId);
 
   const firstTitle = prompt.replace(/\s+/g, ' ').trim().slice(0, 28) || displayAdapterName(adapterId);
   const startedAt = Date.now();
@@ -567,6 +590,8 @@ export async function sendToExternalAgent(opts: AmSendOptions): Promise<boolean>
       role: 'error',
       text: describeError(err, '发送失败'),
     });
+    // A failed turn stays on screen after a reload instead of vanishing with the error.
+    void persistBinding(sessionKey, adapterId);
   } finally {
     store.busyPairs.delete(pair);
     const prev = store.statsByPair.get(pair) || { turns: 0, sentChars: 0, recvChars: 0, lastMs: 0 };

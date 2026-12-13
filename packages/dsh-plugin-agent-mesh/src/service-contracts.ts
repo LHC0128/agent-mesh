@@ -19,7 +19,7 @@ import type { PendingPermissionView, PermissionResolution } from './approval-que
 import type {
   AdapterCapabilitySnapshot,
   AgentMeshSettings,
-  SessionBindingRecord,
+  SessionBindingSummary,
 } from './config-store.js';
 
 /** Public contract types of the mesh service: plugin config, session/spawn requests, session
@@ -147,7 +147,8 @@ export type MeshEvent =
     }
   | {
       type: 'bindings_updated';
-      bindings: Record<string, SessionBindingRecord>;
+      /** Summaries only: a lifecycle event must never carry whole transcripts. */
+      bindings: Record<string, SessionBindingSummary>;
       timestamp: string;
     }
   | {

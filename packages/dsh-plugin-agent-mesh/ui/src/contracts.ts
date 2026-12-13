@@ -20,6 +20,7 @@ export type {
   AgentMeshSettings,
   SessionBindingMessage,
   SessionBindingRecord,
+  SessionBindingSummary,
 } from '../../src/config-store.js';
 export type { MeshSessionView } from '../../src/service-contracts.js';
 export type {

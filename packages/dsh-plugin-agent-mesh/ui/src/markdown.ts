@@ -165,8 +165,9 @@ export function getMarkdown(): typeof MarkdownInner {
 
 
 
-const ThoughtBlockInner = function ThoughtBlock(props: { text: string }) {
-  const [open, setOpen] = React.useState(false);
+const ThoughtBlockInner = function ThoughtBlock(props: { text: string; defaultOpen?: boolean }) {
+  // Expanded inside the execution log (defaultOpen) so one click on the log reveals the whole record.
+  const [open, setOpen] = React.useState(Boolean(props.defaultOpen));
   return h(
     'div',
     { className: 'am-think' },

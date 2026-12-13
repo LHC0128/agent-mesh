@@ -3,7 +3,7 @@
  * the API payloads the panel renders.
  * Backend DTOs are re-exported from ./contracts.js, never copied.
  */
-import type { AcpPermissionPolicy, AcpTurnEvent, AcpUsageSnapshot, AdapterDetailView, AgentMeshSettings, MeshSessionView, PendingPermissionView, PermissionResolution, RecoveredSwarmView, SessionBindingRecord, SwarmBoardMessage, SwarmBudget, SwarmDetailView, SwarmEvent, SwarmMemberRecord, SwarmPendingRestore, SwarmPostKind, SwarmRecord, SwarmStatus } from './contracts.js';
+import type { AcpPermissionPolicy, AcpTurnEvent, AcpUsageSnapshot, AdapterDetailView, AgentMeshSettings, MeshSessionView, PendingPermissionView, PermissionResolution, RecoveredSwarmView, SessionBindingSummary, SwarmBoardMessage, SwarmBudget, SwarmDetailView, SwarmEvent, SwarmMemberRecord, SwarmPendingRestore, SwarmPostKind, SwarmRecord, SwarmStatus } from './contracts.js';
 import type { AmCost, AmDict, AmSwarmPermission, AmWorkspaceMode } from './ui-types.js';
 
 
@@ -212,7 +212,8 @@ export interface AmStateSnapshot {
   settings?: AgentMeshSettings;
   sessions?: MeshSessionView[];
   pendingApprovals?: PendingPermissionView[];
-  bindings?: Record<string, SessionBindingRecord>;
+  /** Metadata only: transcripts are fetched per page load, never carried by the snapshot. */
+  bindings?: Record<string, SessionBindingSummary>;
   swarms?: SwarmDetailView[];
   recovered?: RecoveredSwarmView[];
   [key: string]: unknown;

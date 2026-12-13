@@ -12,7 +12,7 @@ import { SSE_DOWN_TEXT } from './theme.js';
 import { appCtx } from './host.js';
 import { displayAdapterName } from './marks.js';
 import { React } from './runtime.js';
-import type { ManagedAcpSession, MeshSessionView, SwarmDetailView } from './contracts.js';
+import type { ManagedAcpSession, MeshSessionView, SessionBindingRecord, SwarmDetailView } from './contracts.js';
 
 export const store: MeshStore = {
   adapters: [],
@@ -56,6 +56,8 @@ export const store: MeshStore = {
   swarmDraftBySession: new Map(),
   sessionFeedBySessionId: new Map(),
   hydratedFeedSessions: new Set(),
+  transcriptsLoaded: false,
+  transcriptsLoading: null,
   swarms: [],
   swarmWarnings: new Map(),
   activityBySession: new Map(),
@@ -244,9 +246,6 @@ export const store: MeshStore = {
             (v) => v.session?.id === b.acpSessionId && v.session.status !== 'closed',
           );
           if (live) this.boundSessionByPair.set(pair, b.acpSessionId);
-        }
-        if (Array.isArray(b.messages) && b.messages.length > 0 && !this.messagesByPair.has(pair)) {
-          this.messagesByPair.set(pair, b.messages);
         }
         if (b.modelId && !this.selectedModelByPair.has(pair)) {
           this.selectedModelByPair.set(pair, b.modelId);
@@ -540,6 +539,44 @@ export const store: MeshStore = {
     } catch {
       this.hydratedFeedSessions.delete(sessionId);
     }
+  },
+
+  /**
+   * Every state snapshot is lite, and lite strips binding messages. A page that was reloaded or
+   * reopened therefore starts with no transcript in memory while the conversation still sits on
+   * disk. Pulls the saved transcripts once so the pairs that have none can be restored.
+   */
+  hydrateTranscripts() {
+    if (this.transcriptsLoaded) return Promise.resolve();
+    if (this.transcriptsLoading) return this.transcriptsLoading;
+    const run = (async () => {
+      try {
+        const data = await apiJson<{ bindings?: Record<string, SessionBindingRecord> }>(
+          '/agent-mesh/api/bindings',
+        );
+        if (mergeSavedTranscripts(this, data.bindings || {})) this.notify();
+        this.transcriptsLoaded = true;
+      } catch (error) {
+        // Stays retryable: the next opened conversation asks again, and the pane keeps whatever
+        // live transcript it already has.
+        console.warn('[agent-mesh] could not restore saved transcripts:', error);
+      } finally {
+        this.transcriptsLoading = null;
+      }
+    })();
+    this.transcriptsLoading = run;
+    return run;
+  },
+
+  /** Restores one empty conversation from disk; a DSH-native session has no saved transcript. */
+  ensureTranscript(pair) {
+    if (!pair) return;
+    const split = pair.lastIndexOf(':');
+    const dshSessionId = split > 0 ? pair.slice(0, split) : '';
+    if (!dshSessionId || !this.isExternal(dshSessionId)) return;
+    if ((this.messagesByPair.get(pair)?.length ?? 0) > 0) return;
+    if (this.transcriptsLoaded) return;
+    void this.hydrateTranscripts();
   },
 
   upsertSwarm(detail) {
@@ -998,6 +1035,32 @@ export const store: MeshStore = {
     if (this.sseState !== 'open') await this.refreshState();
   },
 };
+
+
+/**
+ * Merges the full records returned by the transcript endpoint into the pairs that have none.
+ * A pair already carrying messages (a live turn in this page) always wins, so restoring never
+ * rewinds the pane.
+ */
+function mergeSavedTranscripts(
+  target: MeshStore,
+  records: Record<string, SessionBindingRecord>,
+): boolean {
+  let restored = false;
+  for (const [dshSessionId, record] of Object.entries(records)) {
+    const adapterId = record?.adapterId;
+    const messages = Array.isArray(record?.messages) ? record.messages : [];
+    if (!dshSessionId || !adapterId || messages.length === 0) continue;
+    const pair = `${dshSessionId}:${adapterId}`;
+    if ((target.messagesByPair.get(pair)?.length ?? 0) > 0) continue;
+    target.messagesByPair.set(
+      pair,
+      messages.map((message) => ({ ...message })),
+    );
+    restored = true;
+  }
+  return restored;
+}
 
 
 function shallowEqual(a: unknown, b: unknown): boolean {

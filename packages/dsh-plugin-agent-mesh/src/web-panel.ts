@@ -156,7 +156,7 @@ function liteSessionView(view: MeshSessionView): Record<string, unknown> {
 function buildStateSnapshot(service: AgentMeshService, options: { lite?: boolean } = {}) {
   const lite = Boolean(options.lite);
   const sessions = service.listSessions({ includeEvents: !lite });
-  const bindings = service.listBindings({ includeMessages: !lite });
+  const bindings = lite ? service.listBindingSummaries() : service.listBindings();
   return {
     adapters: service.listAdapterDetails({ cloneCapabilities: false }),
     settings: service.getSettings(),

@@ -77,6 +77,7 @@ import {
   type AdapterCapabilitySnapshot,
   type AgentMeshSettings,
   type SessionBindingRecord,
+  type SessionBindingSummary,
 } from './config-store.js';
 import { allowedProjectRoots, isWithinRoots } from './path-confinement.js';
 import {
@@ -169,16 +170,26 @@ export class AgentMeshService {
     });
   }
 
-  listBindings(options?: { includeMessages?: boolean }): Record<string, SessionBindingRecord> {
-    if (options?.includeMessages === false) {
-      const out: Record<string, SessionBindingRecord> = {};
-      for (const [id, record] of Object.entries(this.bindings)) {
-        const { messages: _messages, ...rest } = record;
-        out[id] = rest as SessionBindingRecord;
-      }
-      return out;
-    }
+  /**
+   * Full records, transcripts included. Exactly one caller may use this: the endpoint that
+   * restores a conversation after a reload. Everything else gets a summary.
+   */
+  listBindings(): Record<string, SessionBindingRecord> {
     return structuredClone(this.bindings);
+  }
+
+  /**
+   * The snapshot/event shape: metadata only. Summaries have no `messages` field at all, so a
+   * consumer that wants the transcript must fetch the full record instead of reading a field
+   * the payload never carried.
+   */
+  listBindingSummaries(): Record<string, SessionBindingSummary> {
+    const out: Record<string, SessionBindingSummary> = {};
+    for (const [id, record] of Object.entries(this.bindings)) {
+      const { messages: _messages, ...summary } = record;
+      out[id] = summary;
+    }
+    return out;
   }
 
   getBinding(dshSessionId: string): SessionBindingRecord | undefined {
@@ -208,7 +219,7 @@ export class AgentMeshService {
     await saveBindings(this.config.configFile, this.bindings);
     this.emitEvent({
       type: 'bindings_updated',
-      bindings: this.listBindings(),
+      bindings: this.listBindingSummaries(),
       timestamp: merged.updatedAt,
     });
     return structuredClone(merged);
@@ -223,7 +234,7 @@ export class AgentMeshService {
     await saveBindings(this.config.configFile, this.bindings);
     this.emitEvent({
       type: 'bindings_updated',
-      bindings: this.listBindings(),
+      bindings: this.listBindingSummaries(),
       timestamp: new Date().toISOString(),
     });
     return true;

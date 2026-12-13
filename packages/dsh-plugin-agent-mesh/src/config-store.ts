@@ -52,6 +52,13 @@ export interface SessionBindingRecord {
   messages: SessionBindingMessage[];
 }
 
+/**
+ * The same binding without its transcript: the shape every state snapshot and lifecycle event
+ * carries. Keeping it a distinct type is what stops a stripped object from being cast back to
+ * [SessionBindingRecord] and read for `messages` that the payload never contained.
+ */
+export type SessionBindingSummary = Omit<SessionBindingRecord, 'messages'>;
+
 export const DEFAULT_CONFIG_FILE = path.join(os.homedir(), '.dsh', 'agent-mesh', 'config.json');
 
 export function createDefaultSettings(): AgentMeshSettings {

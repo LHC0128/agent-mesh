@@ -434,6 +434,50 @@ try {
   console.error('FAIL [baseline harness] ' + error.message);
 }
 
+// 8b2. lossy contract casts: the historical `rest as SessionBindingRecord` must be rejected
+expectViolation(
+  'contracts/no-lossy-cast',
+  ctxFor({
+    src: [
+      {
+        rel: PACKAGE + 'bindings.ts',
+        text:
+          'export function summaries(records: Record<string, SessionBindingRecord>) {\n' +
+          '  const out: Record<string, SessionBindingRecord> = {};\n' +
+          '  for (const [id, record] of Object.entries(records)) {\n' +
+          '    const { messages, ...rest } = record;\n' +
+          '    out[id] = rest as SessionBindingRecord;\n' +
+          '  }\n' +
+          '  return out;\n' +
+          '}\n',
+      },
+    ],
+  }),
+  'a stripped binding cast back to the full record type',
+);
+expectClean(
+  'contracts/no-lossy-cast',
+  ctxFor({
+    src: [
+      {
+        rel: PACKAGE + 'bindings.ts',
+        text:
+          'export function summary(record: SessionBindingRecord): SessionBindingSummary {\n' +
+          '  const { messages, ...rest } = record;\n' +
+          '  return rest;\n' +
+          '}\n',
+      },
+      {
+        rel: PACKAGE + 'parsed.ts',
+        text:
+          'export const parsed = JSON.parse("{}") as unknown as { ok: boolean };\n' +
+          'export const text = String(1) as "1";\n',
+      },
+    ],
+  }),
+  'the summary type and non-contract casts stay allowed',
+);
+
 // 8c. every rule must be proven twice: it rejects its negative fixture AND passes safe code
 checks += 1;
 try {
