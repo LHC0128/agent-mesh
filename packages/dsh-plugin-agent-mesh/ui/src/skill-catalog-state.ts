@@ -217,11 +217,15 @@ export function commandLabel(item: AmComposerCommandItem): string {
 
 
 /**
- * Text a picked entry inserts: `rawName` verbatim plus one space. The CLI expects its own prefix
- * (`$v1-full` for codex); adding a `/` is what produced the doubled `/$v1-full`.
+ * Text a picked entry inserts. An advertisement that already carries its sigil (`$v1-full` from
+ * codex) goes in verbatim; adding a `/` is what produced the doubled `/$v1-full`. A bare name
+ * (`plan` from codex, `ego-browser` from claude) still needs the `/` the CLI documents, so the
+ * rule is name-shaped rather than a per-adapter table.
  */
 export function commandInsertText(item: AmComposerCommandItem): string {
-  return item.rawName ? `${item.rawName} ` : `/${item.name} `;
+  const raw = String(item.rawName || '').trim();
+  if (!raw) return `/${item.name} `;
+  return /^[$/]/.test(raw) ? `${raw} ` : `/${raw} `;
 }
 
 

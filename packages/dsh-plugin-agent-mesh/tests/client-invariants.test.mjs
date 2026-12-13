@@ -5,6 +5,29 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+test('a picked skill inserts the CLI its own sigil, never a doubled or missing one', () => {
+  const { commandInsertText, matchCommandItems } = loadClientModule().__testables;
+
+  // codex advertises both `$skill` entries and bare built-in commands in the same list.
+  assert.equal(commandInsertText({ name: '$v1-full', rawName: '$v1-full' }), '$v1-full ');
+  assert.equal(commandInsertText({ name: 'plan', rawName: 'plan' }), '/plan ');
+  // claude advertises bare skill names, which still need the documented slash.
+  assert.equal(commandInsertText({ name: 'ego-browser', rawName: 'ego-browser' }), '/ego-browser ');
+  // Entries without a raw advertisement name fall back to the catalog name.
+  assert.equal(commandInsertText({ name: 'swarm-skill' }), '/swarm-skill ');
+
+  // Typing the clean name still finds the advertisement that carries the sigil.
+  const hits = matchCommandItems(
+    [
+      { name: '$v1-full', rawName: '$v1-full', displayName: 'v1-full' },
+      { name: 'plan', rawName: 'plan', displayName: 'plan' },
+    ],
+    'v1',
+  );
+  assert.deepEqual(hits.map((item) => item.rawName), ['$v1-full']);
+});
+
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const uiDir = path.resolve(here, '..', 'ui');
 

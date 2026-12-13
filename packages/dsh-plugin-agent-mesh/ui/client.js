@@ -1411,7 +1411,9 @@ button.am-board-pill:hover{filter:brightness(.96)}
   }
   __name(commandLabel, "commandLabel");
   function commandInsertText(item) {
-    return item.rawName ? `${item.rawName} ` : `/${item.name} `;
+    const raw = String(item.rawName || "").trim();
+    if (!raw) return `/${item.name} `;
+    return /^[$/]/.test(raw) ? `${raw} ` : `/${raw} `;
   }
   __name(commandInsertText, "commandInsertText");
   function matchCommandItems(items, query) {
@@ -9721,6 +9723,10 @@ ${newText.slice(0, 4e3)}`);
   function buildTestables() {
     return {
       store,
+      commandInsertText,
+      matchCommandItems,
+      skillComposerCommands,
+      sortCommandItems,
       apiJson,
       describeError,
       StatusPill,
