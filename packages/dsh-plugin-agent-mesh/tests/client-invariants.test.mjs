@@ -259,6 +259,23 @@ function swarmDetail() {
         model: 'mmodel_latest',
         state: 'waiting',
         sessionId: 'acp-1',
+        activeVersion: 2,
+        sessionHistory: [
+          {
+            version: 1,
+            sessionId: 'acp-1-old',
+            worktreeCommit: 'a'.repeat(40),
+            reason: null,
+            createdAt: '2026-12-11T00:00:30.000Z',
+          },
+          {
+            version: 2,
+            sessionId: 'acp-1',
+            worktreeCommit: 'b'.repeat(40),
+            reason: 'rollover',
+            createdAt: '2026-12-11T00:01:30.000Z',
+          },
+        ],
         deliveredSeq: 2,
         ackedSeq: 2,
         pendingWakeSeq: 2,
@@ -2993,4 +3010,129 @@ test('the streaming scroller follows only its own element and reserves its gutte
     /el\.scrollTop = el\.scrollHeight/,
     'sticky scrolling writes the transcript scroller directly, not every host ancestor',
   );
+});
+
+
+test('member card and activity tab switch session versions in read-only mode without ACP calls', async () => {
+  const moduleExports = loadClientModule();
+  const ctx = createFakeCtx(SESSION_SERVICES);
+  moduleExports.apply(ctx);
+  const { store, RightPaneConversation } = moduleExports.__testables;
+  seedStore(store);
+
+  const fetcher = stubFetch((url) =>
+    url.endsWith('/members/worker-a/versions/1')
+      ? jsonResponse({
+          swarmId: 'swarm_1',
+          memberName: 'worker-a',
+          version: 1,
+          sessionId: 'acp-1-old',
+          worktreeCommit: 'a'.repeat(40),
+          reason: null,
+          createdAt: '2026-12-11T00:00:30.000Z',
+          activeVersion: 2,
+          active: false,
+          source: 'archive',
+          events: [
+            { type: 'text_delta', sessionId: 'acp-1-old', text: '历史版本回复' },
+            {
+              type: 'tool_call',
+              sessionId: 'acp-1-old',
+              toolCallId: 't-old',
+              title: 'Read parser.ts',
+              status: 'completed',
+            },
+          ],
+        })
+      : jsonResponse({}),
+  );
+  try {
+    store.setRightPaneState({
+      mode: 'swarm',
+      swarmId: 'swarm_1',
+      tab: 'members',
+      memberName: 'worker-a',
+    });
+    const membersPane = renderTree(RightPaneConversation, { sessionId: 'dsh-1' });
+    const cardSelect = membersPane.find(
+      (element) =>
+        element.type === 'select' &&
+        String(element.props.className || '').includes('am-version-select'),
+    );
+    assert.ok(cardSelect, 'member card must expose a session version dropdown');
+    assert.deepEqual(
+      cardSelect.children
+        .filter((element) => element.type === 'option')
+        .map((element) => element.props.value),
+      ['1', '2'],
+    );
+    cardSelect.props.onChange({ target: { value: '1' } });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(store.rightSwarmTab, 'activity', 'picking a version opens the read-only activity view');
+
+    assert.equal(fetcher.calls.length, 1);
+    assert.equal(
+      fetcher.calls[0].url,
+      '/agent-mesh/api/swarms/swarm_1/members/worker-a/versions/1',
+      'the historical selection must read the archive endpoint',
+    );
+    assert.ok(
+      fetcher.calls.every((call) => !call.url.includes('/ask') && !call.url.includes('/rollover')),
+      'viewing history must not trigger any ACP call',
+    );
+
+    const historyPane = renderTree(RightPaneConversation, { sessionId: 'dsh-1' });
+    const banner = historyPane.find((element) =>
+      String(element.props.className || '').includes('am-history-banner'),
+    );
+    assert.ok(banner, 'read-only history mode must show its banner');
+    const bannerText = banner.children
+      .flat(Infinity)
+      .filter((child) => typeof child === 'string')
+      .join('');
+    assert.ok(bannerText.includes('只读回看 v1'), bannerText);
+    assert.ok(bannerText.includes('a'.repeat(12)), 'the commit anchor must be visible');
+    assert.ok(
+      historyPane.some(
+        (element) =>
+          element.type === 'p' &&
+          element.children.flat(Infinity).join('').includes('历史版本回复'),
+      ),
+      'the archived transcript must render',
+    );
+    assert.equal(
+      historyPane.some(
+        (element) =>
+          element.type === 'input' &&
+          String(element.props.placeholder || '').includes('追加指令'),
+      ),
+      false,
+      'read-only history must not offer a live input',
+    );
+
+    const versionSelect = historyPane.find(
+      (element) =>
+        element.type === 'select' &&
+        String(element.props.className || '').includes('am-version-select'),
+    );
+    assert.ok(versionSelect, 'activity tab must expose the same version dropdown');
+    versionSelect.props.onChange({ target: { value: '2' } });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const livePane = renderTree(RightPaneConversation, { sessionId: 'dsh-1' });
+    assert.equal(
+      livePane.some((element) => String(element.props.className || '').includes('am-history-banner')),
+      false,
+      'selecting the current version restores the live view',
+    );
+    assert.ok(
+      livePane.some(
+        (element) =>
+          element.type === 'input' &&
+          String(element.props.placeholder || '').includes('追加指令'),
+      ),
+      'the live input returns with the active version',
+    );
+  } finally {
+    fetcher.restore();
+  }
 });

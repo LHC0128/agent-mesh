@@ -42,6 +42,7 @@ export type {
   SwarmPostKind,
   SwarmPriority,
   SwarmRecord,
+  SwarmSessionVersion,
   SwarmStatus,
   SwarmWorkspaceMode,
 } from '@agent-mesh/swarm';

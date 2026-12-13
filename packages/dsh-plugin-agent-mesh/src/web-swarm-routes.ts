@@ -17,6 +17,15 @@ import {
   verifyCommandList,
 } from './web-http.js';
 
+/** decodeURIComponent throws URIError on a malformed `%` escape; that is a 400, not a 500. */
+function decodePathSegment(value: string, label: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    throw new HttpError(400, `Malformed ${label} in the request path.`);
+  }
+}
+
 /**
  * Returns true when the request matched a swarm route and a response was written; false lets the
  * caller keep falling through to its own 404.
@@ -248,8 +257,40 @@ export async function handleSwarmRoutes(
       ...(optionalString(body, 'resumePrompt')
         ? { resumePrompt: optionalString(body, 'resumePrompt') }
         : {}),
+      ...(optionalString(body, 'reason') ? { reason: optionalString(body, 'reason') } : {}),
     });
     sendJson(res, 200, result);
+    return true;
+  }
+
+  const swarmMemberVersionsMatch =
+    /^\/agent-mesh\/api\/swarms\/([^/]+)\/members\/([^/]+)\/versions$/.exec(pathname);
+  if (swarmMemberVersionsMatch && method === 'GET') {
+    if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
+    const swarmId = decodePathSegment(swarmMemberVersionsMatch[1], 'swarm id');
+    const memberName = decodePathSegment(swarmMemberVersionsMatch[2], 'member name');
+    sendJson(res, 200, swarmService.listMemberVersions(swarmId, memberName));
+    return true;
+  }
+
+  const swarmMemberVersionMatch =
+    /^\/agent-mesh\/api\/swarms\/([^/]+)\/members\/([^/]+)\/versions\/([^/]+)$/.exec(pathname);
+  if (swarmMemberVersionMatch && method === 'GET') {
+    if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
+    const swarmId = decodePathSegment(swarmMemberVersionMatch[1], 'swarm id');
+    const memberName = decodePathSegment(swarmMemberVersionMatch[2], 'member name');
+    const versionText = decodePathSegment(swarmMemberVersionMatch[3], 'session version');
+    if (!/^[1-9]\d*$/.test(versionText)) {
+      throw new HttpError(
+        400,
+        `Session version must be a positive integer (got "${versionText}").`,
+      );
+    }
+    const version = Number(versionText);
+    if (!Number.isSafeInteger(version)) {
+      throw new HttpError(400, `Session version is out of range (got "${versionText}").`);
+    }
+    sendJson(res, 200, await swarmService.readMemberVersion(swarmId, memberName, version));
     return true;
   }
 

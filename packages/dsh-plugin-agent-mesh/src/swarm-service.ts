@@ -26,6 +26,10 @@ import {
 import type { SwarmHost } from './swarm-host.js';
 import { memberPost, memberReadBoard, memberSpawn, memberStatus, resolveMemberToken } from './swarm-member-tools.js';
 import { SwarmRecoveryIndex } from './swarm-recovery.js';
+import {
+  buildMemberVersionsView,
+  readMemberVersionTranscript,
+} from './swarm-history.js';
 import { rolloverMember } from './swarm-rollover.js';
 import {
   appendSlotBlock,
@@ -48,6 +52,8 @@ import {
   type SwarmHostPostInput,
   type SwarmHostSpawnInput,
   type SwarmMcpLogRecord,
+  type SwarmMemberVersionsView,
+  type SwarmMemberVersionTranscript,
   type SwarmPendingRestore,
   type SwarmRetireResult,
   type SwarmRolloverOptions,
@@ -69,6 +75,8 @@ export type {
   SwarmHostPostInput,
   SwarmHostSpawnInput,
   SwarmMcpLogRecord,
+  SwarmMemberVersionsView,
+  SwarmMemberVersionTranscript,
   SwarmPendingRestore,
   SwarmRestoreFailure,
   SwarmRetireResult,
@@ -281,6 +289,13 @@ export class SwarmService implements SessionMcpProvider {
     return rt;
   }
 
+  /** Structured 404 for read-only history routes (unknown swarm is a client-visible NOT_FOUND). */
+  private requireHistoryRuntime(swarmId: string): SwarmRuntime {
+    const rt = this.runtimes.get(swarmId);
+    if (!rt) throw new SwarmError('NOT_FOUND', `Unknown swarm: ${swarmId}`);
+    return rt;
+  }
+
   async start(input: SwarmStartInput): Promise<SwarmDetailView> {
     return start(this.host, input);
   }
@@ -481,6 +496,40 @@ export class SwarmService implements SessionMcpProvider {
     options: SwarmRolloverOptions = {},
   ): Promise<SwarmRolloverResult> {
     return rolloverMember(this.host, swarmId, memberName, options);
+  }
+
+  /** Metadata list of a member slot's ACP session versions (oldest first). */
+  listMemberVersions(swarmId: string, memberName: string): SwarmMemberVersionsView {
+    const rt = this.requireHistoryRuntime(swarmId);
+    const member = rt.store.getMember(memberName);
+    return buildMemberVersionsView(rt, member);
+  }
+
+  /**
+   * Read-only transcript of one session version. Prefers the durable rollover archive and falls
+   * back to a live/archived ACP session; never mutates the member or starts an ACP call.
+   */
+  async readMemberVersion(
+    swarmId: string,
+    memberName: string,
+    version: number,
+  ): Promise<SwarmMemberVersionTranscript> {
+    const rt = this.requireHistoryRuntime(swarmId);
+    if (!Number.isSafeInteger(version) || version < 1) {
+      throw new SwarmError(
+        'INVALID_REQUEST',
+        `Session version must be a positive integer (got ${String(version)}).`,
+      );
+    }
+    const member = rt.store.getMember(memberName);
+    const transcript = await readMemberVersionTranscript(this.host, rt, member, version);
+    if (!transcript) {
+      throw new SwarmError(
+        'NOT_FOUND',
+        `Session version ${version} of "${memberName}" has no readable transcript.`,
+      );
+    }
+    return transcript;
   }
 
   /**
