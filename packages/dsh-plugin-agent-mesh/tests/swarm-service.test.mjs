@@ -98,11 +98,14 @@ async function mcpTool(entry, name, args) {
   };
 }
 
-async function createHarness() {
+async function createHarness(options = {}) {
   const { repo, root } = await createTempRepo();
   const logDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-swarm-log-'));
   const swarmDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-swarm-state-'));
   process.env.FAKE_SWARM_LOG_DIR = logDir;
+  if (options.sessionNewDelayMs) {
+    process.env.FAKE_SWARM_SESSION_NEW_DELAY_MS = String(options.sessionNewDelayMs);
+  }
 
   let clock = Date.parse('2026-12-11T00:00:00.000Z');
   const now = () => new Date(clock);
@@ -151,6 +154,7 @@ async function createHarness() {
       await swarm.dispose().catch(() => {});
       await service.dispose().catch(() => {});
       delete process.env.FAKE_SWARM_LOG_DIR;
+      delete process.env.FAKE_SWARM_SESSION_NEW_DELAY_MS;
       await fs.rm(root, { recursive: true, force: true }).catch(() => {});
       await fs.rm(logDir, { recursive: true, force: true }).catch(() => {});
       await fs.rm(swarmDir, { recursive: true, force: true }).catch(() => {});
@@ -1162,7 +1166,16 @@ test('same-adapter multi-slot dispatch (e.g. DSH -> DSH) preserves distinct mode
     assert.ok(firstPrompt, 'expected coordinator prompt');
     assert.match(firstPrompt.text, /suggested_name="dsh-1"/);
     assert.match(firstPrompt.text, /suggested_name="dsh-2"/);
-    assert.match(firstPrompt.text, /dsh -> dsh/i);
+    assert.match(
+      firstPrompt.text,
+      /one worker per entry/,
+      'two explicitly named same-vendor slots must map one-to-one, not act as one fan-out template',
+    );
+    assert.doesNotMatch(
+      firstPrompt.text,
+      /NOT a headcount cap/,
+      'distinct named slots must not advertise fan-out beyond the list',
+    );
 
     const spawn1 = {
       idempotency_key: 'same-adapter-1',
@@ -1199,6 +1212,195 @@ test('same-adapter multi-slot dispatch (e.g. DSH -> DSH) preserves distinct mode
     assert.notEqual(m1.sessionId, m2.sessionId);
     assert.notEqual(m1.sessionId, coordinator.session.id);
   } finally {
+    await harness.dispose();
+  }
+});
+
+test('one @Agent capsule fans out homogeneous workers: warm adoption, parallel cold starts, inherited params, one join wake', async () => {
+  const harness = await createHarness({ sessionNewDelayMs: 500 });
+  let panel;
+  try {
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'auto_allow',
+    });
+    panel = await startPanelServer(harness);
+
+    // Operator dispatch goes through the plugin HTTP route with a single @Agent capsule.
+    const startedResponse = await panel.post('/agent-mesh/api/swarms', {
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'fan out one vendor capsule\nNATIVE_TOOL@coordinator',
+      allowedAdapters: ['coord', 'worker'],
+      slots: [
+        {
+          adapterId: 'worker',
+          model: 'fake-model-b',
+          reasoningEffort: 'high',
+          permission: 'workspace_full',
+          workspaceMode: 'worktree',
+        },
+      ],
+    });
+    assert.equal(startedResponse.status, 201);
+    const started = await startedResponse.json();
+    await harness.swarm.idle(started.swarm.id);
+
+    const startPrompt = (await harness.logs()).find(
+      (record) => record.type === 'prompt' && record.sessionId === coordinator.session.acpSessionId,
+    );
+    assert.ok(startPrompt, 'expected the coordinator start prompt');
+    assert.match(startPrompt.text, /<user_assigned_agents>/);
+    assert.match(startPrompt.text, /NOT a headcount cap/);
+    assert.match(startPrompt.text, /shared join_group id/);
+    assert.match(
+      startPrompt.text,
+      /inherits the capsule's model, reasoning_effort, permission and workspace_mode/,
+    );
+    assert.doesNotMatch(
+      startPrompt.text,
+      /Spawn a separate worker via swarm_spawn for each entry above/,
+      'a single capsule must never be described as one worker per entry',
+    );
+
+    // Both allowed adapters have one prewarmed slot; the worker capsule is a worktree slot.
+    await waitFor(() => harness.service.warmPoolStats().idle >= 2, {
+      label: 'prewarmed worker and coordinator slots',
+    });
+    const preexistingSessionIds = new Set(
+      (await harness.logs())
+        .filter((record) => record.type === 'session_new')
+        .map((record) => record.sessionId),
+    );
+
+    const coordRecord = await coordinatorRecord(harness, coordinator.session.acpSessionId);
+    const entry = swarmEntry(coordRecord);
+    assert.ok(entry);
+    const toolList = await mcpRpc(entry, 'tools/list');
+    assert.deepEqual(
+      toolList.body.result.tools.map((tool) => tool.name),
+      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn'],
+      'the MCP tool surface stays the same four constant tools',
+    );
+
+    // The coordinator repeats swarm_spawn for the same adapter and one shared join group.
+    const spawns = [1, 2, 3].map((index) => {
+      const name = `capsule-${index}`;
+      return {
+        idempotency_key: `capsule-spawn-${index}`,
+        name,
+        brief: [
+          `SLEEP_MS@${name}:${500 + index * 100}`,
+          `SWARM_CALL@${name}:swarm_post:{"idempotency_key":"capsule-res-${index}","kind":"result","body":"${name}-done","mentions":["coordinator"]}`,
+        ].join('\n'),
+        adapter_id: 'worker',
+        permission: 'workspace_full',
+        join_group: 'capsule-fanout',
+      };
+    });
+    const spawned = await Promise.all(spawns.map((args) => mcpTool(entry, 'swarm_spawn', args)));
+    for (const result of spawned) assert.equal(result.isError, false, result.text);
+    await harness.swarm.idle(started.swarm.id);
+
+    const detail = harness.swarm.detail(started.swarm.id);
+    const workers = detail.members
+      .filter((member) => member.role === 'worker')
+      .sort((a, b) => a.name.localeCompare(b.name));
+    assert.equal(workers.length, 3, 'one capsule produced three homogeneous workers');
+    for (const worker of workers) {
+      assert.notEqual(worker.state, 'failed', `${worker.name}: ${worker.lastError}`);
+      assert.equal(worker.model, 'fake-model-b', `${worker.name} inherits the capsule model`);
+      assert.equal(worker.reasoningEffort, 'high', `${worker.name} inherits the capsule effort`);
+      assert.equal(worker.permission, 'workspace_full', `${worker.name} keeps the capsule permission`);
+      assert.equal(worker.workspaceMode, 'worktree', `${worker.name} inherits the capsule workspace mode`);
+      assert.ok(worker.sessionId && worker.worktreePath, `${worker.name} has a real session and worktree`);
+    }
+    assert.equal(new Set(workers.map((worker) => worker.sessionId)).size, 3);
+    assert.equal(
+      new Set(workers.map((worker) => worker.worktreePath)).size,
+      3,
+      'every extra cold start owns its own worktree',
+    );
+
+    const workerAcpIds = workers.map(
+      (worker) => harness.service.getSession(worker.sessionId).session.acpSessionId,
+    );
+    const logs = await harness.logs();
+    for (const acpSessionId of workerAcpIds) {
+      assert.deepEqual(
+        logs
+          .filter((record) => record.type === 'set_model' && record.sessionId === acpSessionId)
+          .map((record) => record.modelId),
+        ['fake-model-b'],
+        'the inherited model was applied to the member ACP session',
+      );
+      assert.deepEqual(
+        logs
+          .filter((record) => record.type === 'set_config_option' && record.sessionId === acpSessionId)
+          .map((record) => record.value),
+        ['high'],
+        'the inherited reasoning effort was applied to the member ACP session',
+      );
+    }
+
+    const warmStats = harness.service.warmPoolStats();
+    assert.equal(warmStats.counters.hits, 1, 'exactly one worker adopts the prewarmed slot');
+    const adopted = workerAcpIds.filter((sessionId) => preexistingSessionIds.has(sessionId));
+    assert.equal(adopted.length, 1, 'the first worker reuses a session that existed before the fan-out');
+    const coldRecords = logs.filter(
+      (record) =>
+        record.type === 'session_new' &&
+        workerAcpIds.includes(record.sessionId) &&
+        !preexistingSessionIds.has(record.sessionId),
+    );
+    assert.equal(coldRecords.length, 2, 'the other two homogeneous workers cold-start their own sessions');
+    const coldSpread =
+      Math.max(...coldRecords.map((record) => record.at)) -
+      Math.min(...coldRecords.map((record) => record.at));
+    assert.ok(
+      coldSpread < 500,
+      `extra workers must cold-start in parallel, not one after another (spread ${coldSpread}ms)`,
+    );
+
+    const coordinatorPrompts = logs.filter(
+      (record) => record.type === 'prompt' && record.sessionId === coordinator.session.acpSessionId,
+    );
+    assert.equal(
+      coordinatorPrompts.length,
+      2,
+      'one start turn plus exactly one joined wake after all three workers completed',
+    );
+    const joinedText = coordinatorPrompts[1].text;
+    assert.ok(joinedText.includes('capsule-1-done'));
+    assert.ok(joinedText.includes('capsule-2-done'));
+    assert.ok(joinedText.includes('capsule-3-done'));
+    assert.equal(detail.joinGroups.length, 0, 'the completed join group is cleaned up');
+
+    // Plugin HTTP + SSE expose the finished fan-out without another model turn.
+    const httpDetail = await fetch(`${panel.baseUrl}/agent-mesh/api/swarms/${started.swarm.id}`);
+    assert.equal(httpDetail.status, 200);
+    const detailBody = await httpDetail.json();
+    assert.equal(detailBody.members.filter((member) => member.role === 'worker').length, 3);
+
+    const abort = new AbortController();
+    const sse = await fetch(`${panel.baseUrl}/agent-mesh/api/events`, { signal: abort.signal });
+    assert.equal(sse.status, 200);
+    const reader = sse.body.getReader();
+    let sseText = '';
+    for (let attempt = 0; attempt < 20 && !sseText.includes('"type":"snapshot"'); attempt += 1) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      sseText += new TextDecoder().decode(chunk.value);
+    }
+    abort.abort();
+    const snapshotLine = sseText.split('\n').find((line) => line.startsWith('data: '));
+    assert.ok(snapshotLine, 'the plugin SSE endpoint sends a snapshot frame');
+    const snapshot = JSON.parse(snapshotLine.slice('data: '.length));
+    const snapshotSwarm = snapshot.swarms.find((view) => view.swarm.id === started.swarm.id);
+    assert.ok(snapshotSwarm, 'the SSE snapshot carries the live swarm');
+    assert.equal(snapshotSwarm.members.filter((member) => member.role === 'worker').length, 3);
+  } finally {
+    if (panel) await panel.dispose();
     await harness.dispose();
   }
 });
