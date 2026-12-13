@@ -12,8 +12,10 @@ import { ActiveSessionsSection, AgentProfileCard, AgentRoster } from './componen
 import { AgentSlotPopover, SwarmComposerBar } from './components/swarm-composer.js';
 import { RightPaneSwarm, directedEdges, memberSignals } from './components/swarm.js';
 import { SwarmMemberFocusView } from './components/swarm-focus.js';
+import { planFocusedSend } from './swarm-focus-routing.js';
 import { SYSTEM_WRAPPER_LABELS, SystemWrapperCard, splitSystemWrappers, summarizeSystemWrapper } from './components/swarm-wrappers.js';
 import { SwarmSection, SwarmWorkbench, buildSpawnPayload } from './components/swarm-workbench.js';
+import { AttentionInbox } from './components/attention-inbox.js';
 import { SwarmGraphTab } from './components/swarm-graph-tab.js';
 import { SwarmMembersTab } from './components/swarm-members-tab.js';
 import { SwarmMemberCard } from './components/swarm-member-card.js';
@@ -69,6 +71,7 @@ function buildTestables(): Record<string, unknown> {
     STATUS_LABELS,
     SwarmSection,
     SwarmWorkbench,
+    AttentionInbox,
     buildSpawnPayload,
     SwarmStartForm,
     SwarmMemberCard,
@@ -104,6 +107,7 @@ function buildTestables(): Record<string, unknown> {
     resolveSwarmSlots,
     parseMentionedMembers,
     sortMembersTree,
+    planFocusedSend,
     extractCaps,
     MODE_LABELS,
     PERMISSION_POLICY_OPTIONS,

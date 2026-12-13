@@ -15,7 +15,7 @@ import { displayAdapterName } from './marks.js';
 import { React } from './runtime.js';
 import { bindSkillCatalogNotifier } from './skill-catalog-state.js';
 import { SWARM_COORDINATOR } from './swarm-shared.js';
-import type { ManagedAcpSession, MeshSessionView, RecoveredSwarmView, SessionBindingRecord, SwarmDetailView, SwarmMemberRecord, SwarmProposalUpdateInput } from './contracts.js';
+import type { ManagedAcpSession, MeshSessionView, RecoveredSwarmView, SessionBindingRecord, SwarmDetailView, SwarmInboxView, SwarmMemberRecord, SwarmProposalUpdateInput } from './contracts.js';
 
 function memberVersionKey(swarmId: string, memberName: string): string {
   return `${swarmId}:${memberName}`;
@@ -101,6 +101,7 @@ export const store: MeshStore = {
   transcriptsLoaded: false,
   transcriptsLoading: null,
   swarms: [],
+  inbox: null,
   recovered: [],
   swarmWarnings: new Map(),
   activityBySession: new Map(),
@@ -276,6 +277,7 @@ export const store: MeshStore = {
       this.sessionsLoaded = true;
     }
     if (Array.isArray(data.pendingApprovals)) this.pendingApprovals = data.pendingApprovals;
+    if (data.inbox) this.inbox = data.inbox;
     if (Array.isArray(data.recovered)) this.recovered = data.recovered;
     if (data.bindings) {
       this.bindings = data.bindings;
@@ -371,6 +373,19 @@ export const store: MeshStore = {
       this.notify();
     } catch (error) {
       this.reportError(error, '读取协同失败');
+    }
+  },
+
+  /**
+   * One plain GET, never a poll: SSE pushes every later projection, this only primes a panel
+   * that was opened while no swarm event was flowing.
+   */
+  async refreshInbox() {
+    try {
+      this.inbox = await apiJson<SwarmInboxView>('/agent-mesh/api/inbox');
+      this.notify();
+    } catch (error) {
+      this.reportError(error, '读取注意力收件箱失败');
     }
   },
 
@@ -843,6 +858,11 @@ export const store: MeshStore = {
 
   /** Merges a swarm event into the snapshot; false when the swarm is unknown. */
   applySwarmEvent(ev) {
+    if (ev.type === 'swarm_inbox') {
+      this.inbox = ev.inbox;
+      this.scheduleNotify();
+      return true;
+    }
     const swarmId = ev.swarmId;
     const entry = this.swarms.find((item) => item.swarm.id === swarmId);
     if (ev.type === 'swarm_started') {
@@ -1016,6 +1036,12 @@ export const store: MeshStore = {
         }
         if (ev.type === 'turn_event') {
           this.appendTurnEvent(ev.sessionId as string, ev.event as AmTurnEvent);
+          return;
+        }
+        if (ev.type === 'swarm_inbox') {
+          // The server ships the whole derived projection; replacing it is the increment.
+          this.inbox = ev.inbox ?? this.inbox;
+          this.scheduleNotify();
           return;
         }
         if (typeof ev.type === 'string' && ev.type.startsWith('swarm_')) {

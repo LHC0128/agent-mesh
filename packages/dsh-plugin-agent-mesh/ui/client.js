@@ -456,6 +456,9 @@ body[data-ds-dark-theme]{
 .am-focus-note{font-size:var(--am-text-sm);line-height:1.55;color:var(--dsw-alias-label-secondary,#4b5563)}
 .am-focus-input{flex:1 1 auto;height:34px;min-width:0;padding:0 var(--am-space-2);border:0;border-radius:var(--am-radius-sm);background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-tertiary,#6b7280);font-family:inherit;font-size:var(--am-text-md);outline:none}
 .am-focus-input:disabled{opacity:1;cursor:not-allowed}
+.am-focus-feedback{font-size:var(--am-text-sm);line-height:1.55;color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-focus-feedback[data-gate="queued"]{color:var(--am-accent)}
+.am-focus-feedback[data-gate="blocked"]{color:var(--am-danger)}
 /* folded system prompt wrappers: compact summary by default, original text on demand */
 .am-sys-wrap{display:flex;flex-direction:column;margin:6px 0;border-radius:var(--am-radius-md);border:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.34));background:var(--am-fill-subtle);overflow:hidden}
 .am-sys-wrap-head{display:flex;align-items:center;min-width:0}
@@ -891,6 +894,37 @@ button.am-board-pill:hover{filter:brightness(.96)}
 .am-tree-row[data-paused="true"]{border-style:dashed;border-color:color-mix(in srgb,var(--am-warn) 45%,transparent);background:var(--am-warn-tint)}
 .am-line[data-kind="paused"]{color:var(--am-warn)}
 .am-node-cards{display:flex;flex-direction:column;gap:6px}
+/* #6 unified attention inbox: top-of-workbench triage bar + collapsible drawer */
+.am-inbox{display:flex;flex-direction:column;gap:6px;flex:none;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.32));border-radius:var(--am-radius-md);background:var(--am-fill-subtle);padding:6px 8px}
+.am-inbox[data-empty="true"]{background:transparent;border-style:dashed;opacity:.85}
+.am-inbox-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.am-inbox-toggle{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;border:0;background:transparent;padding:2px 0;color:var(--dsw-alias-label-primary,#111827);cursor:pointer;font:inherit;text-align:left}
+.am-inbox-badge{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:var(--am-radius-pill);background:var(--dsw-alias-label-primary,#111827);color:var(--dsw-alias-bg-base,#fff);font-size:var(--am-text-xs);font-weight:700}
+.am-inbox-badge[data-empty="true"]{background:var(--am-fill-subtle);color:var(--dsw-alias-label-tertiary,#6b7280);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.32))}
+.am-inbox-title{font-size:var(--am-text-sm);font-weight:600}
+.am-inbox-chip{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-secondary,#4b5563);font-size:10.5px;font-weight:500;white-space:nowrap}
+.am-inbox-chip[data-kind="permission"]{color:#b91c1c;border-color:rgba(185,28,28,.35)}
+.am-inbox-chip[data-kind="blocker"]{color:#b45309;border-color:rgba(180,83,9,.35)}
+.am-inbox-chip[data-kind="deliverable"]{color:#15803d;border-color:rgba(21,128,61,.3)}
+.am-inbox-chip[data-empty="true"]{opacity:.55}
+.am-inbox-hint{font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-inbox-drawer{display:none;flex-direction:column;gap:6px;max-height:300px;overflow-y:auto;padding:2px 1px 0}
+.am-inbox[data-open="true"] .am-inbox-drawer{display:flex}
+.am-inbox-empty{padding:8px 4px;font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-inbox-item{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:var(--am-radius-sm);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.2));background:var(--dsw-alias-bg-base,#fff)}
+.am-inbox-item-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.am-inbox-subject{font-size:var(--am-text-sm);font-weight:600}
+.am-inbox-vendor{font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-inbox-kind{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:var(--am-radius-xs);font-size:10.5px;font-weight:600;background:var(--am-fill-subtle);color:var(--dsw-alias-label-secondary,#4b5563);white-space:nowrap}
+.am-inbox-kind[data-tone="err"]{color:#b91c1c;background:rgba(185,28,28,.1)}
+.am-inbox-kind[data-tone="warn"]{color:#b45309;background:rgba(180,83,9,.12)}
+.am-inbox-kind[data-tone="ok"]{color:#15803d;background:rgba(21,128,61,.1)}
+.am-inbox-requester,.am-inbox-time{font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280);white-space:nowrap}
+.am-inbox-time{margin-left:auto}
+.am-inbox-item-title{font-size:var(--am-text-sm);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-inbox-item-summary{font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+.am-inbox-actions{display:flex;flex-wrap:wrap;gap:4px}
+.am-inbox-host-dot{width:14px;height:14px;border-radius:50%;background:var(--dsw-alias-border-l2,rgba(128,128,128,.4));flex:none}
 .am-workbench-full{height:auto;min-height:520px;max-height:calc(100vh - 220px)}
 .am-workbench-full .am-dock-body{max-height:calc(100vh - 320px)}
 .am-scroll-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
@@ -2061,6 +2095,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
     transcriptsLoaded: false,
     transcriptsLoading: null,
     swarms: [],
+    inbox: null,
     recovered: [],
     swarmWarnings: /* @__PURE__ */ new Map(),
     activityBySession: /* @__PURE__ */ new Map(),
@@ -2220,6 +2255,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         this.sessionsLoaded = true;
       }
       if (Array.isArray(data.pendingApprovals)) this.pendingApprovals = data.pendingApprovals;
+      if (data.inbox) this.inbox = data.inbox;
       if (Array.isArray(data.recovered)) this.recovered = data.recovered;
       if (data.bindings) {
         this.bindings = data.bindings;
@@ -2308,6 +2344,18 @@ button.am-board-pill:hover{filter:brightness(.96)}
         this.notify();
       } catch (error) {
         this.reportError(error, "读取协同失败");
+      }
+    },
+    /**
+     * One plain GET, never a poll: SSE pushes every later projection, this only primes a panel
+     * that was opened while no swarm event was flowing.
+     */
+    async refreshInbox() {
+      try {
+        this.inbox = await apiJson("/agent-mesh/api/inbox");
+        this.notify();
+      } catch (error) {
+        this.reportError(error, "读取注意力收件箱失败");
       }
     },
     async startSwarm(input) {
@@ -2712,6 +2760,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
     },
     /** Merges a swarm event into the snapshot; false when the swarm is unknown. */
     applySwarmEvent(ev) {
+      if (ev.type === "swarm_inbox") {
+        this.inbox = ev.inbox;
+        this.scheduleNotify();
+        return true;
+      }
       const swarmId = ev.swarmId;
       const entry = this.swarms.find((item) => item.swarm.id === swarmId);
       if (ev.type === "swarm_started") {
@@ -2873,6 +2926,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
           }
           if (ev.type === "turn_event") {
             this.appendTurnEvent(ev.sessionId, ev.event);
+            return;
+          }
+          if (ev.type === "swarm_inbox") {
+            this.inbox = ev.inbox ?? this.inbox;
+            this.scheduleNotify();
             return;
           }
           if (typeof ev.type === "string" && ev.type.startsWith("swarm_")) {
@@ -8959,6 +9017,157 @@ ${newText.slice(0, 4e3)}`);
   }
   __name(SwarmMembersTab, "SwarmMembersTab");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/components/attention-inbox.ts
+  var KIND_ORDER = [
+    "permission",
+    "blocker",
+    "proposal",
+    "deliverable"
+  ];
+  var INBOX_KIND_LABELS = {
+    permission: "权限审批",
+    blocker: "阻塞提问",
+    proposal: "待批提案",
+    deliverable: "待合并交付"
+  };
+  var KIND_TONES = {
+    permission: "err",
+    blocker: "warn",
+    proposal: "warn",
+    deliverable: "ok"
+  };
+  function actionTone(action) {
+    if (action.kind === "approval") return action.tone;
+    if (action.kind === "approval_cancel") return "deny";
+    return "other";
+  }
+  __name(actionTone, "actionTone");
+  function actionClass(action) {
+    const tone = actionTone(action);
+    if (tone === "allow") return "am-btn tiny primary";
+    if (tone === "deny") return "am-btn tiny danger";
+    return "am-btn tiny";
+  }
+  __name(actionClass, "actionClass");
+  function countOf(counts, kind) {
+    return counts ? counts[kind] : 0;
+  }
+  __name(countOf, "countOf");
+  function itemTime(createdAt) {
+    return shorten(String(createdAt || "").replace("T", " ").replace(/\.[0-9]+Z$/, ""), 19);
+  }
+  __name(itemTime, "itemTime");
+  function renderInboxItem(item, props) {
+    const vendor = item.adapterId ? displayAdapterName(item.adapterId) : "宿主";
+    const requestedBy = item.requestedBy || item.memberName;
+    return h(
+      "div",
+      { key: item.id, className: "am-inbox-item", "data-kind": item.kind, "data-id": item.id },
+      h(
+        "div",
+        { className: "am-inbox-item-head" },
+        item.memberName ? h(AgentFace, { adapterId: item.adapterId || "", size: 16 }) : h("span", { className: "am-inbox-host-dot" }),
+        h(
+          "span",
+          { className: "am-inbox-subject" },
+          item.memberName ? "@" + item.memberName : "宿主"
+        ),
+        h("span", { className: "am-inbox-vendor" }, vendor),
+        h(
+          "span",
+          { className: "am-inbox-kind", "data-kind": item.kind, "data-tone": KIND_TONES[item.kind] },
+          INBOX_KIND_LABELS[item.kind]
+        ),
+        requestedBy && requestedBy !== item.memberName ? h("span", { className: "am-inbox-requester" }, "发起 @" + requestedBy) : null,
+        h("span", { className: "am-inbox-time" }, itemTime(item.createdAt))
+      ),
+      h("div", { className: "am-inbox-item-title" }, item.title),
+      h("div", { className: "am-inbox-item-summary", title: item.summary }, item.summary),
+      h(
+        "div",
+        { className: "am-inbox-actions" },
+        ...item.actions.map(
+          (action, index) => h(
+            "button",
+            {
+              key: item.id + ":" + action.kind + ":" + String(index),
+              type: "button",
+              className: actionClass(action),
+              "data-action": action.kind,
+              "data-tone": actionTone(action),
+              disabled: Boolean(props.pending),
+              title: action.label,
+              onClick: /* @__PURE__ */ __name(() => props.onAction(item, action), "onClick")
+            },
+            action.label
+          )
+        )
+      )
+    );
+  }
+  __name(renderInboxItem, "renderInboxItem");
+  function AttentionInbox(props) {
+    const [open, setOpen] = React.useState(false);
+    const inbox = props.inbox;
+    const counts = inbox?.counts;
+    const total = counts ? counts.total : 0;
+    return h(
+      "div",
+      {
+        className: "am-inbox",
+        "data-role": "attention-inbox",
+        "data-open": String(open),
+        "data-empty": String(total === 0)
+      },
+      h(
+        "div",
+        { className: "am-inbox-bar" },
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-inbox-toggle",
+            "data-role": "inbox-toggle",
+            "aria-expanded": String(open),
+            title: open ? "收起分诊抽屉" : "展开分诊抽屉",
+            onClick: /* @__PURE__ */ __name(() => setOpen((value) => !value), "onClick")
+          },
+          h(
+            "span",
+            { className: "am-inbox-badge", "data-empty": String(total === 0) },
+            String(total)
+          ),
+          h("span", { className: "am-inbox-title" }, "注意力收件箱"),
+          ...KIND_ORDER.map(
+            (kind) => h(
+              "span",
+              {
+                key: kind,
+                className: "am-inbox-chip",
+                "data-kind": kind,
+                "data-count": String(countOf(counts, kind)),
+                "data-empty": String(countOf(counts, kind) === 0)
+              },
+              INBOX_KIND_LABELS[kind] + " " + String(countOf(counts, kind))
+            )
+          )
+        ),
+        h("span", { className: "am-inbox-hint" }, open ? "收起" : "分诊")
+      ),
+      h(
+        "div",
+        { className: "am-inbox-drawer", "data-role": "inbox-drawer" },
+        total === 0 ? h(
+          "div",
+          { className: "am-inbox-empty" },
+          "暂无待你拍板的事项：权限、提案、阻塞与交付都会收拢到这里。"
+        ) : null,
+        ...inbox ? inbox.items.map((item) => renderInboxItem(item, props)) : []
+      )
+    );
+  }
+  __name(AttentionInbox, "AttentionInbox");
+
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-workbench.ts
   function buildSpawnPayload(input) {
     return {
@@ -9004,6 +9213,7 @@ ${newText.slice(0, 4e3)}`);
     const [proposalFeedback, setProposalFeedback] = React.useState("");
     React.useEffect(() => {
       void s.refreshSwarms();
+      void s.refreshInbox();
     }, []);
     const detail = s.swarms.find((entry) => entry.swarm.id === s.rightSwarmId) || s.swarms[0] || null;
     const tab = s.rightSwarmTab || "graph";
@@ -9088,6 +9298,81 @@ ${newText.slice(0, 4e3)}`);
 ${text}` });
       });
     }, "openMemberDiffMerge");
+    const inboxMember = /* @__PURE__ */ __name((item) => {
+      if (!item.swarmId || !item.memberName) return null;
+      const entry = s.swarms.find((candidate) => candidate.swarm.id === item.swarmId);
+      return entry?.members.find((member) => member.name === item.memberName) ?? null;
+    }, "inboxMember");
+    const focusInboxMember = /* @__PURE__ */ __name((memberName) => {
+      if (dshSessionId && memberName) s.focusSwarmMember(dshSessionId, memberName);
+    }, "focusInboxMember");
+    const locateInboxItem = /* @__PURE__ */ __name((item) => {
+      const member = inboxMember(item);
+      focusInboxMember(item.memberName);
+      s.setRightPaneState({
+        ...item.swarmId ? { swarmId: item.swarmId } : {},
+        memberName: item.memberName,
+        tab: member?.sessionId ? "activity" : "graph"
+      });
+      if (member?.sessionId) void s.loadSessionHistory(member.sessionId);
+    }, "locateInboxItem");
+    const runInboxAction = /* @__PURE__ */ __name((item, action) => {
+      if (action.kind === "locate") {
+        locateInboxItem(item);
+        return;
+      }
+      if (action.kind === "approval" || action.kind === "approval_cancel") {
+        void run("审批权限", async () => {
+          await decideApproval(
+            action.approvalId,
+            action.kind === "approval" ? { outcome: "selected", optionId: action.optionId } : { outcome: "cancelled" }
+          );
+          await s.refreshInbox();
+        });
+        return;
+      }
+      if (action.kind === "approve_proposal" || action.kind === "discard_proposal") {
+        void run(action.kind === "approve_proposal" ? "审批提案" : "驳回提案", async () => {
+          await s.swarmAction(
+            action.swarmId,
+            action.kind === "approve_proposal" ? "/proposals/approve" : "/proposals/discard",
+            action.kind === "approve_proposal" ? { names: [action.memberName], mode: action.mode } : { names: [action.memberName] }
+          );
+          await s.refreshSwarms();
+          await s.refreshInbox();
+        });
+        return;
+      }
+      if (action.kind === "reply_blocker") {
+        const memberName = action.memberName || SWARM_COORDINATOR;
+        focusInboxMember(action.memberName);
+        setBoardMember(memberName);
+        setPostTarget(memberName);
+        setPostText("@" + memberName + " ");
+        s.setRightPaneState({ swarmId: action.swarmId, memberName, tab: "board" });
+        return;
+      }
+      void run(action.kind === "merge_dry_run" ? "合并预检" : "读取 Diff", async () => {
+        const text = await loadSessionDiff(action.sessionId);
+        let body = text;
+        if (action.kind === "merge_dry_run") {
+          let verdict = "合并预检未执行";
+          try {
+            verdict = describeMerge(await mergeSession(action.sessionId, { dryRun: true }), true);
+          } catch (error) {
+            verdict = describeError(error, "合并预检失败");
+          }
+          body = verdict + "\n\n" + text;
+        }
+        focusInboxMember(action.memberName);
+        setDiffState({ member: action.memberName, text: body });
+        s.setRightPaneState({
+          swarmId: action.swarmId,
+          memberName: action.memberName,
+          tab: "activity"
+        });
+      });
+    }, "runInboxAction");
     if (!detail) {
       const runningSessions = s.sessions.filter((v) => v.session?.status !== "closed");
       const listSnap = getSessionsService()?.list?.getSnapshot?.();
@@ -9444,6 +9729,7 @@ ${text}` });
           )
         )
       ),
+      h(AttentionInbox, { inbox: s.inbox, pending, onAction: runInboxAction }),
       h(SwarmRecoveredList, { recovered, pending, onResume: resumeRecovered }),
       ...warnings.map(
         (msg, i) => h("div", { key: i, className: "am-notice-row", "data-severity": "warning" }, msg)
@@ -9629,6 +9915,92 @@ ${text}` });
   }
   __name(RightPaneSwarm, "RightPaneSwarm");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/swarm-focus-routing.ts
+  function canWakeMember(member) {
+    return member.state !== "killed" && member.state !== "stopped" && member.state !== "proposed";
+  }
+  __name(canWakeMember, "canWakeMember");
+  function blockReasonOf(member) {
+    if (member.state === "killed") return "killed";
+    if (member.state === "stopped") return "stopped";
+    if (member.state === "proposed") return "proposed";
+    return null;
+  }
+  __name(blockReasonOf, "blockReasonOf");
+  function addressed(member) {
+    return member.name === SWARM_COORDINATOR ? "@coordinator" : `@${member.name}`;
+  }
+  __name(addressed, "addressed");
+  function oneLine(value, fallback) {
+    const text = String(value || "").replace(/\s+/g, " ").trim();
+    if (!text) return fallback;
+    return text.length > 120 ? `${text.slice(0, 117)}…` : text;
+  }
+  __name(oneLine, "oneLine");
+  function planFocusedSend(body, members, focusMember) {
+    const roster = Array.isArray(members) ? [...members] : [];
+    const coordinator = roster.find((member) => member.role === "coordinator") || roster.find((member) => member.name === SWARM_COORDINATOR) || null;
+    const focused = focusMember && roster.some((member) => member.name === focusMember.name) ? focusMember : coordinator;
+    const explicit = parseMentionedMembers(String(body || ""), roster);
+    const mentions = explicit.length > 0 ? explicit : [focused?.name || coordinator?.name || SWARM_COORDINATOR];
+    const addressedMembers = [];
+    for (const name of mentions) {
+      if (name === "all") {
+        addressedMembers.push(...roster);
+        continue;
+      }
+      const member = roster.find((entry) => entry.name === name);
+      if (member) addressedMembers.push(member);
+    }
+    const wakeable = addressedMembers.filter(canWakeMember);
+    const primary = wakeable[0] || addressedMembers[0] || null;
+    const targetText = mentions.includes("all") ? "全部活跃成员" : mentions.map((name) => name === SWARM_COORDINATOR ? "@coordinator" : `@${name}`).join("、");
+    if (addressedMembers.length > 0 && wakeable.length === 0) {
+      const blockedMember = addressedMembers.find((member) => blockReasonOf(member)) || primary;
+      const reason = blockedMember ? blockReasonOf(blockedMember) : null;
+      const label = reason === "killed" ? "已被终止" : reason === "stopped" ? "已暂停（stopped）" : reason === "proposed" ? "仍是待审批提案" : "当前不可唤醒";
+      return {
+        mentions,
+        gate: "blocked",
+        blockReason: reason,
+        target: blockedMember,
+        hint: `${blockedMember ? addressed(blockedMember) : "该目标"} ${label}，消息无法送达。请点击「返回协调者」回到协调者会话，或显式 @ 其他活跃成员。`,
+        confirmation: ""
+      };
+    }
+    const failed = addressedMembers.find((member) => member.state === "failed") || null;
+    if (failed) {
+      const reason = oneLine(failed.lastError, "原因未记录");
+      return {
+        mentions,
+        gate: "ready",
+        blockReason: null,
+        target: failed,
+        hint: `${addressed(failed)} 上次回合失败：${reason}。继续发送将尝试唤醒该成员。`,
+        confirmation: `已发送至 ${targetText}，正在尝试唤醒 ${addressed(failed)}（上次失败：${reason}）。`
+      };
+    }
+    if (mentions.length === 1 && primary && (primary.state === "working" || primary.state === "queued")) {
+      return {
+        mentions,
+        gate: "queued",
+        blockReason: null,
+        target: primary,
+        hint: `${addressed(primary)} 正在执行本轮任务：消息已入队，将在本轮结束后自动送达。`,
+        confirmation: `已发送至 ${addressed(primary)}；消息已入队，将在本轮结束后自动送达。`
+      };
+    }
+    return {
+      mentions,
+      gate: "ready",
+      blockReason: null,
+      target: primary,
+      hint: `发送后将经留言板定向唤醒 ${targetText}。`,
+      confirmation: `已发送至 ${targetText}。`
+    };
+  }
+  __name(planFocusedSend, "planFocusedSend");
+
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-focus.ts
   function describeMemberScope(member, cwd) {
     return [
@@ -9647,6 +10019,9 @@ ${text}` });
     const memberSessionId = member.sessionId || "";
     const [diffText, setDiffText] = React.useState("");
     const [diffPending, setDiffPending] = React.useState(false);
+    const [draft, setDraft] = React.useState("");
+    const [feedback, setFeedback] = React.useState("");
+    const [sendPending, setSendPending] = React.useState(false);
     const feed = memberSessionId ? s.sessionFeedBySessionId.get(memberSessionId) || [] : [];
     const activity = memberSessionId ? s.activityBySession.get(memberSessionId) || null : null;
     const plan = activity?.plan || [];
@@ -9657,6 +10032,10 @@ ${text}` });
     React.useEffect(() => {
       if (memberSessionId) void s.loadSessionHistory(memberSessionId);
     }, [memberSessionId]);
+    React.useEffect(() => {
+      setDraft("");
+      setFeedback("");
+    }, [member.name]);
     const openDiff = /* @__PURE__ */ __name(async () => {
       if (!memberSessionId || diffPending) return;
       setDiffPending(true);
@@ -9668,6 +10047,34 @@ ${text}` });
         setDiffPending(false);
       }
     }, "openDiff");
+    const routePlan = planFocusedSend(draft, props.members || [], member);
+    const canSend = Boolean(draft.trim()) && !sendPending && routePlan.gate !== "blocked";
+    const submit = /* @__PURE__ */ __name(async () => {
+      const text = draft.trim();
+      if (!text || sendPending) return;
+      if (routePlan.gate === "blocked") {
+        setFeedback(routePlan.hint);
+        return;
+      }
+      const swarmId = props.swarmId || "";
+      if (!swarmId) {
+        setFeedback("未找到进行中的协同，无法发送。");
+        return;
+      }
+      setSendPending(true);
+      setFeedback("");
+      try {
+        await s.swarmAction(swarmId, "/send", { body: text, mentions: routePlan.mentions });
+        setDraft("");
+        setFeedback(routePlan.confirmation);
+        if (s.sseState !== "open") await s.refreshSwarms();
+      } catch (error) {
+        s.reportServerError(error, "发送协同消息失败");
+        setFeedback(describeError(error, "发送协同消息失败"));
+      } finally {
+        setSendPending(false);
+      }
+    }, "submit");
     const emptyText = !memberSessionId ? "该成员尚未建立活动会话，暂无会话轨迹。" : historyRequested ? `@${member.name} 的会话暂无已保存的输出；开始工作后会在这里实时展示工具调用与回复。` : `正在读取 @${member.name} 的会话轨迹…`;
     const body = feed.length > 0 ? h(TranscriptView, {
       messages: feed,
@@ -9742,20 +10149,62 @@ ${text}` });
         { className: "am-focus-composer", "data-role": "member-focus-composer" },
         h(
           "div",
-          { className: "am-focus-note" },
-          `当前聚焦 @${member.name}：只读查看该成员的会话轨迹。发言路由将由后续票接入，请先「返回协调者」再发送消息。`
+          { className: "am-focus-note", "data-role": "member-focus-routing-note" },
+          `焦点在 @${member.name}：发送将经留言板定向路由到该成员。槽位偏好仅在协调者焦点生效；这里不会创建新成员，也不会直接派发。`
+        ),
+        h(
+          "div",
+          {
+            className: "am-focus-feedback",
+            "data-role": "member-focus-feedback",
+            "data-gate": routePlan.gate
+          },
+          feedback || routePlan.hint
         ),
         h(
           "div",
           { className: "am-bar" },
           h("input", {
             className: "am-focus-input",
-            value: "",
-            disabled: true,
-            placeholder: `@${member.name} 的发言路由尚未接入`,
-            "aria-label": "发言路由尚未接入，发送已禁用"
+            "data-role": "member-focus-input",
+            value: draft,
+            disabled: sendPending,
+            placeholder: `向 @${member.name} 发送消息（Enter 发送）`,
+            "aria-label": `向聚焦成员 @${member.name} 发送消息`,
+            onChange: /* @__PURE__ */ __name((event) => {
+              setDraft(event.target.value);
+              setFeedback("");
+            }, "onChange"),
+            onKeyDown: /* @__PURE__ */ __name((event) => {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent?.isComposing) {
+                event.preventDefault();
+                void submit();
+              }
+            }, "onKeyDown")
           }),
-          h("button", { type: "button", className: "am-send-circle", disabled: true, title: "请先返回协调者" }, "↑")
+          routePlan.gate === "blocked" ? h(
+            "button",
+            {
+              type: "button",
+              className: "am-btn tiny primary",
+              "data-role": "member-focus-return",
+              title: "回到协调者会话继续发送",
+              onClick: /* @__PURE__ */ __name(() => props.onBack(), "onClick")
+            },
+            "返回协调者"
+          ) : null,
+          h(
+            "button",
+            {
+              type: "button",
+              className: "am-send-circle",
+              "data-role": "member-focus-send",
+              disabled: !canSend,
+              title: routePlan.gate === "blocked" ? routePlan.hint : "发送（Enter）",
+              onClick: /* @__PURE__ */ __name(() => void submit(), "onClick")
+            },
+            sendPending ? "…" : "↑"
+          )
         )
       )
     );
@@ -10043,6 +10492,8 @@ ${text}` });
     if (focusedWorker) {
       return h(SwarmMemberFocusView, {
         member: focusedWorker,
+        members: activeSwarm?.members || [],
+        swarmId: activeSwarm?.swarm.id || "",
         onBack: /* @__PURE__ */ __name(() => {
           s.clearSwarmFocus(sessionId);
           s.setRightPaneState({ memberName: null });
@@ -10141,38 +10592,20 @@ ${text}` });
           if (s.sseState !== "open") await s.refreshState();
           return;
         }
-        const mentionedMembers = parseMentionedMembers(cleanText, activeSwarm.members || []);
-        s.appendMessage(pair, userMessagePayload);
-        if (slotsPayload.length === 1 && mentionedMembers.length === 0) {
-          const single = slotsPayload[0];
-          const spawned = await s.spawnSwarmMember(activeSwarm.swarm.id, {
-            adapterId: single.adapterId,
-            brief: cleanText,
-            ...single.name ? { name: single.name } : {},
-            ...single.model ? { model: single.model } : {},
-            ...single.reasoningEffort ? { reasoningEffort: single.reasoningEffort } : {},
-            ...single.permission ? { permission: single.permission } : {},
-            ...single.workspaceMode ? { workspaceMode: single.workspaceMode } : {}
-          });
-          s.appendMessage(pair, {
-            role: "tool",
-            text: `已向 @${spawned?.name || displayAdapterName(single.adapterId)}（${displayAdapterName(single.adapterId)}${single.model ? ` · ${single.model}` : ""}${single.reasoningEffort ? ` · ${localizeOption(EFFORT_LABELS, single.reasoningEffort, single.reasoningEffort)}` : ""}）直接派发任务`,
-            status: "completed"
-          });
-          s.setSwarmDraft(sessionId, { slots: [] });
-          openSwarmDock("activity", spawned?.name || null);
+        const focusMember = s.focusedSwarmMember(sessionId);
+        const focusIsCoordinator = !focusMember || focusMember.role === "coordinator" || focusMember.name === SWARM_COORDINATOR;
+        const plan2 = planFocusedSend(cleanText, activeSwarm.members || [], focusMember);
+        if (plan2.gate === "blocked") {
+          s.setError(plan2.hint);
           return;
         }
+        s.appendMessage(pair, userMessagePayload);
         await s.swarmAction(activeSwarm.swarm.id, "/send", {
           body: cleanText,
-          mentions: mentionedMembers.length > 0 ? mentionedMembers : [SWARM_COORDINATOR],
-          ...slotsPayload.length > 0 ? { slots: slotsPayload } : {}
+          mentions: plan2.mentions,
+          ...focusIsCoordinator && slotsPayload.length > 0 ? { slots: slotsPayload } : {}
         });
-        s.appendMessage(pair, {
-          role: "tool",
-          text: `已发送协同指令至 ${mentionedMembers.length > 0 ? mentionedMembers.map((m) => `@${m}`).join("、") : "@coordinator"}`,
-          status: "completed"
-        });
+        s.appendMessage(pair, { role: "tool", text: plan2.confirmation, status: "completed" });
         s.setSwarmDraft(sessionId, { slots: [] });
         if (s.sseState !== "open") await s.refreshSwarms();
       } catch (error) {
@@ -12295,6 +12728,7 @@ ${text}` });
       STATUS_LABELS,
       SwarmSection,
       SwarmWorkbench,
+      AttentionInbox,
       buildSpawnPayload,
       SwarmStartForm,
       SwarmMemberCard,
@@ -12330,6 +12764,7 @@ ${text}` });
       resolveSwarmSlots,
       parseMentionedMembers,
       sortMembersTree,
+      planFocusedSend,
       extractCaps,
       MODE_LABELS,
       PERMISSION_POLICY_OPTIONS,

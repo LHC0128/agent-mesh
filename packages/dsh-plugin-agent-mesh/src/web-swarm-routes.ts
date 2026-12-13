@@ -140,6 +140,16 @@ export async function handleSwarmRoutes(
   swarmService: SwarmService | undefined,
 ): Promise<boolean> {
   const pathname = url.pathname;
+
+  // Unified attention inbox: one pure projection of permissions, proposals, open blockers and
+  // passed-gate deliverables. Optional `swarmId` narrows it to one swarm.
+  if (pathname === '/agent-mesh/api/inbox' && method === 'GET') {
+    if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
+    const swarmId = (url.searchParams.get('swarmId') ?? '').trim();
+    sendJson(res, 200, swarmService.inbox(swarmId || undefined));
+    return true;
+  }
+
   if (pathname === '/agent-mesh/api/swarms') {
     if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
     if (method === 'GET') {

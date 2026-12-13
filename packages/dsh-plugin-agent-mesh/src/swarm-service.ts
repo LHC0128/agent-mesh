@@ -49,6 +49,18 @@ import {
   toTrackedSlotPreference,
 } from './swarm-slots.js';
 import { unbindToken } from './swarm-tokens.js';
+import {
+  buildSwarmInbox,
+  findInboxMemberIn,
+  SWARM_INBOX_DEBOUNCE_MS,
+  toInboxSwarmSource,
+  type SwarmInboxView,
+} from './swarm-inbox.js';
+import {
+  resolveBlockersForSession,
+  type SwarmBlockerResolution,
+  type SwarmBlockersForSessionOptions,
+} from './swarm-inbox-resolve.js';
 import { afterPost, emitBudgetIfChanged } from './swarm-turns.js';
 import { errorMessage, resolveSwarmDir } from './swarm-util.js';
 import {
@@ -119,6 +131,17 @@ export {
   hadExternalEvidence,
   type BuildTurnPromptOptions,
 } from './swarm-prompt.js';
+export type {
+  SwarmBlockerResolution,
+  SwarmBlockersForSessionOptions,
+} from './swarm-inbox-resolve.js';
+export type {
+  SwarmInboxAction,
+  SwarmInboxCounts,
+  SwarmInboxItem,
+  SwarmInboxKind,
+  SwarmInboxView,
+} from './swarm-inbox.js';
 
 /**
  * Owns every active swarm: the append-only board kernel (`@agent-mesh/swarm`), the
@@ -134,6 +157,10 @@ export class SwarmService implements SessionMcpProvider {
   private readonly tokens = new Map<string, TokenRecord>();
   private readonly sessionTokens = new Map<string, string>();
   private readonly listeners = new Set<(event: SwarmEvent) => void>();
+  private readonly serviceEventsUnsub: () => void;
+  private inboxTimer: NodeJS.Timeout | null = null;
+  private inboxSignature = '';
+  private readonly blockerResolutions = new Map<string, Promise<SwarmBlockerResolution[]>>();
   private readonly backend: SwarmMcpBackend;
   private readonly dispatch: SwarmMcpDispatcher;
   private readonly idleWaiters = new Set<() => void>();
@@ -166,6 +193,7 @@ export class SwarmService implements SessionMcpProvider {
       timestamp: () => this.timestamp(),
       emitWarning: (swarmId, message) => this.emitWarning(swarmId, message),
       notifyIdleChanged: () => this.notifyIdleChanged(),
+      notifyInboxChanged: () => this.scheduleInboxBroadcast(),
       ensureGateway: () => this.ensureGateway(),
       detail: (swarmId) => this.detail(swarmId),
       send: (swarmId, input) => this.send(swarmId, input),
@@ -173,6 +201,13 @@ export class SwarmService implements SessionMcpProvider {
     };
     this.backend = this.createBackend();
     this.dispatch = createSwarmMcpDispatcher(this.backend);
+    // Approvals live on AgentMeshService, not on the board: their events must still refresh the
+    // inbox, otherwise a decision made from the classic approval bar would leave a stale item.
+    this.serviceEventsUnsub = service.subscribe((event) => {
+      if (event.type === 'approval_requested' || event.type === 'approval_resolved') {
+        this.scheduleInboxBroadcast();
+      }
+    });
   }
 
   subscribe(listener: (event: SwarmEvent) => void): () => void {
@@ -192,6 +227,9 @@ export class SwarmService implements SessionMcpProvider {
         console.warn('[agent-mesh/swarm] swarm event listener threw', error);
       }
     }
+    // The inbox is a pure projection of the swarm state, so every swarm event is a potential
+    // change. One coalesced recompute per burst keeps SSE incremental (never per token).
+    if (event.type !== 'swarm_inbox') this.scheduleInboxBroadcast();
     // Every swarm state change is observable as an event, so this is the one place that
     // reliably tells `idle()` waiters to re-check.
     this.notifyIdleChanged();
@@ -199,6 +237,108 @@ export class SwarmService implements SessionMcpProvider {
 
   private timestamp(): string {
     return this.now().toISOString();
+  }
+
+  /**
+   * Unified attention inbox projected from the live runtimes plus the pending ACP approvals.
+   * Pure read: it creates no runtime, starts no ACP process and writes nothing.
+   */
+  inbox(swarmId?: string): SwarmInboxView {
+    const runtimes = swarmId
+      ? [this.requireInboxRuntime(swarmId)]
+      : Array.from(this.runtimes.values());
+    return buildSwarmInbox({
+      approvals: this.service.listPendingApprovals(),
+      swarms: runtimes.map((rt) => toInboxSwarmSource(rt)),
+      generatedAt: this.timestamp(),
+    });
+  }
+
+  private requireInboxRuntime(swarmId: string): SwarmRuntime {
+    const rt = this.runtimes.get(swarmId);
+    if (!rt) throw new SwarmError('NOT_FOUND', `Unknown swarm: ${swarmId}`);
+    return rt;
+  }
+
+  /**
+   * Highest board sequence eligible for that session's auto-resolution. Captured *before* the
+   * operator's turn so a question the member posts during the turn is not pre-answered.
+   */
+  attentionCutoffForSession(sessionId: string): number {
+    const key = sessionId.trim();
+    if (!key) return 0;
+    let cutoff = 0;
+    for (const rt of this.runtimes.values()) {
+      const member = findInboxMemberIn(
+        {
+          coordinatorSessionId: rt.coordinatorSessionId,
+          members: rt.store.listMembers(),
+          memberSessions: rt.memberSessions,
+        },
+        key,
+      );
+      if (!member) continue;
+      cutoff = Math.max(cutoff, rt.store.readBoardStats().headSeq);
+    }
+    return cutoff;
+  }
+
+  /**
+   * Resolves the open blockers of the member that owns `sessionId` after the operator typed
+   * into that member's session. Calls for the same session run one after another, so two
+   * messages can never post two acks for one question (and a later message still sees the items
+   * the earlier run left open).
+   */
+  async resolveBlockersForSession(
+    sessionId: string,
+    options: SwarmBlockersForSessionOptions = {},
+  ): Promise<SwarmBlockerResolution[]> {
+    const key = sessionId.trim();
+    if (!key || this.disposed) return [];
+    const previous = this.blockerResolutions.get(key);
+    const run = (async () => {
+      if (!previous) return resolveBlockersForSession(this.host, key, options);
+      await previous.catch((error) => {
+        // The prior run reports its own failure to the caller; this one only queues behind it.
+        console.warn('[agent-mesh/swarm] prior attention resolution failed', error);
+      });
+      return resolveBlockersForSession(this.host, key, options);
+    })();
+    this.blockerResolutions.set(key, run);
+    const cleanup = (): void => {
+      if (this.blockerResolutions.get(key) === run) this.blockerResolutions.delete(key);
+    };
+    run.then(cleanup, cleanup);
+    return run;
+  }
+
+  /** Coalesces the inbox recomputes triggered by one burst of swarm/approval events. */
+  private scheduleInboxBroadcast(): void {
+    if (this.disposed || this.listeners.size === 0) return;
+    if (this.inboxTimer) return;
+    const timer = setTimeout(() => {
+      this.inboxTimer = null;
+      this.emitInboxIfChanged();
+    }, SWARM_INBOX_DEBOUNCE_MS);
+    timer.unref();
+    this.inboxTimer = timer;
+  }
+
+  /** Pushes exactly one `swarm_inbox` frame per distinct projection. */
+  private emitInboxIfChanged(): void {
+    if (this.disposed || this.listeners.size === 0) return;
+    let view: SwarmInboxView;
+    try {
+      view = this.inbox();
+    } catch (error) {
+      // A broken projection must not kill the SSE stream or schedule itself in a loop.
+      console.warn('[agent-mesh/swarm] attention inbox projection failed', error);
+      return;
+    }
+    const signature = JSON.stringify({ items: view.items, counts: view.counts });
+    if (signature === this.inboxSignature) return;
+    this.inboxSignature = signature;
+    this.emit({ type: 'swarm_inbox', inbox: view, timestamp: this.timestamp() });
   }
 
   async createAttachment(context: {
@@ -776,6 +916,13 @@ export class SwarmService implements SessionMcpProvider {
     }
     this.tokens.clear();
     this.sessionTokens.clear();
+    if (this.inboxTimer) {
+      clearTimeout(this.inboxTimer);
+      this.inboxTimer = null;
+    }
+    this.serviceEventsUnsub();
+    this.blockerResolutions.clear();
+    this.inboxSignature = '';
     this.listeners.clear();
     // Release anything still waiting on `idle()` instead of leaving it hanging forever.
     this.notifyIdleChanged();

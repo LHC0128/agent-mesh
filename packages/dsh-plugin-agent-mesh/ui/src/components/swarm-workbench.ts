@@ -11,7 +11,7 @@ import { h, React } from '../runtime.js';
 import { SWARM_COORDINATOR } from '../swarm-shared.js';
 import { parseMentionedMembers, sortMembersTree } from './editor.js';
 import { extractCaps } from '../config.js';
-import { describeError, describeMerge, loadSessionDiff, mergeSession } from '../api.js';
+import { decideApproval, describeError, describeMerge, loadSessionDiff, mergeSession } from '../api.js';
 import { getSessionsService } from '../host.js';
 import {
   clearBindingAcpSession,
@@ -30,6 +30,8 @@ import { skillInvokeText } from '../skill-catalog-state.js';
 import type { AmSkillCatalogSkill } from '../skill-catalog-state.js';
 import type {
   MeshSessionView,
+  SwarmInboxAction,
+  SwarmInboxItem,
   SwarmMemberRecord,
   SwarmProposalUpdateInput,
 } from '../contracts.js';
@@ -37,6 +39,7 @@ import { SwarmActivityTab } from './swarm-activity-tab.js';
 import { SwarmBoardTab } from './swarm-board-tab.js';
 import { SwarmGraphTab } from './swarm-graph-tab.js';
 import { SwarmMembersTab } from './swarm-members-tab.js';
+import { AttentionInbox } from './attention-inbox.js';
 import { SwarmStartForm } from './board.js';
 import { SwarmRecoveredList } from './swarm-recovered.js';
 import { buildHistoryFeed } from '../swarm-history.js';
@@ -114,6 +117,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
 
   React.useEffect(() => {
     void s.refreshSwarms();
+    void s.refreshInbox();
   }, []);
 
   const detail =
@@ -225,6 +229,99 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
         verdict = describeError(error, '合并预检失败');
       }
       setDiffState({ member: member.name, text: `${verdict}\n\n${text}` });
+    });
+  };
+
+  /** Member an inbox row points at; null for host-origin items and unknown swarms. */
+  const inboxMember = (item: SwarmInboxItem): SwarmMemberRecord | null => {
+    if (!item.swarmId || !item.memberName) return null;
+    const entry = s.swarms.find((candidate) => candidate.swarm.id === item.swarmId);
+    return entry?.members.find((member) => member.name === item.memberName) ?? null;
+  };
+
+  /** Same rule as a graph click: navigating from the inbox focuses that member's main chat. */
+  const focusInboxMember = (memberName: string | null): void => {
+    if (dshSessionId && memberName) s.focusSwarmMember(dshSessionId, memberName);
+  };
+
+  /** One-click jump from the inbox to the node on the work graph (activity when it has a session). */
+  const locateInboxItem = (item: SwarmInboxItem): void => {
+    const member = inboxMember(item);
+    focusInboxMember(item.memberName);
+    s.setRightPaneState({
+      ...(item.swarmId ? { swarmId: item.swarmId } : {}),
+      memberName: item.memberName,
+      tab: member?.sessionId ? 'activity' : 'graph',
+    });
+    if (member?.sessionId) void s.loadSessionHistory(member.sessionId);
+  };
+
+  /**
+   * Runs one direct action of an inbox row through the existing routes. No second API surface:
+   * permission -> decideApproval, proposal -> proposals/approve|discard, blocker -> board compose,
+   * deliverable -> existing diff + conservative dry-run merge.
+   */
+  const runInboxAction = (item: SwarmInboxItem, action: SwarmInboxAction): void => {
+    if (action.kind === 'locate') {
+      locateInboxItem(item);
+      return;
+    }
+    if (action.kind === 'approval' || action.kind === 'approval_cancel') {
+      void run('审批权限', async () => {
+        await decideApproval(
+          action.approvalId,
+          action.kind === 'approval'
+            ? { outcome: 'selected', optionId: action.optionId }
+            : { outcome: 'cancelled' },
+        );
+        await s.refreshInbox();
+      });
+      return;
+    }
+    if (action.kind === 'approve_proposal' || action.kind === 'discard_proposal') {
+      void run(action.kind === 'approve_proposal' ? '审批提案' : '驳回提案', async () => {
+        await s.swarmAction(
+          action.swarmId,
+          action.kind === 'approve_proposal' ? '/proposals/approve' : '/proposals/discard',
+          action.kind === 'approve_proposal'
+            ? { names: [action.memberName], mode: action.mode }
+            : { names: [action.memberName] },
+        );
+        await s.refreshSwarms();
+        await s.refreshInbox();
+      });
+      return;
+    }
+    if (action.kind === 'reply_blocker') {
+      const memberName = action.memberName || SWARM_COORDINATOR;
+      focusInboxMember(action.memberName);
+      setBoardMember(memberName);
+      setPostTarget(memberName);
+      setPostText('@' + memberName + ' ');
+      s.setRightPaneState({ swarmId: action.swarmId, memberName, tab: 'board' });
+      return;
+    }
+    void run(action.kind === 'merge_dry_run' ? '合并预检' : '读取 Diff', async () => {
+      const text = await loadSessionDiff(action.sessionId);
+      let body = text;
+      if (action.kind === 'merge_dry_run') {
+        let verdict = '合并预检未执行';
+        try {
+          verdict = describeMerge(await mergeSession(action.sessionId, { dryRun: true }), true);
+        } catch (error) {
+          verdict = describeError(error, '合并预检失败');
+        }
+        body = verdict + '\n\n' + text;
+      }
+      // #14: the activity tab highlights the focused member, so the diff stays visible only when
+      // that member is focused too.
+      focusInboxMember(action.memberName);
+      setDiffState({ member: action.memberName, text: body });
+      s.setRightPaneState({
+        swarmId: action.swarmId,
+        memberName: action.memberName,
+        tab: 'activity',
+      });
     });
   };
 
@@ -640,6 +737,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
         ),
       ),
     ),
+    h(AttentionInbox, { inbox: s.inbox, pending, onAction: runInboxAction }),
     h(SwarmRecoveredList, { recovered, pending, onResume: resumeRecovered }),
     ...warnings.map((msg, i) =>
       h('div', { key: i, className: 'am-notice-row', 'data-severity': 'warning' }, msg),

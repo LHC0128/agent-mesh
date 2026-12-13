@@ -7,15 +7,14 @@ import { h, React } from '../runtime.js';
 import { store, useMeshStore } from '../store.js';
 import type { AmDomEvent, AmHostContext, AmMessageInput, AmNode, AmWorkspaceMode } from '../ui-types.js';
 import { cancelAsk, cancelSession, closeAcpSession, describeMerge, loadSessionDiff, mergeSession, setSessionConfigOption, setSessionMode, setSessionModel, setSessionPermissionPolicy } from '../api.js';
-import { asPermissionPolicy, extractCaps, localizeOption } from '../config.js';
+import { asPermissionPolicy, extractCaps } from '../config.js';
 import { closeAcpSessionSafe, openRightPane, persistBinding, resolveSessionCwd, sendToExternalAgent, startConversation, steerQueuedItem } from '../actions.js';
 import { appCtx } from '../host.js';
 import { readComposerBar, readComposerDraft } from '../composer-draft.js';
 import type { AmMessageSegment } from '../ui-composer-types.js';
-import { parseMentionedMembers, resolveSwarmSlots } from './editor.js';
+import { resolveSwarmSlots } from './editor.js';
 import { skillComposerCommands, useSkillCatalog } from '../skill-catalog-state.js';
 import { AgentFace, AgentMeshNavIcon, BranchIcon, displayAdapterName } from '../marks.js';
-import { EFFORT_LABELS } from '../theme.js';
 import { SWARM_COORDINATOR } from './board.js';
 import { AgentSwitch, ModelConfigSwitch, PermissionSwitch, WorktreeToggle } from './switches.js';
 import { ErrorRow, NoticeRows, shorten, StatusPill, UsageMeter } from './common.js';
@@ -23,6 +22,7 @@ import { ApprovalQueueRows, PlanBlock, TranscriptView } from './transcript.js';
 import { MeshComposer } from './composer.js';
 import { RightPaneSwarm } from './swarm.js';
 import { SwarmMemberFocusView } from './swarm-focus.js';
+import { planFocusedSend } from '../swarm-focus-routing.js';
 import type { AcpPermissionPolicy, AdapterDetailView } from '../contracts.js';
 
 const MERGE_STRATEGIES = [
@@ -370,6 +370,8 @@ export function MeshConversation(props: MeshConversationProps) {
   if (focusedWorker) {
     return h(SwarmMemberFocusView, {
       member: focusedWorker,
+      members: activeSwarm?.members || [],
+      swarmId: activeSwarm?.swarm.id || '',
       onBack: () => {
         // Pure view state: no ACP call, no binding write, the coordinator session is untouched.
         s.clearSwarmFocus(sessionId);
@@ -479,44 +481,25 @@ export function MeshConversation(props: MeshConversationProps) {
         return;
       }
 
-      const mentionedMembers = parseMentionedMembers(cleanText, activeSwarm.members || []);
-      s.appendMessage(pair, userMessagePayload);
-
-      if (slotsPayload.length === 1 && mentionedMembers.length === 0) {
-        const single = slotsPayload[0];
-        const spawned = await s.spawnSwarmMember(activeSwarm.swarm.id, {
-          adapterId: single.adapterId,
-          brief: cleanText,
-          ...(single.name ? { name: single.name } : {}),
-          ...(single.model ? { model: single.model } : {}),
-          ...(single.reasoningEffort ? { reasoningEffort: single.reasoningEffort } : {}),
-          ...(single.permission ? { permission: single.permission } : {}),
-          ...(single.workspaceMode ? { workspaceMode: single.workspaceMode } : {}),
-        });
-        s.appendMessage(pair, {
-          role: 'tool',
-          text: `已向 @${spawned?.name || displayAdapterName(single.adapterId)}（${displayAdapterName(single.adapterId)}${single.model ? ` · ${single.model}` : ''}${single.reasoningEffort ? ` · ${localizeOption(EFFORT_LABELS, single.reasoningEffort, single.reasoningEffort)}` : ''}）直接派发任务`,
-          status: 'completed',
-        });
-        s.setSwarmDraft(sessionId, { slots: [] });
-        openSwarmDock('activity', spawned?.name || null);
+      // #15: one board `/send` for every operator message. The focus (or the explicit mention)
+      // decides the recipient; a single @Agent chip only travels as `slots` and never spawns.
+      const focusMember = s.focusedSwarmMember(sessionId);
+      const focusIsCoordinator =
+        !focusMember ||
+        focusMember.role === 'coordinator' ||
+        focusMember.name === SWARM_COORDINATOR;
+      const plan = planFocusedSend(cleanText, activeSwarm.members || [], focusMember);
+      if (plan.gate === 'blocked') {
+        s.setError(plan.hint);
         return;
       }
-
+      s.appendMessage(pair, userMessagePayload);
       await s.swarmAction(activeSwarm.swarm.id, '/send', {
         body: cleanText,
-        mentions: mentionedMembers.length > 0 ? mentionedMembers : [SWARM_COORDINATOR],
-        ...(slotsPayload.length > 0 ? { slots: slotsPayload } : {}),
+        mentions: plan.mentions,
+        ...(focusIsCoordinator && slotsPayload.length > 0 ? { slots: slotsPayload } : {}),
       });
-      s.appendMessage(pair, {
-        role: 'tool',
-        text: `已发送协同指令至 ${
-          mentionedMembers.length > 0
-            ? mentionedMembers.map((m) => `@${m}`).join('、')
-            : '@coordinator'
-        }`,
-        status: 'completed',
-      });
+      s.appendMessage(pair, { role: 'tool', text: plan.confirmation, status: 'completed' });
       s.setSwarmDraft(sessionId, { slots: [] });
       if (s.sseState !== 'open') await s.refreshSwarms();
     } catch (error) {

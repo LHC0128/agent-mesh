@@ -1,24 +1,30 @@
 /**
  * The left main conversation while a swarm worker holds focus: that member's own session feed,
- * its focus banner and a read-only composer stand-in.
+ * its focus banner and a focused composer.
  *
- * The panel intentionally does not route a message here: sending while a worker is focused belongs
- * to the follow-up routing ticket (#15). Until then the input is disabled with an explicit note,
- * so a message can never silently fall back to the coordinator.
+ * The composer routes every message through the swarm board (`/send`) with the focused member as
+ * the default mention (#15). Explicit `@member` / `@all` mentions win; a killed or paused target
+ * blocks the send with a way back to the coordinator. It never spawns a member or reuses the
+ * coordinator's @Agent slot preferences, so a focused worker cannot be addressed by accident.
  */
 import type { SwarmMemberRecord } from '../contracts.js';
 import { h, React } from '../runtime.js';
 import { useMeshStore } from '../store.js';
 import { AgentFace, BranchIcon, displayAdapterName } from '../marks.js';
-import { loadSessionDiff } from '../api.js';
+import { describeError, loadSessionDiff } from '../api.js';
 import { EFFORT_LABELS } from '../theme.js';
 import { localizeOption } from '../config.js';
 import { depthLabel } from '../swarm-shared.js';
+import { planFocusedSend } from '../swarm-focus-routing.js';
 import { shorten, StatusPill } from './common.js';
 import { PlanBlock, TranscriptView } from './transcript.js';
 
 export interface SwarmMemberFocusViewProps {
   member: SwarmMemberRecord;
+  /** Full roster, so explicit @member / @all mentions can be resolved before sending. */
+  members?: SwarmMemberRecord[];
+  /** Id of the running swarm this member belongs to; required to send. */
+  swarmId?: string;
   onBack: () => void;
 }
 
@@ -41,13 +47,16 @@ function describeMemberScope(member: SwarmMemberRecord, cwd: string): string {
     .join(' · ');
 }
 
-/** One focused worker: banner, live transcript, plan and the disabled composer placeholder. */
+/** One focused worker: banner, live transcript, plan and the focused board composer. */
 export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
   const s = useMeshStore();
   const member = props.member;
   const memberSessionId = member.sessionId || '';
   const [diffText, setDiffText] = React.useState('');
   const [diffPending, setDiffPending] = React.useState(false);
+  const [draft, setDraft] = React.useState('');
+  const [feedback, setFeedback] = React.useState('');
+  const [sendPending, setSendPending] = React.useState(false);
 
   const feed = memberSessionId ? s.sessionFeedBySessionId.get(memberSessionId) || [] : [];
   const activity = memberSessionId ? s.activityBySession.get(memberSessionId) || null : null;
@@ -63,6 +72,12 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
     if (memberSessionId) void s.loadSessionHistory(memberSessionId);
   }, [memberSessionId]);
 
+  // A draft written for one worker must never be sent to a different worker after a focus switch.
+  React.useEffect(() => {
+    setDraft('');
+    setFeedback('');
+  }, [member.name]);
+
   const openDiff = async () => {
     if (!memberSessionId || diffPending) return;
     setDiffPending(true);
@@ -72,6 +87,37 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
       s.reportError(error, '读取成员 Diff 失败');
     } finally {
       setDiffPending(false);
+    }
+  };
+
+  // Re-planned on every keystroke: an explicit @member can make an otherwise parked target usable.
+  const routePlan = planFocusedSend(draft, props.members || [], member);
+  const canSend = Boolean(draft.trim()) && !sendPending && routePlan.gate !== 'blocked';
+
+  const submit = async (): Promise<void> => {
+    const text = draft.trim();
+    if (!text || sendPending) return;
+    if (routePlan.gate === 'blocked') {
+      setFeedback(routePlan.hint);
+      return;
+    }
+    const swarmId = props.swarmId || '';
+    if (!swarmId) {
+      setFeedback('未找到进行中的协同，无法发送。');
+      return;
+    }
+    setSendPending(true);
+    setFeedback('');
+    try {
+      await s.swarmAction(swarmId, '/send', { body: text, mentions: routePlan.mentions });
+      setDraft('');
+      setFeedback(routePlan.confirmation);
+      if (s.sseState !== 'open') await s.refreshSwarms();
+    } catch (error) {
+      s.reportServerError(error, '发送协同消息失败');
+      setFeedback(describeError(error, '发送协同消息失败'));
+    } finally {
+      setSendPending(false);
     }
   };
 
@@ -159,20 +205,64 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
       { className: 'am-focus-composer', 'data-role': 'member-focus-composer' },
       h(
         'div',
-        { className: 'am-focus-note' },
-        `当前聚焦 @${member.name}：只读查看该成员的会话轨迹。发言路由将由后续票接入，请先「返回协调者」再发送消息。`,
+        { className: 'am-focus-note', 'data-role': 'member-focus-routing-note' },
+        `焦点在 @${member.name}：发送将经留言板定向路由到该成员。槽位偏好仅在协调者焦点生效；这里不会创建新成员，也不会直接派发。`,
+      ),
+      h(
+        'div',
+        {
+          className: 'am-focus-feedback',
+          'data-role': 'member-focus-feedback',
+          'data-gate': routePlan.gate,
+        },
+        feedback || routePlan.hint,
       ),
       h(
         'div',
         { className: 'am-bar' },
         h('input', {
           className: 'am-focus-input',
-          value: '',
-          disabled: true,
-          placeholder: `@${member.name} 的发言路由尚未接入`,
-          'aria-label': '发言路由尚未接入，发送已禁用',
+          'data-role': 'member-focus-input',
+          value: draft,
+          disabled: sendPending,
+          placeholder: `向 @${member.name} 发送消息（Enter 发送）`,
+          'aria-label': `向聚焦成员 @${member.name} 发送消息`,
+          onChange: (event) => {
+            setDraft(event.target.value);
+            setFeedback('');
+          },
+          onKeyDown: (event) => {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent?.isComposing) {
+              event.preventDefault();
+              void submit();
+            }
+          },
         }),
-        h('button', { type: 'button', className: 'am-send-circle', disabled: true, title: '请先返回协调者' }, '↑'),
+        routePlan.gate === 'blocked'
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'am-btn tiny primary',
+                'data-role': 'member-focus-return',
+                title: '回到协调者会话继续发送',
+                onClick: () => props.onBack(),
+              },
+              '返回协调者',
+            )
+          : null,
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'am-send-circle',
+            'data-role': 'member-focus-send',
+            disabled: !canSend,
+            title: routePlan.gate === 'blocked' ? routePlan.hint : '发送（Enter）',
+            onClick: () => void submit(),
+          },
+          sendPending ? '…' : '↑',
+        ),
       ),
     ),
   );

@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { resolveMemberDefaults, resolveSlotDefaults } from '../dist/swarm-slots.js';
+import { SWARM_MAX_BODY_CHARS } from '@agent-mesh/swarm';
+
+import {
+  appendSlotBlock,
+  matchSlotPreference,
+  resolveMemberDefaults,
+  resolveSlotDefaults,
+  toTrackedSlotPreference,
+} from '../dist/swarm-slots.js';
 
 /**
  * "跟随全局" must resolve to the adapter override first, then the workspace-wide setting.
@@ -80,4 +88,111 @@ test('resolveSlotDefaults keeps explicit slot choices and never gives a read-onl
   });
   assert.equal(readOnly.permission, 'read_only');
   assert.equal(readOnly.workspaceMode, 'inherit');
+});
+
+test('a single @Agent capsule renders a fan-out rule, never a one-worker cap', () => {
+  const block = appendSlotBlock('do the work', [
+    resolveSlotDefaults(settings, { adapterId: 'dsh', model: 'model-x', reasoningEffort: 'low' }),
+  ]);
+  assert.match(block, /^do the work\n\n<user_assigned_agents>\n/);
+  assert.match(block, /<\/user_assigned_agents>$/);
+  assert.match(block, /adapter_id="dsh"/);
+  assert.match(block, /model="model-x"/);
+  assert.match(block, /reasoning_effort="low"/);
+  assert.match(block, /NOT a headcount cap/);
+  assert.match(block, /repeatedly with the same adapter_id/);
+  assert.match(block, /distinct lowercase member names/);
+  assert.match(block, /shared join_group id/);
+  assert.match(block, /parallel tool calls/);
+  assert.match(block, /cold-starts independently/);
+  assert.match(
+    block,
+    /inherits the capsule's model, reasoning_effort, permission and workspace_mode/,
+  );
+  assert.doesNotMatch(block, /one worker per entry/);
+  assert.doesNotMatch(block, /for each entry above/);
+});
+
+test('a single explicitly named capsule is still a fan-out preference', () => {
+  const block = appendSlotBlock('dispatch', [
+    resolveSlotDefaults(settings, { adapterId: 'dsh', name: 'reviewer' }),
+  ]);
+  assert.match(block, /suggested_name="reviewer"/);
+  assert.match(block, /NOT a headcount cap/);
+});
+
+test('multiple explicitly named/differently configured slots render the one-to-one rule', () => {
+  const block = appendSlotBlock('dispatch', [
+    resolveSlotDefaults(settings, {
+      adapterId: 'dsh',
+      name: 'reviewer',
+      model: 'model-a',
+      permission: 'read_only',
+    }),
+    resolveSlotDefaults(settings, {
+      adapterId: 'dsh',
+      name: 'coder',
+      model: 'model-b',
+      permission: 'workspace_full',
+      workspaceMode: 'worktree',
+    }),
+  ]);
+  assert.match(block, /suggested_name="reviewer"/);
+  assert.match(block, /suggested_name="coder"/);
+  assert.match(block, /one worker per entry/);
+  assert.match(block, /each entry above maps to exactly one worker/);
+  assert.doesNotMatch(block, /NOT a headcount cap/);
+});
+
+test('same-vendor slots with different parameters map one-to-one even without names', () => {
+  const block = appendSlotBlock('dispatch', [
+    resolveSlotDefaults(settings, { adapterId: 'dsh', model: 'model-a' }),
+    resolveSlotDefaults(settings, { adapterId: 'dsh', model: 'model-b' }),
+  ]);
+  assert.match(block, /one worker per entry/);
+});
+
+test('identical unnamed same-vendor entries remain a fan-out preference', () => {
+  const repeated = resolveSlotDefaults(settings, { adapterId: 'dsh' });
+  const block = appendSlotBlock('dispatch', [repeated, { ...repeated }]);
+  assert.match(block, /NOT a headcount cap/);
+  assert.match(block, /spawn as many homogeneous workers as the task needs/);
+});
+
+test('extra same-vendor workers inherit the claimed capsule through matchSlotPreference', () => {
+  const slot = resolveSlotDefaults(settings, {
+    adapterId: 'dsh',
+    model: 'model-x',
+    reasoningEffort: 'low',
+  });
+  const tracked = [toTrackedSlotPreference(slot)];
+  const first = matchSlotPreference(tracked, 'dsh', 'worker-1');
+  assert.equal(first, tracked[0], 'the first same-adapter worker claims the capsule');
+  first.claimed = true;
+  const second = matchSlotPreference(tracked, 'dsh', 'worker-2');
+  assert.equal(second, tracked[0], 'a later worker still resolves the same capsule');
+  assert.equal(second.model, 'model-x', 'the inherited model is kept');
+  assert.equal(second.reasoningEffort, 'low', 'the inherited effort is kept');
+  assert.equal(second.permission, slot.permission, 'the inherited permission is kept');
+  assert.equal(second.workspaceMode, slot.workspaceMode, 'the inherited workspace mode is kept');
+});
+
+test('explicit named slots still win by name before the adapter fallback', () => {
+  const tracked = [
+    toTrackedSlotPreference({ adapterId: 'dsh', name: 'reviewer', model: 'model-a' }),
+    toTrackedSlotPreference({ adapterId: 'dsh', name: 'coder', model: 'model-b' }),
+  ];
+  assert.equal(matchSlotPreference(tracked, 'dsh', 'reviewer').model, 'model-a');
+  assert.equal(matchSlotPreference(tracked, 'dsh', 'coder').model, 'model-b');
+});
+
+test('appendSlotBlock keeps the XML block and honours the body length cap', () => {
+  const slot = resolveSlotDefaults(settings, { adapterId: 'dsh' });
+  const tooLong = 'x'.repeat(SWARM_MAX_BODY_CHARS);
+  assert.equal(appendSlotBlock(tooLong, [slot]), tooLong, 'the cap wins over appending');
+  const combined = appendSlotBlock('goal', [slot]);
+  assert.ok(combined.length <= SWARM_MAX_BODY_CHARS);
+  assert.ok(combined.startsWith('goal\n\n<user_assigned_agents>'));
+  assert.equal(appendSlotBlock('goal', []), 'goal');
+  assert.equal(appendSlotBlock('goal', undefined), 'goal');
 });

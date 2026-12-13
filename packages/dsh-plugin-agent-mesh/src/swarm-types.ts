@@ -27,6 +27,7 @@ import type {
 } from '@agent-mesh/swarm';
 import type { ManagedWorktree } from '@agent-mesh/worktree-manager';
 
+import type { SwarmInboxView } from './swarm-inbox.js';
 import type { WorktreeGateReport } from './worktree-gate.js';
 
 /** Shared state/event/request contracts and tuning constants of the swarm layer. */
@@ -387,7 +388,13 @@ export type SwarmEvent =
       timestamp: string;
     }
   | { type: 'swarm_warning'; swarmId: string; message: string; timestamp: string }
-  | { type: 'swarm_shutdown'; swarmId: string; result: SwarmShutdownResult; timestamp: string };
+  | { type: 'swarm_shutdown'; swarmId: string; result: SwarmShutdownResult; timestamp: string }
+  | {
+      /** Coalesced attention-inbox projection; carries the same shape as `GET /api/inbox`. */
+      type: 'swarm_inbox';
+      inbox: SwarmInboxView;
+      timestamp: string;
+    };
 
 export interface TokenRecord {
   swarmId: string | null;

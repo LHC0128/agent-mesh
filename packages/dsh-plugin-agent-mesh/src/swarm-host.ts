@@ -26,6 +26,11 @@ export interface SwarmHost {
   timestamp(): string;
   emitWarning(swarmId: string, message: string): void;
   notifyIdleChanged(): void;
+  /**
+   * Marks the attention-inbox projection as changed without emitting a board event. Used by
+   * host-side bookkeeping whose input lives outside the board (WorktreeGate evidence).
+   */
+  notifyInboxChanged(): void;
   ensureGateway(): Promise<string>;
   detail(swarmId: string): SwarmDetailView;
   send(swarmId: string, input: SwarmHostPostInput): Promise<SwarmPostResult>;

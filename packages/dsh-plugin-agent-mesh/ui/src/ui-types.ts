@@ -3,7 +3,7 @@
  * the MeshStore contract the panel is built on.
  * Backend DTOs are re-exported from ./contracts.js, never copied.
  */
-import type { AcpPermissionPolicy, AdapterCapabilitySnapshot, AdapterDetailView, AgentMeshSettings, ManagedAcpSession, ManagedAcpSessionStatus, MeshSessionView, PendingPermissionView, RecoveredSwarmView, SessionBindingSummary, SwarmBudget, SwarmPermission, SwarmProposalUpdateInput, SwarmWorkspaceMode, SwarmDetailView, SwarmMemberRecord, SwarmRecord } from './contracts.js';
+import type { AcpPermissionPolicy, AdapterCapabilitySnapshot, AdapterDetailView, AgentMeshSettings, ManagedAcpSession, ManagedAcpSessionStatus, MeshSessionView, PendingPermissionView, RecoveredSwarmView, SessionBindingSummary, SwarmBudget, SwarmInboxView, SwarmPermission, SwarmProposalUpdateInput, SwarmWorkspaceMode, SwarmDetailView, SwarmMemberRecord, SwarmRecord } from './contracts.js';
 import type { AmChatMessage, AmDisplayAttachment, AmFeedItem, AmMessageSegment, AmNotice, AmQueueItem, AmRightPanePatch, AmSessionActivity, AmSwarmDraft, AmSwarmDraftSlot } from './ui-composer-types.js';
 import type { AgentMeshAdapterOverride, AmAvailableCommand, AmMemberHistoryView, AmMemberVersionTranscript, AmPairStats, AmPlanEntry, AmProbeReport, AmPromptContent, AmSkillSyncInspectionReport, AmStateSnapshot, AmSwarmEvent, AmSwarmStartInput, AmTokenTotals, AmTurnEvent, AmUsageSnapshot } from './ui-models.js';
 
@@ -509,6 +509,8 @@ export interface AmServerEvent {
   bindings?: Record<string, SessionBindingSummary>;
   swarms?: SwarmDetailView[];
   recovered?: RecoveredSwarmView[];
+  /** Set on the initial snapshot and on every coalesced `swarm_inbox` push. */
+  inbox?: SwarmInboxView;
   approval?: PendingPermissionView;
   approvalId?: string;
   adapterId?: string;
@@ -589,6 +591,8 @@ export interface MeshStore {
   transcriptsLoaded: boolean;
   transcriptsLoading: Promise<void> | null;
   swarms: SwarmDetailView[];
+  /** Latest derived attention-inbox projection (permissions, proposals, blockers, deliverables). */
+  inbox: SwarmInboxView | null;
   /** Interrupted swarm files the host scanned at startup; mounting one is always explicit. */
   recovered: RecoveredSwarmView[];
   swarmWarnings: Map<string, string[]>;
@@ -623,6 +627,7 @@ export interface MeshStore {
   bumpStats(pair: string, patch: Partial<AmPairStats>): void;
   refreshState(): Promise<void>;
   refreshSwarms(): Promise<void>;
+  refreshInbox(): Promise<void>;
   startSwarm(input: AmSwarmStartInput): Promise<SwarmDetailView>;
   resumeRecoveredSwarm(swarmId: string): Promise<SwarmDetailView>;
   swarmAction(swarmId: string, suffix: string, payload?: unknown): Promise<AmSwarmActionResponse>;

@@ -24,6 +24,13 @@ export type {
 } from '../../src/config-store.js';
 export type { MeshSessionView } from '../../src/service-contracts.js';
 export type {
+  SwarmInboxAction,
+  SwarmInboxCounts,
+  SwarmInboxItem,
+  SwarmInboxKind,
+  SwarmInboxView,
+} from '../../src/swarm-inbox.js';
+export type {
   RecoveredSwarmView,
   SwarmColdResumeView,
   SwarmDetailView,
