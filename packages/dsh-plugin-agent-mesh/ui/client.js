@@ -456,6 +456,9 @@ body[data-ds-dark-theme]{
 .am-focus-note{font-size:var(--am-text-sm);line-height:1.55;color:var(--dsw-alias-label-secondary,#4b5563)}
 .am-focus-input{flex:1 1 auto;height:34px;min-width:0;padding:0 var(--am-space-2);border:0;border-radius:var(--am-radius-sm);background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-tertiary,#6b7280);font-family:inherit;font-size:var(--am-text-md);outline:none}
 .am-focus-input:disabled{opacity:1;cursor:not-allowed}
+.am-focus-feedback{font-size:var(--am-text-sm);line-height:1.55;color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-focus-feedback[data-gate="queued"]{color:var(--am-accent)}
+.am-focus-feedback[data-gate="blocked"]{color:var(--am-danger)}
 /* folded system prompt wrappers: compact summary by default, original text on demand */
 .am-sys-wrap{display:flex;flex-direction:column;margin:6px 0;border-radius:var(--am-radius-md);border:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.34));background:var(--am-fill-subtle);overflow:hidden}
 .am-sys-wrap-head{display:flex;align-items:center;min-width:0}
@@ -9366,6 +9369,92 @@ ${text}` });
   }
   __name(RightPaneSwarm, "RightPaneSwarm");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/swarm-focus-routing.ts
+  function canWakeMember(member) {
+    return member.state !== "killed" && member.state !== "stopped" && member.state !== "proposed";
+  }
+  __name(canWakeMember, "canWakeMember");
+  function blockReasonOf(member) {
+    if (member.state === "killed") return "killed";
+    if (member.state === "stopped") return "stopped";
+    if (member.state === "proposed") return "proposed";
+    return null;
+  }
+  __name(blockReasonOf, "blockReasonOf");
+  function addressed(member) {
+    return member.name === SWARM_COORDINATOR ? "@coordinator" : `@${member.name}`;
+  }
+  __name(addressed, "addressed");
+  function oneLine(value, fallback) {
+    const text = String(value || "").replace(/\s+/g, " ").trim();
+    if (!text) return fallback;
+    return text.length > 120 ? `${text.slice(0, 117)}…` : text;
+  }
+  __name(oneLine, "oneLine");
+  function planFocusedSend(body, members, focusMember) {
+    const roster = Array.isArray(members) ? [...members] : [];
+    const coordinator = roster.find((member) => member.role === "coordinator") || roster.find((member) => member.name === SWARM_COORDINATOR) || null;
+    const focused = focusMember && roster.some((member) => member.name === focusMember.name) ? focusMember : coordinator;
+    const explicit = parseMentionedMembers(String(body || ""), roster);
+    const mentions = explicit.length > 0 ? explicit : [focused?.name || coordinator?.name || SWARM_COORDINATOR];
+    const addressedMembers = [];
+    for (const name of mentions) {
+      if (name === "all") {
+        addressedMembers.push(...roster);
+        continue;
+      }
+      const member = roster.find((entry) => entry.name === name);
+      if (member) addressedMembers.push(member);
+    }
+    const wakeable = addressedMembers.filter(canWakeMember);
+    const primary = wakeable[0] || addressedMembers[0] || null;
+    const targetText = mentions.includes("all") ? "全部活跃成员" : mentions.map((name) => name === SWARM_COORDINATOR ? "@coordinator" : `@${name}`).join("、");
+    if (addressedMembers.length > 0 && wakeable.length === 0) {
+      const blockedMember = addressedMembers.find((member) => blockReasonOf(member)) || primary;
+      const reason = blockedMember ? blockReasonOf(blockedMember) : null;
+      const label = reason === "killed" ? "已被终止" : reason === "stopped" ? "已暂停（stopped）" : reason === "proposed" ? "仍是待审批提案" : "当前不可唤醒";
+      return {
+        mentions,
+        gate: "blocked",
+        blockReason: reason,
+        target: blockedMember,
+        hint: `${blockedMember ? addressed(blockedMember) : "该目标"} ${label}，消息无法送达。请点击「返回协调者」回到协调者会话，或显式 @ 其他活跃成员。`,
+        confirmation: ""
+      };
+    }
+    const failed = addressedMembers.find((member) => member.state === "failed") || null;
+    if (failed) {
+      const reason = oneLine(failed.lastError, "原因未记录");
+      return {
+        mentions,
+        gate: "ready",
+        blockReason: null,
+        target: failed,
+        hint: `${addressed(failed)} 上次回合失败：${reason}。继续发送将尝试唤醒该成员。`,
+        confirmation: `已发送至 ${targetText}，正在尝试唤醒 ${addressed(failed)}（上次失败：${reason}）。`
+      };
+    }
+    if (mentions.length === 1 && primary && (primary.state === "working" || primary.state === "queued")) {
+      return {
+        mentions,
+        gate: "queued",
+        blockReason: null,
+        target: primary,
+        hint: `${addressed(primary)} 正在执行本轮任务：消息已入队，将在本轮结束后自动送达。`,
+        confirmation: `已发送至 ${addressed(primary)}；消息已入队，将在本轮结束后自动送达。`
+      };
+    }
+    return {
+      mentions,
+      gate: "ready",
+      blockReason: null,
+      target: primary,
+      hint: `发送后将经留言板定向唤醒 ${targetText}。`,
+      confirmation: `已发送至 ${targetText}。`
+    };
+  }
+  __name(planFocusedSend, "planFocusedSend");
+
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-focus.ts
   function describeMemberScope(member, cwd) {
     return [
@@ -9384,6 +9473,9 @@ ${text}` });
     const memberSessionId = member.sessionId || "";
     const [diffText, setDiffText] = React.useState("");
     const [diffPending, setDiffPending] = React.useState(false);
+    const [draft, setDraft] = React.useState("");
+    const [feedback, setFeedback] = React.useState("");
+    const [sendPending, setSendPending] = React.useState(false);
     const feed = memberSessionId ? s.sessionFeedBySessionId.get(memberSessionId) || [] : [];
     const activity = memberSessionId ? s.activityBySession.get(memberSessionId) || null : null;
     const plan = activity?.plan || [];
@@ -9394,6 +9486,10 @@ ${text}` });
     React.useEffect(() => {
       if (memberSessionId) void s.loadSessionHistory(memberSessionId);
     }, [memberSessionId]);
+    React.useEffect(() => {
+      setDraft("");
+      setFeedback("");
+    }, [member.name]);
     const openDiff = /* @__PURE__ */ __name(async () => {
       if (!memberSessionId || diffPending) return;
       setDiffPending(true);
@@ -9405,6 +9501,34 @@ ${text}` });
         setDiffPending(false);
       }
     }, "openDiff");
+    const routePlan = planFocusedSend(draft, props.members || [], member);
+    const canSend = Boolean(draft.trim()) && !sendPending && routePlan.gate !== "blocked";
+    const submit = /* @__PURE__ */ __name(async () => {
+      const text = draft.trim();
+      if (!text || sendPending) return;
+      if (routePlan.gate === "blocked") {
+        setFeedback(routePlan.hint);
+        return;
+      }
+      const swarmId = props.swarmId || "";
+      if (!swarmId) {
+        setFeedback("未找到进行中的协同，无法发送。");
+        return;
+      }
+      setSendPending(true);
+      setFeedback("");
+      try {
+        await s.swarmAction(swarmId, "/send", { body: text, mentions: routePlan.mentions });
+        setDraft("");
+        setFeedback(routePlan.confirmation);
+        if (s.sseState !== "open") await s.refreshSwarms();
+      } catch (error) {
+        s.reportServerError(error, "发送协同消息失败");
+        setFeedback(describeError(error, "发送协同消息失败"));
+      } finally {
+        setSendPending(false);
+      }
+    }, "submit");
     const emptyText = !memberSessionId ? "该成员尚未建立活动会话，暂无会话轨迹。" : historyRequested ? `@${member.name} 的会话暂无已保存的输出；开始工作后会在这里实时展示工具调用与回复。` : `正在读取 @${member.name} 的会话轨迹…`;
     const body = feed.length > 0 ? h(TranscriptView, {
       messages: feed,
@@ -9479,20 +9603,62 @@ ${text}` });
         { className: "am-focus-composer", "data-role": "member-focus-composer" },
         h(
           "div",
-          { className: "am-focus-note" },
-          `当前聚焦 @${member.name}：只读查看该成员的会话轨迹。发言路由将由后续票接入，请先「返回协调者」再发送消息。`
+          { className: "am-focus-note", "data-role": "member-focus-routing-note" },
+          `焦点在 @${member.name}：发送将经留言板定向路由到该成员。槽位偏好仅在协调者焦点生效；这里不会创建新成员，也不会直接派发。`
+        ),
+        h(
+          "div",
+          {
+            className: "am-focus-feedback",
+            "data-role": "member-focus-feedback",
+            "data-gate": routePlan.gate
+          },
+          feedback || routePlan.hint
         ),
         h(
           "div",
           { className: "am-bar" },
           h("input", {
             className: "am-focus-input",
-            value: "",
-            disabled: true,
-            placeholder: `@${member.name} 的发言路由尚未接入`,
-            "aria-label": "发言路由尚未接入，发送已禁用"
+            "data-role": "member-focus-input",
+            value: draft,
+            disabled: sendPending,
+            placeholder: `向 @${member.name} 发送消息（Enter 发送）`,
+            "aria-label": `向聚焦成员 @${member.name} 发送消息`,
+            onChange: /* @__PURE__ */ __name((event) => {
+              setDraft(event.target.value);
+              setFeedback("");
+            }, "onChange"),
+            onKeyDown: /* @__PURE__ */ __name((event) => {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent?.isComposing) {
+                event.preventDefault();
+                void submit();
+              }
+            }, "onKeyDown")
           }),
-          h("button", { type: "button", className: "am-send-circle", disabled: true, title: "请先返回协调者" }, "↑")
+          routePlan.gate === "blocked" ? h(
+            "button",
+            {
+              type: "button",
+              className: "am-btn tiny primary",
+              "data-role": "member-focus-return",
+              title: "回到协调者会话继续发送",
+              onClick: /* @__PURE__ */ __name(() => props.onBack(), "onClick")
+            },
+            "返回协调者"
+          ) : null,
+          h(
+            "button",
+            {
+              type: "button",
+              className: "am-send-circle",
+              "data-role": "member-focus-send",
+              disabled: !canSend,
+              title: routePlan.gate === "blocked" ? routePlan.hint : "发送（Enter）",
+              onClick: /* @__PURE__ */ __name(() => void submit(), "onClick")
+            },
+            sendPending ? "…" : "↑"
+          )
         )
       )
     );
@@ -9780,6 +9946,8 @@ ${text}` });
     if (focusedWorker) {
       return h(SwarmMemberFocusView, {
         member: focusedWorker,
+        members: activeSwarm?.members || [],
+        swarmId: activeSwarm?.swarm.id || "",
         onBack: /* @__PURE__ */ __name(() => {
           s.clearSwarmFocus(sessionId);
           s.setRightPaneState({ memberName: null });
@@ -9878,38 +10046,20 @@ ${text}` });
           if (s.sseState !== "open") await s.refreshState();
           return;
         }
-        const mentionedMembers = parseMentionedMembers(cleanText, activeSwarm.members || []);
-        s.appendMessage(pair, userMessagePayload);
-        if (slotsPayload.length === 1 && mentionedMembers.length === 0) {
-          const single = slotsPayload[0];
-          const spawned = await s.spawnSwarmMember(activeSwarm.swarm.id, {
-            adapterId: single.adapterId,
-            brief: cleanText,
-            ...single.name ? { name: single.name } : {},
-            ...single.model ? { model: single.model } : {},
-            ...single.reasoningEffort ? { reasoningEffort: single.reasoningEffort } : {},
-            ...single.permission ? { permission: single.permission } : {},
-            ...single.workspaceMode ? { workspaceMode: single.workspaceMode } : {}
-          });
-          s.appendMessage(pair, {
-            role: "tool",
-            text: `已向 @${spawned?.name || displayAdapterName(single.adapterId)}（${displayAdapterName(single.adapterId)}${single.model ? ` · ${single.model}` : ""}${single.reasoningEffort ? ` · ${localizeOption(EFFORT_LABELS, single.reasoningEffort, single.reasoningEffort)}` : ""}）直接派发任务`,
-            status: "completed"
-          });
-          s.setSwarmDraft(sessionId, { slots: [] });
-          openSwarmDock("activity", spawned?.name || null);
+        const focusMember = s.focusedSwarmMember(sessionId);
+        const focusIsCoordinator = !focusMember || focusMember.role === "coordinator" || focusMember.name === SWARM_COORDINATOR;
+        const plan2 = planFocusedSend(cleanText, activeSwarm.members || [], focusMember);
+        if (plan2.gate === "blocked") {
+          s.setError(plan2.hint);
           return;
         }
+        s.appendMessage(pair, userMessagePayload);
         await s.swarmAction(activeSwarm.swarm.id, "/send", {
           body: cleanText,
-          mentions: mentionedMembers.length > 0 ? mentionedMembers : [SWARM_COORDINATOR],
-          ...slotsPayload.length > 0 ? { slots: slotsPayload } : {}
+          mentions: plan2.mentions,
+          ...focusIsCoordinator && slotsPayload.length > 0 ? { slots: slotsPayload } : {}
         });
-        s.appendMessage(pair, {
-          role: "tool",
-          text: `已发送协同指令至 ${mentionedMembers.length > 0 ? mentionedMembers.map((m) => `@${m}`).join("、") : "@coordinator"}`,
-          status: "completed"
-        });
+        s.appendMessage(pair, { role: "tool", text: plan2.confirmation, status: "completed" });
         s.setSwarmDraft(sessionId, { slots: [] });
         if (s.sseState !== "open") await s.refreshSwarms();
       } catch (error) {
@@ -12066,6 +12216,7 @@ ${text}` });
       resolveSwarmSlots,
       parseMentionedMembers,
       sortMembersTree,
+      planFocusedSend,
       extractCaps,
       MODE_LABELS,
       PERMISSION_POLICY_OPTIONS,
