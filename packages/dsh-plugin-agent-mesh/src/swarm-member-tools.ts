@@ -2,7 +2,6 @@ import {
   SWARM_DEFAULT_ROLLOVER_SUGGEST_TURNS,
   SWARM_MAX_BODY_CHARS,
   SWARM_POST_KINDS,
-  SwarmError,
   normalizeMaxActiveWorkers,
   type SwarmMemberRecord,
   type SwarmPostKind,
@@ -402,6 +401,12 @@ export async function memberSpawn(
   const claimedPref = pref && !pref.claimed ? pref : null;
   if (claimedPref) claimedPref.claimed = true;
 
+  // A replay must be decided before any host-side work: remember whether this name was already on
+  // the roster before the kernel can create it (#12). The kernel itself deduplicates by intent.
+  const existedBeforeSpawn = rt.store
+    .readRoster()
+    .some((member) => member.name === input.name);
+
   let spawned;
   try {
     spawned = await rt.store.spawnMember({
@@ -421,17 +426,14 @@ export async function memberSpawn(
     throw error;
   }
 
-  const liveMember = rt.store.getMember(spawned.member.name);
-  if (liveMember.state === 'killed') {
-    throw new SwarmError(
-      'STATE_CONFLICT',
-      `Member "${liveMember.name}" was retired; its spawn cannot be replayed.`,
-    );
-  }
-  if (liveMember.sessionId) {
-    // Idempotent replay (#12): the kernel returned the original spawn record, but this member
-    // already owns an ACP session. Returning the live view without creating anything keeps the
-    // retry safe instead of leaking a second session, worktree and wake for the same member.
+  // Idempotent replay (#12): the kernel only returns here when this request replays an earlier
+  // spawn of the same key/payload, so a name that already existed before this call means an
+  // earlier attempt created it. That attempt may still sit between the kernel write and
+  // bindMemberSession (state 'spawning', sessionId null) or may already have failed (state
+  // 'failed', sessionId null); retrying must never pull a second ACP session, worktree or wake.
+  // The in-flight set is the second guard for that concurrent window.
+  if (existedBeforeSpawn || rt.spawningMembers.has(spawned.member.name)) {
+    const liveMember = rt.store.getMember(spawned.member.name);
     scheduleBoardRefresh(host, rt);
     return memberSpawnView(rt, ctx, liveMember, spawned.briefMessage.seq, input.join_group, true);
   }
