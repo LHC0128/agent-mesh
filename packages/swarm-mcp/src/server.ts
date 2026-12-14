@@ -1,6 +1,9 @@
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
+import { UPDATE_GOAL_TOOL, parseGoalUpdate, type SwarmMcpUpdateGoalInput } from './update-goal.js';
+
+export type { SwarmMcpUpdateGoalInput } from './update-goal.js';
 
 /** Reported in initialize; sourced from the manifest so it tracks the released build. */
 const SWARM_MCP_VERSION: string = (
@@ -15,6 +18,9 @@ export interface SwarmMcpMemberContext {
 }
 
 export interface SwarmMcpPostInput {
+  reviewer?: string;
+  review_action?: 'submit' | 'changes' | 'pass';
+  artifact_ref?: string;
   idempotency_key: string;
   kind: string;
   body: string;
@@ -36,6 +42,7 @@ export interface SwarmMcpSpawnInput {
   idempotency_key: string;
   name: string;
   brief: string;
+  standby?: boolean;
   adapter_id: string;
   permission: string;
   workspace_mode?: string;
@@ -47,6 +54,7 @@ export interface SwarmMcpSpawnInput {
 export interface SwarmMcpBackend {
   resolve(token: string): SwarmMcpMemberContext | null;
   status(ctx: SwarmMcpMemberContext): Promise<unknown>;
+  updateGoal(ctx: SwarmMcpMemberContext, input: SwarmMcpUpdateGoalInput): Promise<unknown>;
   post(ctx: SwarmMcpMemberContext, input: SwarmMcpPostInput): Promise<unknown>;
   readBoard(ctx: SwarmMcpMemberContext, input: SwarmMcpReadBoardInput): Promise<unknown>;
   spawn(ctx: SwarmMcpMemberContext, input: SwarmMcpSpawnInput): Promise<unknown>;
@@ -74,7 +82,7 @@ export interface SwarmMcpLogEntry {
 const STATUS_TOOL: SwarmMcpToolDefinition = {
   name: 'swarm_status',
   description:
-    'Show this swarm: goal, roster with states, board head sequence and remaining wake budget. Do not poll in a loop waiting for replies; end your turn to be woken automatically.',
+    'Show this swarm: goal, focus, revision and lock, roster with states, board head sequence and remaining wake budget. Do not poll in a loop waiting for replies; end your turn to be woken automatically.',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
 };
 
@@ -108,6 +116,10 @@ const POST_TOOL: SwarmMcpToolDefinition = {
       },
       priority: { type: 'string', enum: ['normal', 'urgent'] },
       reply_to_seq: { type: 'integer', description: 'Board sequence this message replies to.' },
+      reviewer: { type: 'string', description: 'Optional coordinator directive: mention one owner and name a separate read_only reviewer. Put acceptance criteria in body.' },
+      review_action: { type: 'string', enum: ['submit', 'changes', 'pass'],
+        description: 'For assigned reviews only: reply_to_seq=current step, omit mentions. submit=review_request, changes=handoff, pass=result.' },
+      artifact_ref: { type: 'string', description: 'Required on submit: unique revision ID, preferably immutable commit hash.' },
       join_group: {
         type: 'string',
         description:
@@ -146,6 +158,7 @@ const SPAWN_TOOL: SwarmMcpToolDefinition = {
       idempotency_key: { type: 'string' },
       name: { type: 'string', description: 'Lowercase member name, e.g. "frontend".' },
       brief: { type: 'string', description: 'Assignment brief (max 16000 characters).' },
+      standby: { type: 'boolean', description: 'For a role-only brief, start the session without inference. Dispatch later via a waking post (no join_group at spawn). Default false.' },
       adapter_id: { type: 'string', description: 'Adapter to run, e.g. qoder / antigravity / dsh.' },
       permission: { type: 'string', enum: ['read_only', 'workspace_full'] },
       workspace_mode: { type: 'string', enum: ['inherit', 'worktree'] },
@@ -181,10 +194,15 @@ export const SWARM_MCP_TOOLS: readonly SwarmMcpToolDefinition[] = deepFreeze([
   POST_TOOL,
   READ_BOARD_TOOL,
   SPAWN_TOOL,
+  UPDATE_GOAL_TOOL,
 ]);
 
 export function toolsForMember(ctx: SwarmMcpMemberContext): SwarmMcpToolDefinition[] {
-  return SWARM_MCP_TOOLS.filter((tool) => (tool.name === 'swarm_spawn' ? ctx.depth < 2 : true));
+  return SWARM_MCP_TOOLS.filter((tool) => {
+    if (tool.name === UPDATE_GOAL_TOOL.name) return ctx.role === 'coordinator' && ctx.depth === 0;
+    if (tool.name === 'swarm_spawn') return ctx.depth < 2;
+    return true;
+  });
 }
 
 interface JsonRpcMessage {
@@ -238,6 +256,78 @@ function optionalNumber(args: Record<string, unknown>, key: string): number | un
     throw new Error(`"${key}" must be a number.`);
   }
   return value;
+}
+
+/** Shared HTTP and gateway dispatch. The transport must resolve ctx from the bearer token. */
+export async function callSwarmTool(
+  backend: SwarmMcpBackend,
+  ctx: SwarmMcpMemberContext,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<unknown> {
+  if (!toolsForMember(ctx).some((tool) => tool.name === name)) {
+    throw new Error(`Tool "${name}" is not available to member "${ctx.memberName}".`);
+  }
+  switch (name) {
+    case 'swarm_status':
+      return backend.status(ctx);
+    case UPDATE_GOAL_TOOL.name:
+      return backend.updateGoal(ctx, parseGoalUpdate(args));
+    case 'swarm_post': {
+      const mentions = args.mentions;
+      if (mentions !== undefined && !Array.isArray(mentions)) {
+        throw new Error('"mentions" must be an array of member names.');
+      }
+      const joinGroup = optionalString(args, 'join_group');
+      const action = args.review_action;
+      if (action !== undefined && action !== 'submit' && action !== 'changes' && action !== 'pass') {
+        throw new Error('Invalid review_action.');
+      }
+      return backend.post(ctx, {
+        ...(args.reviewer !== undefined ? { reviewer: requireString(args, 'reviewer') } : {}),
+        ...(action !== undefined ? { review_action: action } : {}),
+        ...(args.artifact_ref !== undefined ? { artifact_ref: requireString(args, 'artifact_ref') } : {}),
+        idempotency_key: requireString(args, 'idempotency_key'),
+        kind: requireString(args, 'kind'),
+        body: requireString(args, 'body'),
+        mentions: (mentions ?? []).map((m) => {
+          if (typeof m !== 'string') throw new Error('"mentions" must contain only strings.');
+          return m;
+        }),
+        priority: optionalString(args, 'priority'),
+        reply_to_seq: optionalNumber(args, 'reply_to_seq'),
+        ...(joinGroup !== undefined ? { join_group: joinGroup } : {}),
+      });
+    }
+    case 'swarm_read_board':
+      return backend.readBoard(ctx, {
+        from_seq: optionalNumber(args, 'from_seq'),
+        to_seq: optionalNumber(args, 'to_seq'),
+        limit: optionalNumber(args, 'limit'),
+        sender: optionalString(args, 'sender'),
+        mentions_me: typeof args.mentions_me === 'boolean' ? args.mentions_me : undefined,
+      });
+    case 'swarm_spawn': {
+      const joinGroup = optionalString(args, 'join_group');
+      if (args.standby !== undefined && typeof args.standby !== 'boolean') {
+        throw new Error('standby must be a boolean.');
+      }
+      return backend.spawn(ctx, {
+        idempotency_key: requireString(args, 'idempotency_key'),
+        name: requireString(args, 'name'),
+        brief: requireString(args, 'brief'),
+        ...(args.standby !== undefined ? { standby: args.standby } : {}),
+        adapter_id: requireString(args, 'adapter_id'),
+        permission: requireString(args, 'permission'),
+        workspace_mode: optionalString(args, 'workspace_mode'),
+        model: optionalString(args, 'model'),
+        reasoning_effort: optionalString(args, 'reasoning_effort'),
+        ...(joinGroup !== undefined ? { join_group: joinGroup } : {}),
+      });
+    }
+    default:
+      throw new Error(`Unhandled tool "${name}".`);
+  }
 }
 
 export class SwarmMcpHttpServer {
@@ -393,16 +483,9 @@ export class SwarmMcpHttpServer {
       case 'tools/call': {
         const name = typeof params.name === 'string' ? params.name : '';
         const args = (params.arguments ?? {}) as Record<string, unknown>;
-        const allowed = toolsForMember(ctx).some((tool) => tool.name === name);
-        if (!allowed) {
-          return {
-            jsonrpc: '2.0',
-            id,
-            result: toolResult(`Tool "${name}" is not available to member "${ctx.memberName}".`, true),
-          };
-        }
         try {
-          return { jsonrpc: '2.0', id, result: toolResult(await this.callTool(ctx, name, args)) };
+          const value = await callSwarmTool(this.backend, ctx, name, args);
+          return { jsonrpc: '2.0', id, result: toolResult(value) };
         } catch (error) {
           const text = error instanceof Error ? error.message : String(error);
           return { jsonrpc: '2.0', id, result: toolResult(text, true) };
@@ -414,60 +497,6 @@ export class SwarmMcpHttpServer {
           id,
           error: { code: -32601, message: `Method not found: ${message.method ?? '(none)'}` },
         };
-    }
-  }
-
-  private async callTool(
-    ctx: SwarmMcpMemberContext,
-    name: string,
-    args: Record<string, unknown>,
-  ): Promise<unknown> {
-    switch (name) {
-      case 'swarm_status':
-        return this.backend.status(ctx);
-      case 'swarm_post': {
-        const mentions = args.mentions;
-        if (mentions !== undefined && !Array.isArray(mentions)) {
-          throw new Error('"mentions" must be an array of member names.');
-        }
-        const joinGroup = optionalString(args, 'join_group');
-        return this.backend.post(ctx, {
-          idempotency_key: requireString(args, 'idempotency_key'),
-          kind: requireString(args, 'kind'),
-          body: requireString(args, 'body'),
-          mentions: (mentions ?? []).map((m) => {
-            if (typeof m !== 'string') throw new Error('"mentions" must contain only strings.');
-            return m;
-          }),
-          priority: optionalString(args, 'priority'),
-          reply_to_seq: optionalNumber(args, 'reply_to_seq'),
-          ...(joinGroup !== undefined ? { join_group: joinGroup } : {}),
-        });
-      }
-      case 'swarm_read_board':
-        return this.backend.readBoard(ctx, {
-          from_seq: optionalNumber(args, 'from_seq'),
-          to_seq: optionalNumber(args, 'to_seq'),
-          limit: optionalNumber(args, 'limit'),
-          sender: optionalString(args, 'sender'),
-          mentions_me: typeof args.mentions_me === 'boolean' ? args.mentions_me : undefined,
-        });
-      case 'swarm_spawn': {
-        const joinGroup = optionalString(args, 'join_group');
-        return this.backend.spawn(ctx, {
-          idempotency_key: requireString(args, 'idempotency_key'),
-          name: requireString(args, 'name'),
-          brief: requireString(args, 'brief'),
-          adapter_id: requireString(args, 'adapter_id'),
-          permission: requireString(args, 'permission'),
-          workspace_mode: optionalString(args, 'workspace_mode'),
-          model: optionalString(args, 'model'),
-          reasoning_effort: optionalString(args, 'reasoning_effort'),
-          ...(joinGroup !== undefined ? { join_group: joinGroup } : {}),
-        });
-      }
-      default:
-        throw new Error(`Unhandled tool "${name}".`);
     }
   }
 

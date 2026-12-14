@@ -5,9 +5,11 @@
 import { useMeshStore } from './store.js';
 import { h, React } from './runtime.js';
 import { ActiveSessionsSection, AgentRoster, GlobalDefaultsSection, SkillSyncSection } from './components/settings.js';
+import { ProjectSkillCatalogSection } from './components/skill-board.js';
 import { SwarmSection } from './components/swarm-workbench.js';
 import { ErrorRow } from './components/common.js';
 import { ApprovalQueueRows } from './components/transcript.js';
+import { StartupActivity } from './components/startup-activity.js';
 
 export function AgentMeshSettingsPage() {
   useMeshStore();
@@ -39,12 +41,12 @@ export function AgentMeshSettingsPage() {
       h(
         'button',
         { type: 'button', className: 'am-tab', 'data-active': String(tab === 'skills'), onClick: () => setTab('skills') },
-        'Skill 软链同步',
+        '技能与同步',
       ),
     ),
     tab === 'config' ? h(AgentRoster, {}) : null,
     tab === 'defaults' ? h(GlobalDefaultsSection) : null,
-    tab === 'skills' ? h(SkillSyncSection) : null,
+    tab === 'skills' ? h(React.Fragment, null, h(SkillSyncSection), h(ProjectSkillCatalogSection)) : null,
   );
 }
 
@@ -56,52 +58,59 @@ export function AgentMeshBoardPage() {
 
   return h(
     'div',
-    { className: 'am-board am-root' },
+    { className: 'am-board-scroll am-root' },
     h(
       'div',
-      { className: 'am-head-row' },
+      { className: 'am-board' },
       h(
         'div',
-        null,
-        h('h2', { className: 'am-h1' }, 'Agent 协同'),
-        h('p', { className: 'am-sub' }, '连接档案、默认模型与运行中的会话。'),
+        { className: 'am-head-row' },
+        h(
+          'div',
+          null,
+          h('h2', { className: 'am-h1' }, 'Agent 协同'),
+          h('p', { className: 'am-sub' }, '连接档案、默认模型与运行中的会话。'),
+        ),
       ),
+      h(ErrorRow),
+      s.pendingApprovals.length > 0 ? h(ApprovalQueueRows, { approvals: s.pendingApprovals }) : null,
+      h(
+        'div',
+        { className: 'am-tabs' },
+        h(
+          'button',
+          { type: 'button', className: 'am-tab', 'data-active': String(tab === 'agents'), onClick: () => setTab('agents') },
+          '智能体',
+        ),
+        h(
+          'button',
+          { type: 'button', className: 'am-tab', 'data-active': String(tab === 'sessions'), onClick: () => setTab('sessions') },
+          `活跃会话 (${activeSessions.length})`,
+          s.startup?.active ? ` · 启动 ${s.startup.active}` : null,
+          s.startup?.waiting?.length ? ` · 排队 ${s.startup.waiting.length + s.startup.omitted}` : null,
+        ),
+        h(
+          'button',
+          { type: 'button', className: 'am-tab', 'data-active': String(tab === 'swarm'), onClick: () => setTab('swarm') },
+          `协同${s.swarms.length > 0 ? ` (${s.swarms.length})` : ''}`,
+        ),
+        h(
+          'button',
+          { type: 'button', className: 'am-tab', 'data-active': String(tab === 'defaults'), onClick: () => setTab('defaults') },
+          '全局默认',
+        ),
+        h(
+          'button',
+          { type: 'button', className: 'am-tab', 'data-active': String(tab === 'skills'), onClick: () => setTab('skills') },
+          '技能与同步',
+        ),
+      ),
+      tab === 'agents' ? h(AgentRoster, {}) : null,
+      tab === 'sessions' ? h(StartupActivity) : null,
+      tab === 'sessions' ? h(ActiveSessionsSection) : null,
+      tab === 'swarm' ? h(SwarmSection) : null,
+      tab === 'defaults' ? h(GlobalDefaultsSection) : null,
+      tab === 'skills' ? h(React.Fragment, null, h(SkillSyncSection), h(ProjectSkillCatalogSection)) : null,
     ),
-    h(ErrorRow),
-    s.pendingApprovals.length > 0 ? h(ApprovalQueueRows, { approvals: s.pendingApprovals }) : null,
-    h(
-      'div',
-      { className: 'am-tabs' },
-      h(
-        'button',
-        { type: 'button', className: 'am-tab', 'data-active': String(tab === 'agents'), onClick: () => setTab('agents') },
-        '智能体',
-      ),
-      h(
-        'button',
-        { type: 'button', className: 'am-tab', 'data-active': String(tab === 'sessions'), onClick: () => setTab('sessions') },
-        `活跃会话 (${activeSessions.length})`,
-      ),
-      h(
-        'button',
-        { type: 'button', className: 'am-tab', 'data-active': String(tab === 'swarm'), onClick: () => setTab('swarm') },
-        `协同${s.swarms.length > 0 ? ` (${s.swarms.length})` : ''}`,
-      ),
-      h(
-        'button',
-        { type: 'button', className: 'am-tab', 'data-active': String(tab === 'defaults'), onClick: () => setTab('defaults') },
-        '全局默认',
-      ),
-      h(
-        'button',
-        { type: 'button', className: 'am-tab', 'data-active': String(tab === 'skills'), onClick: () => setTab('skills') },
-        'Skill 软链同步',
-      ),
-    ),
-    tab === 'agents' ? h(AgentRoster, {}) : null,
-    tab === 'sessions' ? h(ActiveSessionsSection) : null,
-    tab === 'swarm' ? h(SwarmSection) : null,
-    tab === 'defaults' ? h(GlobalDefaultsSection) : null,
-    tab === 'skills' ? h(SkillSyncSection) : null,
   );
 }

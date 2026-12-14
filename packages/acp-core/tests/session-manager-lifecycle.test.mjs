@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { AcpConnection, AcpSessionManager, RingBuffer } from '../dist/index.js';
+import { AcpConnection, AcpSessionManager, AcpWarmPool, RingBuffer } from '../dist/index.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fakeServer = path.join(here, 'fixtures', 'fake-acp-server.mjs');
@@ -36,6 +36,50 @@ async function waitUntilGone(pid, timeoutMs = 8000) {
   }
   return false;
 }
+
+test('closeAll and drain interrupt hanging handshakes without waiting for the RPC timeout', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-handshake-'));
+  const manager = new AcpSessionManager();
+  const pool = new AcpWarmPool();
+  const spec = (name) => ({
+    ...fakeSpec,
+    env: {
+      FAKE_ACP_HANG_INITIALIZE: '1',
+      FAKE_ACP_METHOD_LOG: path.join(dir, `${name}.log`),
+      FAKE_ACP_PID_FILE: path.join(dir, `${name}.pid`),
+    },
+  });
+  try {
+    const cold = manager.spawn(spec('cold'), { cwd: here });
+    const warm = pool.warm({ spec: spec('warm'), cwd: here });
+    const outcomes = Promise.allSettled([cold, warm]);
+    const pids = await Promise.all(['cold', 'warm'].map(async (name) => {
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline) {
+        const methods = await fs.readFile(path.join(dir, `${name}.log`), 'utf8').catch((error) => {
+          if (error.code === 'ENOENT') return '';
+          throw error;
+        });
+        if (methods.includes('initialize')) return Number(await fs.readFile(path.join(dir, `${name}.pid`), 'utf8'));
+        await delay(25);
+      }
+      assert.fail(`${name} never started initializing`);
+    }));
+    assert.ok(pids.every(isAlive));
+    await Promise.all([manager.closeAll(), pool.drain()]);
+    assert.ok(pids.every((pid) => !isAlive(pid)));
+    const [spawned, warmed] = await outcomes;
+    assert.equal(spawned.status, 'rejected');
+    assert.equal(warmed.status, 'rejected');
+    assert.equal(warmed.reason.code, 'ABORTED');
+    assert.equal(pool.stats().counters.destroyedByReason.drain, 1);
+    assert.deepEqual(manager.list(), []);
+    assert.equal((await manager.spawn(fakeSpec, { cwd: here })).status, 'idle');
+  } finally {
+    await Promise.all([manager.closeAll(), pool.drain()]);
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
 
 test('RingBuffer keeps the newest entries in order and rejects a bad capacity', () => {
   const ring = new RingBuffer(3);

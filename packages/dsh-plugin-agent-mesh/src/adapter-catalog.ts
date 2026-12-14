@@ -2,17 +2,21 @@ import {
   findLaunchSpecViolation,
   type AcpLaunchSpec,
   type AcpPermissionPolicy,
+  type AcpProbeReport,
 } from '@agent-mesh/acp-core';
 import {
   buildAdapterLaunchSpec,
   discoverAllAdapters,
   findAdapter,
+  type AdapterQuotaSnapshot,
+  type AdapterQuotaSupport,
   type AdapterQuirks,
   type DiscoveredAcpAdapter,
 } from '@agent-mesh/adapters';
 
 import type { CapabilityCache } from './capability-cache.js';
 import type { AdapterCapabilitySnapshot, AgentMeshSettings } from './config-store.js';
+import type { QuotaCache } from './quota-cache.js';
 
 /** Adapter catalog: launch-spec resolution (custom specs + settings overrides + discovery) and
  * the detail view returned to the settings UI. Capability data is read through the cache. */
@@ -35,6 +39,8 @@ export interface AdapterDetailView {
   permissionPolicy?: AcpPermissionPolicy;
   workspaceMode?: 'worktree' | 'inherit';
   capabilities?: AdapterCapabilitySnapshot;
+  quotaSupport: AdapterQuotaSupport;
+  quota?: AdapterQuotaSnapshot;
   quirks?: AdapterQuirks;
   notes?: string;
 }
@@ -158,11 +164,53 @@ export function listDiscoveredAdapters(
 }
 
 
+export function buildProbeFailureReport(
+  id: string,
+  code: 'DISABLED' | 'GUARDRAIL_VIOLATION' | 'NOT_FOUND',
+  message: string,
+  cwd: string | undefined,
+  settings: AgentMeshSettings,
+): AcpProbeReport {
+  if (code === 'DISABLED') {
+    return {
+      id,
+      title: id,
+      tier: 'native-acp',
+      command: id,
+      args: [],
+      cwd: cwd ?? '',
+      ok: false,
+      durationMs: 0,
+      error: { code, message },
+    };
+  }
+  const adapter = findAdapter(id);
+  const override = settings.adapters[id];
+  return {
+    id,
+    title:
+      code === 'GUARDRAIL_VIOLATION'
+        ? (override?.title ?? adapter?.title ?? id)
+        : (adapter?.title ?? id),
+    tier: adapter?.tier ?? 'native-acp',
+    command:
+      code === 'GUARDRAIL_VIOLATION'
+        ? (override?.command ?? adapter?.searchedPaths[0] ?? id)
+        : (adapter?.searchedPaths[0] ?? id),
+    args: code === 'GUARDRAIL_VIOLATION' ? (override?.args ?? []) : [],
+    cwd: cwd ?? '',
+    ok: false,
+    durationMs: 0,
+    error: { code, message },
+  };
+}
+
 export function listAdapterDetails(
   options: { cloneCapabilities?: boolean } | undefined,
   settings: AgentMeshSettings,
   customSpecs: Map<string, AcpLaunchSpec>,
   capabilities: CapabilityCache,
+  quotas?: QuotaCache,
 ): AdapterDetailView[] {
   const cloneCapabilities = options?.cloneCapabilities ?? true;
   return listDiscoveredAdapters(settings, customSpecs).map((entry) => {
@@ -177,6 +225,7 @@ export function listAdapterDetails(
     }
     const found = !guardrailError && (entry.found || Boolean(override?.command));
     const cached = capabilities.getFresh(entry.id, effectiveSpec);
+    const cachedQuota = quotas?.get(entry.id);
     return {
       id: entry.id,
       title: override?.title ?? entry.title,
@@ -198,6 +247,10 @@ export function listAdapterDetails(
       ...(override?.workspaceMode ? { workspaceMode: override.workspaceMode } : {}),
       ...(cached
         ? { capabilities: cloneCapabilities ? structuredClone(cached) : cached }
+        : {}),
+      quotaSupport: entry.quotaSupport ?? 'unsupported',
+      ...(cachedQuota
+        ? { quota: cloneCapabilities ? structuredClone(cachedQuota) : cachedQuota }
         : {}),
       ...(entry.quirks ? { quirks: entry.quirks } : {}),
       notes: guardrailError ?? entry.notes,

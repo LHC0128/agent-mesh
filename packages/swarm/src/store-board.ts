@@ -8,10 +8,12 @@ import {
   type SwarmBoardMessage,
   type SwarmBoardQuery,
   type SwarmBoardStats,
+  type SwarmMemberRecord,
   type SwarmPostResult,
   type SwarmSpawnResult,
 } from './contracts.js';
-import { readArchiveLog } from './board-log.js';
+import { readArchiveLog, type ArchiveLogCache } from './board-log.js';
+import { foldDelta } from './delta.js';
 import {
   cloneBreaker,
   cloneMember,
@@ -19,7 +21,7 @@ import {
   cloneSkipped,
   cloneWake,
 } from './store-records.js';
-import type { SwarmBoardLogEntry, SwarmIntentRecord } from './store-types.js';
+import type { SwarmIntentRecord } from './store-types.js';
 
 /** Everything the board read path needs from the store; the sequence counters are live getters. */
 export interface SwarmBoardReadDeps {
@@ -30,14 +32,45 @@ export interface SwarmBoardReadDeps {
   /** Board head, used as the default query range. */
   readonly boardHeadSeq: number;
   readonly archivePath: string;
-  archiveCache(): { key: string; entries: SwarmBoardLogEntry[] } | null;
-  setArchiveCache(cache: { key: string; entries: SwarmBoardLogEntry[] } | null): void;
   warn(message: string): void;
+}
+
+/** Normally contiguous. A missing log record or a migration can leave gaps. */
+function lowerBound(messages: SwarmBoardMessage[], seq: number): number {
+  if (!messages.length || seq <= messages[0].seq) return 0;
+  const offset = seq - messages[0].seq;
+  if (messages[offset]?.seq === seq) return offset;
+  let lo = 0;
+  let hi = messages.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (messages[mid].seq < seq) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function lookup(messages: SwarmBoardMessage[], seq: number): SwarmBoardMessage | undefined {
+  const found = messages[lowerBound(messages, seq)];
+  return found?.seq === seq ? found : undefined;
 }
 
 /** Board reads and idempotency replays, split out of the store to keep each lookup reviewable. */
 export class SwarmBoardReads {
+  private archiveCache: ArchiveLogCache | null = null;
+
   constructor(private readonly deps: SwarmBoardReadDeps) {}
+
+  invalidateArchive(): void {
+    this.archiveCache = null;
+  }
+
+  private archive(): SwarmBoardMessage[] {
+    this.archiveCache = readArchiveLog(this.deps.archivePath, this.archiveCache, (warning) =>
+      this.deps.warn(warning),
+    );
+    return this.archiveCache?.messages ?? [];
+  }
 
   /** Narrow read: board counters, including how much has been archived. */
   readBoardStats(): SwarmBoardStats {
@@ -50,8 +83,16 @@ export class SwarmBoardReads {
 
   /** Narrow read: a single board message by sequence, or null when it never existed. */
   readMessage(seq: number): SwarmBoardMessage | null {
-    const found = this.collectRange(seq, seq)[0];
+    const found = lookup(seq <= this.deps.archivedThroughSeq ? this.archive() : this.deps.board, seq);
     return found ? cloneMessage(found) : null;
+  }
+
+  /** Only accepted transitions consume a step; old tasks can span an archive rotation. */
+  reviewAdvanced(seq: number): boolean {
+    const consumed = (m: SwarmBoardMessage) => m.replyToSeq === seq && m.review !== undefined;
+    if (this.deps.board.some(consumed)) return true;
+    const boundary = this.deps.archivedThroughSeq;
+    return seq < boundary && this.archive().some((m) => m.seq <= boundary && consumed(m));
   }
 
   readBoard(query: SwarmBoardQuery = {}): SwarmBoardMessage[] {
@@ -60,34 +101,44 @@ export class SwarmBoardReads {
     const toSeq = query.toSeq ?? this.deps.boardHeadSeq;
     const matches: SwarmBoardMessage[] = [];
 
-    for (const message of this.collectRange(fromSeq, toSeq)) {
-      if (query.sender && message.sender !== query.sender) continue;
-      if (
-        query.mentionsMe &&
-        !message.mentions.includes(query.mentionsMe) &&
-        !message.mentions.includes('all')
-      ) {
-        continue;
+    const scan = (messages: SwarmBoardMessage[], end: number): void => {
+      for (let i = lowerBound(messages, fromSeq); i < messages.length; i++) {
+        const message = messages[i];
+        if (message.seq > end) break;
+        if (query.sender && message.sender !== query.sender) continue;
+        if (query.mentionsMe && !message.mentions.includes(query.mentionsMe) &&
+            !message.mentions.includes('all')) continue;
+        matches.push(cloneMessage(message));
+        if (matches.length >= limit) break;
       }
-      matches.push(message);
-      if (matches.length >= limit) break;
-    }
-
-    return matches.map(cloneMessage);
+    };
+    const boundary = this.deps.archivedThroughSeq;
+    if (toSeq < fromSeq) return [];
+    // Ignore any archive append whose state checkpoint has not committed yet.
+    if (fromSeq <= boundary) scan(this.archive(), Math.min(toSeq, boundary));
+    if (matches.length < limit && toSeq > boundary) scan(this.deps.board, toSeq);
+    return matches;
   }
 
-  private findBoardIndexAtOrAfter(seq: number): number {
-    let lo = 0;
-    let hi = this.deps.board.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (this.deps.board[mid].seq < seq) {
-        lo = mid + 1;
-      } else {
-        hi = mid;
-      }
+  /** One synchronous view for the unread tail and all reply parents, including older turns. */
+  readDelta(member: SwarmMemberRecord, audience: 'board' | 'inbox', isolateReviews = false): ReturnType<typeof foldDelta> {
+    const boundary = this.deps.archivedThroughSeq;
+    const live = this.deps.board;
+    const from = member.deliveredSeq + 1;
+    let archived: SwarmBoardMessage[] | undefined;
+    let unread: SwarmBoardMessage[];
+    if (from <= boundary) {
+      archived = this.archive();
+      const start = lowerBound(archived, from);
+      unread = archived.slice(start, lowerBound(archived, boundary + 1)).concat(live);
+    } else {
+      unread = live.slice(lowerBound(live, from));
     }
-    return lo;
+    return foldDelta(unread, member, (seq) => {
+      if (seq > boundary) return lookup(live, seq)?.sender;
+      archived ??= this.archive();
+      return lookup(archived, seq)?.sender;
+    }, audience, isolateReviews);
   }
 
   replayPost(record: SwarmIntentRecord): SwarmPostResult {
@@ -121,9 +172,7 @@ export class SwarmBoardReads {
   }
 
   private requireLiveMessage(seq: number, intentKey: string): SwarmBoardMessage {
-    const idx = this.findBoardIndexAtOrAfter(seq);
-    const message =
-      idx < this.deps.board.length && this.deps.board[idx].seq === seq ? this.deps.board[idx] : undefined;
+    const message = lookup(this.deps.board, seq);
     if (!message) {
       throw new SwarmError(
         'NOT_FOUND',
@@ -131,49 +180,5 @@ export class SwarmBoardReads {
       );
     }
     return message;
-  }
-
-  findMessageSender(seq: number): string | null | undefined {
-    const live = this.deps.board.find((m) => m.seq === seq);
-    if (live) return live.sender;
-    if (seq <= this.deps.archivedThroughSeq) {
-      const archived = this.loadArchiveEntries().find((e) => e.message.seq === seq);
-      if (archived) return archived.message.sender;
-    }
-    return undefined;
-  }
-
-  collectRange(fromSeq: number, toSeq: number): SwarmBoardMessage[] {
-    if (toSeq < fromSeq) return [];
-    const collected: SwarmBoardMessage[] = [];
-    let lastSeq = 0;
-
-    if (fromSeq <= this.deps.archivedThroughSeq) {
-      for (const entry of this.loadArchiveEntries()) {
-        const { seq } = entry.message;
-        if (seq < fromSeq || seq > toSeq || seq <= lastSeq) continue;
-        collected.push(entry.message);
-        lastSeq = seq;
-      }
-    }
-
-    const minLiveSeq = Math.max(fromSeq, this.deps.archivedThroughSeq + 1);
-    for (let i = this.findBoardIndexAtOrAfter(minLiveSeq); i < this.deps.board.length; i += 1) {
-      const message = this.deps.board[i];
-      if (message.seq > toSeq) break;
-      if (message.seq <= lastSeq) continue;
-      collected.push(message);
-      lastSeq = message.seq;
-    }
-
-    return collected;
-  }
-
-  private loadArchiveEntries(): SwarmBoardLogEntry[] {
-    const loaded = readArchiveLog(this.deps.archivePath, this.deps.archiveCache(), (warning) =>
-      this.deps.warn(warning),
-    );
-    this.deps.setArchiveCache(loaded.cache);
-    return loaded.entries;
   }
 }

@@ -23,7 +23,8 @@ import {
 } from './contracts.js';
 
 export function cloneMessage(message: SwarmBoardMessage): SwarmBoardMessage {
-  return { ...message, mentions: message.mentions.slice() };
+  return { ...message, mentions: message.mentions.slice(),
+    ...(message.review ? { review: { ...message.review } } : {}) };
 }
 
 export function cloneSessionVersion(version: SwarmSessionVersion): SwarmSessionVersion {
@@ -59,6 +60,10 @@ export function normalizeLoopPolicy(policy: SwarmLoopPolicy | undefined): SwarmL
 export function cloneSwarm(swarm: SwarmRecord): SwarmRecord {
   return {
     ...swarm,
+    objective: {
+      ...swarm.objective,
+      history: swarm.objective.history.map((entry) => ({ ...entry })),
+    },
     allowedAdapters: swarm.allowedAdapters.slice(),
     ...(swarm.loopPolicy ? { loopPolicy: { ...swarm.loopPolicy } } : {}),
     ...(swarm.structureEvents
@@ -91,7 +96,7 @@ export function cloneBreaker(breaker: SwarmBreaker): SwarmBreaker {
   return { ...breaker };
 }
 
-/** Initial swarm record for a freshly created store (v2 state format). */
+/** Initial swarm record for a freshly created store. */
 export function buildSwarmRecord(input: SwarmCreateInput, iso: string): SwarmRecord {
   const permissionCeiling: SwarmPermission = input.permissionCeiling ?? 'workspace_full';
   const allowedAdapters = Array.from(
@@ -105,6 +110,16 @@ export function buildSwarmRecord(input: SwarmCreateInput, iso: string): SwarmRec
     hostSessionId: input.hostSessionId,
     title: input.title ?? null,
     goal: input.goal ?? null,
+    objective: {
+      originalGoal: input.goal ?? null,
+      focus: null,
+      result: null,
+      revision: 0,
+      locked: false,
+      updatedAt: iso,
+      updatedBy: 'user',
+      history: [],
+    },
     ...(charter !== null ? { charter } : {}),
     status: 'active',
     attentionReason: null,

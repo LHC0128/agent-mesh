@@ -4,14 +4,15 @@
  */
 import type { AmBindingExtra, AmHostContext, AmSendOptions, AmSessionListRow, AmSessionsSnapshot, AmStartConversationOptions, AmSteerOptions } from './ui-types.js';
 import { store } from './store.js';
-import { appCtx, getLayoutService, getSessionsService, getUiWorkspaceService, getWorkspacesService } from './host.js';
-import { apiJson, cancelSession, closeAcpSession, deleteBinding, describeError } from './api.js';
+import { appCtx, getBetterSidebarService, getLayoutService, getSessionsService, getSidebarRightService, getUiWorkspaceService, getWorkspacesService } from './host.js';
+import { apiJson, cancelAsk, cancelSession, closeAcpSession, deleteBinding, describeError, forkSession, rewindSession, steerSession } from './api.js';
 import { MeshConversation } from './components/conversation.js';
 import { displayAdapterName } from './marks.js';
-import type { AmAskResponse } from './ui-models.js';
-import type { AmRightPanePatch } from './ui-composer-types.js';
+import type { AmAskResponse, AmPromptContent } from './ui-models.js';
+import type { AmDisplayAttachment, AmRightPanePatch } from './ui-composer-types.js';
 import { BOARD_PANEL_KEY, RIGHT_TAB_ID } from './theme.js';
 import type { SessionBindingSummary } from './contracts.js';
+import { sessionSupportsNativeSteering, sliceMessagesBefore } from './session-rewind.js';
 export let takeoverDispose: (() => void) | null | undefined = null;
 
 export let takeoverSignature = '';
@@ -431,20 +432,27 @@ async function writeBinding(
   extra?: AmBindingExtra,
 ): Promise<void> {
   const pair = `${dshSessionId}:${adapterId}`;
-  const msgs = (store.messagesByPair.get(pair) || []).map((m) => ({
+  // While a swarm owns the transcript, a permission edit must not overwrite its
+  // saved answers with a partial stream from this tab.
+  const { replaceMessages, metadataOnly, ...restExtra } = extra || {};
+  const msgs = (metadataOnly ? [] : store.messagesByPair.get(pair) || []).map((m) => ({
     id: m.id,
     role: m.role,
     text: m.text,
+    ...(m.cursorId ? { cursorId: m.cursorId } : {}),
+    ...(m.toolCallId ? { toolCallId: m.toolCallId } : {}),
+    ...(m.status ? { status: m.status } : {}),
+    ...(m.kind ? { kind: m.kind } : {}),
   }));
   try {
     await apiJson(`/agent-mesh/api/bindings/${encodeURIComponent(dshSessionId)}`, {
       method: 'POST',
       body: JSON.stringify({
         adapterId,
-        // Omit an empty transcript: the server merges, and a page that has not restored its
-        // history yet must never overwrite the saved messages with nothing.
-        ...(msgs.length > 0 ? { messages: msgs } : {}),
-        ...extra,
+        // Omit an empty transcript unless an explicit rewind truncated it to empty: the server
+        // merges, so a page that has not restored its history yet never wipes saved messages.
+        ...(msgs.length > 0 || replaceMessages ? { messages: msgs } : {}),
+        ...restExtra,
       }),
     });
   } catch (error) {
@@ -462,7 +470,9 @@ export function persistBinding(
   const previous = (bindingWrites.get(dshSessionId) || Promise.resolve()).catch(() => undefined);
   const next = previous.then(() => writeBinding(dshSessionId, adapterId, extra));
   bindingWrites.set(dshSessionId, next);
-  return next;
+  return next.finally(() => {
+    if (bindingWrites.get(dshSessionId) === next) bindingWrites.delete(dshSessionId);
+  });
 }
 
 
@@ -506,6 +516,11 @@ export async function startConversation(options: AmStartConversationOptions): Pr
 export async function sendToExternalAgent(opts: AmSendOptions): Promise<boolean> {
   const { sessionKey, adapterId, prompt, cwd, content, attachments } = opts;
   const pair = `${sessionKey}:${adapterId}`;
+  if (store.busyPairs.has(pair)) return false;
+  if (!store.transcriptReady(sessionKey, adapterId) && !(await store.restoreBeforeSend(sessionKey, adapterId))) {
+    store.setError('历史消息尚未恢复，未发送本次提问。请重试。');
+    return false;
+  }
   const rawBoundSessionId = store.boundSessionByPair.get(pair);
   const rawBoundView = rawBoundSessionId
     ? store.sessions.find((v) => v.session?.id === rawBoundSessionId)
@@ -563,6 +578,7 @@ export async function sendToExternalAgent(opts: AmSendOptions): Promise<boolean>
     if (data.error) throw new Error(data.error);
 
     if (data.sessionId) {
+      store.clearBoundSession(data.sessionId);
       store.boundSessionByPair.set(pair, data.sessionId);
     }
     if (data.turn?.usage) {
@@ -637,6 +653,79 @@ async function flushQueue(sessionKey: string, adapterId: string, cwd: string): P
 }
 
 
+export async function interjectMessage(opts: {
+  sessionKey: string;
+  adapterId: string;
+  cwd: string;
+  prompt: string;
+  content?: AmPromptContent[];
+  attachments?: AmDisplayAttachment[];
+}): Promise<boolean> {
+  const { sessionKey, adapterId, cwd, prompt, content, attachments } = opts;
+  const pair = `${sessionKey}:${adapterId}`;
+  const rawBoundSessionId = store.boundSessionByPair.get(pair);
+  const rawBoundView = rawBoundSessionId
+    ? store.sessions.find((v) => v.session?.id === rawBoundSessionId)
+    : null;
+  const boundSessionId =
+    rawBoundSessionId && rawBoundView?.session?.status === 'closed'
+      ? undefined
+      : rawBoundSessionId;
+  const adapter = store.adapters.find((a) => a.id === adapterId);
+  if (boundSessionId && sessionSupportsNativeSteering(rawBoundView, adapter)) {
+    try {
+      const steered = await steerSession(boundSessionId, {
+        prompt,
+        ...(content && content.length > 0 ? { content } : {}),
+        idleBehavior: 'promptRequired',
+      });
+      if (steered.outcome === 'injected' || steered.outcome === 'startedNewTurn') {
+        store.appendMessage(pair, {
+          role: 'user',
+          text: prompt,
+          ...(attachments && attachments.length ? { attachments } : {}),
+        });
+        void persistBinding(sessionKey, adapterId);
+        return true;
+      }
+      if (steered.outcome === 'promptRequired' && !store.busyPairs.has(pair)) {
+        return sendToExternalAgent({ sessionKey, adapterId, prompt, content, attachments, cwd });
+      }
+    } catch (error) {
+      store.reportError(error, '原生插话失败');
+      return false;
+    }
+  }
+
+  try {
+    await cancelAsk(pair);
+  } catch (error) {
+    console.warn('[agent-mesh] cancelAsk before interject failed:', error);
+  }
+  if (boundSessionId) {
+    try {
+      await cancelSession(boundSessionId);
+    } catch (error) {
+      store.reportError(error, '中断当前回合失败');
+    }
+  }
+  for (let attempt = 0; attempt < 40 && store.busyPairs.has(pair); attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  if (store.busyPairs.has(pair)) {
+    return false;
+  }
+  return sendToExternalAgent({
+    sessionKey,
+    adapterId,
+    prompt,
+    content,
+    attachments,
+    cwd,
+  });
+}
+
+
 export async function steerQueuedItem(opts: AmSteerOptions): Promise<void> {
   const { sessionKey, adapterId, cwd, itemId } = opts;
   const pair = `${sessionKey}:${adapterId}`;
@@ -649,74 +738,174 @@ export async function steerQueuedItem(opts: AmSteerOptions): Promise<void> {
   );
   store.notify();
 
-  const rawBoundSessionId = store.boundSessionByPair.get(pair);
-  const rawBoundView = rawBoundSessionId
-    ? store.sessions.find((v) => v.session?.id === rawBoundSessionId)
-    : null;
-  const boundSessionId =
-    rawBoundSessionId && rawBoundView?.session?.status === 'closed'
-      ? undefined
-      : rawBoundSessionId;
-  if (boundSessionId) {
-    try {
-      await cancelSession(boundSessionId);
-    } catch (error) {
-      store.reportError(error, '中断当前回合失败');
-    }
-  }
-  for (let attempt = 0; attempt < 40 && store.busyPairs.has(pair); attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 150));
-  }
-  if (store.busyPairs.has(pair)) {
-    store.queueByPair.set(pair, [item, ...(store.queueByPair.get(pair) || [])]);
-    store.notify();
-    return;
-  }
-  await sendToExternalAgent({
+  const delivered = await interjectMessage({
     sessionKey,
     adapterId,
+    cwd,
     prompt: item.text,
     content: item.content,
     attachments: item.attachments,
-    cwd,
   });
+  if (!delivered) {
+    store.queueByPair.set(pair, [item, ...(store.queueByPair.get(pair) || [])]);
+    store.notify();
+  }
+}
+
+
+export async function rewindConversationToMessage(opts: {
+  sessionKey: string;
+  adapterId: string;
+  messageId: string;
+  cursorId: string;
+}): Promise<string | null> {
+  const { sessionKey, adapterId, messageId, cursorId } = opts;
+  const pair = `${sessionKey}:${adapterId}`;
+  if (store.busyPairs.has(pair)) {
+    store.setError('当前回合仍在运行，请先停止后再回退对话。');
+    return null;
+  }
+  const boundSessionId = store.boundSessionByPair.get(pair);
+  if (!boundSessionId) {
+    store.setError('当前没有活跃的外部会话，无法回退。');
+    return null;
+  }
+  const list = store.messagesByPair.get(pair) || [];
+  const { kept, target } = sliceMessagesBefore(list, messageId);
+  if (!target) return null;
+  try {
+    const res = await rewindSession(boundSessionId, cursorId);
+    if (res?.session) {
+      store.mergeSessionView(res.session);
+    }
+    store.messagesByPair.set(pair, kept);
+    store.planByPair.delete(pair);
+    store.noticesByPair.delete(pair);
+    store.notify();
+    await persistBinding(sessionKey, adapterId, { replaceMessages: true });
+    return target.text || '';
+  } catch (error) {
+    store.reportError(error, '回退对话失败');
+    return null;
+  }
+}
+
+
+export async function forkConversation(opts: {
+  sessionKey: string;
+  adapterId: string;
+  cwd: string;
+  cursorId?: string;
+}): Promise<string | null> {
+  const { sessionKey, adapterId, cwd, cursorId } = opts;
+  const pair = `${sessionKey}:${adapterId}`;
+  if (store.busyPairs.has(pair)) {
+    store.setError('当前回合仍在运行，请等待结束后再分叉对话。');
+    return null;
+  }
+  const boundSessionId = store.boundSessionByPair.get(pair);
+  if (!boundSessionId) {
+    store.setError('当前没有可分叉的外部会话。');
+    return null;
+  }
+  try {
+    const forked = await forkSession(boundSessionId, cursorId ? { cursorId } : {});
+    const newSessionView = forked.session;
+    if (!newSessionView?.session?.id) {
+      store.setError('分叉会话失败：未返回新会话。');
+      return null;
+    }
+    const newDshId = await createDshSession(cwd);
+    if (!newDshId) {
+      store.setError('分叉成功，但创建 DSH 会话窗口失败。');
+      return null;
+    }
+    const newPair = `${newDshId}:${adapterId}`;
+    const sourceMessages = (store.messagesByPair.get(pair) || []).map((m) => ({ ...m }));
+    store.mergeSessionView(newSessionView);
+    store.workspaceModeByKey.set(newDshId, newSessionView.workspaceMode || 'inherit');
+    store.targetBySession.set(newDshId, adapterId);
+    store.boundSessionByPair.set(newPair, newSessionView.session.id);
+    if (sourceMessages.length > 0) {
+      store.messagesByPair.set(newPair, sourceMessages);
+    }
+    syncTakeover();
+    store.notify();
+    openDshSession(newDshId, { adapterId, acpSessionId: newSessionView.session.id });
+    const title = `${store.bindings[sessionKey]?.title || displayAdapterName(adapterId)} (分支)`;
+    await persistBinding(newDshId, adapterId, {
+      acpSessionId: newSessionView.session.id,
+      title,
+      cwd: newSessionView.session.cwd || cwd,
+      workspaceMode: newSessionView.workspaceMode || 'inherit',
+      replaceMessages: true,
+    });
+    await renameDshSession(newDshId, title);
+    return newDshId;
+  } catch (error) {
+    store.reportError(error, '分叉对话失败');
+    return null;
+  }
 }
 
 
 export function openRightPane(options: AmRightPanePatch = {}): string {
   store.setRightPaneState(options);
-  const right = appCtx?.get?.('sidebarRight');
   const dshSessionId =
     options.dshSessionId ||
     store.splitSessionId ||
-    appCtx?.get?.('sessions')?.list?.getSnapshot?.()?.current ||
+    getSessionsService()?.list?.getSnapshot?.()?.current ||
     '';
   const params = {
     ...(dshSessionId ? { dshSessionId } : {}),
     ...(options.swarmId ? { swarmId: options.swarmId } : {}),
     ...(options.mode ? { mode: options.mode } : {}),
   };
-  try {
-    if (typeof right?.openTab === 'function') {
-      right.openTab(RIGHT_TAB_ID, { params });
-      return '';
-    }
-    if (dshSessionId && typeof right?.openTabIn === 'function') {
-      right.openTabIn(dshSessionId, RIGHT_TAB_ID, { params });
-      return '';
-    }
-    const betterSidebar = appCtx?.get?.('betterSidebar');
-    if (typeof betterSidebar?.openTab === 'function') {
+  const betterSidebar = getBetterSidebarService();
+  const right = getSidebarRightService();
+  let attempted = false;
+  let lastError: unknown = null;
+
+  const betterEnabled =
+    typeof betterSidebar?.isTabEnabled !== 'function' || betterSidebar.isTabEnabled('agent-mesh');
+  if (betterEnabled && typeof betterSidebar?.openTab === 'function') {
+    attempted = true;
+    try {
       betterSidebar.openTab(
         { type: 'agent-mesh', id: 'agent-mesh', title: '协同看板' },
         dshSessionId ? { sessionId: dshSessionId } : undefined,
       );
       return '';
+    } catch (error) {
+      lastError = error;
+      console.warn('[agent-mesh] betterSidebar.openTab failed, falling back:', error);
     }
-    return '当前界面没有可用的右侧面板。';
-  } catch (error) {
-    return describeError(error, '打开右侧面板失败');
   }
+
+  if (typeof right?.openTab === 'function') {
+    attempted = true;
+    try {
+      right.openTab(RIGHT_TAB_ID, { params });
+      return '';
+    } catch (error) {
+      lastError = error;
+      console.warn('[agent-mesh] sidebarRight.openTab failed, falling back:', error);
+    }
+  }
+
+  if (dshSessionId && typeof right?.openTabIn === 'function') {
+    attempted = true;
+    try {
+      right.openTabIn(dshSessionId, RIGHT_TAB_ID, { params });
+      return '';
+    } catch (error) {
+      lastError = error;
+      console.warn('[agent-mesh] sidebarRight.openTabIn failed:', error);
+    }
+  }
+
+  if (attempted) return describeError(lastError, '打开右侧面板失败');
+  return '当前界面没有可用的右侧面板。';
 }
 
 

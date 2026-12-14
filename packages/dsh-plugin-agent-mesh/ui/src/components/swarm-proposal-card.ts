@@ -67,6 +67,7 @@ function adapterOptions(adapters: AdapterDetailView[], current: string): Adapter
       enabled: true,
       command: '',
       args: [],
+      quotaSupport: 'unsupported',
     },
     ...adapters,
   ];

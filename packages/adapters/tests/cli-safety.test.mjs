@@ -69,3 +69,28 @@ test('profile install --apply fails closed when the DSH running state is unknown
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('profile install --apply skips pnpm install when dependencies already resolve, unless --force is passed', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-profile-cli-fast-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'node_modules', 'pkg-a'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'node_modules', 'pkg-a', 'package.json'),
+      JSON.stringify({ name: 'pkg-a', version: '1.0.0' }),
+    );
+    fs.writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({ dependencies: { 'pkg-a': '1.0.0' }, dsh: { profile: { bundles: ['pkg-a'] } } }),
+    );
+
+    const fast = runWithUnavailableProbe(['--dir', dir, '--apply']);
+    assert.equal(fast.status, 0, 'already-installed profile must short-circuit without needing DSH closed');
+    assert.match(fast.stdout, /skipped pnpm install/);
+
+    const forced = runWithUnavailableProbe(['--dir', dir, '--apply', '--force']);
+    assert.equal(forced.status, 1, '--force must still enforce the DSH running-state gate');
+    assert.match(forced.stderr, /probe returned "unknown"/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -3,8 +3,7 @@
  * Moved verbatim from the former single-file panel client; behaviour is unchanged.
  */
 import type { AmProjectFile, AmProjectFileList, AmPromptCapabilities, AmPromptContent } from './ui-models.js';
-import { apiJson } from './api.js';
-import { store } from './store.js';
+import { apiJson, describeError } from './api.js';
 import type { AmAttachment, AmPromptBuildResult, AmToolContentSummary } from './ui-composer-types.js';
 
 export const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -81,15 +80,22 @@ export function formatMention(relPath: string): string {
 }
 
 
-export async function searchProjectFiles(cwd: string, query: string): Promise<AmProjectFile[]> {
-  if (!cwd) return [];
+export interface AmProjectFileSearchResult {
+  files: AmProjectFile[];
+  error?: string;
+}
+
+export async function searchProjectFiles(
+  cwd: string,
+  query: string,
+): Promise<AmProjectFileSearchResult> {
+  if (!cwd) return { files: [] };
   try {
     const params = new URLSearchParams({ cwd, q: query || '', limit: '20' });
     const data = await apiJson<AmProjectFileList>(`/agent-mesh/api/files?${params.toString()}`);
-    return Array.isArray(data.files) ? data.files : [];
+    return { files: Array.isArray(data.files) ? data.files : [] };
   } catch (error) {
-    store.reportError(error, '搜索项目文件失败');
-    return [];
+    return { files: [], error: describeError(error, '搜索项目文件失败') };
   }
 }
 

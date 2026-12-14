@@ -3,7 +3,7 @@
  * the MeshStore contract the panel is built on.
  * Backend DTOs are re-exported from ./contracts.js, never copied.
  */
-import type { AcpPermissionPolicy, AdapterCapabilitySnapshot, AdapterDetailView, AgentMeshSettings, ManagedAcpSession, ManagedAcpSessionStatus, MeshSessionView, PendingPermissionView, RecoveredSwarmView, SessionBindingSummary, SwarmBudget, SwarmInboxView, SwarmPermission, SwarmProposalUpdateInput, SwarmWorkspaceMode, SwarmDetailView, SwarmMemberRecord, SwarmRecord } from './contracts.js';
+import type { AcpPermissionPolicy, AdapterCapabilitySnapshot, AdapterDetailView, AdapterQuotaSnapshot, AgentMeshSettings, ManagedAcpSession, ManagedAcpSessionStatus, MeshSessionView, PendingPermissionView, RecoveredSwarmView, SessionBindingSummary, SwarmBudget, SwarmInboxView, SwarmPermission, SwarmProposalUpdateInput, SwarmWorkspaceMode, SwarmDetailView, SwarmMemberRecord, SwarmRecord } from './contracts.js';
 import type { AmChatMessage, AmDisplayAttachment, AmFeedItem, AmMessageSegment, AmNotice, AmQueueItem, AmRightPanePatch, AmSessionActivity, AmSwarmDraft, AmSwarmDraftSlot } from './ui-composer-types.js';
 import type { AgentMeshAdapterOverride, AmAvailableCommand, AmMemberHistoryView, AmMemberVersionTranscript, AmPairStats, AmPlanEntry, AmProbeReport, AmPromptContent, AmSkillSyncInspectionReport, AmStateSnapshot, AmSwarmEvent, AmSwarmStartInput, AmTokenTotals, AmTurnEvent, AmUsageSnapshot } from './ui-models.js';
 
@@ -272,6 +272,7 @@ export interface AmSidebarRightService {
 export interface AmSidebarRightTabRegistration {
   id: string;
   kind?: string;
+  keepMounted?: boolean;
   patterns?: string[];
   priority?: string;
   canOpen?: () => boolean;
@@ -311,6 +312,7 @@ export interface AmBetterSidebarService {
     target?: { sessionId: string },
   ) => void;
   registerTab?: (tab: AmBetterSidebarTabRegistration) => unknown;
+  isTabEnabled?: (id: string) => boolean;
   [key: string]: unknown;
 }
 
@@ -399,6 +401,7 @@ export interface AmDecorateContext {
     (id: 'workspaces'): AmWorkspacesService | undefined;
     (id: 'uiWorkspace'): AmUiWorkspaceService | undefined;
     (id: 'layout'): AmLayoutService | undefined;
+    (id: 'sidebarRight'): AmSidebarRightService | undefined;
     (id: 'sidebarRightTabs'): AmSidebarRightTabsService | undefined;
     (id: 'betterSidebar'): AmBetterSidebarService | undefined;
     (id: string): unknown;
@@ -407,6 +410,8 @@ export interface AmDecorateContext {
   workspaces?: AmWorkspacesService;
   uiWorkspace?: AmUiWorkspaceService;
   layout?: AmLayoutService;
+  sidebarRight?: AmSidebarRightService;
+  betterSidebar?: AmBetterSidebarService;
   slots?: AmSlotRegistry;
   effect?: (fn: () => unknown, label?: string) => unknown;
   [key: string]: unknown;
@@ -452,6 +457,7 @@ export interface AmAdapterOverridePatch {
 
 /** `POST /config` body: a full settings object or a partial override patch. */
 export interface AmSettingsPayload {
+  interactiveWarmMode?: AgentMeshSettings['interactiveWarmMode'];
   defaultPermissionPolicy?: AcpPermissionPolicy;
   defaultWorkspaceMode?: AmWorkspaceMode;
   defaultCwd?: string;
@@ -502,6 +508,7 @@ export interface AmSwarmMemberFocus {
 
 export interface AmServerEvent {
   type: string;
+  startup?: AmStateSnapshot['startup'];
   adapters?: AdapterDetailView[];
   settings?: AgentMeshSettings;
   sessions?: MeshSessionView[];
@@ -515,6 +522,9 @@ export interface AmServerEvent {
   approvalId?: string;
   adapterId?: string;
   capabilities?: AdapterCapabilitySnapshot;
+  quota?: AdapterQuotaSnapshot;
+  requestKey?: string;
+  reused?: boolean;
   sessionId?: string;
   status?: ManagedAcpSessionStatus;
   event?: AmTurnEvent;
@@ -532,6 +542,8 @@ export interface AmServerEvent {
 /* ------------------------------------------------------------------ */
 
 export interface MeshStore {
+  startup?: AmStateSnapshot['startup'];
+  startupReceivedAt?: number;
   adapters: AdapterDetailView[];
   settings: AgentMeshSettings | null;
   sessions: MeshSessionView[];
@@ -663,6 +675,8 @@ export interface MeshStore {
   appendSessionFeed(sessionId: string, te: AmTurnEvent): void;
   hydrateTranscripts(): Promise<void>;
   ensureTranscript(pair: string): void;
+  transcriptReady(id: string, adapterId: string): boolean;
+  restoreBeforeSend(id: string, adapterId: string): Promise<boolean>;
   loadSessionHistory(sessionId: string): Promise<void>;
   selectedMemberVersion(swarmId: string, memberName: string): number;
   selectMemberVersion(swarmId: string, memberName: string, version: number): void;
@@ -710,6 +724,7 @@ export interface AmMessageInput {
 
 
 export interface AmBindingExtra {
+  metadataOnly?: boolean;
   title?: string;
   cwd?: string;
   workspaceMode?: AmWorkspaceMode;
@@ -718,6 +733,8 @@ export interface AmBindingExtra {
   reasoningEffort?: string;
   modeId?: string;
   permissionPolicy?: AcpPermissionPolicy;
+  /** Explicit flag to replace persisted transcript on disk (e.g. after rewind), even when empty. */
+  replaceMessages?: boolean;
 }
 
 

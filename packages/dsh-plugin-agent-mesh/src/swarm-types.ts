@@ -27,13 +27,15 @@ import type {
 } from '@agent-mesh/swarm';
 import type { ManagedWorktree } from '@agent-mesh/worktree-manager';
 
+import type { MeshSessionView } from './service-contracts.js';
 import type { SwarmInboxView } from './swarm-inbox.js';
+import type { SwarmMetrics } from './swarm-metrics.js';
 import type { WorktreeGateReport } from './worktree-gate.js';
 
 /** Shared state/event/request contracts and tuning constants of the swarm layer. */
 
 export const SWARM_MCP_SERVER_NAME = 'agent-mesh-swarm';
-export const SWARM_TOOL_TITLE_RE = /\bswarm_(status|post|read_board|spawn)\b/i;
+export const SWARM_TOOL_TITLE_RE = /\bswarm_(status|post|read_board|spawn|update_goal)\b/i;
 /** Host-native wait tools (e.g. DSH `wait_agent`) that cannot see Agent Mesh board wakes. */
 export const HOST_WAIT_TOOL_RE = /\bwait(?:[_ ]+for)?[_ ]+agents?\b/i;
 /**
@@ -58,6 +60,8 @@ export interface SwarmSlotPreference {
 }
 
 export interface SwarmStartInput {
+  /** DSH chat that saved the opening prompt before starting this swarm. */
+  conversationId?: string;
   /** Mesh session id of the existing entry conversation that becomes the coordinator. */
   coordinatorSessionId?: string;
   /** Optional adapter id used to auto-spawn a fresh coordinator session when coordinatorSessionId is omitted. */
@@ -89,6 +93,8 @@ export interface SwarmStartInput {
 
 export interface SwarmHostPostInput {
   body: string;
+  /** Only the main conversation composer mirrors its prompt into the bound transcript. */
+  fromConversation?: boolean;
   kind?: SwarmPostKind;
   mentions?: string[];
   priority?: SwarmPriority;
@@ -244,6 +250,8 @@ export interface SwarmPauseResult {
 }
 
 export interface SwarmDetailView {
+  /** Live observation only; never replay or persist these transient phases. */
+  memberPhases?: Record<string, MeshSessionView['phase'] | 'parked' | 'unbound' | 'missing' | 'starting'>;
   swarm: SwarmRecord;
   members: SwarmMemberRecord[];
   edges: SwarmLoopEdge[];
@@ -319,6 +327,7 @@ export type SwarmEvent =
   | {
       type: 'swarm_started';
       swarmId: string;
+      memberPhases?: SwarmDetailView['memberPhases'];
       swarm: SwarmRecord;
       /** Appended so a client can render the roster without refetching the swarm. */
       members: SwarmMemberRecord[];
@@ -379,6 +388,7 @@ export type SwarmEvent =
       timestamp: string;
     }
   | { type: 'swarm_autonomy'; swarmId: string; swarm: SwarmRecord; timestamp: string }
+  | { type: 'swarm_goal'; swarmId: string; swarm: SwarmRecord; timestamp: string }
   | {
       type: 'swarm_member_rollover';
       swarmId: string;
@@ -397,6 +407,7 @@ export type SwarmEvent =
     };
 
 export interface TokenRecord {
+  initialTools?: 'readonly-coordinator' | 'readonly-worker' | 'none';
   swarmId: string | null;
   memberName: string | null;
   sessionId: string | null;
@@ -424,6 +435,7 @@ export interface SwarmWarmSlot {
 }
 
 export interface SwarmGateIntentCache {
+  reviewKey: string;
   rawKind: string;
   rawBody: string;
   rawMentions: string[];
@@ -440,6 +452,8 @@ export interface TrackedSlotPreference extends SwarmSlotPreference {
 
 export interface SwarmRuntime {
   id: string;
+  metrics: SwarmMetrics;
+  conversationId?: string;
   filePath: string;
   store: SwarmStore;
   projectRoot: string;
@@ -466,7 +480,7 @@ export interface SwarmRuntime {
   tokens: Set<string>;
   memberSessions: Map<string, string>;
   warmSlots: Map<string, SwarmWarmSlot>;
-  timers: Map<string, { timer: NodeJS.Timeout; due: number }>;
+  timers: Map<string, { timer: NodeJS.Timeout; due: number; scheduledAt: number }>;
   spawningMembers: Set<string>;
   inFlight: Set<string>;
   waitingToolCalls: Map<string, Set<string>>;
@@ -489,6 +503,9 @@ export interface SwarmRuntime {
   coldResumeArchivedSessions?: number;
   /** Members an explicit operator action may start a fresh ACP session for. Never automatic. */
   coldResumedMembers?: Set<string>;
+  /** Shared by operator resumes and board wakes, including pause rollback. */
+  coldStarts?: Map<string, Promise<SwarmColdMemberResumeResult>>;
+  coldAbort?: AbortController;
   /**
    * Members normalized from a pending proposal: their brief never reached the board before the
    * crash, so the explicit resume publishes it first (equivalent to the #3 approve-and-start path).

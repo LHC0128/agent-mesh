@@ -1,6 +1,6 @@
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
-import type { McpServer } from '@agent-mesh/acp-core';
+import { SwarmMetrics } from './swarm-metrics.js';
 import {
   SWARM_COORDINATOR_NAME,
   SwarmError,
@@ -202,6 +202,7 @@ export async function mountRecoveredSwarm(
   }
 
   const rt: SwarmRuntime = {
+    metrics: new SwarmMetrics(),
     id,
     filePath,
     store,
@@ -234,6 +235,8 @@ export async function mountRecoveredSwarm(
     pausingMembers: new Set(),
     gates: new Map(),
     coldResumedMembers: new Set(),
+    coldStarts: new Map(),
+    coldAbort: new AbortController(),
     coldResumePendingBriefs: new Set(),
     worktreeHealth: new Map(),
   };
@@ -268,6 +271,7 @@ export async function mountRecoveredSwarm(
     }
   }
 
+  if (host.isDisposed()) throw new SwarmError('STATE_CONFLICT', 'SwarmService has been disposed.');
   rt.coldResumedAt = host.timestamp();
   rt.coldResumeArchivedSessions = archivedSessions;
   host.runtimes.set(id, rt);
@@ -276,6 +280,7 @@ export async function mountRecoveredSwarm(
   host.emit({
     type: 'swarm_started',
     swarmId: id,
+    memberPhases: Object.fromEntries([...rt.coldResumedMembers ?? []].map((name) => [name, 'parked' as const])),
     swarm: store.readSwarmRecord(),
     members: store.listMembers(),
     budget: store.readBudget(),
@@ -325,6 +330,7 @@ async function releaseFailedResume(
   // Never leave a dead session id behind: the next operator resume starts from a clean slot.
   try {
     const current = rt.store.getMember(memberName);
+    if (current.state === 'killed') return;
     if (current.sessionId) await rt.store.setMemberSession(memberName, { sessionId: null });
     const parked = await rt.store.setMemberState(memberName, 'waiting', message);
     emitMember(host, rt, parked);
@@ -408,9 +414,6 @@ async function resumeColdMember(
       `Member "${memberName}" is ${known.state} and cannot be resumed by cold resume.`,
     );
   }
-  if (rt.spawningMembers.has(memberName)) {
-    throw new SwarmError('STATE_CONFLICT', `Member "${memberName}" is already starting a session.`);
-  }
   const member = rt.store.getMember(memberName);
   if (member.sessionId || rt.memberSessions.has(memberName)) {
     throw new SwarmError('STATE_CONFLICT', `Member "${memberName}" already has a live session.`);
@@ -421,7 +424,13 @@ async function resumeColdMember(
       `Member "${memberName}" is ${member.state}; only a parked (waiting) member can be resumed.`,
     );
   }
+  const checkOwnership = (): void => {
+    if (rt.closing || host.isDisposed() || rt.store.getMember(memberName).state === 'killed') {
+      throw new SwarmError('STATE_CONFLICT', `Resume of ${memberName} was cancelled.`);
+    }
+  };
   const health = await inspectWorktreeHealth(member, rt.projectRoot);
+  checkOwnership();
   if (health) {
     rt.worktreeHealth?.set(memberName, health);
     if (health.state !== 'ok') {
@@ -445,6 +454,7 @@ async function resumeColdMember(
   // A proposal's brief must reach the board before the session starts, so the first turn
   // carries the assignment through the normal delta path.
   await publishPendingBrief(host, rt, member);
+  checkOwnership();
   let baseUrl: string;
   try {
     baseUrl = await host.ensureGateway();
@@ -454,32 +464,32 @@ async function resumeColdMember(
       `Cannot resume "${memberName}": the swarm MCP gateway is unavailable: ${errorMessage(error)}`,
     );
   }
+  checkOwnership();
   const token = issueMemberToken(host, rt, memberName);
   let view: MeshSessionView | null = null;
-  rt.spawningMembers.add(memberName);
   try {
+    const started = performance.now();
     view = await host.service.spawnSession({
+      signal: rt.coldAbort?.signal,
       adapterId: member.adapterId,
       cwd: rt.projectRoot,
       workspaceMode: member.workspaceMode,
       ...(worktree ? { worktree } : {}),
       label: `swarm-${member.name}`,
       permissionPolicy: toAcpPermission(member.permission),
-      mcpServers: [createSwarmMcpServerEntry({ baseUrl, token }) as unknown as McpServer],
+      mcpServers: [createSwarmMcpServerEntry({ baseUrl, token, adapterId: member.adapterId })],
       metadata: { swarmId: rt.id, memberName: member.name, coldResume: true },
       // Model / reasoning effort are applied by the swarm itself, exactly like a rollover.
       applySessionPreferences: false,
     });
+    checkOwnership();
+    rt.metrics.recordStartup(member, performance.now() - started);
     const bound = await bindMemberSession(host, rt, member.name, { view, token });
+    checkOwnership();
     if (member.role === SWARM_COORDINATOR_NAME) rt.coordinatorSessionId = view.session.id;
     emitMember(host, rt, bound);
     scheduleBoardRefresh(host, rt);
     emitBudgetIfChanged(host, rt);
-    // Release the start guard first: scheduleWake defers while a member is still spawning.
-    rt.spawningMembers.delete(memberName);
-    // The board cursor was retained by the cold resume: only the unread tail is delivered.
-    if (bound.pendingWakeSeq > bound.deliveredSeq) scheduleWake(host, rt, member.name, 0);
-    host.notifyIdleChanged();
     return {
       swarmId: rt.id,
       member: bound,
@@ -493,20 +503,50 @@ async function resumeColdMember(
       'STATE_CONFLICT',
       `Failed to resume member "${memberName}": ${errorMessage(error)}`,
     );
-  } finally {
-    rt.spawningMembers.delete(memberName);
   }
 }
 
-/** Explicit per-member continue: the only path that may start a recovered member's ACP session. */
+/** Claim before the first await. Concurrent clicks and operator posts share one attempt. */
 export async function resumeRecoveredMember(
-  host: SwarmHost,
-  swarmId: string,
-  memberName: string,
+  host: SwarmHost, rt: SwarmRuntime, memberName: string, explicit = false,
 ): Promise<SwarmColdMemberResumeResult> {
-  const rt = host.runtimes.get(swarmId);
-  if (!rt) throw new SwarmError('NOT_FOUND', `Unknown swarm: ${swarmId}`);
-  return resumeColdMember(host, rt, memberName);
+  const starts = rt.coldStarts;
+  if (!starts || rt.closing || host.isDisposed() || rt.pausingMembers.has(memberName)) {
+    throw new SwarmError('STATE_CONFLICT', `Cannot resume ${memberName} now.`);
+  }
+  const pending = starts.get(memberName);
+  if (pending) return pending;
+  if (rt.spawningMembers.has(memberName)) {
+    throw new SwarmError('STATE_CONFLICT', `Member ${memberName} is already starting.`);
+  }
+  const unpause = explicit && rt.store.getMember(memberName).state === 'stopped';
+  rt.spawningMembers.add(memberName);
+  const attempt = Promise.resolve().then(async () => {
+    if (unpause) emitMember(host, rt, await rt.store.resumeMember(memberName));
+    try {
+      return await resumeColdMember(host, rt, memberName);
+    } catch (error) {
+      if (unpause && rt.store.getMember(memberName).state !== 'killed') {
+        try {
+          emitMember(host, rt, await rt.store.pauseMember(memberName));
+        } catch (restoreError) {
+          host.service.reportCleanupFailure('restore-cold-pause', restoreError);
+        }
+      }
+      throw error;
+    }
+  }).finally(() => {
+    starts.delete(memberName);
+    rt.spawningMembers.delete(memberName);
+    const current = rt.store.getMember(memberName);
+    if (current.sessionId && current.pendingWakeSeq > current.deliveredSeq) {
+      scheduleWake(host, rt, memberName, 0);
+    }
+    scheduleBoardRefresh(host, rt);
+    host.notifyIdleChanged();
+  });
+  starts.set(memberName, attempt);
+  return attempt;
 }
 
 /**
@@ -542,7 +582,7 @@ export async function resumeRecoveredTargets(
     }
     attempted.add(name);
     try {
-      await resumeColdMember(host, rt, name);
+      await resumeRecoveredMember(host, rt, name);
       kept.push(wake);
     } catch (error) {
       // The board message stays unread (pendingWakeSeq advanced by the post), so the next
@@ -556,4 +596,3 @@ export async function resumeRecoveredTargets(
   }
   return kept;
 }
-

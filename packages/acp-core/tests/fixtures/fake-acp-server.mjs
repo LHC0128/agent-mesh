@@ -3,15 +3,39 @@ import * as fs from 'node:fs';
 import { Readable, Writable } from 'node:stream';
 import { AgentSideConnection, PROTOCOL_VERSION, ndJsonStream } from '@agentclientprotocol/sdk';
 
-const stream = ndJsonStream(
+const rawStream = ndJsonStream(
   Writable.toWeb(process.stdout),
   Readable.toWeb(process.stdin),
 );
+let clientSupportsCursors = false;
+const stream = {
+  readable: rawStream.readable.pipeThrough(
+    new TransformStream({
+      transform(message, controller) {
+        if (message && message.method === 'initialize') {
+          clientSupportsCursors = Boolean(message.params?.clientCapabilities?.session?.cursors);
+        }
+        if (message && message.method === 'session/fork' && message.params?.cursorId) {
+          message.params._meta = {
+            ...(message.params._meta || {}),
+            __testCursorId: message.params.cursorId,
+          };
+        }
+        controller.enqueue(message);
+      },
+    }),
+  ),
+  writable: rawStream.writable,
+};
 
 const disableLoadSession = process.env.FAKE_ACP_DISABLE_LOAD_SESSION === '1';
 const failInitialize = process.env.FAKE_ACP_FAIL_INITIALIZE === '1';
 const hangInitialize = process.env.FAKE_ACP_HANG_INITIALIZE === '1';
 const failCloseSession = process.env.FAKE_ACP_FAIL_CLOSE_SESSION === '1';
+const enableSteering = process.env.FAKE_ACP_ENABLE_STEERING === '1';
+const enableFork = process.env.FAKE_ACP_ENABLE_FORK === '1';
+const enableCursors = process.env.FAKE_ACP_ENABLE_CURSORS === '1';
+const enableCommandHints = process.env.FAKE_ACP_COMMAND_HINTS === '1';
 const methodLog = process.env.FAKE_ACP_METHOD_LOG;
 const childPidFile = process.env.FAKE_ACP_CHILD_PID_FILE;
 const pidFile = process.env.FAKE_ACP_PID_FILE;
@@ -37,6 +61,7 @@ if (childPidFile) {
 }
 
 let sessionCounter = 0;
+let cursorCounter = 0;
 const sessions = new Map();
 const pendingTurns = new Map();
 
@@ -89,9 +114,14 @@ new AgentSideConnection(
         agentInfo: { name: 'fake-acp-agent', title: 'Fake ACP Agent', version: '0.1.0' },
         agentCapabilities: {
           loadSession: !disableLoadSession,
-          sessionCapabilities: { close: {}, list: {} },
+          sessionCapabilities: {
+            close: {},
+            list: {},
+            ...(enableFork ? { fork: {} } : {}),
+          },
           promptCapabilities: { image: false, embeddedContext: true },
         },
+        ...(enableSteering ? { _meta: { steering: { supported: true } } } : {}),
       };
     },
     async newSession(params) {
@@ -101,14 +131,21 @@ new AgentSideConnection(
       sessions.set(sessionId, state);
 
       setTimeout(() => {
+        const commands = enableCommandHints
+          ? [
+              { name: 'help', description: 'Show fake help', input: { hint: '[topic]' } },
+              { name: 'review', description: 'Run fake review' },
+              { name: '$fake-skill', description: 'Run fake dollar skill' },
+            ]
+          : [
+              { name: 'help', description: 'Show fake help' },
+              { name: 'review', description: 'Run fake review' },
+            ];
         void conn.sessionUpdate({
           sessionId,
           update: {
             sessionUpdate: 'available_commands_update',
-            availableCommands: [
-              { name: 'help', description: 'Show fake help' },
-              { name: 'review', description: 'Run fake review' },
-            ],
+            availableCommands: commands,
           },
         });
       }, 20);
@@ -168,6 +205,31 @@ new AgentSideConnection(
         configOptions: structuredClone(state.configOptions),
       };
     },
+    async unstable_forkSession(params) {
+      logMethod('session/fork');
+      if (!enableFork) {
+        throw new Error('session/fork is disabled');
+      }
+      const sourceId = params?.sessionId;
+      const source = sessions.get(sourceId);
+      if (!source) {
+        throw new Error(`Session not found: ${sourceId}`);
+      }
+      const forkedId = `fake-sess-${++sessionCounter}`;
+      const nextState = createDefaultSessionState(params?.cwd || source.cwd);
+      nextState.modes = structuredClone(source.modes);
+      nextState.models = structuredClone(source.models);
+      nextState.configOptions = structuredClone(source.configOptions);
+      sessions.set(forkedId, nextState);
+      const cursorId = params?._meta?.__testCursorId;
+      return {
+        sessionId: forkedId,
+        modes: structuredClone(nextState.modes),
+        models: structuredClone(nextState.models),
+        configOptions: structuredClone(nextState.configOptions),
+        _meta: cursorId ? { forkedFromCursor: cursorId } : null,
+      };
+    },
     async extMethod(method, params) {
       logMethod(method);
       if (method === 'session/set_model') {
@@ -176,6 +238,35 @@ new AgentSideConnection(
           state.models.currentModelId = params.modelId;
         }
         return {};
+      }
+      if (method === '_session/steering' && enableSteering) {
+        const sessionId = params?.sessionId;
+        const promptBlocks = Array.isArray(params?.prompt) ? params.prompt : [];
+        const textBlock = promptBlocks.find((b) => b && b.type === 'text');
+        const steeredText = textBlock && typeof textBlock.text === 'string' ? textBlock.text : '';
+        const pending = pendingTurns.get(sessionId);
+        if (!pending) {
+          if (params?._meta?.steering?.idleBehavior === 'promptRequired') {
+            return { outcome: 'promptRequired', reason: 'noRunningTurn' };
+          }
+          await conn.sessionUpdate({
+            sessionId,
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: `steered-new:${steeredText}` },
+            },
+          });
+          return { outcome: 'startedNewTurn' };
+        }
+        pending.steered.push(steeredText);
+        await conn.sessionUpdate({
+          sessionId,
+          update: {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: `steered:${steeredText}` },
+          },
+        });
+        return { outcome: 'injected' };
       }
       throw new Error(`Unsupported ext method: ${method}`);
     },
@@ -200,6 +291,18 @@ new AgentSideConnection(
         return { stopReason: 'end_turn' };
       }
 
+      if (enableCursors && clientSupportsCursors) {
+        const cursorId = `before-msg-${++cursorCounter}`;
+        await conn.sessionUpdate({
+          sessionId: params.sessionId,
+          update: {
+            sessionUpdate: 'cursor_update',
+            cursorId,
+            capabilities: { fork: {} },
+          },
+        });
+      }
+
       if (promptText.includes('SLOW_CANCEL')) {
         await conn.sessionUpdate({
           sessionId: params.sessionId,
@@ -209,11 +312,13 @@ new AgentSideConnection(
           },
         });
         return new Promise((resolve) => {
+          const steered = [];
           const timer = setTimeout(() => {
             pendingTurns.delete(params.sessionId);
             resolve({ stopReason: 'end_turn' });
           }, 5000);
           pendingTurns.set(params.sessionId, {
+            steered,
             cancel() {
               clearTimeout(timer);
               pendingTurns.delete(params.sessionId);

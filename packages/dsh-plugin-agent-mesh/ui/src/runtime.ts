@@ -14,6 +14,41 @@ export let React: ReactModule;
 
 let reactReady = false;
 
+export interface HostMarkdownTextProps {
+  text: string;
+  labels?: {
+    code?: {
+      copyLabel?: string;
+      copiedLabel?: string;
+      toolbarLabels?: {
+        codeLabel?: string;
+        wrapLabel?: string;
+        unwrapLabel?: string;
+      };
+    };
+    footnotes?: string;
+  };
+}
+
+export type HostMarkdownTextComponent = (props: HostMarkdownTextProps) => AmNode;
+
+let hostMarkdownText: HostMarkdownTextComponent | null = null;
+
+function isReactComponentType(value: unknown): value is HostMarkdownTextComponent {
+  return (
+    typeof value === 'function' ||
+    (typeof value === 'object' && value !== null && '$$typeof' in value)
+  );
+}
+
+export function setHostMarkdownText(value: unknown): void {
+  hostMarkdownText = isReactComponentType(value) ? value : null;
+}
+
+export function getHostMarkdownText(): HostMarkdownTextComponent | null {
+  return hostMarkdownText;
+}
+
 export function setReact(value: ReactModule): void {
   React = value;
   reactReady = true;

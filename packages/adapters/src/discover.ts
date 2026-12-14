@@ -42,6 +42,7 @@ export function discoverAdapter(
     ...(definition.advertisesSkillCommands !== undefined
       ? { advertisesSkillCommands: definition.advertisesSkillCommands }
       : {}),
+    quotaSupport: definition.quotaSupport ?? 'unsupported',
   };
 }
 

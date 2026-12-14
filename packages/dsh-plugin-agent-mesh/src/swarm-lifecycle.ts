@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
+import { SwarmMetrics } from './swarm-metrics.js';
 import { SWARM_COORDINATOR_NAME, SwarmError, SwarmStore, assertAutonomyMode } from '@agent-mesh/swarm';
+import { isGitWorktree } from '@agent-mesh/worktree-manager';
 
 import { toAcpPermission } from './permissions.js';
 import type { MeshSessionView } from './service.js';
@@ -46,6 +48,7 @@ export async function start(
   }
 
   let view: MeshSessionView | undefined;
+  const metrics = new SwarmMetrics();
   let autoSpawnedCoordinatorId: string | null = null;
 
   if (input.coordinatorSessionId?.trim()) {
@@ -62,8 +65,10 @@ export async function start(
     const policy =
       input.coordinatorPermissionPolicy ??
       toAcpPermission(input.permissionCeiling ?? 'workspace_full');
+    const started = performance.now();
     view = await host.service.spawnSession({
       adapterId: input.coordinatorAdapterId.trim(),
+      metadata: { swarmCoordinator: true },
       cwd: effectiveCwd,
       workspaceMode: 'inherit',
       permissionPolicy: policy,
@@ -73,6 +78,7 @@ export async function start(
         : {}),
       ...(input.coordinatorModeId ? { modeId: input.coordinatorModeId } : {}),
     });
+    metrics.recordStartup({ name: SWARM_COORDINATOR_NAME, role: 'coordinator' }, performance.now() - started);
     autoSpawnedCoordinatorId = view.session.id;
   } else {
     throw new Error('Swarm start requires either coordinatorSessionId or coordinatorAdapterId.');
@@ -160,11 +166,13 @@ export async function start(
   const slotPreferences = slots.map(toTrackedSlotPreference);
 
   const rt: SwarmRuntime = {
+    metrics,
     id: swarmId,
     filePath,
     store,
     projectRoot: view.session.cwd,
     coordinatorSessionId: view.session.id,
+    conversationId: input.conversationId,
     verifyCommands,
     verifyTimeoutMs,
     gateIntents: new Map(),
@@ -193,8 +201,11 @@ export async function start(
   host.runtimes.set(swarmId, rt);
 
   try {
+    // Worktree prewarm only makes sense inside a Git working tree. Outside one, probing once
+    // keeps every unassigned adapter from failing createWorktree and warning the operator.
+    const worktreesAvailable = await isGitWorktree(rt.projectRoot);
     // Fire and forget: the coordinator's first turn must never wait for worker processes.
-    startPrewarm(host, rt, allowedAdapters, slots);
+    startPrewarm(host, rt, allowedAdapters, slots, { worktreesAvailable });
     await attachCoordinator(host, rt, view);
 
     const posted = await rt.store.post({
@@ -204,6 +215,17 @@ export async function start(
       mentions: [SWARM_COORDINATOR_NAME],
     });
     const swarm = rt.store.readSwarmRecord();
+    // Bind before scheduling the first wake, even when the browser disconnects during startup.
+    if (input.conversationId) {
+      const binding = host.service.getBinding(input.conversationId);
+      const prompt = binding?.messages.at(-1);
+      if (binding?.adapterId !== view.session.adapterId || prompt?.role !== 'user' || prompt.text !== goal) {
+        throw new SwarmError('STATE_CONFLICT', '对话已变更或未保存，请刷新后重新发起协同。');
+      }
+      await host.service.upsertBinding(input.conversationId, {
+        adapterId: binding.adapterId, acpSessionId: view.session.id, cwd: swarm.projectId,
+      });
+    }
     host.emit({
       type: 'swarm_started',
       swarmId,
@@ -347,6 +369,7 @@ export async function shutdown(
   const rt = requireRuntime(host.runtimes, swarmId);
   if (rt.shutdownPromise) return rt.shutdownPromise;
   rt.closing = true;
+  rt.coldAbort?.abort();
   rt.shutdownPromise = performShutdown(host, rt);
   return rt.shutdownPromise;
 }
@@ -365,6 +388,7 @@ async function performShutdown(
     }),
 );
   await Promise.allSettled(Array.from(rt.turns));
+  if (rt.coldStarts) await Promise.allSettled(rt.coldStarts.values());
 
   const { restored, failures } = await restorePreferences(host, rt);
   rt.restores = [];

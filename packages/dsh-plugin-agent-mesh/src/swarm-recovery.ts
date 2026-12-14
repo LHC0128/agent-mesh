@@ -19,6 +19,7 @@ import type {
 const RECOVERED_SWARM_ID_RE = /^swarm_[0-9a-f]{16}$/;
 const RECOVERED_SWARM_FILE_RE = /^swarm_[0-9a-f]{16}.json$/;
 const MAX_RECOVERED_SWARM_FILES = 200;
+const RECOVERY_SCAN_CONCURRENCY = 8;
 /** Recovered-swarm scans hit disk; cache the projection briefly so UI polling stays cheap. */
 const RECOVERED_SWARM_CACHE_TTL_MS = 5_000;
 const RECOVERED_BOARD_MAX_LIMIT = 200;
@@ -101,13 +102,13 @@ export class SwarmRecoveryIndex {
       .sort()
       .slice(0, MAX_RECOVERED_SWARM_FILES);
     const views: RecoveredSwarmView[] = [];
-    for (const name of candidates) {
+    const inspect = async (name: string): Promise<void> => {
       const swarmId = name.slice(0, -'.json'.length);
-      if (this.runtimes.has(swarmId)) continue;
+      if (this.runtimes.has(swarmId)) return;
       const filePath = path.join(this.swarmDir, name);
       try {
-        const snapshot = (await SwarmStore.open({ filePath })).snapshot();
-        if (snapshot.swarm.status === 'closed') continue;
+        const snapshot = await SwarmStore.inspectInterrupted({ filePath });
+        if (!snapshot) return;
         views.push({
           swarmId,
           projectId: snapshot.swarm.projectId,
@@ -125,6 +126,9 @@ export class SwarmRecoveryIndex {
         // One corrupt/unreadable state file must not hide the other recoverable swarms.
         this.reportCleanupFailure('recover-swarm-scan', error);
       }
+    };
+    for (let i = 0; i < candidates.length; i += RECOVERY_SCAN_CONCURRENCY) {
+      await Promise.all(candidates.slice(i, i + RECOVERY_SCAN_CONCURRENCY).map(inspect));
     }
     views.sort(
       (a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.swarmId.localeCompare(b.swarmId),
@@ -144,17 +148,14 @@ export class SwarmRecoveryIndex {
     const query = this.recoveredBoardQuery(options);
     const live = this.runtimes.get(swarmId);
     if (live) return live.store.readBoard(query);
-    let store: SwarmStore;
     try {
-      store = await SwarmStore.open({ filePath: path.join(this.swarmDir, `${swarmId}.json`) });
+      const filePath = path.join(this.swarmDir, `${swarmId}.json`);
+      return await SwarmStore.inspectBoard({ filePath }, query);
     } catch (error) {
-      // Missing/corrupt recovery data is a read-only inspection miss, not a caller error. Note:
-      // SwarmStore.close() persists status=closed, which would erase the interrupted state, so the
-      // opened store is simply dropped (it holds no OS handles).
+      // The archive is loaded lazily. Report corruption there just like a broken state file.
       this.reportCleanupFailure('recover-swarm-board', error);
       return [];
     }
-    return store.readBoard(query);
   }
 
   private recoveredBoardQuery(options: RecoveredSwarmBoardOptions): {

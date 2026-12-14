@@ -409,6 +409,7 @@ export function displayAdapterName(id: string, title?: string): string {
   if (id === 'dsh') return 'DeepSeek Harness';
   if (id === 'codex') return 'Codex';
   if (id === 'claude') return 'Claude Code';
+  if (id === 'minimax') return 'MiniMax Code';
   return title || id;
 }
 

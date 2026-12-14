@@ -26,20 +26,55 @@ import { spawnAcpProcess, type AcpChildProcess } from './process.js';
 import type {
   AcpConnectionOptions,
   AcpDiagnosticListener,
+  AcpForkSessionResult,
   AcpLaunchSpec,
   AcpLoadSessionResult,
   AcpModelState,
   AcpNewSessionResult,
   AcpPermissionDecisionHandler,
   AcpPermissionPolicy,
+  AcpPromptContent,
   AcpPromptResult,
   AcpPromptTurnOptions,
   AcpPromptTurnResult,
   AcpSetConfigOptionResult,
   AcpSetModeResult,
+  AcpSteerOptions,
+  AcpSteerResult,
   AcpTurnEventListener,
   AcpTurnToolCall,
 } from './types.js';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isRawCursorSessionUpdate(
+  message: unknown,
+): message is { method: 'session/update'; params: SessionNotification } {
+  if (!isRecord(message) || message.method !== 'session/update') return false;
+  if (!isRecord(message.params)) return false;
+  const { sessionId, update } = message.params;
+  return (
+    typeof sessionId === 'string' &&
+    sessionId.length > 0 &&
+    isRecord(update) &&
+    update.sessionUpdate === 'cursor_update' &&
+    typeof update.cursorId === 'string' &&
+    update.cursorId.length > 0
+  );
+}
+
+function buildPromptBlocks(text: string, content?: AcpPromptContent[]): ContentBlock[] {
+  const promptBlocks = [
+    ...(text.trim() ? [{ type: 'text' as const, text }] : []),
+    ...(content ?? []),
+  ] as ContentBlock[];
+  if (promptBlocks.length === 0) {
+    promptBlocks.push({ type: 'text', text });
+  }
+  return promptBlocks;
+}
 
 const DEFAULT_RPC_TIMEOUT_MS = 25_000;
 
@@ -138,9 +173,37 @@ export class AcpConnection {
 
     const writable = Writable.toWeb(proc.child.stdin) as unknown as WritableStream<Uint8Array>;
     const readable = Readable.toWeb(proc.child.stdout) as unknown as ReadableStream<Uint8Array>;
-    const stream = ndJsonStream(writable, readable);
+    const rawStream = ndJsonStream(writable, readable);
 
     let instance: AcpConnection | undefined;
+
+    const dispatchSessionUpdate = (params: SessionNotification): void => {
+      if (options.onSessionUpdate) {
+        options.onSessionUpdate(params);
+      }
+      if (instance) {
+        for (const listener of instance.listeners) {
+          listener(params);
+        }
+        const event = normalizeSessionUpdate(params);
+        if (event) {
+          instance.emitTurnEvent(event);
+        }
+      }
+    };
+
+    const interceptedReadable = rawStream.readable.pipeThrough(
+      new TransformStream({
+        transform(message, controller) {
+          if (isRawCursorSessionUpdate(message)) {
+            dispatchSessionUpdate(message.params);
+            return;
+          }
+          controller.enqueue(message);
+        },
+      }),
+    );
+    const stream = { readable: interceptedReadable, writable: rawStream.writable };
 
     const clientHandler = (): Client => ({
       async requestPermission(params: RequestPermissionRequest): Promise<RequestPermissionResponse> {
@@ -188,18 +251,7 @@ export class AcpConnection {
         return response;
       },
       sessionUpdate(params: SessionNotification): void {
-        if (options.onSessionUpdate) {
-          options.onSessionUpdate(params);
-        }
-        if (instance) {
-          for (const listener of instance.listeners) {
-            listener(params);
-          }
-          const event = normalizeSessionUpdate(params);
-          if (event) {
-            instance.emitTurnEvent(event);
-          }
-        }
+        dispatchSessionUpdate(params);
       },
     });
 
@@ -258,6 +310,19 @@ export class AcpConnection {
     return this.initInfo;
   }
 
+  get initMeta(): Record<string, unknown> | null {
+    return (this.initInfo?._meta as Record<string, unknown> | null | undefined) ?? null;
+  }
+
+  get supportsNativeSteering(): boolean {
+    const steering = this.initMeta?.steering;
+    return isRecord(steering) && steering.supported === true;
+  }
+
+  get supportsFork(): boolean {
+    return Boolean(this.initInfo?.agentCapabilities?.sessionCapabilities?.fork);
+  }
+
   getPermissionPolicy(): AcpPermissionPolicy {
     return this.policy;
   }
@@ -282,11 +347,17 @@ export class AcpConnection {
   async initialize(
     clientInfo = { name: 'agent-mesh', version: AGENT_MESH_VERSION },
   ): Promise<InitializeResponse> {
+    const sessionCaps: Record<string, unknown> = {
+      notices: {},
+      cursors: {},
+    };
     const response = await withTimeout(
       this.conn.initialize({
         protocolVersion: PROTOCOL_VERSION,
         clientInfo,
-        clientCapabilities: {},
+        clientCapabilities: {
+          session: sessionCaps,
+        },
       }),
       this.requestTimeoutMs,
       `${this.spec.id}.initialize`,
@@ -333,6 +404,97 @@ export class AcpConnection {
       models: maybeWithModels.models ?? null,
       configOptions: raw.configOptions ?? null,
       _meta: raw._meta ?? null,
+    };
+  }
+
+  async forkSession(
+    sessionId: string,
+    cwd = this.cwd,
+    options?: { mcpServers?: McpServer[]; cursorId?: string },
+  ): Promise<AcpForkSessionResult> {
+    if (!this.supportsFork) {
+      throw new Error(
+        `${this.spec.id} does not support session/fork (agentCapabilities.sessionCapabilities.fork is absent)`,
+      );
+    }
+    const mcpServers = options?.mcpServers ?? [];
+    const extConn = this.conn as unknown as {
+      unstable_forkSession?: (params: {
+        sessionId: string;
+        cwd: string;
+        mcpServers: McpServer[];
+      }) => Promise<Record<string, unknown>>;
+      extMethod?: (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    };
+    const raw = await withTimeout(
+      options?.cursorId
+        ? typeof extConn.extMethod === 'function'
+          ? extConn.extMethod('session/fork', {
+              sessionId,
+              cwd,
+              mcpServers,
+              cursorId: options.cursorId,
+            })
+          : Promise.reject(new Error(`${this.spec.id} does not support extMethod('session/fork')`))
+        : typeof extConn.unstable_forkSession === 'function'
+          ? extConn.unstable_forkSession({ sessionId, cwd, mcpServers })
+          : typeof extConn.extMethod === 'function'
+            ? extConn.extMethod('session/fork', { sessionId, cwd, mcpServers })
+            : Promise.reject(new Error(`${this.spec.id} does not support session/fork`)),
+      this.requestTimeoutMs,
+      `${this.spec.id}.session/fork`,
+    );
+    if (typeof raw?.sessionId !== 'string' || !raw.sessionId) {
+      throw new Error(`${this.spec.id}.session/fork returned no sessionId.`);
+    }
+    return {
+      sessionId: raw.sessionId,
+      modes: (raw.modes as AcpNewSessionResult['modes']) ?? null,
+      models: (raw.models as AcpModelState | null | undefined) ?? null,
+      configOptions: (raw.configOptions as AcpNewSessionResult['configOptions']) ?? null,
+      _meta: (raw._meta as Record<string, unknown> | null | undefined) ?? null,
+    };
+  }
+
+  async steer(
+    sessionId: string,
+    text: string,
+    options?: AcpSteerOptions,
+  ): Promise<AcpSteerResult> {
+    if (!this.supportsNativeSteering) {
+      throw new Error(
+        `${this.spec.id} does not support _session/steering (_meta.steering.supported !== true)`,
+      );
+    }
+    const extConn = this.conn as unknown as {
+      extMethod?: (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    };
+    if (typeof extConn.extMethod !== 'function') {
+      throw new Error(`${this.spec.id} connection does not expose extMethod for _session/steering`);
+    }
+    const blocks = buildPromptBlocks(text, options?.content);
+    const params: Record<string, unknown> = {
+      sessionId,
+      prompt: blocks,
+      ...(options?.idleBehavior ? { _meta: { steering: { idleBehavior: options.idleBehavior } } } : {}),
+    };
+    const raw = await withTimeout(
+      extConn.extMethod('_session/steering', params),
+      this.requestTimeoutMs,
+      `${this.spec.id}._session/steering`,
+    );
+    const outcome = raw?.outcome;
+    if (
+      outcome !== 'injected' &&
+      outcome !== 'startedNewTurn' &&
+      outcome !== 'promptRequired'
+    ) {
+      throw new Error(`${this.spec.id}._session/steering returned unexpected outcome: ${String(outcome)}`);
+    }
+    return {
+      outcome,
+      ...(typeof raw.reason === 'string' ? { reason: raw.reason } : {}),
+      _meta: (raw._meta as Record<string, unknown> | null | undefined) ?? null,
     };
   }
 
@@ -463,13 +625,7 @@ export class AcpConnection {
       signal.addEventListener('abort', onAbort, { once: true });
     }
 
-    const promptBlocks = [
-      ...(text.trim() ? [{ type: 'text' as const, text }] : []),
-      ...(options?.content ?? []),
-    ] as ContentBlock[];
-    if (promptBlocks.length === 0) {
-      promptBlocks.push({ type: 'text', text });
-    }
+    const promptBlocks = buildPromptBlocks(text, options?.content);
 
     try {
       const promptPromise = this.conn.prompt({

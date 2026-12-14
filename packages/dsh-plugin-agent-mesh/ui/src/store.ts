@@ -4,9 +4,12 @@
  */
 import type { AmServerEvent, AmSwarmActionResponse, AmSwarmSpawnResult, MeshStore } from './ui-types.js';
 import { apiJson, deleteBinding, describeError, sessionUrl } from './api.js';
+import { handleRuntimeEvent, setStartup } from './runtime-events.js';
+import { mergeObjectiveSnapshot, newerObjective } from './swarm-objective.js';
 import { clearBoundPairsForDsh, closeAcpSessionSafe, collectAcpSessionsForDsh, keepRowsVisible, markDshSessionTouched, persistBinding, pruneDeadBindings, resolveSessionCwd, syncTakeover } from './actions.js';
 import type { AmMemberVersionTranscript, AmProbeReport, AmSkillSyncInspectionReport, AmStateSnapshot, AmSwarmEvent, AmSwarmsResponse, AmTurnEvent } from './ui-models.js';
 import { swarmPermissionFromPolicy } from './config.js';
+import { readStoredAutonomyMode, writeStoredAutonomyMode } from './swarm-shared.js';
 import type { AmFeedInput, AmSessionActivity, AmSwarmDraftSlot } from './ui-composer-types.js';
 import { SSE_DOWN_TEXT } from './theme.js';
 import { pushStreamText } from './stream-reveal.js';
@@ -14,7 +17,11 @@ import { appCtx } from './host.js';
 import { displayAdapterName } from './marks.js';
 import { React } from './runtime.js';
 import { bindSkillCatalogNotifier } from './skill-catalog-state.js';
+import { bindQuotaStore, handleQuotaSseEvent } from './quota-state.js';
+import { attachCursorToLatestUserMessage } from './session-rewind.js';
 import { SWARM_COORDINATOR } from './swarm-shared.js';
+import { TranscriptLoader, mergeSavedTranscripts } from './transcript-loader.js';
+import { applyToolTurnEvent, trimTranscriptMessages } from './turn-tool-events.js';
 import type { ManagedAcpSession, MeshSessionView, RecoveredSwarmView, SessionBindingRecord, SwarmDetailView, SwarmInboxView, SwarmMemberRecord, SwarmProposalUpdateInput } from './contracts.js';
 
 function memberVersionKey(swarmId: string, memberName: string): string {
@@ -42,6 +49,41 @@ function findSwarmCoordinator(detail: SwarmDetailView): SwarmMemberRecord | null
     detail.members.find((member) => member.name === SWARM_COORDINATOR) ??
     null
   );
+}
+
+function mergeSwarmMembers(
+  existing: SwarmMemberRecord[],
+  incoming: SwarmMemberRecord[],
+): SwarmMemberRecord[] {
+  if (existing.length === 0) return incoming;
+  const byName = new Map<string, SwarmMemberRecord>();
+  const order: string[] = [];
+  for (const member of incoming) {
+    if (!member?.name) continue;
+    byName.set(member.name, member);
+    order.push(member.name);
+  }
+  for (const member of existing) {
+    if (!member?.name || byName.has(member.name)) continue;
+    byName.set(member.name, member);
+    order.push(member.name);
+  }
+  return order.map((name) => byName.get(name)!);
+}
+
+const transcripts = new TranscriptLoader();
+const feedReads = new Map<string, symbol>();
+
+function releaseSession(store: MeshStore, id: string): void {
+  feedReads.delete(id);
+  store.hydratedFeedSessions.delete(id);
+  store.commandsBySession.delete(id);
+  store.activityBySession.delete(id);
+  store.clearBoundSession(id);
+  // Keep the visible member feed until the swarm detaches. Never delete chat history.
+  if (!store.swarms.some((d) => d.members.some((m) => m.sessionId === id))) {
+    store.sessionFeedBySessionId.delete(id);
+  }
 }
 
 export const store: MeshStore = {
@@ -142,7 +184,7 @@ export const store: MeshStore = {
   },
 
   prewarmAgent(adapterId, cwd) {
-    if (!adapterId) return;
+    if (!adapterId || this.settings?.interactiveWarmMode === 'economy') return;
     const effectiveCwd = cwd || this.settings?.defaultCwd || '';
     if (!effectiveCwd) return;
     const adapter = this.adapters.find((a) => a.id === adapterId);
@@ -255,6 +297,10 @@ export const store: MeshStore = {
 
   release() {
     this.refCount = Math.max(0, this.refCount - 1);
+    if (!this.refCount) {
+      feedReads.clear();
+      transcripts.cancelPending();
+    }
     if (this.refCount === 0 && this.es) {
       this.es.close();
       this.es = null;
@@ -270,9 +316,17 @@ export const store: MeshStore = {
   },
 
   applySnapshot(data) {
+    if (data.startup) setStartup(this, data.startup);
     if (Array.isArray(data.adapters)) this.adapters = data.adapters;
-    if (data.settings) this.settings = data.settings;
+    if (data.settings) {
+      if (this.settings?.interactiveWarmMode !== data.settings.interactiveWarmMode) this.prewarmedAt.clear();
+      this.settings = data.settings;
+    }
     if (Array.isArray(data.sessions)) {
+      const live = new Set(data.sessions.filter((v) => v.session.status !== 'closed').map((v) => v.session.id));
+      for (const { session } of this.sessions) {
+        if (session.status !== 'closed' && !live.has(session.id)) releaseSession(this, session.id);
+      }
       this.sessions = data.sessions;
       this.sessionsLoaded = true;
     }
@@ -280,6 +334,7 @@ export const store: MeshStore = {
     if (data.inbox) this.inbox = data.inbox;
     if (Array.isArray(data.recovered)) this.recovered = data.recovered;
     if (data.bindings) {
+      transcripts.prune(data.bindings);
       this.bindings = data.bindings;
       for (const id of [...this.targetBySession.keys()]) {
         if (!this.bindings[id]) this.targetBySession.delete(id);
@@ -367,7 +422,7 @@ export const store: MeshStore = {
   async refreshSwarms() {
     try {
       const data = await apiJson<AmSwarmsResponse>('/agent-mesh/api/swarms');
-      this.swarms = data.swarms || [];
+      this.swarms = mergeObjectiveSnapshot(this.swarms, data.swarms || []);
       this.recovered = data.recovered || [];
       this.pruneSwarmFocus();
       this.notify();
@@ -460,6 +515,7 @@ export const store: MeshStore = {
       this.swarmDraftBySession.get(sessionId) || {
         active: false,
         permissionCeiling: 'workspace_full',
+        autonomyMode: readStoredAutonomyMode('supervised'),
         slots: [],
       }
     );
@@ -467,6 +523,9 @@ export const store: MeshStore = {
 
   setSwarmDraft(sessionId, patch) {
     if (!sessionId) return;
+    if (patch.autonomyMode) {
+      writeStoredAutonomyMode(patch.autonomyMode);
+    }
     const prev = this.getSwarmDraft(sessionId);
     this.swarmDraftBySession.set(sessionId, { ...prev, ...patch });
     this.notify();
@@ -652,8 +711,11 @@ export const store: MeshStore = {
           }
           pushStreamText(`feed:${sessionId}\u0000${created.id}`, created.text);
         }
-        if (next.length > 120) next.splice(0, next.length - 120);
-        this.sessionFeedBySessionId.set(sessionId, next);
+        if (next.length > 120) {
+          this.sessionFeedBySessionId.set(sessionId, trimTranscriptMessages(next, 120));
+        } else {
+          this.sessionFeedBySessionId.set(sessionId, next);
+        }
       }
       this.scheduleNotify();
     };
@@ -662,38 +724,32 @@ export const store: MeshStore = {
       pushItem({ role: 'thought', text: te.text, streaming: true });
     } else if (te.type === 'text_delta') {
       pushItem({ role: 'assistant', text: te.text, streaming: true });
-    } else if (te.type === 'tool_call') {
-      pushItem({
-        role: 'tool',
-        text: te.title || te.kind || '工具调用',
-        toolCallId: te.toolCallId,
-        status: te.status,
-        kind: te.kind,
-        ...(te.content ? { content: te.content } : {}),
+    } else if (
+      te.type === 'tool_call' ||
+      te.type === 'tool_update' ||
+      te.type === 'permission_requested' ||
+      te.type === 'permission_decided'
+    ) {
+      const next = applyToolTurnEvent(list, te, {
+        createId: () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        maxItems: 120,
       });
-    } else if (te.type === 'tool_update') {
-      const idx = list.findIndex((m) => m.role === 'tool' && m.toolCallId === te.toolCallId);
-      if (idx >= 0) {
-        const next = [...list];
-        next[idx] = {
-          ...next[idx],
-          ...(te.title ? { text: te.title } : {}),
-          ...(te.status ? { status: te.status } : {}),
-          ...(te.content ? { content: te.content } : {}),
-        };
+      if (next) {
         this.sessionFeedBySessionId.set(sessionId, next);
         this.scheduleNotify();
       }
-    } else if (te.type === 'permission_requested') {
-      pushItem({ role: 'tool', text: `等待授权：${te.title}`, status: 'pending' });
     }
   },
 
   async loadSessionHistory(sessionId) {
-    if (!sessionId || this.hydratedFeedSessions.has(sessionId)) return;
-    this.hydratedFeedSessions.add(sessionId);
+    if (!sessionId || this.hydratedFeedSessions.has(sessionId) || feedReads.has(sessionId)) return;
+    const request = Symbol();
+    feedReads.set(sessionId, request);
+    const before = this.activityBySession.get(sessionId);
     try {
       const view = await apiJson<MeshSessionView>(sessionUrl(sessionId, ''));
+      if (feedReads.get(sessionId) !== request) return;
+      const unchanged = before === this.activityBySession.get(sessionId);
       const events = view?.session?.recentEvents;
       if (
         Array.isArray(events) &&
@@ -701,17 +757,20 @@ export const store: MeshStore = {
         (this.sessionFeedBySessionId.get(sessionId)?.length || 0) === 0
       ) {
         for (const te of events) {
-          this.trackActivity(sessionId, te);
+          if (unchanged) this.trackActivity(sessionId, te);
           this.appendSessionFeed(sessionId, te);
         }
       }
-      if (view?.session?.plan && Array.isArray(view.session.plan)) {
+      if (unchanged && Array.isArray(view?.session?.plan)) {
         const prev = this.activityBySession.get(sessionId) || {};
         this.activityBySession.set(sessionId, { ...prev, plan: view.session.plan });
       }
+      this.hydratedFeedSessions.add(sessionId);
       this.notify();
-    } catch {
-      this.hydratedFeedSessions.delete(sessionId);
+    } catch (error) {
+      if (feedReads.get(sessionId) === request) console.warn('[agent-mesh] member history unavailable:', error);
+    } finally {
+      if (feedReads.get(sessionId) === request) feedReads.delete(sessionId);
     }
   },
 
@@ -786,11 +845,7 @@ export const store: MeshStore = {
     }
   },
 
-  /**
-   * Every state snapshot is lite, and lite strips binding messages. A page that was reloaded or
-   * reopened therefore starts with no transcript in memory while the conversation still sits on
-   * disk. Pulls the saved transcripts once so the pairs that have none can be restored.
-   */
+  /** Full restore is retained for legacy snapshots without version metadata. */
   hydrateTranscripts() {
     if (this.transcriptsLoaded) return Promise.resolve();
     if (this.transcriptsLoading) return this.transcriptsLoading;
@@ -799,7 +854,10 @@ export const store: MeshStore = {
         const data = await apiJson<{ bindings?: Record<string, SessionBindingRecord> }>(
           '/agent-mesh/api/bindings',
         );
-        if (mergeSavedTranscripts(this, data.bindings || {})) this.notify();
+        if (mergeSavedTranscripts(this, data.bindings || {})) {
+          keepRowsVisible();
+          this.notify();
+        }
         this.transcriptsLoaded = true;
       } catch (error) {
         // Stays retryable: the next opened conversation asks again, and the pane keeps whatever
@@ -813,15 +871,31 @@ export const store: MeshStore = {
     return run;
   },
 
-  /** Restores one empty conversation from disk; a DSH-native session has no saved transcript. */
+  transcriptReady(id, adapterId) {
+    const binding = this.bindings[id];
+    return !binding || binding.adapterId !== adapterId ||
+      Boolean(this.messagesByPair.get(`${id}:${adapterId}`)?.some((m) => m.role === 'user')) ||
+      (binding.updatedAt ? transcripts.ready(this, id) : this.transcriptsLoaded);
+  },
+
+  async restoreBeforeSend(id, adapterId) {
+    const binding = this.bindings[id];
+    if (!binding || binding.adapterId !== adapterId) return false;
+    if (!binding.updatedAt) {
+      await this.hydrateTranscripts();
+      return this.transcriptsLoaded && this.bindings[id]?.adapterId === adapterId;
+    }
+    await transcripts.load(this, id);
+    return transcripts.ready(this, id) && this.bindings[id]?.adapterId === adapterId;
+  },
+
   ensureTranscript(pair) {
-    if (!pair) return;
-    const split = pair.lastIndexOf(':');
-    const dshSessionId = split > 0 ? pair.slice(0, split) : '';
-    if (!dshSessionId || !this.isExternal(dshSessionId)) return;
-    if ((this.messagesByPair.get(pair)?.length ?? 0) > 0) return;
-    if (this.transcriptsLoaded) return;
-    void this.hydrateTranscripts();
+    const id = pair.slice(0, pair.lastIndexOf(':'));
+    const binding = this.bindings[id];
+    if (!binding || pair !== `${id}:${binding.adapterId}` || !this.isExternal(id)) return;
+    if (this.messagesByPair.get(pair)?.some((m) => m.role === 'user')) return;
+    if (binding.updatedAt) void transcripts.load(this, id);
+    else void this.hydrateTranscripts();
   },
 
   upsertSwarm(detail) {
@@ -832,7 +906,7 @@ export const store: MeshStore = {
       return;
     }
     const next = this.swarms.slice();
-    next[index] = detail;
+    next[index] = { ...detail, swarm: newerObjective(detail.swarm, next[index]?.swarm) };
     this.swarms = next;
   },
 
@@ -867,12 +941,15 @@ export const store: MeshStore = {
     const entry = this.swarms.find((item) => item.swarm.id === swarmId);
     if (ev.type === 'swarm_started') {
       // A cold-resumed mount carries its worktree diagnostics and zero-ACP marker; never drop
-      // them when the roster event replaces the inlined detail.
+      // them when the roster event replaces the inlined detail. Also merge already-known
+      // members by name so a late swarm_started frame cannot erase a member_state update.
       const coldResume = ev.coldResume ?? entry?.coldResume;
       const worktreeHealth = ev.worktreeHealth ?? entry?.worktreeHealth;
+      const mergedMembers = mergeSwarmMembers(entry?.members || [], ev.members || []);
       this.upsertSwarm({
         swarm: ev.swarm,
-        members: ev.members || [],
+        members: mergedMembers,
+        memberPhases: ev.memberPhases ?? entry?.memberPhases,
         budget: ev.budget,
         edges: entry?.edges || [],
         board: entry?.board || [],
@@ -888,7 +965,16 @@ export const store: MeshStore = {
     }
     if (!entry) return false;
 
-    if (ev.type === 'swarm_member_state') {
+    if (ev.type === 'swarm_turn' && ev.phase !== 'started') {
+      const sessionId = ev.sessionId ?? entry.members.find((m) => m.name === ev.memberName)?.sessionId;
+      if (sessionId) {
+        const feed = this.sessionFeedBySessionId.get(sessionId);
+        if (feed) this.sessionFeedBySessionId.set(sessionId, finishStream(feed));
+        const pair = this.findPairByBoundSession(sessionId);
+        const messages = pair && this.messagesByPair.get(pair);
+        if (pair && messages) this.messagesByPair.set(pair, finishStream(messages));
+      }
+    } else if (ev.type === 'swarm_member_state') {
       if (!this.patchSwarmMember(swarmId, ev.member)) return false;
     } else if (ev.type === 'swarm_member_rollover') {
       // A rollover changes the active version and rewrites the old archive: drop the pinned
@@ -908,8 +994,12 @@ export const store: MeshStore = {
         board: [...entry.board, ...added],
         swarm: { ...entry.swarm, boardHeadSeq: ev.boardHeadSeq ?? entry.swarm.boardHeadSeq },
       });
+    } else if (ev.type === 'swarm_goal') {
+      const swarm = newerObjective(entry.swarm, ev.swarm);
+      if (swarm === entry.swarm) return true;
+      this.patchSwarm(swarmId, { swarm });
     } else if (ev.type === 'swarm_autonomy') {
-      this.patchSwarm(swarmId, { swarm: ev.swarm });
+      this.patchSwarm(swarmId, { swarm: newerObjective(ev.swarm, entry.swarm) });
     } else if (ev.type === 'swarm_budget') {
       this.patchSwarm(swarmId, {
         budget: ev.budget,
@@ -1003,9 +1093,24 @@ export const store: MeshStore = {
             Array.isArray(ev.swarms) &&
             (ev.swarms.length === 0 || Array.isArray(ev.swarms[0]?.board));
           if (hasInlineSwarms) {
-            this.swarms = ev.swarms as SwarmDetailView[];
+            this.swarms = mergeObjectiveSnapshot(this.swarms, ev.swarms as SwarmDetailView[]);
           }
+          const previous = this.bindings;
           this.applySnapshot(ev as AmStateSnapshot);
+          const requests: Promise<void>[] = [];
+          for (const [id, binding] of Object.entries(ev.bindings ?? {})) {
+            if (!previous[id] || previous[id].updatedAt === binding.updatedAt) continue;
+            const live = this.messagesByPair.get(`${id}:${binding.adapterId}`);
+            if (!live?.length) continue;
+            const swarm = binding.acpSessionId && this.swarms.some((d) => d.coordinatorSessionId === binding.acpSessionId);
+            if (swarm || !live.some((m) => m.role === 'user')) requests.push(transcripts.load(this, id));
+          }
+          if (requests.length) {
+            const loading = Promise.all(requests).then(() => {
+              if (this.transcriptsLoading === loading) this.transcriptsLoading = null;
+            });
+            this.transcriptsLoading = loading;
+          }
           if (!hasInlineSwarms) void this.refreshSwarms();
           return;
         }
@@ -1016,21 +1121,17 @@ export const store: MeshStore = {
           this.scheduleNotify();
           return;
         }
+        if (handleQuotaSseEvent(ev, this)) return;
         if (ev.type === 'bindings_updated') {
           this.applySnapshot({ bindings: ev.bindings || {} });
           return;
         }
-        if (ev.type === 'approval_requested') {
-          if (!this.pendingApprovals.some((a) => a.id === ev.approval!.id)) {
-            this.pendingApprovals = [...this.pendingApprovals, ev.approval!];
-            this.scheduleNotify();
-          }
-          return;
-        }
-        if (ev.type === 'approval_resolved') {
-          this.pendingApprovals = this.pendingApprovals.filter(
-            (a) => a.id !== ev.approvalId,
-          );
+        if (handleRuntimeEvent(ev, this)) return;
+        if (ev.type === 'ask_bound' && ev.requestKey && ev.sessionId) {
+          if (ev.view) this.mergeSessionView(ev.view);
+          this.clearBoundSession(ev.sessionId);
+          this.boundSessionByPair.set(ev.requestKey, ev.sessionId);
+          this.syncSessionDerived();
           this.scheduleNotify();
           return;
         }
@@ -1055,8 +1156,7 @@ export const store: MeshStore = {
         ) {
           if (ev.view && this.mergeSessionView(ev.view)) {
             if (ev.type === 'session_closed') {
-              this.activityBySession.delete(ev.view.session.id);
-              this.clearBoundSession(ev.view.session.id);
+              releaseSession(this, ev.view.session.id);
             }
             this.syncSessionDerived();
             this.scheduleNotify();
@@ -1068,16 +1168,14 @@ export const store: MeshStore = {
           }
           const status = ev.type === 'session_closed' ? 'closed' : ev.status;
           if (ev.type === 'session_closed' && ev.sessionId) {
-            this.activityBySession.delete(ev.sessionId);
-            this.clearBoundSession(ev.sessionId);
+            releaseSession(this, ev.sessionId);
           }
           if (this.patchSession(ev.sessionId, { status })) this.scheduleNotify();
           else void this.refreshState();
           return;
         }
         if (ev.type === 'config_updated' && ev.settings) {
-          this.settings = ev.settings;
-          this.scheduleNotify();
+          this.applySnapshot({ settings: ev.settings });
           return;
         }
         if (ev.type === 'session_merged' || ev.type === 'config_updated') {
@@ -1118,6 +1216,7 @@ export const store: MeshStore = {
 
   appendMessage(pair, item) {
     const list = this.messagesByPair.get(pair) || [];
+    const wasEmpty = list.length === 0;
     const last = list[list.length - 1];
     if (
       last &&
@@ -1152,8 +1251,13 @@ export const store: MeshStore = {
         }
         pushStreamText(`chat:${pair}\u0000${created.id}`, created.text);
       }
-      if (next.length > 150) next.splice(0, next.length - 150);
-      this.messagesByPair.set(pair, next);
+      const capped = next.length > 150 ? trimTranscriptMessages(next, 150) : next;
+      this.messagesByPair.set(pair, capped);
+      if (wasEmpty) {
+        // Single owner of hero-to-active engagement: any send path that appends a session's
+        // first message exits the host's hero phase immediately without per-caller wiring.
+        keepRowsVisible();
+      }
     }
     this.scheduleNotify();
   },
@@ -1199,31 +1303,24 @@ export const store: MeshStore = {
       this.appendMessage(pair, { role: 'thought', text: te.text, streaming: true });
     } else if (te.type === 'text_delta') {
       this.appendMessage(pair, { role: 'assistant', text: te.text, streaming: true });
-    } else if (te.type === 'tool_call') {
-      this.appendMessage(pair, {
-        role: 'tool',
-        text: te.title as string,
-        toolCallId: te.toolCallId,
-        status: te.status,
-        kind: te.kind,
-        ...(te.content ? { content: te.content } : {}),
-      });
-    } else if (te.type === 'tool_update') {
+    } else if (
+      te.type === 'tool_call' ||
+      te.type === 'tool_update' ||
+      te.type === 'permission_requested' ||
+      te.type === 'permission_decided'
+    ) {
       const list = this.messagesByPair.get(pair) || [];
-      const index = list.findIndex((m) => m.role === 'tool' && m.toolCallId === te.toolCallId);
-      if (index >= 0) {
-        const next = [...list];
-        next[index] = {
-          ...next[index],
-          ...(te.title ? { text: te.title } : {}),
-          ...(te.status ? { status: te.status } : {}),
-          ...(te.content ? { content: te.content } : {}),
-        };
+      const wasEmpty = list.length === 0;
+      const next = applyToolTurnEvent(list, te, {
+        createId: () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        appendMissingUpdate: true,
+        maxItems: 150,
+      });
+      if (next) {
         this.messagesByPair.set(pair, next);
+        if (wasEmpty && next.length > 0) keepRowsVisible();
         this.scheduleNotify();
       }
-    } else if (te.type === 'permission_requested') {
-      this.appendMessage(pair, { role: 'tool', text: `等待授权：${te.title}`, status: 'pending' });
     } else if (te.type === 'usage') {
       this.usageByPair.set(pair, {
         used: te.used,
@@ -1252,6 +1349,16 @@ export const store: MeshStore = {
       this.scheduleNotify();
     } else if (te.type === 'config_update') {
       void this.refreshState();
+    } else if (te.type === 'cursor_update') {
+      const updated = attachCursorToLatestUserMessage(
+        this.messagesByPair.get(pair) || [],
+        te.cursorId,
+        te.capabilities,
+      );
+      if (updated) {
+        this.messagesByPair.set(pair, updated);
+        this.scheduleNotify();
+      }
     }
   },
 
@@ -1323,7 +1430,7 @@ export const store: MeshStore = {
     this.targetBySession.set(sessionId, adapterId);
     syncTakeover();
     this.notify();
-    this.prewarmAgent(adapterId, cwd);
+    if (this.getWorkspaceMode(sessionId) === 'inherit') this.prewarmAgent(adapterId, cwd);
     await persistBinding(sessionId, adapterId, {
       title: displayAdapterName(adapterId),
       cwd,
@@ -1335,33 +1442,14 @@ export const store: MeshStore = {
 
 // The discovered skill catalog keeps its own cache; a finished load repaints the panel here.
 bindSkillCatalogNotifier(() => store.notify());
+bindQuotaStore(store);
 
 
-/**
- * Merges the full records returned by the transcript endpoint into the pairs that have none.
- * A pair already carrying messages (a live turn in this page) always wins, so restoring never
- * rewinds the pane.
- */
-function mergeSavedTranscripts(
-  target: MeshStore,
-  records: Record<string, SessionBindingRecord>,
-): boolean {
-  let restored = false;
-  for (const [dshSessionId, record] of Object.entries(records)) {
-    const adapterId = record?.adapterId;
-    const messages = Array.isArray(record?.messages) ? record.messages : [];
-    if (!dshSessionId || !adapterId || messages.length === 0) continue;
-    const pair = `${dshSessionId}:${adapterId}`;
-    if ((target.messagesByPair.get(pair)?.length ?? 0) > 0) continue;
-    target.messagesByPair.set(
-      pair,
-      messages.map((message) => ({ ...message })),
-    );
-    restored = true;
-  }
-  return restored;
+
+
+function finishStream<T extends { streaming?: boolean }>(rows: T[]): T[] {
+  return rows.map((row) => row.streaming ? { ...row, streaming: false } : row);
 }
-
 
 function shallowEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;

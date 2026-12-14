@@ -1,0 +1,69 @@
+import { SWARM_COORDINATOR_NAME, SwarmError, type SwarmBoardMessage, type SwarmMemberRecord,
+  type SwarmPostInput, type SwarmReview } from './contracts.js';
+
+function invalid(reason: string): never {
+  throw new SwarmError('INVALID_REQUEST', reason);
+}
+
+/** The assignment post is the task ID. Each step consumes one exact, immutable predecessor. */
+export function resolveReview(
+  input: SwarmPostInput,
+  members: ReadonlyMap<string, SwarmMemberRecord>,
+  nextSeq: number,
+  read: (seq: number) => SwarmBoardMessage | null,
+  advanced: (seq: number) => boolean,
+): { review: SwarmReview; target: string } | undefined {
+  const { caller, reviewer, reviewAction, replyToSeq, artifactRef } = input;
+  if (reviewer === undefined && reviewAction === undefined && artifactRef === undefined) return;
+  if (!caller || input.joinGroup !== undefined || input.priority === 'urgent') {
+    invalid('Review handoffs require a member, normal priority and no join_group.');
+  }
+  const participant = (name: string) => {
+    const member = members.get(name);
+    if (!member || ['killed', 'stopped', 'failed', 'proposed'].includes(member.state)) {
+      throw new SwarmError('STATE_CONFLICT', `Review participant ${name} is unavailable.`);
+    }
+    return member;
+  };
+  participant(caller);
+  if (reviewer !== undefined) {
+    if (caller !== SWARM_COORDINATOR_NAME) throw new SwarmError('SCOPE_DENIED', 'Only coordinator assigns reviews.');
+    if (input.kind !== 'directive' || input.mentions?.length !== 1 || replyToSeq != null ||
+        reviewAction !== undefined || artifactRef !== undefined) {
+      invalid('Assign with kind=directive, one owner mention and reviewer only.');
+    }
+    const owner = input.mentions[0];
+    if (owner === reviewer || participant(owner).role !== 'worker' || participant(reviewer).role !== 'worker' ||
+        participant(reviewer).permission !== 'read_only') {
+      invalid('Choose distinct workers and a read_only reviewer.');
+    }
+    return { review: { taskSeq: nextSeq, owner, reviewer, action: 'assign' }, target: owner };
+  }
+  if (!replyToSeq || !Number.isSafeInteger(replyToSeq) || replyToSeq < 1 || input.mentions?.length) {
+    invalid('Use reply_to_seq of the current review step and omit mentions.');
+  }
+  const parent = read(replyToSeq);
+  const prior = parent?.review;
+  if (!parent || !prior || !parent.mentions.includes(caller) || prior.action === 'pass') {
+    throw new SwarmError('SCOPE_DENIED', 'Not your actionable review step.');
+  }
+  if (advanced(replyToSeq)) throw new SwarmError('CONFLICT', 'Review step already consumed.');
+  const { taskSeq, owner, reviewer: judge } = prior;
+  if (prior.action === 'assign' || prior.action === 'changes') {
+    if (caller !== owner || reviewAction !== 'submit' || input.kind !== 'review_request' ||
+        participant(judge).permission !== 'read_only' || typeof artifactRef !== 'string' ||
+        !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(artifactRef)) {
+      invalid('Owner must submit a review_request with a versioned artifact_ref (1–128 characters).');
+    }
+    if (artifactRef === prior.artifactRef) invalid('Resubmit a new revision after changes.');
+    return { review: { taskSeq, owner, reviewer: judge, action: 'submit', artifactRef }, target: judge };
+  }
+  if (prior.action !== 'submit' || caller !== judge || artifactRef !== undefined ||
+      !((reviewAction === 'pass' && input.kind === 'result') ||
+        (reviewAction === 'changes' && input.kind === 'handoff'))) {
+    invalid('Reviewer must use result/pass or handoff/changes for this submission.');
+  }
+  const target = reviewAction === 'pass' ? SWARM_COORDINATOR_NAME : owner;
+  participant(target);
+  return { review: { ...prior, action: reviewAction }, target };
+}

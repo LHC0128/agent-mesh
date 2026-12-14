@@ -1,0 +1,253 @@
+/**
+ * Pure reducer for ACP tool and permission turn events (`tool_call`, `tool_update`,
+ * `permission_requested`, `permission_decided`) shared across chat timelines, live
+ * swarm feeds, and archived history replays.
+ */
+import type { AmChatMessage } from './ui-composer-types.js';
+import type { AmTurnEvent } from './ui-models.js';
+
+const PERMISSION_PENDING_PREFIX = '等待授权：';
+const SYNTHETIC_PERMISSION_PREFIX = 'perm:';
+const TERMINAL_TOOL_STATUSES: ReadonlySet<string> = new Set(['completed', 'failed', 'error']);
+
+export type PermissionOutcomeKind = 'allowed' | 'rejected' | 'cancelled' | 'error';
+
+export interface ApplyToolTurnEventOptions {
+  createId: () => string;
+  appendMissingUpdate?: boolean;
+  maxItems?: number;
+}
+
+/** Removes the transient "等待授权：" prefix once a tool call leaves the pending-approval state. */
+export function stripPermissionPrefix(text: string): string {
+  return text.startsWith(PERMISSION_PENDING_PREFIX)
+    ? text.slice(PERMISSION_PENDING_PREFIX.length)
+    : text;
+}
+
+/** Classifies an ACP `permission_decided` outcome token into one of four display states. */
+export function classifyPermissionOutcome(outcome: string): PermissionOutcomeKind {
+  const raw = String(outcome || '').trim().toLowerCase();
+  if (raw === 'error') return 'error';
+  if (!raw || raw === 'cancelled' || raw === 'canceled' || raw === 'abort' || raw === 'aborted') {
+    return 'cancelled';
+  }
+  if (/(^|[_-])(reject|deny|denied|refuse|disallow|forbid|block)/.test(raw)) {
+    return 'rejected';
+  }
+  return 'allowed';
+}
+
+function findLastToolIndex(list: readonly AmChatMessage[], toolCallId?: string): number {
+  if (!toolCallId) return -1;
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const row = list[i];
+    if (row.role === 'tool' && row.toolCallId === toolCallId) return i;
+  }
+  return -1;
+}
+
+function findLastPendingPermissionIndex(list: readonly AmChatMessage[]): number {
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const row = list[i];
+    if (row.role === 'tool' && row.status === 'pending' && row.text.startsWith(PERMISSION_PENDING_PREFIX)) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function isSyntheticPermissionId(toolCallId?: string): boolean {
+  return Boolean(toolCallId && toolCallId.startsWith(SYNTHETIC_PERMISSION_PREFIX));
+}
+
+function isEvictableLowLevelMessage(row: {
+  role: string;
+  toolCallId?: string;
+  kind?: string;
+}): boolean {
+  if (row.role === 'thought') return true;
+  if (row.role === 'tool') return Boolean(row.toolCallId) || row.kind !== 'swarm_receipt';
+  return false;
+}
+
+/**
+ * Caps a transcript at `maxItems` while protecting earlier `user`, `assistant`, and `error`
+ * turns: the oldest low-level `thought`/`tool` records are dropped first, and only if the
+ * remaining messages still exceed `maxItems` are the oldest turns trimmed.
+ */
+export function trimTranscriptMessages<
+  T extends { role: string; toolCallId?: string; kind?: string },
+>(messages: readonly T[], maxItems: number): T[] {
+  if (maxItems <= 0) return [];
+  if (messages.length <= maxItems) return messages as T[];
+  let excess = messages.length - maxItems;
+  const kept: T[] = [];
+  for (const item of messages) {
+    if (excess > 0 && isEvictableLowLevelMessage(item)) {
+      excess -= 1;
+      continue;
+    }
+    kept.push(item);
+  }
+  return kept.length > maxItems ? kept.slice(kept.length - maxItems) : kept;
+}
+
+function appendRow(
+  list: readonly AmChatMessage[],
+  row: AmChatMessage,
+  maxItems?: number,
+): AmChatMessage[] {
+  const next = [...list, row];
+  return maxItems ? trimTranscriptMessages(next, maxItems) : next;
+}
+
+/**
+ * Applies a single tool/permission turn event to an existing message list, returning a new
+ * array when the list changed or `null` when the event is a no-op / unhandled type.
+ */
+export function applyToolTurnEvent(
+  list: readonly AmChatMessage[],
+  event: AmTurnEvent,
+  options: ApplyToolTurnEventOptions,
+): AmChatMessage[] | null {
+  if (event.type === 'tool_call') {
+    const idx = findLastToolIndex(list, event.toolCallId);
+    if (idx >= 0) {
+      const prev = list[idx];
+      const nextStatus = event.status ?? prev.status;
+      const keepPendingPrefix =
+        prev.status === 'pending' &&
+        prev.text.startsWith(PERMISSION_PENDING_PREFIX) &&
+        (!nextStatus || nextStatus === 'pending');
+      const rawTitle = event.title || stripPermissionPrefix(prev.text) || event.kind || '工具调用';
+      const nextText = keepPendingPrefix ? `${PERMISSION_PENDING_PREFIX}${rawTitle}` : rawTitle;
+      const next = [...list];
+      next[idx] = {
+        ...prev,
+        text: nextText,
+        ...(nextStatus ? { status: nextStatus } : {}),
+        ...(event.kind || prev.kind ? { kind: event.kind || prev.kind } : {}),
+        ...(event.content ? { content: event.content } : {}),
+      };
+      return next;
+    }
+    const id = options.createId();
+    return appendRow(
+      list,
+      {
+        id,
+        role: 'tool',
+        text: event.title || event.kind || '工具调用',
+        toolCallId: event.toolCallId || `tool:${id}`,
+        ...(event.status ? { status: event.status } : {}),
+        ...(event.kind ? { kind: event.kind } : {}),
+        ...(event.content ? { content: event.content } : {}),
+      },
+      options.maxItems,
+    );
+  }
+
+  if (event.type === 'tool_update') {
+    const idx = findLastToolIndex(list, event.toolCallId);
+    if (idx >= 0) {
+      const prev = list[idx];
+      const nextStatus = event.status ?? prev.status;
+      const nextText = event.title
+        ? event.title
+        : nextStatus && nextStatus !== 'pending'
+          ? stripPermissionPrefix(prev.text)
+          : prev.text;
+      const next = [...list];
+      next[idx] = {
+        ...prev,
+        text: nextText,
+        ...(event.status ? { status: event.status } : {}),
+        ...(event.content ? { content: event.content } : {}),
+      };
+      return next;
+    }
+    if (!options.appendMissingUpdate) return null;
+    const id = options.createId();
+    return appendRow(
+      list,
+      {
+        id,
+        role: 'tool',
+        text: event.title || event.toolCallId || '工具调用',
+        toolCallId: event.toolCallId || `tool:${id}`,
+        ...(event.status ? { status: event.status } : {}),
+        ...(event.content ? { content: event.content } : {}),
+      },
+      options.maxItems,
+    );
+  }
+
+  if (event.type === 'permission_requested') {
+    const idx = findLastToolIndex(list, event.toolCallId);
+    if (idx >= 0) {
+      const prev = list[idx];
+      const prevBase = stripPermissionPrefix(prev.text);
+      const baseTitle =
+        prevBase && prevBase !== '工具调用'
+          ? prevBase
+          : event.title || prevBase || event.kind || '工具调用';
+      const nextKind = prev.kind || event.kind;
+      const next = [...list];
+      next[idx] = {
+        ...prev,
+        text: `${PERMISSION_PENDING_PREFIX}${baseTitle}`,
+        status: 'pending',
+        ...(nextKind ? { kind: nextKind } : {}),
+      };
+      return next;
+    }
+    const id = options.createId();
+    const toolCallId = event.toolCallId || `${SYNTHETIC_PERMISSION_PREFIX}${id}`;
+    const baseTitle = event.title || event.kind || '工具调用';
+    return appendRow(
+      list,
+      {
+        id,
+        role: 'tool',
+        toolCallId,
+        text: `${PERMISSION_PENDING_PREFIX}${baseTitle}`,
+        status: 'pending',
+        kind: event.kind || 'permission',
+      },
+      options.maxItems,
+    );
+  }
+
+  if (event.type === 'permission_decided') {
+    let idx = findLastToolIndex(list, event.toolCallId);
+    if (idx < 0 && !event.toolCallId) {
+      idx = findLastPendingPermissionIndex(list);
+    }
+    if (idx < 0) return null;
+    const prev = list[idx];
+    const baseTitle = stripPermissionPrefix(prev.text) || '工具调用';
+    const decision = classifyPermissionOutcome(event.outcome);
+    const next = [...list];
+    if (decision === 'allowed') {
+      const nextStatus =
+        prev.status && TERMINAL_TOOL_STATUSES.has(prev.status)
+          ? prev.status
+          : isSyntheticPermissionId(prev.toolCallId)
+            ? 'completed'
+            : 'in_progress';
+      next[idx] = { ...prev, text: baseTitle, status: nextStatus };
+      return next;
+    }
+    const prefix =
+      decision === 'rejected'
+        ? '已拒绝授权：'
+        : decision === 'cancelled'
+          ? '已取消授权：'
+          : '授权异常：';
+    next[idx] = { ...prev, text: `${prefix}${baseTitle}`, status: 'failed' };
+    return next;
+  }
+
+  return null;
+}

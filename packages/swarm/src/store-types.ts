@@ -31,18 +31,8 @@ export interface SwarmBoardLogEntry {
   intent?: SwarmIntentRecord;
 }
 
-/** Legacy single-file format. Read by `open()` and migrated to version 2 on the spot. */
-export interface SwarmStateFileV1 {
-  version: 1;
-  swarm: SwarmRecord;
-  members: SwarmMemberRecord[];
-  board: SwarmBoardMessage[];
-  edges: SwarmLoopEdge[];
-  intents: Record<string, { requestHash: string; result: unknown }>;
-}
-
-export interface SwarmStateFileV2 {
-  version: 2;
+export interface SwarmStateFileV3 {
+  version: 3;
   swarm: SwarmRecord;
   members: SwarmMemberRecord[];
   edges: SwarmLoopEdge[];

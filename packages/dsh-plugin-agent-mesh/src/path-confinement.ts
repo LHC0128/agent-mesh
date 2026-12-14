@@ -20,10 +20,16 @@ export function isWithinRoots(target: string, roots: readonly string[]): boolean
   return false;
 }
 
+export function isBroadRoot(resolvedPath: string): boolean {
+  if (resolvedPath === path.parse(resolvedPath).root) return true;
+  return path.relative(path.resolve(os.homedir()), resolvedPath) === '';
+}
+
 export function allowedProjectRoots(
   configFile: string | null | undefined,
   configuredDefaultCwd: string,
   sessions: readonly MeshSessionView[],
+  extraRoots: readonly string[] = [],
 ): string[] {
   const roots = [path.resolve(os.tmpdir())];
   if (configFile !== null && configFile !== undefined) {
@@ -35,6 +41,12 @@ export function allowedProjectRoots(
     if (view.session.cwd.trim()) roots.push(path.resolve(view.session.cwd));
     const worktreePath = view.worktree?.worktreePath;
     if (worktreePath?.trim()) roots.push(path.resolve(worktreePath));
+  }
+  for (const candidate of extraRoots) {
+    const trimmed = candidate.trim();
+    if (!trimmed) continue;
+    const resolved = path.resolve(trimmed);
+    if (!isBroadRoot(resolved)) roots.push(resolved);
   }
   return roots;
 }

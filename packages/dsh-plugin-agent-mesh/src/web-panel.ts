@@ -11,6 +11,7 @@ import {
 } from './service.js';
 import { buildSkillCatalogPayload } from './skill-catalog-view.js';
 import type { SwarmService } from './swarm-service.js';
+import { currentModelId } from './swarm-util.js';
 import { SwarmError } from '@agent-mesh/swarm';
 import {
   inspectSkillSync,
@@ -60,6 +61,7 @@ function buildStateSnapshot(service: AgentMeshService, options: { lite?: boolean
     settings: service.getSettings(),
     sessions: lite ? sessions.map(liteSessionView) : sessions,
     pendingApprovals: service.listPendingApprovals(),
+    startup: service.startupStats(),
     bindings,
     build: readBuildInfo(),
   };
@@ -69,16 +71,17 @@ function buildStateSnapshot(service: AgentMeshService, options: { lite?: boolean
  * Appends the session view to session lifecycle events, so a client can merge them instead of
  * refetching `/api/state`. Only additive: every existing field is kept.
  */
-function withSessionView(service: AgentMeshService, event: unknown): unknown {
-  const type = (event as { type?: unknown }).type;
-  if (type !== 'session_spawned' && type !== 'session_status' && type !== 'session_closed') {
-    return event;
+function withSessionView(service: AgentMeshService, event: MeshEvent): unknown {
+  let sessionId: string;
+  switch (event.type) {
+    case 'session_spawned': sessionId = event.session.id; break;
+    case 'approval_requested': sessionId = event.approval.sessionId; break;
+    case 'approval_resolved':
+    case 'session_status':
+    case 'session_closed':
+    case 'ask_bound': sessionId = event.sessionId; break;
+    default: return event;
   }
-  const sessionId =
-    type === 'session_spawned'
-      ? (event as { session?: { id?: string } }).session?.id
-      : (event as { sessionId?: string }).sessionId;
-  if (!sessionId) return event;
   const view = service.getSession(sessionId, { includeEvents: false });
   return view ? { ...(event as object), view: liteSessionView(view) } : event;
 }
@@ -428,7 +431,13 @@ export function registerDshWebPanel(
       }
 
       if (pathname === '/agent-mesh/api/bindings' && method === 'GET') {
-        sendJson(res, 200, { bindings: service.listBindings() });
+        const id = url.searchParams.get('id');
+        if (id === null) {
+          sendJson(res, 200, { bindings: service.listBindings() });
+        } else {
+          const record = service.getBinding(id);
+          sendJson(res, 200, { bindings: record ? { [id]: record } : {} });
+        }
         return;
       }
 
@@ -516,6 +525,42 @@ export function registerDshWebPanel(
         return;
       }
 
+      if (pathname === '/agent-mesh/api/adapters/quota/refresh' && method === 'POST') {
+        const body = await readJsonBody(req);
+        const cwd = optionalString(body, 'cwd');
+        let adapterIds: string[] | undefined;
+        if (body.adapterIds !== undefined) {
+          if (
+            !Array.isArray(body.adapterIds) ||
+            body.adapterIds.some((item) => typeof item !== 'string' || !item.trim())
+          ) {
+            throw new HttpError(400, "Field 'adapterIds' must be an array of non-empty strings.");
+          }
+          adapterIds = body.adapterIds.map((item) => item.trim());
+        }
+        const quotas = await service.refreshAllAdapterQuotas({ cwd, adapterIds });
+        sendJson(res, 200, {
+          quotas,
+          adapters: service.listAdapterDetails({ cloneCapabilities: false }),
+        });
+        return;
+      }
+
+      const quotaRefreshMatch = /^\/agent-mesh\/api\/adapters\/([^/]+)\/quota\/refresh$/.exec(
+        pathname,
+      );
+      if (quotaRefreshMatch && method === 'POST') {
+        const body = await readJsonBody(req);
+        const adapterId = decodeURIComponent(quotaRefreshMatch[1]);
+        const cwd = optionalString(body, 'cwd');
+        const quota = await service.refreshAdapterQuota(adapterId, cwd);
+        sendJson(res, 200, {
+          quota,
+          adapters: service.listAdapterDetails({ cloneCapabilities: false }),
+        });
+        return;
+      }
+
       if (pathname === '/agent-mesh/api/sessions' && method === 'POST') {
         const body = await readJsonBody(req);
         const adapterId = requiredString(body, 'adapterId');
@@ -568,7 +613,11 @@ export function registerDshWebPanel(
       if (modelMatch && method === 'POST') {
         const sessionId = decodeURIComponent(modelMatch[1]);
         const body = await readJsonBody(req);
-        await service.setModel(sessionId, requiredString(body, 'modelId'));
+        const modelId = requiredString(body, 'modelId');
+        const prevSession = service.getSession(sessionId, { includeEvents: false })?.session;
+        const previousModel = prevSession ? currentModelId(prevSession) : null;
+        await service.setModel(sessionId, modelId);
+        if (swarmService) await swarmService.syncMemberSessionModel(sessionId, modelId, previousModel);
         sendJson(res, 200, { ok: true, session: service.getSession(sessionId) });
         return;
       }
@@ -577,11 +626,18 @@ export function registerDshWebPanel(
       if (cfgOptMatch && method === 'POST') {
         const sessionId = decodeURIComponent(cfgOptMatch[1]);
         const body = await readJsonBody(req);
-        const result = await service.setConfigOption(
-          sessionId,
-          requiredString(body, 'configId'),
-          requiredString(body, 'value'),
-        );
+        const configId = requiredString(body, 'configId');
+        const value = requiredString(body, 'value');
+        const prevSession = service.getSession(sessionId, { includeEvents: false })?.session;
+        const prevOpt = prevSession?.configOptions?.find((opt) => opt.id === configId);
+        const previousValue = typeof prevOpt?.currentValue === 'string' ? prevOpt.currentValue : null;
+        const result = await service.setConfigOption(sessionId, configId, value);
+        if (
+          swarmService &&
+          (prevOpt?.category === 'thought_level' || /reason|thought|effort/i.test(configId))
+        ) {
+          await swarmService.syncMemberSessionEffort(sessionId, configId, value, previousValue);
+        }
         sendJson(res, 200, { ok: true, session: service.getSession(sessionId), result });
         return;
       }
@@ -599,7 +655,9 @@ export function registerDshWebPanel(
                 );
               })()
             : permissionPolicyFrom(service, body.permissionPolicy);
+        swarmService?.assertSessionPermissionAllowed(sessionId, permissionPolicy);
         const session = service.setPermissionPolicy(sessionId, permissionPolicy);
+        if (swarmService) await swarmService.syncMemberSessionPermission(sessionId, permissionPolicy);
         sendJson(res, 200, { ok: true, session });
         return;
       }
@@ -624,6 +682,73 @@ export function registerDshWebPanel(
         const sessionId = decodeURIComponent(cancelMatch[1]);
         await service.cancel(sessionId);
         sendJson(res, 200, { ok: true, sessionId });
+        return;
+      }
+
+      const steerMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/steer$/.exec(pathname);
+      if (steerMatch && method === 'POST') {
+        const sessionId = decodeURIComponent(steerMatch[1]);
+        const body = await readJsonBody(req);
+        const content = parsePromptContent(body);
+        const prompt = readPromptText(body, content);
+        const idleBehavior =
+          body.idleBehavior === undefined
+            ? undefined
+            : body.idleBehavior === 'promptRequired'
+              ? 'promptRequired'
+              : (() => {
+                  throw new HttpError(400, "Field 'idleBehavior' must be 'promptRequired'.");
+                })();
+        try {
+          const result = await service.steerSession(sessionId, prompt, {
+            ...(content.length > 0 ? { content } : {}),
+            ...(idleBehavior ? { idleBehavior } : {}),
+          });
+          sendJson(res, 200, {
+            ok: true,
+            mode: 'native_steer',
+            outcome: result.outcome,
+            ...(result.reason ? { reason: result.reason } : {}),
+          });
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          if (/does not support/i.test(msg)) throw new HttpError(409, msg);
+          throw error;
+        }
+        return;
+      }
+
+      const rewindMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/rewind$/.exec(pathname);
+      if (rewindMatch && method === 'POST') {
+        const sessionId = decodeURIComponent(rewindMatch[1]);
+        const body = await readJsonBody(req);
+        const cursorId = requiredString(body, 'cursorId');
+        try {
+          await service.rewindSession(sessionId, cursorId);
+          sendJson(res, 200, { ok: true, session: service.getSession(sessionId) });
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          if (/does not support|is busy/i.test(msg)) throw new HttpError(409, msg);
+          throw error;
+        }
+        return;
+      }
+
+      const forkMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/fork$/.exec(pathname);
+      if (forkMatch && method === 'POST') {
+        const sessionId = decodeURIComponent(forkMatch[1]);
+        const body = await readJsonBody(req);
+        const cursorId = optionalString(body, 'cursorId');
+        try {
+          const view = await service.forkSession(sessionId, { ...(cursorId ? { cursorId } : {}) });
+          sendJson(res, 201, { ok: true, session: view });
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          if (/does not support|cannot open a forked|is busy/i.test(msg)) {
+            throw new HttpError(409, msg);
+          }
+          throw error;
+        }
         return;
       }
 
@@ -743,9 +868,15 @@ export function registerDshWebPanel(
         const body = await readJsonBody(req);
         const adapterId = requiredString(body, 'adapterId');
         const cwd = requiredString(body, 'cwd');
+        const probe = optionalBoolean(body, 'probe', false);
+        const advertises = service.adapterAdvertisesSkillCommands(adapterId);
+        const report = probe && advertises ? await service.probeAdapter(adapterId, cwd) : null;
         // skill-sync owns scan + merge + the single write; orchestration stays out of the route.
-        const entry = await refreshCatalog(adapterId, cwd, { onWarning: reportCatalogWarning });
-        sendJson(res, 200, buildSkillCatalogPayload(adapterId, cwd, service.adapterAdvertisesSkillCommands(adapterId), entry));
+        const entry = await refreshCatalog(adapterId, cwd, {
+          ...(report?.ok && report.availableCommands ? { probe: report.availableCommands } : {}),
+          onWarning: reportCatalogWarning,
+        });
+        sendJson(res, 200, buildSkillCatalogPayload(adapterId, cwd, advertises, entry));
         return;
       }
 

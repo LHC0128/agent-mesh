@@ -8,8 +8,8 @@ import {
   type SwarmStructureEventKind,
   type SwarmStatus,
 } from './contracts.js';
-import { writeFileAtomically } from './board-archive.js';
-import type { SwarmStateFileV2 } from './store-types.js';
+import type { SwarmStateFileV3 } from './store-types.js';
+import { validateObjective } from './store-goal.js';
 
 const STATE_SWARM_STATUSES: readonly SwarmStatus[] = ['active', 'paused', 'needs_attention', 'closed'];
 const STATE_MEMBER_STATES: readonly SwarmMemberState[] = [
@@ -46,9 +46,10 @@ function stateSequence(value: unknown, label: string, filePath: string): number 
  * The state file is a cache of member/edge/turn pointers plus the board head. A structurally
  * invalid one cannot be repaired without guessing, so it is rejected instead of reset to defaults.
  */
-export function assertStateFileV2(value: unknown, filePath: string): asserts value is SwarmStateFileV2 {
+export function assertStateFileV3(value: unknown, filePath: string): asserts value is SwarmStateFileV3 {
   const root = stateObject(value, 'state', filePath);
   const swarm = stateObject(root.swarm, 'swarm', filePath);
+  validateObjective(swarm, filePath);
   if (!STATE_SWARM_STATUSES.includes(swarm.status as SwarmStatus)) {
     throw corruptState(filePath, `swarm.status must be one of ${STATE_SWARM_STATUSES.join(', ')}`);
   }
@@ -286,7 +287,7 @@ export function parseStateFileJson(raw: string, filePath: string): unknown {
   }
 }
 
-/** Serializes the v2 state and swaps it in atomically; the directory must already exist. */
-export async function writeStateFile(filePath: string, state: SwarmStateFileV2): Promise<void> {
-  await writeFileAtomically(filePath, JSON.stringify(state));
+/** Freeze the checkpoint before any asynchronous board I/O can admit another mutation. */
+export function serializeStateFile(state: SwarmStateFileV3): string {
+  return JSON.stringify(state);
 }

@@ -4,6 +4,7 @@ import type {
   SessionNotification,
   ToolCallContent,
 } from '@agentclientprotocol/sdk';
+import type { AcpCursorCapabilities } from './types.js';
 
 export type AcpTurnEvent =
   | { type: 'thought_delta'; sessionId: string; text: string }
@@ -51,7 +52,47 @@ export type AcpTurnEvent =
       title: string;
       kind?: string;
     }
+  | {
+      type: 'cursor_update';
+      sessionId: string;
+      cursorId: string;
+      capabilities?: AcpCursorCapabilities;
+      anchor?: unknown;
+    }
   | { type: 'permission_decided'; sessionId: string; toolCallId: string; outcome: string };
+
+interface RawCursorUpdate {
+  sessionUpdate: 'cursor_update';
+  cursorId?: unknown;
+  capabilities?: unknown;
+  anchor?: unknown;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function asCursorCapabilities(value: unknown): AcpCursorCapabilities | undefined {
+  if (!isRecord(value)) return undefined;
+  return value as AcpCursorCapabilities;
+}
+
+function normalizeCursorUpdate(
+  sessionId: string,
+  update: unknown,
+): AcpTurnEvent | undefined {
+  if (!isRecord(update) || update.sessionUpdate !== 'cursor_update') return undefined;
+  const raw = update as unknown as RawCursorUpdate;
+  if (typeof raw.cursorId !== 'string' || !raw.cursorId) return undefined;
+  const capabilities = asCursorCapabilities(raw.capabilities);
+  return {
+    type: 'cursor_update',
+    sessionId,
+    cursorId: raw.cursorId,
+    ...(capabilities ? { capabilities } : {}),
+    ...(raw.anchor !== undefined ? { anchor: raw.anchor } : {}),
+  };
+}
 
 /**
  * Normalizes an incoming ACP `session/update` notification into a simplified `AcpTurnEvent`.
@@ -59,6 +100,8 @@ export type AcpTurnEvent =
  */
 export function normalizeSessionUpdate(notification: SessionNotification): AcpTurnEvent | undefined {
   const { sessionId, update } = notification;
+  const cursorEvent = normalizeCursorUpdate(sessionId, update);
+  if (cursorEvent) return cursorEvent;
   switch (update.sessionUpdate) {
     case 'agent_thought_chunk':
       return update.content.type === 'text'

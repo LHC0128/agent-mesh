@@ -344,7 +344,7 @@ test('supervised swarm_spawn only records a proposed ghost member: no session, w
     const call = logs.find((record) => record.type === 'swarm_call' && record.tool === 'swarm_spawn');
     assert.ok(call, 'the fake coordinator must have called swarm_spawn through its own MCP endpoint');
     assert.equal(call.isError, false, call.text);
-    assert.deepEqual(call.toolNames, ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn']);
+    assert.deepEqual(call.toolNames, ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn', 'swarm_update_goal']);
     const toolResult = JSON.parse(call.text);
     assert.equal(toolResult.state, 'proposed');
     assert.equal(toolResult.proposed, true);
@@ -388,8 +388,8 @@ test('supervised swarm_spawn only records a proposed ghost member: no session, w
     const list = await mcpRpc(entry, 'tools/list');
     assert.deepEqual(
       list.body.result.tools.map((tool) => tool.name),
-      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn'],
-      'the MCP tool surface stays exactly four tools in supervised mode',
+      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn', 'swarm_update_goal'],
+      'the coordinator can maintain the goal even in supervised mode',
     );
 
     await waitFor(() => sse.text().includes('"state":"proposed"'), {
@@ -1048,10 +1048,51 @@ test('autonomy can switch mid-run, validates enums fail-closed and keeps autonom
     const list = await mcpRpc(entry, 'tools/list');
     assert.deepEqual(
       list.body.result.tools.map((tool) => tool.name),
-      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn'],
+      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn', 'swarm_update_goal'],
     );
   } finally {
     await harness.dispose();
+  }
+});
+
+test('goal edits share one revision across MCP, HTTP and SSE without waking the swarm', async () => {
+  const h = await createHarness();
+  const sse = openSse(h.sseUrl);
+  try {
+    await sse.ready;
+    const entry = await h.coordinatorEntry();
+    const path = `/agent-mesh/api/swarms/${h.swarmId}/goal`;
+    const before = h.swarm.detail(h.swarmId);
+    const prompts = async () => (await h.logs()).filter((row) => row.type === 'prompt').length;
+    const count = await prompts();
+    const edit = (args) => mcpTool(entry, 'swarm_update_goal', args);
+    const updated = await edit({ expectedRevision: 0, goal: 'reduce latency', focus: 'trace', reason: 'clarify' });
+    assert.equal(updated.isError, false, updated.text);
+    assert.equal(updated.json.revision, 1);
+    await waitFor(() => sse.text().includes('"type":"swarm_goal"'), { label: 'goal SSE' });
+    assert.equal((await edit({ expectedRevision: 1, locked: false })).isError, true);
+    assert.equal((await h.api('POST', path, { expectedRevision: 1, locked: 'false' })).status, 400);
+    const pin = await h.api('POST', path, { expectedRevision: 1, locked: true });
+    assert.equal(pin.status, 200);
+    assert.equal(pin.body.swarm.objective.locked, true);
+    assert.equal((await h.api('POST', path, { expectedRevision: 1, locked: false })).status, 409);
+    assert.equal((await edit({ expectedRevision: 2, goal: 'drift', reason: 'no' })).isError, true);
+    assert.equal((await edit({ expectedRevision: 2, focus: 'verify' })).isError, false);
+    const status = (await mcpTool(entry, 'swarm_status', {})).json;
+    assert.equal(status.goalRevision, 3);
+    assert.equal(status.goalLocked, true);
+    assert.equal(status.goal, 'reduce latency');
+    assert.equal(status.focus, 'verify');
+    const restored = await h.api('POST', path, { expectedRevision: 3, restoreRevision: 0 });
+    assert.equal(restored.status, 200);
+    assert.equal(restored.body.swarm.goal, before.swarm.goal);
+    assert.equal(restored.body.swarm.objective.revision, 4);
+    await h.swarm.idle(h.swarmId);
+    assert.deepEqual(h.swarm.detail(h.swarmId).board, before.board);
+    assert.deepEqual(h.swarm.detail(h.swarmId).budget, before.budget);
+    assert.equal(await prompts(), count);
+  } finally {
+    await h.dispose(sse);
   }
 });
 

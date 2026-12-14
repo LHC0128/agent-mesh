@@ -5,7 +5,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { SwarmAutonomyMode, SwarmPostKind, SwarmProposalUpdateInput } from '@agent-mesh/swarm';
-import { SwarmError } from '@agent-mesh/swarm';
+import { parseSwarmGoalUpdate, SwarmError } from '@agent-mesh/swarm';
 import type { SwarmService } from './swarm-service.js';
 import {
   HttpError,
@@ -216,6 +216,7 @@ export async function handleSwarmRoutes(
       const autonomyMode = readAutonomyMode(body, 'autonomyMode');
       const maxActiveWorkers = optionalPositiveInt(body, 'maxActiveWorkers');
       const started = await swarmService.start({
+        conversationId: optionalString(body, 'conversationId'),
         ...(coordinatorSessionId ? { coordinatorSessionId } : {}),
         ...(coordinatorAdapterId ? { coordinatorAdapterId } : {}),
         ...(optionalString(body, 'cwd') ? { cwd: optionalString(body, 'cwd') } : {}),
@@ -289,6 +290,13 @@ export async function handleSwarmRoutes(
     return true;
   }
 
+  const metricsMatch = /^\/agent-mesh\/api\/swarms\/([^/]+)\/metrics$/.exec(pathname);
+  if (metricsMatch && method === 'GET') {
+    if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
+    sendJson(res, 200, swarmService.metrics(decodePathSegment(metricsMatch[1], 'swarm id')));
+    return true;
+  }
+
   const swarmDetailMatch = /^\/agent-mesh\/api\/swarms\/([^/]+)$/.exec(pathname);
   if (swarmDetailMatch && method === 'GET') {
     if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
@@ -303,6 +311,15 @@ export async function handleSwarmRoutes(
     return true;
   }
 
+  const goalMatch = /^\/agent-mesh\/api\/swarms\/([^/]+)\/goal$/.exec(pathname);
+  if (goalMatch && method === 'POST') {
+    if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
+    const swarmId = decodePathSegment(goalMatch[1], 'swarm id');
+    const input = parseSwarmGoalUpdate(await readJsonBody(req));
+    sendJson(res, 200, await swarmService.updateGoal(swarmId, input));
+    return true;
+  }
+
   const swarmSendMatch = /^\/agent-mesh\/api\/swarms\/([^/]+)\/send$/.exec(pathname);
   if (swarmSendMatch && method === 'POST') {
     if (!swarmService) throw new HttpError(503, 'Swarm service is not available.');
@@ -313,6 +330,7 @@ export async function handleSwarmRoutes(
     const slots = parseSwarmSlots(body.slots);
     const result = await swarmService.send(swarmId, {
       body: requiredString(body, 'body'),
+      ...(body.fromConversation === true ? { fromConversation: true } : {}),
       ...(kind ? { kind: kind as SwarmPostKind } : {}),
       ...(stringList(body.mentions) ? { mentions: stringList(body.mentions) } : {}),
       ...(priority === 'normal' || priority === 'urgent' ? { priority } : {}),

@@ -86,6 +86,154 @@ async function createHarness() {
   };
 }
 
+const endpoint = { type: 'http', name: 'test', url: 'http://127.0.0.1:1/mcp', headers: [] };
+
+function observeAttachments(service) {
+  const events = [];
+  service.addSessionMcpProvider({
+    createAttachment: () => ({
+      entries: [endpoint],
+      bind: (id) => events.push(['bind', id]),
+      discard: () => events.push(['discard']),
+    }),
+    onSessionClosed: (id) => events.push(['close', id]),
+  });
+  return events;
+}
+
+test('a later provider failure rolls back cold and interactive MCP attachments exactly once', async (t) => {
+  const { service, repo, dispose } = await createHarness();
+  t.after(dispose);
+  const events = observeAttachments(service);
+  service.addSessionMcpProvider({
+    createAttachment({ existing }) {
+      assert.deepEqual(existing, [endpoint]);
+      throw new Error('provider unavailable');
+    },
+  });
+  service.prewarmInteractiveSession('worker', repo);
+  // Claim the in-flight slot. Failed warming falls back to a fresh cold attempt.
+  await assert.rejects(service.spawnSession({ adapterId: 'worker', cwd: repo }), /provider unavailable/);
+  assert.deepEqual(events, [['discard'], ['discard']]);
+  assert.deepEqual(service.listSessions(), []);
+});
+
+test('a preference failure closes the adopted session before rolling back its new worktree', async (t) => {
+  const { service, repo, dispose } = await createHarness();
+  t.after(dispose);
+  const events = observeAttachments(service);
+  service.setMode = async () => { throw new Error('mode refused'); };
+  await assert.rejects(service.spawnSession({
+    adapterId: 'worker', cwd: repo, workspaceMode: 'worktree', modeId: 'plan',
+  }), /mode refused/);
+  const id = events[0][1];
+  assert.deepEqual(events, [['bind', id], ['close', id]]);
+  assert.deepEqual(service.listSessions(), []);
+  assert.equal(service.getSession(id).session.status, 'closed');
+  const trees = await git(repo, ['worktree', 'list', '--porcelain']);
+  assert.equal(trees.split('\n').filter((line) => line.startsWith('worktree ')).length, 1);
+});
+
+test('resource saving retires only idle interactive entries, preserving reserved and live sessions', async (t) => {
+  const { service, repo, dispose } = await createHarness();
+  t.after(dispose);
+  const request = { adapterId: 'worker', cwd: repo };
+  const stats = () => service.startupStats().interactiveWarm;
+  assert.equal(stats().mode, 'balanced');
+  assert.equal(stats().limit, 2);
+  const reserved = await service.prewarmSession(request);
+  assert.equal(service.prewarmInteractiveSession('worker', repo).status, 'warming');
+  const deadline = Date.now() + 8000;
+  while (!stats().idle.length && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(stats().idle.length, 1);
+  assert.ok(stats().idle[0].retentionMs >= 45000);
+  assert.ok(!JSON.stringify(stats()).includes('cwd'));
+  await service.updateSettings({ interactiveWarmMode: 'economy' });
+  assert.equal(stats().idle.length, 0);
+  assert.equal(service.warmPoolStats().idle, 1);
+  assert.equal(reserved.state, 'idle');
+  assert.equal(service.prewarmInteractiveSession('worker', repo).status, 'skipped');
+  const live = await service.spawnSession(request);
+  assert.equal(stats().misses, 1);
+  await service.updateSettings({ interactiveWarmMode: 'responsive' });
+  assert.equal(stats().limit, 4);
+  await service.updateSettings({ interactiveWarmMode: 'economy' });
+  assert.equal(service.getSession(live.session.id).phase, 'ready');
+  assert.equal(reserved.state, 'idle');
+});
+
+test('interactive warm history rewards expensive starts, decays and never exceeds pool TTL', async () => {
+  const { WarmDemand } = await import('../dist/warm-policy.js');
+  const demand = new WarmDemand();
+  const ttl = () => demand.retentionMs('worker', 'balanced');
+  const initial = ttl();
+  demand.request('worker');
+  assert.ok(ttl() > initial);
+  for (let i = 0; i < 16; i++) demand.request('other');
+  assert.equal(ttl(), initial);
+  demand.observe('worker', 3500);
+  assert.ok(ttl() > initial);
+  for (let i = 0; i < 16; i++) demand.request('worker');
+  assert.equal(ttl(), 180000);
+  assert.equal(demand.retentionMs('worker', 'economy'), 0);
+});
+
+test('interactive adoption uses its own process even with an older identical warm entry', async (t) => {
+  const { service, repo, dispose } = await createHarness();
+  t.after(dispose);
+  const request = { adapterId: 'worker', cwd: repo };
+  const older = await service.prewarmSession({ ...request, mcpServers: [endpoint] });
+  const events = observeAttachments(service);
+  service.prewarmInteractiveSession('worker', repo);
+  const { session } = await service.spawnSession(request);
+  assert.equal(older.state, 'idle');
+  assert.equal(service.startupStats().interactiveWarm.hits, 1);
+  assert.equal(service.startupStats().interactiveWarm.misses, 0);
+  assert.deepEqual(events, [['bind', session.id]]);
+  const closing = service.dispose();
+  assert.equal(service.dispose(), closing);
+  await closing;
+  assert.deepEqual(events, [['bind', session.id], ['close', session.id]]);
+});
+
+test('a destroyed interactive process releases its attachment without another claim', async (t) => {
+  const { service, repo, dispose } = await createHarness();
+  t.after(dispose);
+  const events = observeAttachments(service);
+  service.prewarmInteractiveSession('worker', repo);
+  const deadline = Date.now() + 8000;
+  while (!service.warmPoolStats().idle && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  const entry = service.acquireWarmSession({ adapterId: 'worker', cwd: repo, mcpServers: [endpoint] });
+  assert.ok(entry);
+  await service.destroyWarmSession(entry);
+  assert.deepEqual(events, [['discard']]);
+  await service.dispose();
+  assert.deepEqual(events, [['discard']]);
+});
+
+test('a provider returning after dispose cannot launch a new session', async (t) => {
+  const { service, repo, dispose } = await createHarness();
+  t.after(dispose);
+  const events = observeAttachments(service);
+  const entered = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  service.addSessionMcpProvider({
+    createAttachment() {
+      entered.resolve();
+      return gate.promise;
+    },
+  });
+  const pending = service.spawnSession({ adapterId: 'worker', cwd: repo });
+  await entered.promise;
+  await service.dispose();
+  gate.resolve(null);
+  await assert.rejects(pending, /disposed/);
+  assert.deepEqual(events, [['discard']]);
+  assert.deepEqual(service.listSessions(), []);
+});
+
 test('a warm entry is adopted by spawnSession: one process, no prompt while warming', async () => {
   const harness = await createHarness();
   try {

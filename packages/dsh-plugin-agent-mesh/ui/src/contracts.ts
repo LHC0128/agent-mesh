@@ -6,23 +6,35 @@
  * type-only: it has no runtime import, and esbuild erases it from the bundle.
  */
 export type {
+  AcpCursorCapabilities,
   AcpPermissionPolicy,
+  AcpSessionCursor,
   AcpTurnEvent,
   AcpUsageSnapshot,
   ManagedAcpSession,
   ManagedAcpSessionStatus,
 } from '@agent-mesh/acp-core';
+export type {
+  AdapterQuotaBucket,
+  AdapterQuotaCredits,
+  AdapterQuotaGroup,
+  AdapterQuotaSnapshot,
+  AdapterQuotaStatus,
+  AdapterQuotaSupport,
+} from '@agent-mesh/adapters';
 export type { ManagedWorktree } from '@agent-mesh/worktree-manager';
 export type { AdapterDetailView } from '../../src/adapter-catalog.js';
 export type { PendingPermissionView, PermissionResolution } from '../../src/approval-queue.js';
 export type {
   AdapterCapabilitySnapshot,
+  AdapterFeatureFlags,
   AgentMeshSettings,
   SessionBindingMessage,
   SessionBindingRecord,
   SessionBindingSummary,
 } from '../../src/config-store.js';
-export type { MeshSessionView } from '../../src/service-contracts.js';
+export type { MeshSessionView, StartupSnapshot } from '../../src/service-contracts.js';
+export type SwarmMetricsView = ReturnType<import('../../src/swarm-service.js').SwarmService['metrics']>;
 export type {
   SwarmInboxAction,
   SwarmInboxCounts,
@@ -47,6 +59,7 @@ export type {
   SwarmAutonomyMode,
   SwarmBoardMessage,
   SwarmBudget,
+  SwarmGoalUpdate,
   SwarmJoinGroup,
   SwarmLoopEdge,
   SwarmMemberRecord,

@@ -10,10 +10,19 @@ import { EFFORT_LABELS, MODE_LABELS, PERMISSION_POLICY_OPTIONS } from '../theme.
 import type { AmAdapterOverridePatch, AmWorkspaceMode } from '../ui-types.js';
 import { describeError, describeMerge, runSkillSync, saveSettings } from '../api.js';
 import { StatusPill } from './common.js';
+import { sessionPill } from './runtime-phase.js';
 import { getSessionsService } from '../host.js';
 import { clearBindingAcpSession, getArchivedDshSessionIds, isDshSessionOpenable, openDshSession } from '../actions.js';
 import { WorktreeActions } from './conversation.js';
+import { AdapterQuotaDetails, AdapterQuotaSummary } from './quota.js';
+import {
+  isAnyQuotaRefreshing,
+  isQuotaRefreshing,
+  refreshAdapterQuota,
+  refreshAllAdapterQuotas,
+} from '../quota-state.js';
 import type { AcpPermissionPolicy, AdapterDetailView, AgentMeshSettings } from '../contracts.js';
+import type { AmSkillSyncTargetReport } from '../ui-models.js';
 
 interface WorkspaceRowLeadingProps {
   sessionId?: string;
@@ -175,6 +184,7 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
           : null,
       ),
     ),
+    h(AdapterQuotaDetails, { adapter }),
     h(
       'div',
       { className: 'am-profile-section' },
@@ -523,6 +533,7 @@ export function AgentRoster() {
             ...capTags.map((tag) => h('span', { key: tag, className: 'am-tag' }, tag)),
           )
         : null,
+      h(AdapterQuotaSummary, { adapter: a }),
       h(
         'div',
         { className: 'am-agent-card-foot' },
@@ -539,9 +550,31 @@ export function AgentRoster() {
           },
           isSelected ? '收起配置' : '配置',
         ),
+        a.found && isEnabled && a.quotaSupport !== 'unsupported'
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'am-btn tiny',
+                disabled: isQuotaRefreshing(a.id) || isAnyQuotaRefreshing(),
+                onClick: (e) => {
+                  e.stopPropagation();
+                  void refreshAdapterQuota(a.id);
+                },
+              },
+              isQuotaRefreshing(a.id) ? '刷新中…' : '刷新额度',
+            )
+          : null,
       ),
     );
   };
+
+  const canRefreshAny = adapters.some((adapter) => {
+    const cfg = s.settings?.adapters?.[adapter.id];
+    const isEnabled = cfg?.enabled !== undefined ? Boolean(cfg.enabled) : adapter.enabled !== false;
+    return adapter.found && isEnabled && adapter.quotaSupport !== 'unsupported';
+  });
+  const refreshingAll = isAnyQuotaRefreshing();
 
   return h(
     'div',
@@ -554,6 +587,18 @@ export function AgentRoster() {
         { className: 'am-notice' },
         `本机已就绪 ${installedAdapters.length} 个智能体 · 点击卡片调整默认模型与权限（自动保存）`,
       ),
+      canRefreshAny
+        ? h(
+            'button',
+            {
+              type: 'button',
+              className: 'am-btn tiny',
+              disabled: refreshingAll,
+              onClick: () => void refreshAllAdapterQuotas(),
+            },
+            refreshingAll ? '刷新额度中…' : '刷新全部额度',
+          )
+        : null,
     ),
     h('div', { className: 'am-agent-grid' }, ...visiblePrimary.map(renderCard)),
     selected
@@ -596,6 +641,7 @@ export function ActiveSessionsSection() {
   const archivedIds = getArchivedDshSessionIds();
 
   if (activeSessions.length === 0) {
+    if (s.startup?.active || s.startup?.waiting?.length) return null;
     return h('div', { className: 'am-empty-card' }, '当前没有运行中的外部 Agent 会话。');
   }
 
@@ -624,7 +670,7 @@ export function ActiveSessionsSection() {
                 'div',
                 { className: 'am-row-title' },
                 displayAdapterName(v.session.adapterId),
-                h(StatusPill, { status: v.session.status }),
+                sessionPill(v),
               ),
               h(
                 'div',
@@ -692,12 +738,53 @@ function skillStateGlyph(state: string | undefined): string {
   return SKILL_STATE_GLYPHS[state] ?? '·';
 }
 
+const SKILL_ENTRY_RANK: Record<string, number> = {
+  conflict: 0,
+  missing: 1,
+  dangling: 2,
+  redundant: 3,
+  linked: 4,
+  native: 5,
+};
+
+function targetHealthTone(t: AmSkillSyncTargetReport): 'ok' | 'warn' | 'err' {
+  if (t.counts.conflict > 0) return 'err';
+  if (
+    t.counts.missing > 0 ||
+    Number(t.counts.dangling ?? 0) > 0 ||
+    Number(t.counts.redundant ?? 0) > 0
+  ) {
+    return 'warn';
+  }
+  return 'ok';
+}
+
+function targetShortSummary(t: AmSkillSyncTargetReport): string {
+  const parts: string[] = [];
+  if (t.target.native) {
+    parts.push(`原生 ${Number(t.counts.native ?? 0)}`);
+    if (Number(t.counts.redundant ?? 0) > 0) parts.push(`重复 ${Number(t.counts.redundant ?? 0)}`);
+    if (t.counts.conflict > 0) parts.push(`冲突 ${t.counts.conflict}`);
+  } else {
+    parts.push(`已链 ${t.counts.linked}`);
+    if (t.counts.missing > 0) parts.push(`缺失 ${t.counts.missing}`);
+    if (t.counts.conflict > 0) parts.push(`冲突 ${t.counts.conflict}`);
+    if (Number(t.counts.dangling ?? 0) > 0) parts.push(`悬空 ${Number(t.counts.dangling ?? 0)}`);
+  }
+  return `${t.target.label} · ${parts.join(' / ')}`;
+}
+
+function isAbnormalSkillState(state: string | undefined): boolean {
+  return state === 'conflict' || state === 'missing' || state === 'dangling';
+}
+
 export function SkillSyncSection() {
   const s = useMeshStore();
   const [scope, setScope] = React.useState<'global' | 'project'>('global');
   const [projectDir, setProjectDir] = React.useState('');
   const [prune, setPrune] = React.useState(false);
   const [statusMsg, setStatusMsg] = React.useState('');
+  const [detailsOpen, setDetailsOpen] = React.useState(false);
 
   const scan = () => void s.refreshSkills(scope, projectDir.trim());
 
@@ -726,9 +813,23 @@ export function SkillSyncSection() {
   };
 
   const report = s.skillsReport;
+  const abnormalAlerts: Array<{ targetLabel: string; name: string; state: string; reason: string }> = [];
+  for (const t of report?.targets || []) {
+    for (const entry of t.entries || []) {
+      if (isAbnormalSkillState(entry.state)) {
+        abnormalAlerts.push({
+          targetLabel: t.target.label,
+          name: entry.name || '未知',
+          state: entry.state || '',
+          reason: entry.reason || '',
+        });
+      }
+    }
+  }
+
   return h(
     'div',
-    { style: { display: 'flex', flexDirection: 'column', gap: '14px' } },
+    { className: 'am-skill-sync-card', 'data-role': 'skill-sync-section' },
     h(
       'div',
       { className: 'am-head-row' },
@@ -800,9 +901,62 @@ export function SkillSyncSection() {
     report
       ? h(
           'div',
-          { className: 'am-list' },
+          { className: 'am-skill-sync-strip' },
           ...(report.targets || []).map((t) =>
             h(
+              'span',
+              {
+                key: t.target.id,
+                className: 'am-skill-sync-pill',
+                'data-tone': targetHealthTone(t),
+                title: t.target.targetDir,
+              },
+              targetShortSummary(t),
+            ),
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'am-btn tiny',
+              style: { marginLeft: 'auto' },
+              'data-role': 'skill-sync-details-toggle',
+              'aria-expanded': String(detailsOpen),
+              onClick: () => setDetailsOpen((v) => !v),
+            },
+            detailsOpen
+              ? '收起明细'
+              : abnormalAlerts.length > 0
+                ? `展开明细（${abnormalAlerts.length} 项异常）`
+                : '展开明细',
+          ),
+        )
+      : null,
+    report && !detailsOpen && abnormalAlerts.length > 0
+      ? h(
+          'div',
+          { className: 'am-skill-sync-alerts', 'data-role': 'skill-sync-alerts' },
+          ...abnormalAlerts.map((alert, index) =>
+            h(
+              'div',
+              { key: `${alert.targetLabel}-${alert.name}-${index}` },
+              `${skillStateGlyph(alert.state)} ${alert.targetLabel} / ${alert.name}${alert.reason ? `：${alert.reason}` : ''}`,
+            ),
+          ),
+        )
+      : null,
+    report && detailsOpen
+      ? h(
+          'div',
+          { className: 'am-list', 'data-role': 'skill-sync-details' },
+          ...(report.targets || []).map((t) => {
+            const sortedEntries = (t.entries || []).slice().sort((a, b) => {
+              const rankDiff =
+                (SKILL_ENTRY_RANK[a.state || ''] ?? 9) - (SKILL_ENTRY_RANK[b.state || ''] ?? 9);
+              if (rankDiff !== 0) return rankDiff;
+              return String(a.name || '').localeCompare(String(b.name || ''));
+            });
+            return h(
               'div',
               { key: t.target.id, className: 'am-row' },
               h(
@@ -810,20 +964,21 @@ export function SkillSyncSection() {
                 { className: 'am-row-text' },
                 h('div', { className: 'am-row-title' }, t.target.label),
                 h('div', { className: 'am-row-hint' }, t.target.targetDir),
-                (t.entries || []).length > 0
+                sortedEntries.length > 0
                   ? h(
                       'div',
                       {
                         className: 'am-row-hint',
-                        style: { display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '4px' },
+                        style: { display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '4px', whiteSpace: 'normal' },
                       },
-                      ...(t.entries || []).map((entry) =>
+                      ...sortedEntries.map((entry) =>
                         h(
                           'span',
                           {
                             key: `${t.target.id}-${entry.name}`,
+                            className: 'am-skill-sync-entry',
+                            'data-state': entry.state || '',
                             title: entry.reason || entry.state || '',
-                            style: { whiteSpace: 'nowrap' },
                           },
                           `${skillStateGlyph(entry.state)} ${entry.name}`,
                         ),
@@ -838,8 +993,8 @@ export function SkillSyncSection() {
                   ? `原生可见 ${Number(t.counts.native ?? 0)} · 重复 ${Number(t.counts.redundant ?? 0)} · 冲突 ${t.counts.conflict}`
                   : `已链 ${t.counts.linked} · 缺失 ${t.counts.missing} · 冲突 ${t.counts.conflict}`,
               ),
-            ),
-          ),
+            );
+          }),
         )
       : null,
   );
@@ -930,6 +1085,24 @@ export function GlobalDefaultsSection() {
           h('option', { value: 'worktree' }, '独立工作树'),
           h('option', { value: 'inherit' }, '当前目录'),
         ),
+      ),
+      h('div', { className: 'am-row' },
+        h('div', { className: 'am-row-text' },
+          h('div', { className: 'am-row-title' }, '对话预热'),
+          h('div', { className: 'am-row-hint', style: { whiteSpace: 'normal' } },
+            '仅为当前目录模式提前建会话，不发送提问。保存后按额度回收空闲进程，不关闭已用会话。在「活跃会话」查看命中率。'),
+        ),
+        h('select', { className: 'am-select', 'aria-label': '对话预热',
+          value: settings.interactiveWarmMode ?? 'balanced',
+          onChange: (e) => {
+            const mode = e.target.value;
+            if (mode === 'economy' || mode === 'balanced' || mode === 'responsive') {
+              setDraft({ ...settings, interactiveWarmMode: mode });
+            }
+          },
+        }, h('option', { value: 'economy' }, '节省资源 · 不预热'),
+        h('option', { value: 'balanced' }, '均衡 · 最多 2 个'),
+        h('option', { value: 'responsive' }, '响应优先 · 最多 4 个')),
       ),
       h(
         'div',

@@ -1,6 +1,25 @@
 # Agent 互联（Agent Mesh）
 
-面向 **DeepSeek Harness（DSH）** 的多 Agent 原生互联插件套件（`@agent-mesh/*`）：基于标准 **ACP v1（Agent Client Protocol）**，将本机已安装的官方 Coding Agent（主力阵容 **DSH + Qoder CLI CN + Antigravity**，同时内置 **Codex / Claude Code** 官方 ACP 适配器扩展槽与零代码自定义扩展机制）以**零代工、零阉割、真实环境透传**的方式统一编排与协同。
+Agent Mesh 是 DeepSeek Harness（DSH）的多 Agent 协作插件。它通过 ACP v1 连接本机的原生编程助手，让不同工具在同一个项目中分工、交付和独立验收。各 Agent 仍使用自己的登录状态、工具和工作目录。
+
+[安装与更新](#快速开始) · [适配器支持](#适配器支持与验证状态) · [架构总览](#架构总览)
+
+## 从一次协作开始
+
+在 DSH 的 Agent Mesh 工作台检查可用的智能体，选择项目和协调者，打开「协同」。第一次使用建议选择只读权限和「派发需审批」，先用一个可以核对结果的任务试跑：
+
+> 请安排执行者和独立验收者。将 `[8,3,8,1,3,7]` 按首次出现顺序去重并求和。执行者直接送审，验收者按原题复算；通过后再向我汇报。不要修改文件或执行命令。
+
+在看板中，应能看到分配、送审和验收结论，最终答案是 `[8,3,1,7]`，总和 `19`。这是一种协作示例，不是固定的团队编制。**真实任务会调用模型，可能计费**；只想检查连接时请使用下方的 `pnpm probe`。
+
+### 0.3.0 更新重点
+
+- **执行与验收直接交接**：协调者指定负责人和只读验收者。执行者提交版本，验收者直接退回修改或向协调者报告通过。验收结论绑定具体送审记录，普通确认不等于正式通过。
+- **上下文隔离**：共享看板保留历史，成员默认只接收相关增量。只读验收者切换正式任务时更换原生会话，同一任务返工保留上下文。发送前失败的验收任务可在重新唤醒时重试。
+- **按需唤醒**：仅需先确定角色时可用 `standby: true`。成员先建立会话，等任务到达后再进行首次推理。
+- **协作效率**：在工作台展开「协作效率」，查看成员回合、提示字符、分阶段耗时、工具失败和验收返工。字符数不是 Token；未上报或全零用量不代表免费。
+
+> **升级前**：本版读取 v3 协作状态，不自动迁移旧格式。请先结束运行中的协作并备份需保留的状态和看板。
 
 ---
 
@@ -62,14 +81,14 @@ flowchart TB
 - **三种扩展方式**：内置适配器、运行时 `registerAdapterDefinition()` 动态注册、`~/.dsh/agent-mesh/config.json` 零代码声明自定义 ACP Agent；发现结果默认带 60s 进程级缓存，并自动联动 `@agent-mesh/skill-sync`。
 
 ### 3. Swarm 自主多 Agent 协同（`@agent-mesh/swarm` + `@agent-mesh/swarm-mcp` + `SwarmService`）
-- **层级与角色分工**：支持 `depth 0` 统筹者（Coordinator，复用入口会话）、`depth 1` 并行 Worker（独立 Git Worktree）、`depth 2` 辅助 Helper（不暴露 `swarm_spawn` 防止无限递归）。
-- **只追加共享留言板与窄收件箱**：状态文件（v2）仅存成员与边关系，留言板采用 append-only JSONL（`<file>.board.jsonl`）+ 历史归档与幂等去重；Coordinator 保留全局视野，Worker 仅投递与自身相关的增量消息以控制上下文噪音。
-- **成员侧 HTTP MCP 网关**：通过 ACP `mcpServers` 为每个成员增量挂载 `swarm_status` / `swarm_post` / `swarm_read_board` / `swarm_spawn` 四个常量工具，服务端通过每成员 Bearer 令牌识别身份并在进程内单跳直达 `SwarmService`。
+- **分工**：协调者可复用入口会话，成员可以继承项目目录或使用独立 Git Worktree。派生受角色、权限和并发配额约束，深度为 2 的成员不能继续派生。
+- **共享看板与定向投递**：v3 状态文件记录目标、成员及协作关系，消息保存在追加式 JSONL 看板中。成员可按需查阅历史；消息过滤减少无关上下文，不等于访问控制。
+- **成员侧 HTTP MCP 网关**：用每个成员的独立令牌识别身份。`swarm_status`、`swarm_read_board`、`swarm_post`、`swarm_spawn` 和 `swarm_update_goal` 按角色与权限提供，调用时再次校验。
 - **并发协调与防死循环**：
   - **Fork-Join 屏障（`join_group`）**：并行子任务全部回报后一次性唤醒派发者，避免多次无效打断；阻塞/提问/紧急帖可立即穿透屏障。
   - **三层防循环**：纯文本互 @ 连续计数熔断、单对（pair）最大跳数硬顶、epoch 唤醒预算上限。
-  - **宿主侧 0-Token 验证闸门（`WorktreeGate`）**：成员提交 `review_request` 前由宿主在 Worktree 自动执行构建/测试命令——失败直接短路回弹修复（不消耗审查者 Token），通过则附加 `<host_gate_evidence>` 与 `diffStat` 给审查者。
-  - **上下文与生命周期治理**：同会话次轮自动去重协议指令以保护 Prompt Cache；支持保留 Worktree 的会话热重启（`rollover`）、中途退场（`retire`）以及退出时自动恢复曾被修改的持久化模型偏好（如 Qoder）。
+  - **验证闸门**：配置验证命令后，可在成员的独立 Worktree 中先执行构建或测试。检查失败时反馈给执行者，不提前唤醒下游验收者。
+  - **生命周期**：支持切换会话（`rollover`）、成员退场（`retire`）和中断恢复。关闭协作后请检查 `restoreFailures`，确认临时修改的模型偏好已恢复。
 
 ### 4. 低延迟与高性能设计
 - **进程预热池（`AcpWarmPool`）**：利用实测特征（CLI 首次 `session/new` 需 2.5–4.2s，热进程复用仅需 25–129ms），在 Swarm 启动与交互切换时提前并行完成 `spawn → initialize → session/new`（零推理、零配置写入），并以槽位令牌保证 `mcpServers` 签名一致，领用时原地重绑定成员身份。
@@ -88,7 +107,7 @@ flowchart TB
 | `packages/adapters` | `@agent-mesh/adapters` | 声明式适配器注册表（`agents/*`、`registry.ts`）、带缓存的本地发现（`discover.ts`）、`pnpm probe` 诊断与受控 Profile 安装工具 |
 | `packages/worktree-manager` | `@agent-mesh/worktree-manager` | 零运行时依赖的本地 Git Worktree 生命周期（创建、Diff、干跑冲突检测、安全合并与清理） |
 | `packages/swarm` | `@agent-mesh/swarm` | Swarm 状态机内核：成员名册、append-only 留言板 + 归档、唤醒路由、Fork-Join 屏障、三层防循环与幂等存储 |
-| `packages/swarm-mcp` | `@agent-mesh/swarm-mcp` | 成员侧 HTTP MCP Server，提供常量 4 工具并通过每成员 Bearer 令牌鉴别身份 |
+| `packages/swarm-mcp` | `@agent-mesh/swarm-mcp` | 协作工具定义、参数校验与按角色分派 |
 | `packages/skill-sync` | `@agent-mesh/skill-sync` | 将 `~/.agents/skills` / `.agents/skills` 以符号链接 / NTFS Junction 同步至各已注册适配器的原生 Skill 目录 |
 | `packages/dsh-plugin-agent-mesh` | `@agent-mesh/dsh-plugin-agent-mesh` | DSH Cordis 插件入口：`AgentMeshService`、`SwarmService`、`SwarmMcpGateway`、`WorktreeGate`、`ctx.tools` / `ctx.subagents` 桥接、Web/SSE API 与前端统一工作台（`ui/client.js`） |
 
@@ -105,6 +124,7 @@ flowchart TB
 | `antigravity` | 原生 ACP（`agy acp --stdio`） | 已完成本机只读探针与真实三方 Swarm 统筹验收 |
 | `codex` | 官方 ACP 适配器（`@agentclientprotocol/codex-acp`） | 扩展槽已接入静态发现（PATH + 全局目录兜底）；未做订阅账号实机调用，按需启用 |
 | `claude` | 官方 ACP 适配器（`@agentclientprotocol/claude-agent-acp`） | 扩展槽已接入静态发现（PATH + 全局目录兜底）；未做订阅账号实机调用，按需启用 |
+| `minimax` | MiniMax Code CLI（`mcode acp`） | 已通过本机零推理探针；真实模型协作未实测 |
 
 ---
 
@@ -112,21 +132,38 @@ flowchart TB
 
 ### 安装与一键校验
 
-```powershell
-pnpm install
-pnpm check   # 构建 + 类型/死代码 + 架构红线扫描 + 全部测试
-```
-
-安装依赖后运行 `pnpm run hooks:install` 启用提交前护栏，CI 见 .github/workflows/check.yml。
-
-### 桌面版联调（改完插件后）
+准备 Git、Node.js 22 或更高版本、pnpm（CI 使用 12.3.4）和 DSH。先安装并登录至少一个支持 ACP 的原生 CLI。以下示例使用 PowerShell，进入仓库后均在根目录执行。
 
 ```powershell
-pnpm desktop --check   # 分别核对：安装态 / 产物 / 磁盘加载 / 运行态
-pnpm desktop           # 需要时先构建，再给出刷新、热重载或完全重启的结论
+git clone https://github.com/LHC0128/agent-mesh.git
+cd agent-mesh
+pnpm install --frozen-lockfile
+pnpm check
 ```
 
-跨包新增导出后必须完全重启；插件页「关闭再启用」不会替换进程里已缓存的依赖模块。
+首次使用时，在 DSH 的插件管理中添加本地插件目录 `packages/dsh-plugin-agent-mesh`。使用命令行时，可按以下方式链接到指定的 DSH 配置。`agent-mesh` 是示例隔离配置名，不是日常桌面配置。
+
+```powershell
+$plugin = (Resolve-Path "./packages/dsh-plugin-agent-mesh").Path
+dsh plugin --profile agent-mesh add "link:$plugin"
+```
+
+### 更新已链接的桌面插件
+
+先确认当前工作树没有未保存的改动。`link:` 指向源码目录，更新时不需要删除插件或重复注册。
+
+```powershell
+git pull --ff-only
+pnpm install --frozen-lockfile
+pnpm desktop
+pnpm desktop --check
+```
+
+`pnpm desktop` 增量构建并检查链接、磁盘加载和运行状态，不会自动重启 DSH。仅修改 UI 时刷新页面即可；若提示依赖包比进程新，请保存工作并完全退出 DSH（含托盘），重新启动后再次执行 `pnpm desktop --check`。只切换插件开关无法替换进程已缓存的依赖。
+
+如果桌面配置已声明插件但缺少依赖，先关闭 DSH。用 `pnpm dsh:profile-install --dir "<桌面配置绝对路径>"` 预览，确认后再加 `--apply`。此命令修复已声明依赖，不负责首次注册插件。
+
+开发者可执行 `pnpm run hooks:install` 启用提交前护栏。CI 配置见 [check.yml](.github/workflows/check.yml)。
 
 ### 只读检测主力 ACP CLI（零模型推理）
 
@@ -146,15 +183,9 @@ pnpm skills:sync sync         # 预演同步（dry-run）
 pnpm skills:sync sync --apply # 真正建立软链 / Junction
 ```
 
-### 隔离 DSH Profile 挂载与性能基线
+### 开发与验证
 
-```powershell
-# 在隔离 profile 中试挂插件（不影响日常 desktop profile）
-dsh plugin --profile agent-mesh add "link:D:/Code/Agent 互联/packages/dsh-plugin-agent-mesh"
-
-# 零推理性能基线（不改用户配置）
-node bench/run-all.mjs
-```
+`pnpm check` 统一执行构建、类型检查、架构护栏和测试。Fake ACP 测试验证协议行为，零推理探针验证原生连接，两者均不能替代真实模型的协作验收。改动 `ui/src` 后请使用 `pnpm run build:ui` 生成客户端产物。
 
 ---
 

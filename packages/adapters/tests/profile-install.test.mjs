@@ -6,6 +6,7 @@ import { describe, it } from 'node:test';
 import {
   ProfileInstallError,
   assertProfileBundles,
+  ensureProfileBundles,
   installProfileBundles,
   isDshAppRunning,
   readProfileManifest,
@@ -302,5 +303,52 @@ describe('profile install runtime gate', () => {
     const result = verifyProfileBundles({ profileDir: PROFILE_DIR, deps });
     assert.deepEqual(result.dependencies, ['pkg-a', 'pkg-b']);
     assert.equal(calls.length, 0);
+  });
+});
+
+describe('ensureProfileBundles idempotent fast-path', () => {
+  it('skips DSH probe and pnpm install when every declared dependency already resolves', () => {
+    const { deps, calls } = makeDeps({
+      isDshAppRunning: () => 'running',
+    });
+    const result = ensureProfileBundles({ profileDir: PROFILE_DIR, deps });
+    assert.equal(result.skipped, true);
+    assert.equal(result.pnpmVersion, null);
+    assert.equal(result.installed, 2);
+    assert.deepEqual(result.bundlesNotDeclared, ['@deepseek-ai/dsh-base']);
+    assert.equal(calls.length, 0, 'fast-path must not invoke pnpm when already installed');
+  });
+
+  it('runs full fail-closed install when a declared dependency is missing', () => {
+    let installed = false;
+    const { deps, calls } = makeDeps({
+      isDshAppRunning: () => 'not_running',
+      runPnpm: (_path, args) => {
+        calls.push({ args });
+        if (args[0] === 'install') installed = true;
+        return { status: 0, stdout: args[0] === '--version' ? '11.28.5\n' : 'done', stderr: '' };
+      },
+      resolveFrom: (_dir, specifier) => specifier !== 'pkg-b' || installed,
+    });
+    const result = ensureProfileBundles({ profileDir: PROFILE_DIR, preferOffline: true, deps });
+    assert.equal(result.skipped, false);
+    assert.equal(result.pnpmVersion, '11.28.5');
+    assert.deepEqual(
+      calls.map((c) => c.args),
+      [['--version'], ['install', '--prefer-offline']],
+    );
+  });
+
+  it('bypasses fast-path and enforces DSH running gate only when force is strict boolean true', () => {
+    const { deps, calls } = makeDeps({ isDshAppRunning: () => 'running' });
+    assert.throws(
+      () => ensureProfileBundles({ profileDir: PROFILE_DIR, force: true, deps }),
+      (error) => error instanceof ProfileInstallError && /DSH is running/.test(error.message),
+    );
+    assert.equal(calls.length, 0);
+
+    // Non-boolean truthy value must not be coerced to force=true
+    const skipped = ensureProfileBundles({ profileDir: PROFILE_DIR, force: 'true', deps });
+    assert.equal(skipped.skipped, true);
   });
 });

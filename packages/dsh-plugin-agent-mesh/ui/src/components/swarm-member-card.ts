@@ -2,6 +2,7 @@
 import { h } from '../runtime.js';
 import { AgentFace, displayAdapterName } from '../marks.js';
 import { StatusPill } from './common.js';
+import { memberPill, memberStartup, recoveryNode } from './runtime-phase.js';
 import { EFFORT_LABELS } from '../theme.js';
 import { localizeOption } from '../config.js';
 import { depthLabel } from '../swarm-shared.js';
@@ -64,7 +65,8 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
   const paused = member.state === 'stopped';
   // Green badge only when the last gate really passed *and* work is still waiting to be merged.
   const showGreenGate = Boolean(gate?.passed && gate.unmerged && member.worktreePath && member.sessionId);
-  const canControl = pausable(props);
+  const recovering = coldResumeEnabled && recoveryNode(detail, member);
+  const canControl = !recovering && pausable(props);
   const lines: Array<[string, string]> = [];
   if (signals.doing) lines.push(['doing', `在做：${signals.doing}`]);
   if (signals.plan) lines.push(['plan', `计划：${signals.plan}`]);
@@ -121,6 +123,7 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
           `@${member.name}`,
           h('span', { className: 'am-tag' }, depthLabel(member.depth)),
           h(StatusPill, { status: member.state }),
+          memberPill(s, detail, member),
           showGreenGate
             ? h(
                 'span',
@@ -231,14 +234,14 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
         },
         '看板',
       ),
-      coldResumeEnabled && member.state === 'waiting' && !member.sessionId
+      recovering
         ? h(
             'button',
             {
               type: 'button',
               className: 'am-btn tiny primary',
               'data-action': 'resume-cold-member',
-              disabled: Boolean(pending),
+              disabled: Boolean(pending || memberStartup(s, swarmId, member.name) || detail.memberPhases?.[member.name] === 'starting'),
               title:
                 health && health.state !== 'ok'
                   ? health.message || '工作树异常，继续会被拒绝并给出诊断'
@@ -284,9 +287,9 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
               type: 'button',
               className: 'am-btn tiny',
               disabled: Boolean(pending),
-              title: '保留工作树并轮换到全新上下文会话',
+              title: '开启新上下文会话（保留工作树与改动，旧会话存档可回看）',
               onClick: () =>
-                void run('轮换会话', async () => {
+                void run('切换新会话', async () => {
                   await s?.swarmAction(
                     swarmId,
                     `/members/${encodeURIComponent(member.name)}/rollover`,
@@ -295,7 +298,7 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
                   await s?.refreshSwarms();
                 }),
             },
-            '轮换',
+            '新会话',
           )
         : null,
       !compact &&

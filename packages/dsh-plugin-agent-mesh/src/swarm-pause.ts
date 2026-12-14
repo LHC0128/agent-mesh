@@ -47,7 +47,7 @@ export async function pauseMember(
   if (member.state === 'stopped') {
     return { swarmId: rt.id, member, cancelledTurn: false, wakeScheduled: false };
   }
-  if (member.state === 'spawning') {
+  if (member.state === 'spawning' || rt.coldStarts?.has(memberName)) {
     throw new SwarmError(
       'STATE_CONFLICT',
       `Member "${memberName}" is still starting its ACP session; pause it once it is ready.`,
@@ -95,8 +95,7 @@ export async function resumeMember(
   if (
     rt.coldResumedAt &&
     rt.coldResumedMembers?.has(memberName) &&
-    !member.sessionId &&
-    !rt.memberSessions.has(memberName)
+    (rt.coldStarts?.has(memberName) || (!member.sessionId && !rt.memberSessions.has(memberName)))
   ) {
     return resumeColdResumedMember(host, rt, memberName);
   }
@@ -120,41 +119,16 @@ async function resumeColdResumedMember(
   rt: SwarmRuntime,
   memberName: string,
 ): Promise<SwarmPauseResult> {
-  const member = rt.store.getMember(memberName);
-  const wasStopped = member.state === 'stopped';
-  if (wasStopped) {
-    const resumed = await rt.store.resumeMember(memberName);
-    emitMember(host, rt, resumed);
-  }
-  try {
-    const started = await resumeRecoveredMember(host, rt.id, memberName);
-    scheduleBoardRefresh(host, rt);
-    host.notifyIdleChanged();
-    return {
-      swarmId: rt.id,
-      member: started.member,
-      cancelledTurn: false,
-      wakeScheduled: started.member.pendingWakeSeq > started.member.deliveredSeq,
-      sessionId: started.sessionId,
-      worktreePath: started.worktreePath,
-      branch: started.branch,
-    };
-  } catch (error) {
-    if (wasStopped) {
-      try {
-        const restored = await rt.store.pauseMember(memberName);
-        emitMember(host, rt, restored);
-      } catch (restoreError) {
-        host.emitWarning(
-          rt.id,
-          `Could not restore the paused state of "${memberName}" after a failed resume: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
-        );
-      }
-    }
-    scheduleBoardRefresh(host, rt);
-    host.notifyIdleChanged();
-    throw error;
-  }
+  const started = await resumeRecoveredMember(host, rt, memberName, true);
+  return {
+    swarmId: rt.id,
+    member: started.member,
+    cancelledTurn: false,
+    wakeScheduled: started.member.pendingWakeSeq > started.member.deliveredSeq,
+    sessionId: started.sessionId,
+    worktreePath: started.worktreePath,
+    branch: started.branch,
+  };
 }
 
 /**

@@ -723,3 +723,332 @@ test('rejects shell-syntax verifyCommands at swarm start with a clear 400', asyn
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('web-panel emits ask_bound before live turn_event frames on first and reused asks', async () => {
+  const { server, ctx, disposers } = createFakeWebHost();
+  const cfgDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-web-cfg-'));
+  const configFile = path.join(cfgDir, 'config.json');
+
+  const service = apply(ctx, {
+    configFile,
+    customSpecs: {
+      'perm-worker': {
+        id: 'perm-worker',
+        title: 'Fake Perm Worker',
+        tier: 'native-acp',
+        command: process.execPath,
+        args: [fakeAcpServer],
+      },
+    },
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const sseAbort = new AbortController();
+  const sseEvents = [];
+  let sseLoop;
+
+  try {
+    const sseRes = await fetch(`${baseUrl}/agent-mesh/api/events?lite=1`, {
+      signal: sseAbort.signal,
+    });
+    assert.equal(sseRes.status, 200);
+    const sseReader = sseRes.body.getReader();
+    const decoder = new TextDecoder();
+    let sseBuffer = '';
+
+    sseLoop = (async () => {
+      try {
+        while (true) {
+          const { value, done } = await sseReader.read();
+          if (done) break;
+          sseBuffer += decoder.decode(value, { stream: true });
+          const frames = sseBuffer.split('\n\n');
+          sseBuffer = frames.pop() ?? '';
+          for (const frame of frames) {
+            for (const line of frame.split('\n')) {
+              if (line.startsWith('data: ')) {
+                sseEvents.push(JSON.parse(line.slice(6)));
+              }
+            }
+          }
+        }
+      } catch {
+        // Closed via sseAbort
+      }
+    })();
+
+    // Wait for initial snapshot so SSE is subscribed before the first ask.
+    for (let i = 0; i < 40; i++) {
+      if (sseEvents.some((e) => e.type === 'snapshot')) break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+
+    // 1. First unbound ask (SLOW_CANCEL, no sessionId): ask_bound + thought_delta must arrive while /ask is still in flight.
+    const firstAskRes = await fetch(`${baseUrl}/agent-mesh/api/ask`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        adapterId: 'perm-worker',
+        prompt: 'SLOW_CANCEL',
+        requestKey: 'dsh-first:perm-worker',
+      }),
+    });
+    assert.equal(firstAskRes.status, 200);
+    const firstBodyPromise = firstAskRes.json();
+
+    let firstBoundIdx = -1;
+    let firstThoughtIdx = -1;
+    for (let i = 0; i < 80; i++) {
+      firstBoundIdx = sseEvents.findIndex(
+        (e) => e.type === 'ask_bound' && e.requestKey === 'dsh-first:perm-worker',
+      );
+      if (firstBoundIdx >= 0) {
+        const sid = sseEvents[firstBoundIdx].sessionId;
+        firstThoughtIdx = sseEvents.findIndex(
+          (e, idx) =>
+            idx > firstBoundIdx &&
+            e.type === 'turn_event' &&
+            e.sessionId === sid &&
+            e.event?.type === 'thought_delta',
+        );
+        if (firstThoughtIdx > firstBoundIdx) break;
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+
+    assert.notEqual(firstBoundIdx, -1, 'ask_bound must be emitted before SLOW_CANCEL completes');
+    assert.ok(
+      firstThoughtIdx > firstBoundIdx,
+      'live thought_delta must follow ask_bound while /ask is still running',
+    );
+    const firstBound = sseEvents[firstBoundIdx];
+    assert.equal(firstBound.reused, false);
+    assert.ok(firstBound.sessionId);
+    assert.equal(firstBound.view?.session?.id, firstBound.sessionId);
+
+    const cancelRes = await fetch(`${baseUrl}/agent-mesh/api/ask/cancel`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ requestKey: 'dsh-first:perm-worker' }),
+    });
+    assert.equal((await cancelRes.json()).cancelled, true);
+    const firstJson = await firstBodyPromise;
+    assert.equal(firstJson.turn.stopReason, 'cancelled');
+
+    // 2. Second ask on a new requestKey with no sessionId reuses the idle session and emits ask_bound(reused=true) first.
+    const mark = sseEvents.length;
+    const secondAskRes = await fetch(`${baseUrl}/agent-mesh/api/ask`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        adapterId: 'perm-worker',
+        prompt: 'hello-reused-ask',
+        requestKey: 'dsh-second:perm-worker',
+      }),
+    });
+    assert.equal(secondAskRes.status, 200);
+    const secondJson = await secondAskRes.json();
+    assert.equal(secondJson.reused, true);
+    assert.equal(secondJson.sessionId, firstBound.sessionId);
+
+    for (let i = 0; i < 40; i++) {
+      const tail = sseEvents.slice(mark);
+      if (
+        tail.some(
+          (e) =>
+            e.type === 'turn_event' &&
+            e.sessionId === firstBound.sessionId &&
+            e.event?.type === 'text_delta',
+        )
+      ) {
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+
+    const tail = sseEvents.slice(mark);
+    const secondBoundIdx = tail.findIndex(
+      (e) => e.type === 'ask_bound' && e.requestKey === 'dsh-second:perm-worker',
+    );
+    assert.notEqual(secondBoundIdx, -1, 'reused ask must also emit ask_bound');
+    assert.equal(tail[secondBoundIdx].reused, true);
+    assert.equal(tail[secondBoundIdx].sessionId, firstBound.sessionId);
+
+    const firstTurnEventAfterMark = tail.findIndex(
+      (e) => e.type === 'turn_event' && e.sessionId === firstBound.sessionId,
+    );
+    assert.ok(
+      firstTurnEventAfterMark > secondBoundIdx,
+      'ask_bound for reused session must arrive strictly before its turn_event frames',
+    );
+    for (const kind of ['thought_delta', 'tool_call', 'tool_update', 'text_delta']) {
+      assert.ok(
+        tail.some(
+          (e, idx) =>
+            idx > secondBoundIdx &&
+            e.type === 'turn_event' &&
+            e.sessionId === firstBound.sessionId &&
+            e.event?.type === kind,
+        ),
+        `expected ${kind} after ask_bound`,
+      );
+    }
+  } finally {
+    sseAbort.abort();
+    await sseLoop?.catch(() => {});
+    for (const fn of disposers) await fn();
+    await service.dispose().catch(() => {});
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(cfgDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test('worker session model and permission routes sync to swarm member and enforce permissionCeiling', async () => {
+  const { server, ctx, disposers } = createFakeWebHost();
+  const cfgDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-web-cfg-'));
+  const configFile = path.join(cfgDir, 'config.json');
+  const repo = await createTempRepo();
+
+  const service = apply(ctx, {
+    configFile,
+    customSpecs: {
+      'sync-worker': {
+        id: 'sync-worker',
+        title: 'Sync Worker',
+        tier: 'native-acp',
+        command: process.execPath,
+        args: [fakeAcpServer],
+      },
+    },
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const post = (target, body) =>
+    fetch(`${baseUrl}${target}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+  try {
+    // 1. workspace_full swarm: model & permission changes sync back onto the swarm member record
+    const startRes = await post('/agent-mesh/api/swarms', {
+      coordinatorAdapterId: 'sync-worker',
+      cwd: repo,
+      goal: 'sync model and permission',
+      autonomyMode: 'autonomous',
+      permissionCeiling: 'workspace_full',
+      allowedAdapters: ['sync-worker'],
+    });
+    assert.equal(startRes.status, 201);
+    const started = await startRes.json();
+    const swarmId = started.swarm.id;
+    const metricsUrl = `${baseUrl}/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/metrics`;
+    const metricsRes = await fetch(metricsUrl);
+    assert.equal(metricsRes.status, 200);
+    const metrics = await metricsRes.json();
+    assert.equal(metrics.swarmId, swarmId);
+    assert.equal(metrics.reviews.assigned, 0);
+    assert.equal(metrics.runtime.totals.reportedUsage, null);
+    assert.doesNotMatch(JSON.stringify(metrics), /sync model and permission/);
+
+    const spawnRes = await post(`/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/members`, {
+      adapterId: 'sync-worker',
+      name: 'worker-sync',
+      brief: 'check runtime sync',
+      workspaceMode: 'inherit',
+      permission: 'workspace_full',
+    });
+    assert.equal(spawnRes.status, 201);
+
+    let workerSessionId = '';
+    for (let i = 0; i < 60; i += 1) {
+      const detail = await (await fetch(`${baseUrl}/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}`)).json();
+      const member = detail.members.find((m) => m.name === 'worker-sync');
+      if (member?.sessionId) {
+        workerSessionId = member.sessionId;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    assert.ok(workerSessionId, 'worker session should be created');
+
+    const modelRes = await post(`/agent-mesh/api/sessions/${encodeURIComponent(workerSessionId)}/model`, {
+      modelId: 'fake-model-pro',
+    });
+    assert.equal(modelRes.status, 200);
+
+    const policyRes = await post(
+      `/agent-mesh/api/sessions/${encodeURIComponent(workerSessionId)}/permission-policy`,
+      { permissionPolicy: 'read_only' },
+    );
+    assert.equal(policyRes.status, 200);
+
+    const detailAfter = await (await fetch(`${baseUrl}/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}`)).json();
+    const syncedMember = detailAfter.members.find((m) => m.name === 'worker-sync');
+    assert.equal(syncedMember.model, 'fake-model-pro');
+    assert.equal(syncedMember.permission, 'read_only');
+
+    await post(`/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/shutdown`, {});
+    assert.equal((await fetch(metricsUrl)).status, 404);
+
+    // 2. read_only swarm: widening permission beyond read_only is rejected with 403 SCOPE_DENIED
+    const roStartRes = await post('/agent-mesh/api/swarms', {
+      coordinatorAdapterId: 'sync-worker',
+      cwd: repo,
+      goal: 'enforce read-only ceiling',
+      autonomyMode: 'autonomous',
+      permissionCeiling: 'read_only',
+      allowedAdapters: ['sync-worker'],
+    });
+    assert.equal(roStartRes.status, 201);
+    const roSwarm = await roStartRes.json();
+
+    const roSpawnRes = await post(`/agent-mesh/api/swarms/${encodeURIComponent(roSwarm.swarm.id)}/members`, {
+      adapterId: 'sync-worker',
+      name: 'worker-ro',
+      brief: 'stay read-only',
+      workspaceMode: 'inherit',
+      permission: 'read_only',
+    });
+    assert.equal(roSpawnRes.status, 201);
+
+    let roSessionId = '';
+    for (let i = 0; i < 60; i += 1) {
+      const detail = await (
+        await fetch(`${baseUrl}/agent-mesh/api/swarms/${encodeURIComponent(roSwarm.swarm.id)}`)
+      ).json();
+      const member = detail.members.find((m) => m.name === 'worker-ro');
+      if (member?.sessionId) {
+        roSessionId = member.sessionId;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    assert.ok(roSessionId, 'read-only worker session should be created');
+
+    for (const widened of ['auto_allow', 'ask_user']) {
+      const deniedRes = await post(
+        `/agent-mesh/api/sessions/${encodeURIComponent(roSessionId)}/permission-policy`,
+        { permissionPolicy: widened },
+      );
+      assert.equal(deniedRes.status, 403);
+      const deniedBody = await deniedRes.json();
+      assert.equal(deniedBody.code, 'SCOPE_DENIED');
+    }
+    const sessionCheck = await (
+      await fetch(`${baseUrl}/agent-mesh/api/sessions/${encodeURIComponent(roSessionId)}`)
+    ).json();
+    assert.equal(sessionCheck.session.metadata.permissionPolicy, 'read_only');
+
+    await post(`/agent-mesh/api/swarms/${encodeURIComponent(roSwarm.swarm.id)}/shutdown`, {});
+  } finally {
+    for (const fn of disposers) await fn();
+    await service.dispose().catch(() => {});
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(cfgDir, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(repo, { recursive: true, force: true }).catch(() => {});
+  }
+});

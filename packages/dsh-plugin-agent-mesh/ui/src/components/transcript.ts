@@ -7,18 +7,15 @@
  * stay close together. A turn owns its live status while it runs and its completion summary
  * once it stops.
  */
-import type { AmPermissionResolution, AmPlanEntry } from '../ui-models.js';
+import type { AmPlanEntry } from '../ui-models.js';
 import { h, memoComponent, React } from '../runtime.js';
 import { measuredTurnDuration, noteTurnActive, noteTurnFinished, turnStartedAt } from '../turn-timer.js';
 import { readStreamText, seedStreamText, streamBacklog, subscribeStream } from '../stream-reveal.js';
 import type { AmChatMessage } from '../ui-composer-types.js';
 import { getMarkdown, getThoughtBlock } from '../markdown.js';
-import { AgentFace, AgentLogo, displayAdapterName } from '../marks.js';
+import { AgentFace, AgentLogo } from '../marks.js';
 import { describeToolContent } from '../prompt.js';
-import type { AmDict, AmNode } from '../ui-types.js';
-import { decideApproval } from '../api.js';
-import { store } from '../store.js';
-import type { PendingPermissionView } from '../contracts.js';
+import type { AmNode } from '../ui-types.js';
 import { renderSystemAwareMarkdown, renderSystemAwareText } from './swarm-wrappers.js';
 
 export function PlanBlock(props: { entries?: AmPlanEntry[] }) {
@@ -57,14 +54,25 @@ export function PlanBlock(props: { entries?: AmPlanEntry[] }) {
 }
 
 
+const PANEL_NOTICE_KINDS: ReadonlySet<string> = new Set(['swarm_receipt', 'panel_notice']);
+const LEGACY_PANEL_NOTICE_PATTERN =
+  /^(?:已向 |已发送至 |已启动 Swarm |预检通过|预检未通过|已合并到 |合并失败)/;
+
+function isPanelNotice(message: AmChatMessage): boolean {
+  if (message.role !== 'tool' || message.toolCallId) return false;
+  if (message.kind && PANEL_NOTICE_KINDS.has(message.kind)) return true;
+  return LEGACY_PANEL_NOTICE_PATTERN.test(message.text.trim());
+}
+
 /**
- * Low-level agent activity belongs in the collapsed execution log. Agent-emitted tool calls carry
- * the ACP toolCallId; the panel's own status notices ("已向 @x 派发任务", "等待授权") do not, and
- * stay in the timeline because they are answers to the user, not raw execution noise.
+ * Low-level agent activity belongs in the collapsed execution log. Agent-emitted tool calls,
+ * ACP permission events, and legacy restored tool rows fold into the execution log; active
+ * `ask_user` prompts render in `ApprovalQueueRows`. Only the panel's own status notices
+ * (e.g. "已向 @x 派发任务", "已合并到 ...") stay directly in the timeline.
  */
 function isLowLevelRecord(message: AmChatMessage): boolean {
   if (message.role === 'thought') return true;
-  return message.role === 'tool' && Boolean(message.toolCallId);
+  return message.role === 'tool' && !isPanelNotice(message);
 }
 
 /** Tool statuses that must surface as an error badge on the collapsed log header. */
@@ -169,7 +177,7 @@ function summarizeTurn(turn: AmTurnView): AmTurnSummary {
       continue;
     }
     const message = item.message;
-    if (message.role === 'tool') {
+    if (message.role === 'tool' && !isPanelNotice(message)) {
       summary.tools += 1;
       if (FAILED_TOOL_STATUSES.has(String(message.status || ''))) summary.failed += 1;
     } else if (message.role === 'assistant') {
@@ -185,7 +193,8 @@ function summarizeTurn(turn: AmTurnView): AmTurnSummary {
 /** Turns that already produced something worth a completion row (a bare prompt is not a task). */
 function turnHasOutcome(turn: AmTurnView): boolean {
   return turn.items.some(
-    (item) => item.kind === 'log' || (item.kind === 'message' && item.message.role !== 'user'),
+    (item) => item.kind === 'log' ||
+      (item.message.role !== 'user' && item.message.kind !== 'swarm_receipt'),
   );
 }
 
@@ -199,7 +208,7 @@ function clip(value: unknown, max: number): string {
 /** Short, human duration: 640ms / 8.4s / 2m 05s. */
 function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return '';
-  if (ms < 1000) return `${Math.max(100, Math.round(ms / 100) * 100)}ms`;
+  if (ms < 1000) return `${Math.max(1, Math.round(ms))}ms`;
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
   const minutes = Math.floor(ms / 60_000);
   const seconds = Math.round((ms % 60_000) / 1000);
@@ -342,7 +351,13 @@ function TurnCompletion(props: { summary: AmTurnSummary; durationMs?: number }) 
  * lives here, not in TranscriptView: a 500 ms repaint of the whole transcript was a periodic
  * stutter for every second a turn was running.
  */
-function TurnRunning(props: { turn: AmTurnView; adapterId: string; startedAt?: number }) {
+function TurnRunning(props: {
+  turn: AmTurnView;
+  adapterId: string;
+  startedAt?: number;
+  phase?: string;
+  waitingApproval?: boolean;
+}) {
   const [, setClock] = React.useState(0);
   React.useEffect(() => {
     if (props.startedAt === undefined) return undefined;
@@ -350,7 +365,24 @@ function TurnRunning(props: { turn: AmTurnView; adapterId: string; startedAt?: n
     return () => globalThis.clearInterval(timer);
   }, [props.startedAt]);
   const liveMs = props.startedAt === undefined ? 0 : Math.max(0, Date.now() - props.startedAt);
-  const phase = describeLivePhase(props.turn);
+  const waitingApproval = Boolean(props.waitingApproval);
+  const phase = props.phase || (waitingApproval ? '等待你的授权' : describeLivePhase(props.turn));
+  if (waitingApproval) {
+    return h(
+      'div',
+      {
+        className: 'am-turn-status',
+        'data-waiting-approval': 'true',
+        role: 'status',
+        'aria-live': 'polite',
+      },
+      h('span', { className: 'am-turn-status-wait-dot', 'aria-hidden': 'true' }),
+      h('span', { className: 'am-turn-status-phase' }, phase),
+      liveMs > 0
+        ? h('span', { className: 'am-turn-status-time' }, formatDuration(liveMs))
+        : null,
+    );
+  }
   if (!turnHasOutcome(props.turn)) {
     return h(
       'div',
@@ -381,13 +413,27 @@ export function TranscriptView(props: {
   /** The host-reported duration of the last turn, used when this pane did not watch it finish. */
   lastTurnMs?: number;
   busy?: boolean;
+  phase?: string;
+  waitingApproval?: boolean;
+  idleLabel?: string;
   className?: string;
+  onRewind?: (message: AmChatMessage) => void;
 }) {
   const bodyRef = React.useRef<HTMLDivElement | null>(null);
   const stickyRef = React.useRef<boolean | null>(null);
   if (stickyRef.current === null) stickyRef.current = true;
+  const pairRef = React.useRef<string | undefined | null>(null);
+  if (pairRef.current === null) pairRef.current = props.pair ?? '';
   const scrollQueuedRef = React.useRef(false);
   const [showJump, setShowJump] = React.useState(false);
+
+  const nextPair = props.pair ?? '';
+  const pairChanged = pairRef.current !== nextPair;
+  if (pairChanged) {
+    pairRef.current = nextPair;
+    stickyRef.current = true;
+    scrollQueuedRef.current = false;
+  }
 
   const handleScroll = () => {
     const el = bodyRef.current;
@@ -424,11 +470,46 @@ export function TranscriptView(props: {
 
   const lastMessage = props.messages[props.messages.length - 1];
   React.useEffect(() => {
-    requestStickToBottom();
-  }, [props.messages.length, lastMessage?.text, props.busy]);
+    setShowJump((prev) => (prev ? false : prev));
+  }, [props.pair]);
 
-  const items = groupTranscriptItems(props.messages);
-  const turns = groupTranscriptTurns(items);
+  (React.useLayoutEffect ?? React.useEffect)(() => {
+    const el = bodyRef.current;
+    if (!el || !stickyRef.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [props.pair, props.messages.length]);
+
+  React.useEffect(() => {
+    requestStickToBottom();
+  }, [props.pair, props.messages.length, lastMessage?.text, props.busy]);
+
+  React.useEffect(() => {
+    const el = bodyRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => {
+      if (stickyRef.current) requestStickToBottom();
+    });
+    observer.observe(el);
+    for (const child of Array.from(el.children ?? [])) {
+      observer.observe(child);
+    }
+    return () => observer.disconnect();
+  }, [props.pair, props.messages.length]);
+
+  const group = () => {
+    const items = groupTranscriptItems(props.messages);
+    return { items, turns: groupTranscriptTurns(items) };
+  };
+  const { items, turns } = React.useMemo ? React.useMemo(group, [props.messages]) : group();
+  const answers = React.useRef<WeakMap<AmChatMessage, AmNode[]> | null>(null);
+  const completed = answers.current ??= new WeakMap<AmChatMessage, AmNode[]>();
+  const answerBody = (message: AmChatMessage): AmNode[] => {
+    const cached = completed.get(message);
+    if (cached) return cached;
+    const nodes = renderSystemAwareMarkdown(message.text, getMarkdown());
+    completed.set(message, nodes);
+    return nodes;
+  };
   const lastItem = items[items.length - 1];
   // Only the trailing burst is still running; older bursts are finished records.
   const runningKey = props.busy && lastItem?.kind === 'log' ? lastItem.key : '';
@@ -441,6 +522,9 @@ export function TranscriptView(props: {
   const timerScope = props.pair || props.adapterId;
   const activeTurnKey = activeTurn ? turnTimerKey(activeTurn) : '';
   const observedBusyRef = React.useRef<boolean | null>(null);
+  if (pairChanged) {
+    observedBusyRef.current = null;
+  }
   if (props.busy && activeTurn) {
     noteTurnActive(timerScope, activeTurnKey);
   } else if (observedBusyRef.current === true && activeTurn) {
@@ -505,6 +589,22 @@ export function TranscriptView(props: {
               ),
             )
           : null,
+        !props.busy && m.cursorId && props.onRewind
+          ? h(
+              'div',
+              { className: 'am-msg-actions' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'am-msg-action-btn',
+                  title: '回退到此消息前并重新编辑',
+                  onClick: () => props.onRewind?.(m),
+                },
+                '↺ 回退到此',
+              ),
+            )
+          : null,
       );
     }
     if (m.role === 'tool') {
@@ -521,10 +621,11 @@ export function TranscriptView(props: {
         className: 'am-msg assistant',
         'data-streaming': m.streaming ? 'true' : 'false',
       },
-      h('span', { className: 'am-msg-face' }, h(AgentFace, { adapterId: props.adapterId, size: 22 })),
+      h('span', { className: 'am-msg-face' }, h(AgentFace, { adapterId: m.boardSource?.adapterId ?? props.adapterId, size: 22 })),
       h(
         'div',
         { className: 'am-msg-body' },
+        m.boardSource ? h('div', { className: 'am-dim' }, m.boardSource.label) : null,
         ...(m.streaming || streamBacklog(streamKey) > 0
           ? [
               h(StreamingAnswer, {
@@ -534,7 +635,7 @@ export function TranscriptView(props: {
                 onGrow: requestStickToBottom,
               }),
             ]
-          : renderSystemAwareMarkdown(m.text, getMarkdown())),
+          : answerBody(m)),
       ),
     );
   };
@@ -551,7 +652,22 @@ export function TranscriptView(props: {
         const children: AmNode[] = turn.items.map(renderItem);
         if (isActive) {
           children.push(
-            h(TurnRunning, { key: 'running', turn, adapterId: props.adapterId, startedAt }),
+            h(TurnRunning, {
+              key: 'running',
+              turn,
+              adapterId: props.adapterId,
+              startedAt,
+              phase: props.phase,
+              waitingApproval: props.waitingApproval,
+            }),
+          );
+        } else if (isLast && props.idleLabel) {
+          children.push(
+            h('div', { key: 'idle', className: 'am-turn-status', role: 'status' },
+              h('span', { className: 'am-turn-status-phase' }, props.idleLabel),
+              lastTurnDuration
+                ? h('span', { className: 'am-turn-status-time' }, formatDuration(lastTurnDuration))
+                : null),
           );
         } else if (isLast && turnHasOutcome(turn)) {
           children.push(
@@ -648,9 +764,10 @@ export interface AmExecutionLogProps {
 
 
 /**
- * The one collapsible area for raw agent activity. Only the header is mounted while collapsed, so
- * a long turn stays readable; the records mount on demand and keep their original text, params,
- * results and error status.
+ * The one collapsible area for raw agent activity. Execution logs default to collapsed both while
+ * running and after completion—keeping the header visible with the record count, failure badge,
+ * and live "运行中" indicator—and expand only on explicit user toggle while preserving live
+ * streaming and auto-scroll inside the expanded body.
  *
  * Toggling is local component state: it never calls the store or the ACP session, so expanding and
  * collapsing cannot change what the agent is doing. The header keeps a failure badge so an
@@ -658,8 +775,26 @@ export interface AmExecutionLogProps {
  */
 export function ExecutionLog(props: AmExecutionLogProps) {
   const [open, setOpen] = React.useState(false);
+  const running = Boolean(props.running);
   const count = props.entries.length;
   const failed = props.failed;
+  const lastEntry = props.entries[count - 1];
+  const bodyRef = React.useRef<HTMLDivElement | null>(null);
+  const stickyRef = React.useRef<boolean | null>(null);
+  if (stickyRef.current === null) stickyRef.current = true;
+
+  const handleBodyScroll = (): void => {
+    const el = bodyRef.current;
+    if (!el) return;
+    stickyRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
+  };
+
+  React.useEffect(() => {
+    const el = bodyRef.current;
+    if (!el || !open || !running || !stickyRef.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [open, running, count, lastEntry?.text, lastEntry?.status]);
+
   return h(
     'div',
     {
@@ -676,7 +811,7 @@ export function ExecutionLog(props: AmExecutionLogProps) {
         title: open
           ? '收起执行日志'
           : '展开执行日志，查看完整工具调用与思考记录（不影响 Agent 执行）',
-        onClick: () => setOpen((value) => !value),
+        onClick: () => setOpen((prev) => !prev),
       },
       h('span', { className: 'am-exec-log-caret' }, open ? '▾' : '▸'),
       h('span', { className: 'am-exec-log-title' }, '执行日志'),
@@ -692,7 +827,7 @@ export function ExecutionLog(props: AmExecutionLogProps) {
             `⚠ ${failed} 项失败`,
           )
         : null,
-      props.running
+      running
         ? h(
             'span',
             { className: 'am-exec-log-running' },
@@ -704,8 +839,10 @@ export function ExecutionLog(props: AmExecutionLogProps) {
     open
       ? h(
           'div',
-          { className: 'am-exec-log-body' },
-          ...props.entries.map((entry, index) => renderLogRecord(entry, index)),
+          { ref: bodyRef, className: 'am-exec-log-body', onScroll: handleBodyScroll },
+          ...props.entries.map((entry, index) =>
+            renderLogRecord(entry, index, running && index === count - 1),
+          ),
         )
       : null,
   );
@@ -713,66 +850,18 @@ export function ExecutionLog(props: AmExecutionLogProps) {
 
 
 /** Expanded records reuse the existing tool row and thought block; both open their body by default. */
-function renderLogRecord(entry: AmChatMessage, index: number): AmNode {
+function renderLogRecord(entry: AmChatMessage, index: number, liveTail: boolean): AmNode {
   const key = entry.id || `record-${index}`;
   if (entry.role === 'thought') {
-    return h(getThoughtBlock(), { key, text: entry.text, defaultOpen: true });
+    return h(getThoughtBlock(), {
+      key,
+      text: entry.text,
+      defaultOpen: true,
+      streaming: liveTail && Boolean(entry.streaming),
+    });
   }
   return h(getToolRow(), { key, message: entry, detailed: true });
 }
 
 
-export function ApprovalQueueRows(props: { approvals?: PendingPermissionView[] }) {
-  const approvals = props.approvals || [];
-  if (approvals.length === 0) return null;
-  const decide = async (approvalId: string, payload: AmPermissionResolution | AmDict): Promise<void> => {
-    try {
-      await decideApproval(approvalId, payload);
-    } catch (error) {
-      store.reportError(error, '提交审批失败');
-    }
-    if (store.sseState !== 'open') await store.refreshState();
-  };
-
-  return h(
-    'div',
-    { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
-    ...approvals.map((ap) =>
-      h(
-        'div',
-        { key: ap.id, className: 'am-approval-row' },
-        h(
-          'span',
-          null,
-          h('strong', null, `${displayAdapterName(ap.adapterId)}`),
-          ` 请求执行：${ap.title}`,
-        ),
-        h(
-          'div',
-          { className: 'am-ctrl-group' },
-          ...(ap.options || []).map((opt) =>
-            h(
-              'button',
-              {
-                key: opt.optionId,
-                type: 'button',
-                className: `am-btn tiny ${String(opt.kind).startsWith('allow') ? 'primary' : ''}`,
-                onClick: () => void decide(ap.id, { outcome: 'selected', optionId: opt.optionId }),
-              },
-              opt.name || opt.optionId,
-            ),
-          ),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'am-btn tiny danger',
-              onClick: () => void decide(ap.id, { outcome: 'cancelled' }),
-            },
-            '取消',
-          ),
-        ),
-      ),
-    ),
-  );
-}
+export { ApprovalQueueRows } from './approval-card.js';

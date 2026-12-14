@@ -46,7 +46,7 @@ export const SWARM_STRUCTURE_EVENT_MAX = 100;
 /** Upper bound of structure-change lines appended to one `<swarm_board_delta>` tail. */
 export const SWARM_BOARD_DELTA_MAX_STRUCTURE_EVENTS = 8;
 /** On-disk state file format written by `SwarmStore` (board messages live in a separate JSONL log). */
-export const SWARM_STATE_FILE_VERSION = 2;
+export const SWARM_STATE_FILE_VERSION = 3;
 /** Record version of a single line in the append-only board log. */
 export const SWARM_BOARD_LOG_VERSION = 2;
 /** Upper bound of board messages kept in memory and in the live board log. */
@@ -187,6 +187,8 @@ export interface SwarmMemberRecord {
   structureSeenSeq?: number;
   /** Full assignment brief kept on a proposal until the operator approves (and it is posted). */
   brief?: string | null;
+  /** The initial brief describes a role only. It does not schedule a turn. */
+  standby?: boolean;
   /** Fork-Join barrier id carried by a proposal, registered on approval. */
   joinGroup?: string | null;
   /** Version of `sessionHistory` the member's top-level `sessionId` currently points at. */
@@ -198,7 +200,18 @@ export interface SwarmMemberRecord {
   updatedAt: string;
 }
 
+export interface SwarmReview {
+  taskSeq: number;
+  owner: string;
+  reviewer: string;
+  action: 'assign' | 'submit' | 'changes' | 'pass';
+  artifactRef?: string;
+}
+
 export interface SwarmBoardMessage {
+  review?: SwarmReview;
+  /** Audit only; a gate or routing limit refused this transition. */
+  reviewUndelivered?: true;
   seq: number;
   id: string;
   epoch: number;
@@ -244,12 +257,46 @@ export interface SwarmJoinGroup {
   updatedAt: string;
 }
 
+export type SwarmGoalActor = 'user' | 'coordinator';
+
+export interface SwarmGoalRevision {
+  revision: number;
+  goal: string;
+  reason: string;
+  updatedAt: string;
+  updatedBy: SwarmGoalActor;
+}
+
+export interface SwarmObjective {
+  originalGoal: string | null;
+  focus: string | null;
+  /** Delivery summary, not a lifecycle transition. */
+  result: string | null;
+  revision: number;
+  locked: boolean;
+  updatedAt: string;
+  updatedBy: SwarmGoalActor;
+  /** Only changes to the effective goal, oldest first. Revision zero is originalGoal. */
+  history: SwarmGoalRevision[];
+}
+
+export interface SwarmGoalUpdate {
+  expectedRevision: number;
+  goal?: string;
+  focus?: string | null;
+  result?: string | null;
+  reason?: string;
+  locked?: boolean;
+  restoreRevision?: number;
+}
+
 export interface SwarmRecord {
   id: string;
   projectId: string;
   hostSessionId: string;
   title: string | null;
   goal: string | null;
+  objective: SwarmObjective;
   /** Optional shared contract pointers, boundaries, or team conventions injected on first turn. */
   charter?: string | null;
   status: SwarmStatus;
@@ -353,6 +400,7 @@ export interface SwarmSpawnInput {
   caller: string;
   name: string;
   brief: string;
+  standby?: boolean;
   adapterId: string;
   model?: string | null;
   reasoningEffort?: string | null;
@@ -363,6 +411,11 @@ export interface SwarmSpawnInput {
 }
 
 export interface SwarmPostInput {
+  reviewer?: string;
+  reviewAction?: Exclude<SwarmReview['action'], 'assign'>;
+  artifactRef?: string;
+  /** Host gate suppression, never accepted from MCP. */
+  reviewGateFailed?: boolean;
   caller: string | null;
   kind: SwarmPostKind;
   body: string;
@@ -482,6 +535,8 @@ export interface SwarmTurnEnvelope {
   toSeq: number;
   messages: SwarmBoardMessage[];
   foldedCount: number;
+  /** UTF-16 units omitted from this delivery, not an estimate of model tokens. */
+  foldedBodyChars?: number;
   foldedSeqRange: [number, number] | null;
   /** Topology changes after this member's cursor; rendered as a short tail inside the delta. */
   structureEvents?: SwarmStructureEvent[];
@@ -491,6 +546,8 @@ export interface SwarmTurnEnvelope {
 
 export interface SwarmTurnSettleInput {
   outcome: SwarmTurnOutcome;
+  /** Restore the claimed cursor only when host setup failed before ACP dispatch. */
+  undelivered?: { fromSeq: number; toSeq: number };
   hadExternalEvidence?: boolean;
   error?: string | null;
   /** Raw per-turn progress summary; the store sanitizes and caps it before persisting. */

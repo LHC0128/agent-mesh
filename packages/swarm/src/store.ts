@@ -23,11 +23,14 @@ import {
   type SwarmBudget,
   type SwarmCreateInput,
   type SwarmDiscardResult,
+  type SwarmGoalActor,
+  type SwarmGoalUpdate,
   type SwarmJoinGroup,
   type SwarmLoopEdge,
   type SwarmMemberRecord,
   type SwarmMemberState,
   type SwarmMemberStatus,
+  type SwarmPermission,
   type SwarmPlannedWake,
   type SwarmPostInput,
   type SwarmProposalResult,
@@ -49,8 +52,10 @@ import {
   type SwarmTurnSettleResult,
 } from './contracts.js';
 import { routePost, type SwarmRouteResult } from './router.js';
+import { resolveReview } from './review-handoff.js';
 import {
   appendArchiveChunk,
+  writeFileAtomically,
   healArchiveTailBeforeAppend,
   writeBoardLogAtomically as writeBoardLogFileAtomically,
 } from './board-archive.js';
@@ -59,7 +64,7 @@ import {
   serializeEntry,
   type SwarmBoardLogTail,
 } from './board-log.js';
-import { assertStateFileV2, parseStateFileJson, writeStateFile } from './state-file.js';
+import { assertStateFileV3, parseStateFileJson, serializeStateFile } from './state-file.js';
 import {
   buildBoardMessage,
   buildCoordinatorMember,
@@ -79,12 +84,10 @@ import {
 import { SwarmMemberOps } from './store-members.js';
 import { SwarmHistoryOps, normalizeMemberSessionHistory } from './store-history.js';
 import { SwarmBoardReads } from './store-board.js';
-import { migrateIntent } from './state-migration.js';
+import { applyGoalUpdate } from './store-goal.js';
 import type {
   SwarmBoardLogEntry,
   SwarmIntentRecord,
-  SwarmStateFileV1,
-  SwarmStateFileV2,
   SwarmStoreOptions,
 } from './store-types.js';
 
@@ -116,8 +119,8 @@ export class SwarmStore {
   private readonly pendingEntries: SwarmBoardLogEntry[] = [];
   private stateDirty = false;
   private dirEnsured = false;
-  private writeQueue: Promise<unknown> = Promise.resolve();
-  private archiveCache: { key: string; entries: SwarmBoardLogEntry[] } | null = null;
+  private writeQueue: Promise<void> = Promise.resolve();
+  private scheduledWrite: Promise<void> | null = null;
 
   /** Member transitions live in store-members.ts; this is the live-state port they mutate. */
   private readonly memberOps: SwarmMemberOps;
@@ -171,8 +174,7 @@ export class SwarmStore {
       createMessage: (input) => store.createMessage(input),
       appendMessage: (message) => store.appendMessage(message),
       route: (message, userOrigin) => store.route(message, userOrigin),
-      collectRange: (fromSeq, toSeq) => store.collectRange(fromSeq, toSeq),
-      findMessageSender: (seq) => store.findMessageSender(seq),
+      readDelta: (member, audience, isolate) => store.boardReads.readDelta(member, audience, isolate),
       replaySpawn: (record) => store.replaySpawn(record),
       readStructureEventsAfter: (seq) => store.readStructureEventsAfter(seq),
       appendStructureEvent: (input) => store.appendStructureEvent(input),
@@ -202,10 +204,6 @@ export class SwarmStore {
         return store.swarm.boardHeadSeq;
       },
       archivePath: store.archivePath,
-      archiveCache: () => store.archiveCache,
-      setArchiveCache: (cache) => {
-        store.archiveCache = cache;
-      },
       warn: (message) => store.warn(message),
     });
   }
@@ -231,20 +229,38 @@ export class SwarmStore {
   }
 
   static async open(options: SwarmStoreOptions): Promise<SwarmStore> {
+    return SwarmStore.load(options, 'open');
+  }
+
+  /** Recovery scans can inspect interrupted runs without taking ownership of their logs. */
+  static async inspectInterrupted(options: SwarmStoreOptions): Promise<SwarmSnapshot | null> {
+    const store = await SwarmStore.load(options, 'scan');
+    return store.swarm.status === 'closed' ? null : store.snapshot();
+  }
+
+  static async inspectBoard(
+    options: SwarmStoreOptions,
+    query: SwarmBoardQuery = {},
+  ): Promise<SwarmBoardMessage[]> {
+    return (await SwarmStore.load(options, 'inspect')).readBoard(query);
+  }
+
+  private static async load(
+    options: SwarmStoreOptions,
+    mode: 'open' | 'scan' | 'inspect',
+  ): Promise<SwarmStore> {
     const raw = await fs.readFile(options.filePath, 'utf8');
     const parsed = parseStateFileJson(raw, options.filePath);
-    const version = (parsed as { version?: unknown }).version;
-    if (version === 1) {
-      return SwarmStore.migrateFromV1(options, parsed as SwarmStateFileV1);
-    }
+    const version = parsed && typeof parsed === 'object' && 'version' in parsed ? parsed.version : undefined;
     if (version !== SWARM_STATE_FILE_VERSION) {
       throw new SwarmError('INVALID_REQUEST', `Unsupported swarm file version: ${String(version)}`);
     }
 
-    assertStateFileV2(parsed, options.filePath);
+    assertStateFileV3(parsed, options.filePath);
     const state = parsed;
     const store = new SwarmStore(options.filePath, options.now ?? (() => new Date()), options);
     store.swarm = state.swarm;
+    if (mode === 'scan' && store.swarm.status === 'closed') return store;
     store.normalizeStructureState();
     // Snapshots written before autonomy modes existed carry no field and load as autonomous.
     store.swarm.autonomyMode = normalizeAutonomyMode(store.swarm.autonomyMode);
@@ -255,53 +271,8 @@ export class SwarmStore {
     store.archivedThroughSeq = Number.isFinite(state.archivedThroughSeq)
       ? Math.max(0, Math.floor(state.archivedThroughSeq))
       : 0;
-    const boardLogTail = await store.loadBoardLog();
+    const boardLogTail = await store.loadBoardLog(mode === 'open');
     store.reconcileWithBoardLog(boardLogTail);
-    return store;
-  }
-
-  private static async migrateFromV1(
-    options: SwarmStoreOptions,
-    legacy: SwarmStateFileV1,
-  ): Promise<SwarmStore> {
-    const store = new SwarmStore(options.filePath, options.now ?? (() => new Date()), options);
-    store.swarm = legacy.swarm;
-    store.normalizeStructureState();
-    store.swarm.autonomyMode = normalizeAutonomyMode(store.swarm.autonomyMode);
-    store.setMembers(legacy.members ?? []);
-    normalizeMemberSessionHistory(store.members);
-    store.edges = legacy.edges ?? [];
-    store.joinGroups = [];
-    store.board = (legacy.board ?? []).slice().sort((a, b) => a.seq - b.seq);
-    store.archivedThroughSeq = 0;
-
-    const intentsBySeq = new Map<number, SwarmIntentRecord>();
-    for (const [key, legacyIntent] of Object.entries(legacy.intents ?? {})) {
-      const record = migrateIntent(key, legacyIntent);
-      if (record) {
-        intentsBySeq.set(record.seq, record);
-        store.intents.set(key, record);
-      } else {
-        store.openWarnings.push(
-          `Dropped idempotency key "${key}": the legacy record has no recoverable board sequence.`,
-        );
-      }
-    }
-
-    const entries: SwarmBoardLogEntry[] = store.board.map((message) => {
-      const intent = intentsBySeq.get(message.seq);
-      return intent ? { message, intent } : { message };
-    });
-
-    await store.ensureDir();
-    await store.writeBoardLogAtomically(entries);
-    const tail = entries[entries.length - 1];
-    store.reconcileWithBoardLog({
-      tailSeq: tail ? tail.message.seq : 0,
-      tailCreatedAt: tail ? tail.message.createdAt : null,
-    });
-    store.stateDirty = true;
-    await store.persist();
     return store;
   }
 
@@ -439,6 +410,10 @@ export class SwarmStore {
           mentions,
           priority: input.priority ?? 'normal',
           replyToSeq: input.replyToSeq ?? null,
+          reviewer: input.reviewer,
+          reviewAction: input.reviewAction,
+          artifactRef: input.artifactRef,
+          reviewGateFailed: input.reviewGateFailed,
           ...(joinGroup !== undefined ? { joinGroup } : {}),
         })
       : '';
@@ -457,6 +432,9 @@ export class SwarmStore {
       }
     }
 
+    const step = resolveReview(input, this.membersByName, this.swarm.boardHeadSeq + 1,
+      (seq) => this.readMessage(seq), (seq) => this.boardReads.reviewAdvanced(seq));
+    const target = step && !input.reviewGateFailed ? step.target : undefined;
     // Route the draft before committing it: routePost validates mentions and scopes before it
     // mutates anything, so a rejected post consumes no sequence, no board row and no intent key.
     const message = this.createMessage({
@@ -464,11 +442,21 @@ export class SwarmStore {
       senderDepth: senderMember?.depth ?? null,
       kind: input.kind,
       priority: input.priority ?? 'normal',
-      mentions,
+      mentions: target ? [target] : mentions,
       replyToSeq: input.replyToSeq ?? null,
       body,
     });
     const routed = this.route(message, caller === null);
+    if (step && !target) message.reviewUndelivered = true;
+    if (step && target) {
+      const blocked = routed.skipped.find((s) => s.memberName === target && s.reason !== 'join_barrier');
+      if (!blocked) message.review = step.review;
+      else {
+        message.reviewUndelivered = true;
+        message.mentions = [];
+        routed.warnings.push(`Review not advanced (${blocked.reason}); retry with a fresh key or escalate.`);
+      }
+    }
     const entry = this.appendMessage(message);
     if (joinGroup && caller !== null && routed.planned.length > 0) {
       this.memberOps.registerJoinMembers(
@@ -577,12 +565,23 @@ export class SwarmStore {
     return this.memberOps.discardProposedMember(name);
   }
 
+  async updateGoal(swarmId: string, actor: SwarmGoalActor, input: SwarmGoalUpdate): Promise<SwarmRecord> {
+    if (swarmId !== this.swarm.id) throw new SwarmError('NOT_FOUND', 'Swarm ID does not match this store.');
+    const changed = applyGoalUpdate(this.swarm, actor, input, this.now);
+    const snapshot = cloneSwarm(this.swarm);
+    if (changed) {
+      this.stateDirty = true;
+      await this.persist();
+    }
+    return snapshot;
+  }
+
   async setAutonomyMode(mode: SwarmAutonomyMode): Promise<SwarmRecord> {
     return this.memberOps.setAutonomyMode(mode);
   }
 
-  async beginTurn(name: string): Promise<SwarmTurnEnvelope | null> {
-    return this.memberOps.beginTurn(name);
+  async beginTurn(name: string, audience: 'board' | 'inbox' = 'board', isolateReviews = false): Promise<SwarmTurnEnvelope | null> {
+    return this.memberOps.beginTurn(name, audience, isolateReviews);
   }
 
   async endTurn(name: string, input: SwarmTurnSettleInput): Promise<SwarmTurnSettleResult> {
@@ -653,6 +652,18 @@ export class SwarmStore {
     error?: string | null,
   ): Promise<SwarmMemberRecord> {
     return this.memberOps.setMemberState(name, state, error);
+  }
+
+  /** Syncs operator-changed runtime model, reasoning effort, or permission onto a live member. */
+  async updateMemberRuntimeConfig(
+    name: string,
+    patch: {
+      model?: string | null;
+      reasoningEffort?: string | null;
+      permission?: SwarmPermission;
+    },
+  ): Promise<SwarmMemberRecord> {
+    return this.memberOps.updateMemberRuntimeConfig(name, patch);
   }
 
   /** Stops one worker/helper slot without killing it; a stopped member is skipped by every wake. */
@@ -830,14 +841,6 @@ export class SwarmStore {
     return this.boardReads.replaySpawn(record);
   }
 
-  private findMessageSender(seq: number): string | null | undefined {
-    return this.boardReads.findMessageSender(seq);
-  }
-
-  private collectRange(fromSeq: number, toSeq: number): SwarmBoardMessage[] {
-    return this.boardReads.collectRange(fromSeq, toSeq);
-  }
-
   /** Deduplicated because a torn tail can be observed by a read first and by the append heal later. */
   private warn(message: string): void {
     if (!this.openWarnings.includes(message)) this.openWarnings.push(message);
@@ -848,9 +851,9 @@ export class SwarmStore {
    * a torn trailing record (truncated away) and a missing record separator (restored). A torn
    * record is reported as an open warning; complete records are never dropped.
    */
-  private async loadBoardLog(): Promise<SwarmBoardLogTail> {
-    const loaded = await loadBoardLogFile(this.boardLogPath, this.archivedThroughSeq, (warning) =>
-      this.openWarnings.push(warning),
+  private async loadBoardLog(repair: boolean): Promise<SwarmBoardLogTail> {
+    const loaded = await loadBoardLogFile(
+      this.boardLogPath, this.archivedThroughSeq, repair, (warning) => this.warn(warning),
     );
     this.board = loaded.board;
     for (const intent of loaded.intents) this.intents.set(intent.key, intent);
@@ -878,65 +881,69 @@ export class SwarmStore {
     }
   }
 
-  private enqueueWrite<T>(op: () => Promise<T>): Promise<T> {
-    const result = this.writeQueue.then(op, op);
-    this.writeQueue = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    return result;
-  }
-
-  /**
-   * Single write queue: every disk mutation is serialized in memory-mutation order, so a rename
-   * can never land before an earlier change.
-   */
+  /** Mutations before the next flush share its durability promise. Once I/O starts,
+   * new mutations queue behind it and cannot be acknowledged by the earlier rename. */
   private persist(): Promise<void> {
-    return this.enqueueWrite(async () => {
-      await this.flushBoardEntries();
-      await this.archiveOverflow();
-      if (this.stateDirty) await this.writeState();
-    });
+    if (this.scheduledWrite) return this.scheduledWrite;
+    const flush = () => {
+      this.scheduledWrite = null;
+      return this.flush();
+    };
+    this.writeQueue = this.writeQueue.then(flush, flush);
+    this.scheduledWrite = this.writeQueue;
+    return this.writeQueue;
   }
 
-  private async flushBoardEntries(): Promise<void> {
-    const count = this.pendingEntries.length;
-    if (count === 0) return;
-    const entries = this.pendingEntries.slice(0, count);
-    await fs.appendFile(this.boardLogPath, entries.map(serializeEntry).join(''), 'utf8');
-    this.pendingEntries.splice(0, count);
-  }
-
-  private async archiveOverflow(): Promise<void> {
-    const chunk = this.boardArchiveChunk;
-    while (this.board.length - this.maxLiveBoardMessages >= chunk) {
-      const evicted = this.board.slice(0, chunk);
-      const payload = evicted.map((message) => serializeEntry({ message })).join('');
-      healArchiveTailBeforeAppend(this.archivePath, (warning) => this.warn(warning));
-      this.archiveCache = null;
-      await appendArchiveChunk(this.archivePath, payload);
-
-      this.board.splice(0, chunk);
-      this.archivedThroughSeq = evicted[evicted.length - 1].seq;
-      for (const [key, record] of this.intents) {
-        if (record.seq <= this.archivedThroughSeq) this.intents.delete(key);
+  private async flush(): Promise<void> {
+    const pending = this.pendingEntries.length;
+    const overflow = Math.max(0, this.board.length - this.maxLiveBoardMessages);
+    const count = Math.floor(overflow / this.boardArchiveChunk) * this.boardArchiveChunk;
+    const through = count ? this.board[count - 1].seq : this.archivedThroughSeq;
+    const state = this.stateDirty || count ? this.checkpoint(through) : null;
+    const tail = count ? this.liveEntriesAfter(count) : null;
+    this.stateDirty = false;
+    try {
+      if (pending) {
+        const payload = this.pendingEntries.slice(0, pending).map(serializeEntry).join('');
+        await fs.appendFile(this.boardLogPath, payload, 'utf8');
+        this.pendingEntries.splice(0, pending);
       }
-      this.stateDirty = true;
-      await this.writeState();
-
-      const tail = this.board.slice();
-      const tailMaxSeq = tail.length > 0 ? tail[tail.length - 1].seq : this.archivedThroughSeq;
-      this.removePendingUpTo(tailMaxSeq);
-      await this.writeBoardLogAtomically(tail.map((message) => ({ message })));
+      // Rotate all full chunks together. Keep the old log intact until both the archive
+      // and its state checkpoint are durable, even if more posts arrived during append.
+      if (tail) {
+        const payload = this.board.slice(0, count).map((message) => serializeEntry({ message })).join('');
+        healArchiveTailBeforeAppend(this.archivePath, (warning) => this.warn(warning));
+        await appendArchiveChunk(this.archivePath, payload);
+        this.boardReads.invalidateArchive();
+      }
+      if (state) {
+        await this.ensureDir();
+        await writeFileAtomically(this.filePath, state);
+      }
+      if (tail) {
+        this.board.splice(0, count);
+        this.archivedThroughSeq = through;
+        for (const [key, record] of this.intents) {
+          if (record.seq <= through) this.intents.delete(key);
+        }
+        await this.writeBoardLogAtomically(tail);
+      }
+    } catch (error) {
+      if (state) this.stateDirty = true;
+      throw error;
     }
   }
 
-  private removePendingUpTo(seq: number): void {
-    let index = 0;
-    while (index < this.pendingEntries.length && this.pendingEntries[index].message.seq <= seq) {
-      index += 1;
+  private liveEntriesAfter(count: number): SwarmBoardLogEntry[] {
+    // A proposal has no board row. Its seq is just the head observed at proposal time.
+    const bySeq = new Map<number, SwarmIntentRecord>();
+    for (const record of this.intents.values()) {
+      if (record.kind !== 'propose') bySeq.set(record.seq, record);
     }
-    if (index > 0) this.pendingEntries.splice(0, index);
+    return this.board.slice(count).map((message) => {
+      const intent = bySeq.get(message.seq);
+      return intent ? { message, intent } : { message };
+    });
   }
 
   private async ensureDir(): Promise<void> {
@@ -950,17 +957,14 @@ export class SwarmStore {
     await writeBoardLogFileAtomically(this.boardLogPath, entries);
   }
 
-  private async writeState(): Promise<void> {
-    await this.ensureDir();
-    const state: SwarmStateFileV2 = {
+  private checkpoint(archivedThroughSeq: number): string {
+    return serializeStateFile({
       version: SWARM_STATE_FILE_VERSION,
       swarm: this.swarm,
       members: this.members,
       edges: this.edges,
       ...(this.joinGroups.length > 0 ? { joinGroups: this.joinGroups } : {}),
-      archivedThroughSeq: this.archivedThroughSeq,
-    };
-    await writeStateFile(this.filePath, state);
-    this.stateDirty = false;
+      archivedThroughSeq,
+    });
   }
 }

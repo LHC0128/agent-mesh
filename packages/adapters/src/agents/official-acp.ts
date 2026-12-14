@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type { AcpAgentId, AcpLaunchSpec } from '@agent-mesh/acp-core';
 import { findInPath, firstExisting } from '../helpers.js';
+import type { AdapterQuotaSupport } from '../quota-types.js';
 import type {
   AdapterDefinition,
   AdapterDiscoveryContext,
@@ -27,6 +28,7 @@ export interface OfficialAcpAdapterSpec {
   readonly skillDirs?: AdapterSkillDirs;
   readonly nativeSkillSourceScopes?: readonly NativeSkillSourceScope[];
   readonly advertisesSkillCommands?: boolean;
+  readonly quotaSupport?: AdapterQuotaSupport;
 }
 
 function homeCandidates(relativePaths: readonly string[] | undefined, homeDir: string): string[] {
@@ -82,6 +84,7 @@ export function defineOfficialAcpAdapter(spec: OfficialAcpAdapterSpec): AdapterD
     ...(spec.advertisesSkillCommands !== undefined
       ? { advertisesSkillCommands: spec.advertisesSkillCommands }
       : {}),
+    ...(spec.quotaSupport !== undefined ? { quotaSupport: spec.quotaSupport } : {}),
     discover(ctx: AdapterDiscoveryContext) {
       const searchedPaths = [...new Set(candidatesFor(spec, stem, ctx).filter(Boolean))];
       const command = firstExisting(searchedPaths);

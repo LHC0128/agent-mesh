@@ -7,7 +7,7 @@ import { h, React } from '../runtime.js';
 import { AgentFace, displayAdapterName } from '../marks.js';
 import { useMeshStore } from '../store.js';
 import { resolveSessionCwd } from '../actions.js';
-import { AUTONOMY_LABELS } from '../swarm-shared.js';
+import { AUTONOMY_LABELS, readStoredAutonomyMode, writeStoredAutonomyMode } from '../swarm-shared.js';
 import { appCtx } from '../host.js';
 import type { SwarmAutonomyMode } from '../contracts.js';
 
@@ -68,10 +68,13 @@ export function SwarmStartForm() {
   const [picked, setPicked] = React.useState('');
   const [excluded, setExcluded] = React.useState<string[]>([]);
   const [draftGoal, setDraftGoal] = React.useState<string | null>(null);
-  const [autonomyMode, setAutonomyMode] = React.useState<SwarmAutonomyMode>('autonomous');
+  const [autonomyMode, setAutonomyMode] = React.useState<SwarmAutonomyMode>(() =>
+    readStoredAutonomyMode('autonomous'),
+  );
   const pickAutonomy = (value: string): void => {
     if (value === 'autonomous' || value === 'supervised' || value === 'manual_step') {
       setAutonomyMode(value);
+      writeStoredAutonomyMode(value);
     }
   };
   const [pending, setPending] = React.useState(false);
@@ -169,8 +172,7 @@ export function SwarmStartForm() {
           onChange: (event) => pickAutonomy(event.target.value),
         },
         h('option', { value: 'autonomous' }, `${AUTONOMY_LABELS.autonomous}（直接开工）`),
-        h('option', { value: 'supervised' }, `${AUTONOMY_LABELS.supervised}（批准后启动）`),
-        h('option', { value: 'manual_step' }, `${AUTONOMY_LABELS.manual_step}（批准后停驻）`),
+        h('option', { value: 'supervised' }, `${AUTONOMY_LABELS.supervised}（先审提案）`),
       ),
     ),
     h(

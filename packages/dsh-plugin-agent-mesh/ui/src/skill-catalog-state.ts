@@ -40,6 +40,8 @@ export interface AmSkillCatalogSkill {
   rawName: string;
   displayName: string;
   description?: string;
+  inputHint?: string;
+  kind?: 'command' | 'skill';
   confidence: AmSkillConfidence;
   /** Only directory scanning proves the location, so a session/probe find may not carry one. */
   originScope?: AmSkillScope;
@@ -167,6 +169,7 @@ export async function ensureSkillCatalog(
 export async function refreshSkillCatalog(
   adapterId: string,
   cwd: string,
+  options: { probe?: boolean } = {},
 ): Promise<AmSkillCatalogEntry | null> {
   const normalizedCwd = normalizeCatalogCwd(cwd);
   if (!adapterId || !normalizedCwd) return null;
@@ -175,7 +178,11 @@ export async function refreshSkillCatalog(
   try {
     await apiJson('/agent-mesh/api/skills/catalog/refresh', {
       method: 'POST',
-      body: JSON.stringify({ adapterId, cwd: normalizedCwd }),
+      body: JSON.stringify({
+        adapterId,
+        cwd: normalizedCwd,
+        probe: options.probe !== false,
+      }),
     });
     const entry = await apiJson<AmSkillCatalogEntry>(catalogUrl(adapterId, normalizedCwd));
     catalogByKey.set(key, entry);
@@ -281,6 +288,9 @@ function catalogCommandItem(skill: AmSkillCatalogSkill, advertisesCommands: bool
     rawName,
     displayName: String(skill.displayName || '') || stripSkillPrefix(rawName),
     description: skill.description || '',
+    ...(skill.inputHint ? { inputHint: skill.inputHint } : {}),
+    ...(skill.kind ? { kind: skill.kind } : {}),
+    source: 'catalog',
     // A CLI that never advertises commands cannot confirm anything; a server bug must not paint
     // a scan-only find as a confirmed skill.
     confidence: advertisesCommands ? skill.confidence : 'scan-only',
@@ -291,7 +301,38 @@ function catalogCommandItem(skill: AmSkillCatalogSkill, advertisesCommands: bool
 
 function sessionCommandItem(command: AmAvailableCommand): AmComposerCommandItem {
   const rawName = String(command.name || '');
-  return { ...command, name: rawName, rawName, displayName: stripSkillPrefix(rawName) };
+  const inputHint = command.input?.hint ? String(command.input.hint).trim() : '';
+  return {
+    ...command,
+    name: rawName,
+    rawName,
+    displayName: stripSkillPrefix(rawName),
+    ...(inputHint ? { inputHint } : {}),
+    ...(rawName.startsWith('$') ? { kind: 'skill' as const } : {}),
+    source: 'session',
+  };
+}
+
+
+/**
+ * Filters command items for the trigger sigil:
+ * - `/` shows all plugin commands, CLI commands and skills.
+ * - `$` excludes plugin control commands and focuses on skills (`$...`, `kind === 'skill'`, or scanned skills),
+ *   falling back to non-plugin session/catalog entries when none are explicitly tagged as skills.
+ */
+export function filterCommandsBySigil(
+  items: AmComposerCommandItem[],
+  sigil: '/' | '$',
+): AmComposerCommandItem[] {
+  if (sigil === '/') return items.slice();
+  const nonPlugin = items.filter((item) => item.source !== 'plugin');
+  const taggedSkills = nonPlugin.filter(
+    (item) =>
+      String(item.rawName || '').startsWith('$') ||
+      item.kind === 'skill' ||
+      Boolean(item.originScope),
+  );
+  return taggedSkills.length > 0 ? taggedSkills : nonPlugin;
 }
 
 

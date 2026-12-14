@@ -133,3 +133,33 @@
 - Codex 的 `$` 前缀是它的 skill 调用语法（`$skill-name`），不是解析异常。
 - `allowed-tools`、`disable-model-invocation` 等字段在四家都能被解析且不妨碍列出；**是否真的阻止模型自动调用未实测**（需要真实推理调用，本轮不做）。
 - 未实测：`dsh` 在 ACP profile 下的 frontmatter 规则（它不通告命令，无法用同一方法观测）。
+
+## MiniMax Code CLI (`minimax`) 零推理实机探针（2026-12-14）
+
+- **CLI 来源与启动**：全局安装 `@minimax-ai/code@0.8.8`，通过 `%APPDATA%\npm\mcode.cmd` 以 `mcode acp` 启动（原生 `native-acp`，未传任何禁用工具的参数，完整继承真实 `HOME` 与 `~/.minimax` 配置）。
+- **探针结果（`pnpm probe minimax --json`）**：**通过**（`2535ms`），`protocolVersion: 1`，`agentInfo`: `minimax-code 0.8.8`（`MiniMax Code`）。
+- **已观测能力**：
+  - `loadSession: true`
+  - `sessionCapabilities`: `list, fork, resume, close`
+  - `promptCapabilities`: `{ image: true, audio: false, embeddedContext: false }`
+  - `mcpCapabilities`: `{ http: true, sse: true }`
+  - `modes`: `default, plan`（当前 `default`）
+  - `models`: 5 个模型（默认 `minimax/MiniMax-M4`，含 `minimax/DeepSeek-Flash`、`minimax/MiniMax-M3.1-Flash`、`minimax/MiniMax-M3#none-thinking`、`minimax/MiniMax-M3#thinking`）
+  - `configOptions`: `permissionMode`（`default`/`auto`/`bypassPermissions`）、`model`、`thinkingEffort`（`low`/`medium`/`high`/`xhigh`/`max`/`default`）、`contextWindow`（`400000`/`1000000`）
+  - `availableCommands`: 11 条内置斜杠命令（`help`, `new`, `model`, `status`, `doctor`, `context`, `skills`, `mcp`, `usage`, `compact`, `btw`）
+  - `initMeta`: 声明 `promptQueueing.supported: true`、`sideQuestion.supported: true` 及 `mcode/session/*` 扩展列表
+- **共享 Skill 来源探针（零推理）**：在 `~/.agents/skills` 与临时 Git 仓库 `<tmp>/.agents/skills` 放置临时探针技能 `zz-agent-mesh-probe-minimax` 后实测，两轮 `available_commands_update` 均仅返回上述 11 条内置命令、**不含**探针技能（因此 `minimax` 未声明 `nativeSkillSourceScopes`，`skillDirs` 指向 `~/.minimax/skills` 与 `<project>/.minimax/skills` 且 `optional: true`）。
+- **未实测项**：真实 `session/prompt` 模型推理、HTTP MCP 网关工具实际调用、`session/set_model` / `session/set_config_option` 是否持久化修改用户默认配置、以及插件面板内 `mcode` 会话与 Swarm 协同。
+
+## 订阅额度只读查询能力对照（2026-12-14，零推理）
+
+> 原则：仅通过官方原版 CLI 公开提供的只读子命令或本地 JSON-RPC 接口手动刷新，绝不提取或复用厂商 OAuth token，不触发任何模型推理，且持久化快照（`~/.dsh/agent-mesh/quotas.json`）严格剔除邮箱、账号 ID 等个人标识信息。
+
+| Agent ID | 采集方式 | 支持档位 | 实测返回能力（2026-12-14 本机零推理） | 证据档位 |
+| :--- | :--- | :--- | :--- | :--- |
+| `antigravity` | `agy usage --json`（套餐名来自 ACP `sessionMeta.antigravity.tier.name`） | `full` | 套餐（`Google AI Pro`）+ 分组窗口（`Gemini Models` / `Claude and GPT models` 的 `5h` / `weekly` 剩余百分比与重置时间） | 零推理 CLI 实测 + Fake 单测 |
+| `codex` | `codex app-server --stdio`（`account/read` + `account/rateLimits/read`） | `full` | 套餐（`ChatGPT Plus`）+ `5h` / `weekly` 已用与剩余百分比、重置时间、Credits 状态及触顶标记（`limited`） | 零推理协议实测 + Fake 单测 |
+| `qoder` | `qoderclicn status -o json` | `account-only` | 账号登录态与套餐类型（如 `Qoder Teams`）；官方 CLI 暂未暴露独立只读剩余积分接口 | 零推理 CLI 实测 + Fake 单测 |
+| `claude` | `claude auth status --json` | `account-only` | 账号登录态（本机实测 `loggedIn: false` -> `unauthenticated`）与订阅类型；官方无独立只读额度命令 | 零推理 CLI 实测（未登录态）+ Fake 单测（已登录解析） |
+| `minimax` | 无独立只读额度子命令 | `unsupported` | `mcode` 顶层无 `usage`/`quota` 子命令（`/usage` 为单会话用量）；卡片提示不支持 | `--help` + 零推理 probe 实测 + Fake 单测 |
+| `dsh` | 宿主未暴露公开账户额度接口 | `unsupported` | 卡片如实提示不支持 | 代码核查 + Fake 单测 |

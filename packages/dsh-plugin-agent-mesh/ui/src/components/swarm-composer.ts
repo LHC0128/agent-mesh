@@ -11,6 +11,7 @@ import { h, React } from '../runtime.js';
 import type { AmDomEvent, AmSwarmPermission } from '../ui-types.js';
 import { useDismissPopover } from './common.js';
 import { buildSlotMetaSummary, resolveSwarmSlots } from './editor.js';
+import { AUTONOMY_SHORT_LABELS, uiAutonomyMode } from '../swarm-shared.js';
 import type { AdapterDetailView, SwarmDetailView } from '../contracts.js';
 
 interface AgentSlotPopoverProps {
@@ -274,67 +275,12 @@ export function SwarmComposerBar(props: SwarmComposerBarProps) {
   };
 
   const slotSummary = (slot: AmSwarmDraftSlot): string => buildSlotMetaSummary(slot, s.adapters);
+  const currentMode = uiAutonomyMode(draftState.autonomyMode, 'supervised');
+  const nextMode = currentMode === 'supervised' ? 'autonomous' : 'supervised';
 
   return h(
     'div',
     { className: 'am-swarm-bar' },
-    h(
-      'div',
-      { className: 'am-swarm-bar-top' },
-      h(
-        'span',
-        { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } },
-        h('strong', null, activeSwarm ? '⚡ Swarm 协同进行中' : '⚡ Swarm 协同模式'),
-        activeSwarm
-          ? h(
-              'span',
-              { className: 'am-dim' },
-              `${(activeSwarm.members || []).length} 成员 · 预算 ${activeSwarm.budget?.used ?? 0}/${activeSwarm.budget?.limit ?? 0}`,
-            )
-          : h('span', { className: 'am-dim' }, '输入 @ 选择智能体（↑↓ 回车确认，可多次 @ 同类型 Agent），点击胶囊调模型'),
-      ),
-      h(
-        'div',
-        { className: 'am-ctrl-group' },
-        !activeSwarm
-          ? h(
-              'button',
-              {
-                type: 'button',
-                className: 'am-btn tiny',
-                'data-on': String(draftState.permissionCeiling === 'workspace_full'),
-                title: '切换本次协同成员的权限上限',
-                onClick: () =>
-                  s.setSwarmDraft(sessionId, {
-                    permissionCeiling:
-                      draftState.permissionCeiling === 'read_only'
-                        ? 'workspace_full'
-                        : 'read_only',
-                  }),
-              },
-              draftState.permissionCeiling === 'read_only' ? '权限上限: 仅只读' : '权限上限: 完全访问',
-            )
-          : h(
-              'button',
-              { type: 'button', className: 'am-btn tiny', onClick: onOpenDock },
-              '右侧看板',
-            ),
-        !activeSwarm
-          ? h(
-              'button',
-              {
-                type: 'button',
-                className: 'am-btn tiny',
-                onClick: () => {
-                  s.setSwarmDraft(sessionId, { active: false, slots: [] });
-                  if (props.onExitSwarm) props.onExitSwarm();
-                },
-              },
-              '退出协同',
-            )
-          : null,
-      ),
-    ),
     h(
       'div',
       { className: 'am-slot-row' },
@@ -386,7 +332,7 @@ export function SwarmComposerBar(props: SwarmComposerBarProps) {
             className: 'am-btn tiny',
             'aria-haspopup': 'menu',
             'aria-expanded': String(pickerOpen),
-            title: '添加指定 Agent 并配置模型与推理强度（支持 ↑↓ 回车选择）',
+            title: '添加指定 Agent 并配置模型与推理强度（支持输入 @ 或 ↑↓ 回车选择）',
             onClick: () => setPickerOpen((v) => !v),
           },
           '＋ @Agent',
@@ -417,6 +363,42 @@ export function SwarmComposerBar(props: SwarmComposerBarProps) {
             )
           : null,
       ),
+    ),
+    h(
+      'div',
+      { className: 'am-ctrl-group am-swarm-bar-right' },
+      !activeSwarm
+        ? h(
+            'button',
+            {
+              type: 'button',
+              className: 'am-btn tiny am-autonomy-toggle',
+              'data-role': 'draft-autonomy',
+              'data-mode': currentMode,
+              'data-on': String(currentMode === 'supervised'),
+              title:
+                currentMode === 'supervised'
+                  ? '当前：协调者派发新 Agent 前先在工作图出灰卡等你批准；点击切换为「自动派发」'
+                  : '当前：协调者派发新 Agent 时直接创建工作树并启动；点击切换为「派发需审批」',
+              onClick: () => s.setSwarmDraft(sessionId, { autonomyMode: nextMode }),
+            },
+            h('span', { className: 'am-autonomy-dot', 'data-mode': currentMode }),
+            h('span', null, AUTONOMY_SHORT_LABELS[currentMode]),
+          )
+        : h(
+            React.Fragment,
+            null,
+            h(
+              'span',
+              { className: 'am-dim am-swarm-bar-count', style: { fontSize: 'var(--am-text-xs)' } },
+              `${(activeSwarm.members || []).length} 成员 · ${activeSwarm.budget?.used ?? 0}/${activeSwarm.budget?.limit ?? 0}`,
+            ),
+            h(
+              'button',
+              { type: 'button', className: 'am-btn tiny', onClick: onOpenDock },
+              '右侧工作图',
+            ),
+          ),
     ),
   );
 }

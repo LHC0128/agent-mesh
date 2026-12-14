@@ -5,9 +5,11 @@
  * so every consumer reads the current value instead of a stale import.
  */
 import type {
+  AmBetterSidebarService,
   AmHostContext,
   AmLayoutService,
   AmSessionsService,
+  AmSidebarRightService,
   AmUiWorkspaceService,
   AmWorkspacesService,
 } from './ui-types.js';
@@ -17,6 +19,8 @@ export let injectedSessionsSvc: AmSessionsService | null = null;
 export let injectedWorkspacesSvc: AmWorkspacesService | null = null;
 export let injectedUiWorkspaceSvc: AmUiWorkspaceService | null = null;
 export let injectedLayoutSvc: AmLayoutService | null = null;
+export let injectedSidebarRightSvc: AmSidebarRightService | null = null;
+export let injectedBetterSidebarSvc: AmBetterSidebarService | null = null;
 
 export function setAppCtx(ctx: AmHostContext | null): void {
   appCtx = ctx;
@@ -38,12 +42,30 @@ export function setInjectedLayoutSvc(value: AmLayoutService | null): void {
   injectedLayoutSvc = value;
 }
 
+export function setInjectedSidebarRightSvc(value: AmSidebarRightService | null): void {
+  injectedSidebarRightSvc = value;
+}
+
+export function setInjectedBetterSidebarSvc(value: AmBetterSidebarService | null): void {
+  injectedBetterSidebarSvc = value;
+}
+
+function readCtxService(target: AmHostContext | null | undefined, id: string): unknown {
+  if (!target) return undefined;
+  try {
+    return target.get?.(id);
+  } catch (error) {
+    console.warn(`[agent-mesh] host service lookup '${id}' failed:`, error);
+    return undefined;
+  }
+}
+
 export function getSessionsService(ctx?: AmHostContext | null): AmSessionsService | null {
   return (
-    ctx?.get?.('sessions') ||
+    readCtxService(ctx, 'sessions') ||
     ctx?.sessions ||
     injectedSessionsSvc ||
-    appCtx?.get?.('sessions') ||
+    readCtxService(appCtx, 'sessions') ||
     appCtx?.sessions ||
     null
   ) as AmSessionsService | null;
@@ -51,10 +73,10 @@ export function getSessionsService(ctx?: AmHostContext | null): AmSessionsServic
 
 export function getWorkspacesService(ctx?: AmHostContext | null): AmWorkspacesService | null {
   return (
-    ctx?.get?.('workspaces') ||
+    readCtxService(ctx, 'workspaces') ||
     ctx?.workspaces ||
     injectedWorkspacesSvc ||
-    appCtx?.get?.('workspaces') ||
+    readCtxService(appCtx, 'workspaces') ||
     appCtx?.workspaces ||
     null
   ) as AmWorkspacesService | null;
@@ -62,10 +84,10 @@ export function getWorkspacesService(ctx?: AmHostContext | null): AmWorkspacesSe
 
 export function getUiWorkspaceService(ctx?: AmHostContext | null): AmUiWorkspaceService | null {
   return (
-    ctx?.get?.('uiWorkspace') ||
+    readCtxService(ctx, 'uiWorkspace') ||
     ctx?.uiWorkspace ||
     injectedUiWorkspaceSvc ||
-    appCtx?.get?.('uiWorkspace') ||
+    readCtxService(appCtx, 'uiWorkspace') ||
     appCtx?.uiWorkspace ||
     null
   ) as AmUiWorkspaceService | null;
@@ -73,11 +95,29 @@ export function getUiWorkspaceService(ctx?: AmHostContext | null): AmUiWorkspace
 
 export function getLayoutService(ctx?: AmHostContext | null): AmLayoutService | null {
   return (
-    ctx?.get?.('layout') ||
+    readCtxService(ctx, 'layout') ||
     ctx?.layout ||
     injectedLayoutSvc ||
-    appCtx?.get?.('layout') ||
+    readCtxService(appCtx, 'layout') ||
     appCtx?.layout ||
     null
   ) as AmLayoutService | null;
+}
+
+export function getSidebarRightService(ctx?: AmHostContext | null): AmSidebarRightService | null {
+  return (
+    readCtxService(ctx, 'sidebarRight') ||
+    injectedSidebarRightSvc ||
+    readCtxService(appCtx, 'sidebarRight') ||
+    null
+  ) as AmSidebarRightService | null;
+}
+
+export function getBetterSidebarService(ctx?: AmHostContext | null): AmBetterSidebarService | null {
+  return (
+    readCtxService(ctx, 'betterSidebar') ||
+    injectedBetterSidebarSvc ||
+    readCtxService(appCtx, 'betterSidebar') ||
+    null
+  ) as AmBetterSidebarService | null;
 }

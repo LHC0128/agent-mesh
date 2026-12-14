@@ -10,6 +10,7 @@ import {
   discoverAllAdapters,
   discoverDshAdapter,
   findAdapter,
+  minimaxAdapter,
   resolveDshDesktopPatchFile,
 } from '../dist/index.js';
 
@@ -103,6 +104,46 @@ test('claude and codex adapters discover global npm fallback bins even when PATH
     assert.equal(codexFound.found, true);
     assert.equal(codexFound.spec?.command, codexBin);
     assert.deepEqual(codexFound.spec?.args, []);
+  } finally {
+    await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test('minimax adapter discovers npm global and .minimax-code fallback bins even when PATH is empty', async () => {
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-minimax-'));
+  try {
+    const appData = path.join(tmpRoot, 'AppData', 'Roaming');
+    const localAppData = path.join(tmpRoot, 'AppData', 'Local');
+    const npmBinDir = path.join(appData, 'npm');
+    const ctx = {
+      platform: 'win32',
+      homeDir: tmpRoot,
+      localAppData,
+      env: { PATH: '', APPDATA: appData, LOCALAPPDATA: localAppData },
+    };
+
+    const missing = discoverAdapter(minimaxAdapter, ctx);
+    assert.equal(missing.found, false);
+    assert.match(missing.notes ?? '', /@minimax-ai\/code/);
+
+    await fs.mkdir(npmBinDir, { recursive: true });
+    const npmBin = path.join(npmBinDir, 'mcode.cmd');
+    await fs.writeFile(npmBin, '@echo off\r\n', 'utf8');
+
+    const npmFound = discoverAdapter(minimaxAdapter, ctx);
+    assert.equal(npmFound.found, true);
+    assert.equal(npmFound.spec?.command, npmBin);
+    assert.deepEqual(npmFound.spec?.args, ['acp']);
+
+    const homeInstallDir = path.join(tmpRoot, '.minimax-code');
+    await fs.mkdir(homeInstallDir, { recursive: true });
+    const homeBin = path.join(homeInstallDir, 'mcode.cmd');
+    await fs.writeFile(homeBin, '@echo off\r\n', 'utf8');
+
+    const homeFound = discoverAdapter(minimaxAdapter, ctx);
+    assert.equal(homeFound.found, true);
+    assert.equal(homeFound.spec?.command, homeBin);
+    assert.deepEqual(homeFound.spec?.args, ['acp']);
   } finally {
     await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
   }

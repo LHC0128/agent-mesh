@@ -65,6 +65,7 @@ test('every built-in adapter definition conforms to Agent Mesh guardrails and co
   );
   assert.deepEqual(buildAdapterLaunchSpec('qoder', '/bin/qoder')?.args, ['--acp']);
   assert.deepEqual(buildAdapterLaunchSpec('antigravity', '/bin/agy')?.args, ['acp', '--stdio']);
+  assert.deepEqual(buildAdapterLaunchSpec('minimax', '/bin/mcode')?.args, ['acp']);
 });
 
 test('registerAdapterDefinition dynamically extends discovery and invalidates cache on register/dispose', () => {

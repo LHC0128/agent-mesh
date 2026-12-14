@@ -19,7 +19,7 @@ import { scheduleBoardRefresh } from './swarm-board-file.js';
 import { bindMemberSession, createMemberSession, failMemberSession } from './swarm-members.js';
 import { matchSlotPreference, resolveMemberDefaults } from './swarm-slots.js';
 import type { SwarmHost } from './swarm-host.js';
-import { afterPost, emitBudgetIfChanged, emitMember, scheduleWake, scheduleWakes } from './swarm-turns.js';
+import { afterPost, emitBoardPost, emitBudgetIfChanged, emitMember, scheduleWake, scheduleWakes } from './swarm-turns.js';
 import type { SwarmGateIntentCache, SwarmRuntime, SwarmWarmSlot } from './swarm-types.js';
 import { errorMessage, trimToUndefined } from './swarm-util.js';
 import {
@@ -76,6 +76,10 @@ export function memberStatus(
     swarmId: swarm.id,
     title: swarm.title,
     goal: swarm.goal,
+    focus: swarm.objective.focus,
+    result: swarm.objective.result,
+    goalRevision: swarm.objective.revision,
+    goalLocked: swarm.objective.locked,
     ...(swarm.charter ? { charter: swarm.charter } : {}),
     autonomyMode: swarm.autonomyMode ?? 'autonomous',
     status: swarm.status,
@@ -191,6 +195,9 @@ export async function memberPost(
 
   if (shouldGate && member.worktreePath) {
     const existing = intentCacheKey ? rt.gateIntents.get(intentCacheKey) : undefined;
+    if (existing && existing.reviewKey !== JSON.stringify([input.reply_to_seq, input.review_action, input.artifact_ref])) {
+      throw new Error('Gate idempotency key already belongs to another review.');
+    }
     if (
       existing &&
       existing.rawKind === kind &&
@@ -232,6 +239,10 @@ export async function memberPost(
     kind,
     body: effectiveBody,
     mentions: effectiveMentions,
+    reviewer: input.reviewer,
+    reviewAction: input.review_action,
+    artifactRef: input.artifact_ref,
+    ...(input.review_action && gateReport && !gateReport.passed ? { reviewGateFailed: true } : {}),
     ...(input.priority ? { priority: input.priority as SwarmPriority } : {}),
     ...(input.reply_to_seq !== undefined ? { replyToSeq: input.reply_to_seq } : {}),
     ...(input.join_group !== undefined ? { joinGroup: input.join_group } : {}),
@@ -269,6 +280,7 @@ export async function memberPost(
 
   if (gateReport && intentCacheKey && !cachedGate) {
     rt.gateIntents.set(intentCacheKey, {
+      reviewKey: JSON.stringify([input.reply_to_seq, input.review_action, input.artifact_ref]),
       rawKind: kind,
       rawBody: input.body,
       rawMentions: [...rawMentions],
@@ -287,6 +299,7 @@ export async function memberPost(
 
   return {
     seq: result.message.seq,
+    ...(result.message.review ? { review: result.message.review } : {}),
     plannedWakes: result.plannedWakes,
     skipped: result.skipped,
     breakers: result.breakers,
@@ -383,6 +396,7 @@ export async function memberSpawn(
       reasoningEffort: effectiveEffort,
       permission: input.permission,
       workspaceMode: effectiveWorkspaceMode,
+      ...(input.standby !== undefined ? { standby: input.standby } : {}),
       ...(input.join_group !== undefined ? { joinGroup: input.join_group } : {}),
       idempotencyKey: input.idempotency_key,
     });
@@ -397,6 +411,7 @@ export async function memberSpawn(
       workspaceMode: proposal.member.workspaceMode,
       state: proposal.member.state,
       proposed: true,
+      ...(proposal.member.standby ? { standby: true } : {}),
       ...(proposal.joinGroup ? { joinGroup: proposal.joinGroup } : {}),
       nextStep:
         'Proposal recorded, not started: no ACP session, worktree or wake exists yet. The operator must approve it on the work graph; end your turn now.',
@@ -423,6 +438,7 @@ export async function memberSpawn(
       reasoningEffort: effectiveEffort,
       permission: input.permission,
       workspaceMode: effectiveWorkspaceMode,
+      ...(input.standby !== undefined ? { standby: input.standby } : {}),
       ...(input.join_group !== undefined ? { joinGroup: input.join_group } : {}),
       idempotencyKey: input.idempotency_key,
     });
@@ -445,6 +461,15 @@ export async function memberSpawn(
 
   rt.spawningMembers.add(spawned.member.name);
   emitMember(host, rt, spawned.member);
+  // Publish the persisted brief exactly once. Wakes must still wait for session binding.
+  emitBoardPost(host, rt, {
+    message: spawned.briefMessage,
+    plannedWakes: spawned.plannedWakes,
+    skipped: spawned.skipped,
+    breakers: [],
+    warnings: [],
+    breakerMessages: [],
+  });
 
   let slot: SwarmWarmSlot | null = null;
   try {
@@ -503,6 +528,7 @@ function memberSpawnView(
     branch: member.branch,
     state: member.state,
     briefSeq,
+    ...(member.standby ? { standby: true } : {}),
     ...(replayed ? { replayed: true } : {}),
     ...(activeJoinGroup
       ? {
@@ -515,7 +541,9 @@ function memberSpawnView(
       : {}),
     nextStep: replayed
       ? `Idempotent replay: "${member.name}" already exists in state "${member.state}"; no new session or wake was created. Do not spawn it again.`
-      : activeJoinGroup
+      : member.standby
+        ? 'Role saved without a wake. Dispatch the actual task now; a named reviewer wakes on submission.'
+        : activeJoinGroup
         ? `Worker scheduled in join group "${activeJoinGroup.id}" (waiting on [${activeJoinGroup.pendingMembers.join(', ')}]). After dispatching all workers in this group, end your turn (0-token sleep; do not call wait_agent or poll for swarm replies) to wake once when all complete.`
         : 'Worker scheduled asynchronously. End your turn now (do not call wait_agent or poll for swarm replies) so the swarm runtime can wake you immediately when it posts back.',
   };

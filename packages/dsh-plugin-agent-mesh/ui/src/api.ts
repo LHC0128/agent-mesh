@@ -4,8 +4,17 @@
  */
 import type { AmDict, AmHttpOptions, AmSettingsPayload } from './ui-types.js';
 import type { AmConfigUpdateResponse, AmMergeResult, AmPermissionResolution, AmSessionDiff, AmSkillSyncOptions, AmSkillSyncResult } from './ui-models.js';
-import type { AmSessionCommandResponse } from './ui-composer-types.js';
+import type { AmForkResponse, AmRewindResponse, AmSessionCommandResponse, AmSteerResponse } from './ui-composer-types.js';
 import type { AcpPermissionPolicy } from './contracts.js';
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
 
 /** The single request path: JSON in, JSON out, failures thrown. */
 export async function apiJson<T = unknown>(url: string, options: AmHttpOptions = {}): Promise<T> {
@@ -18,7 +27,7 @@ export async function apiJson<T = unknown>(url: string, options: AmHttpOptions =
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `HTTP ${res.status}`);
+    throw new ApiError(res.status, data.error || `HTTP ${res.status}`);
   }
   return data;
 }
@@ -113,6 +122,39 @@ export async function cancelAsk(requestKey: string): Promise<{ cancelled?: boole
   return apiJson<{ cancelled?: boolean }>('/agent-mesh/api/ask/cancel', {
     method: 'POST',
     body: JSON.stringify({ requestKey }),
+  });
+}
+
+
+export async function steerSession(
+  sessionId: string,
+  payload: { prompt: string; content?: unknown[]; idleBehavior?: 'promptRequired' },
+): Promise<AmSteerResponse> {
+  return apiJson<AmSteerResponse>(sessionUrl(sessionId, '/steer'), {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+
+export async function rewindSession(
+  sessionId: string,
+  cursorId: string,
+): Promise<AmRewindResponse> {
+  return apiJson<AmRewindResponse>(sessionUrl(sessionId, '/rewind'), {
+    method: 'POST',
+    body: JSON.stringify({ cursorId }),
+  });
+}
+
+
+export async function forkSession(
+  sessionId: string,
+  options: { cursorId?: string } = {},
+): Promise<AmForkResponse> {
+  return apiJson<AmForkResponse>(sessionUrl(sessionId, '/fork'), {
+    method: 'POST',
+    body: JSON.stringify(options),
   });
 }
 

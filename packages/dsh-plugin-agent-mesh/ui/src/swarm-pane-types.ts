@@ -15,10 +15,14 @@ import type {
 } from './contracts.js';
 import type { MeshStore } from './ui-types.js';
 
-/** Working-tree diff preview state shared by the graph, members and activity tabs. */
+/** Working-tree diff preview & conservative precheck/merge state shared across workbench views. */
 export interface SwarmDiffState {
   member: string;
+  sessionId?: string;
   text: string;
+  precheckOk?: boolean;
+  precheckVerdict?: string;
+  merged?: boolean;
 }
 
 /**
@@ -54,10 +58,39 @@ export interface SwarmMemberNodeActions {
   onPause?: (memberName: string) => void;
   /** Resume: back to waiting and push the suspended backlog once. */
   onResume?: (memberName: string) => void;
-  /** "+ 子节点": prefill the spawn form with this member as the parent. */
+  /** "+ 子节点": prefill the inline child composer with this member as the parent. */
   onAddChild?: (memberName: string) => void;
   /** Green-gate shortcut: worktree diff + a conservative (dry-run) merge precheck. */
   onDiffMerge?: (member: SwarmMemberRecord) => void;
+  /** Roll over the member to a fresh ACP session while keeping its slot and worktree. */
+  onRollover?: (memberName: string) => void;
+  /** Retire the member (and its helpers), preserving its worktree on disk. */
+  onRetire?: (memberName: string) => void;
+}
+
+/** Inline quick-add child drawer state kept on the work graph so + 子节点 never leaves the tree. */
+export interface SwarmQuickAddProps {
+  open: boolean;
+  parent: string;
+  adapterId: string;
+  name: string;
+  model: string;
+  effort: string;
+  permission: string;
+  workspaceMode: string;
+  brief: string;
+  readyAdapters: AdapterDetailView[];
+  caps: AmCaps;
+  pending: string;
+  setAdapterId: (next: string) => void;
+  setName: (next: string) => void;
+  setModel: (next: string) => void;
+  setEffort: (next: string) => void;
+  setPermission: (next: string) => void;
+  setWorkspaceMode: (next: string) => void;
+  setBrief: (next: string) => void;
+  onSubmit: () => void;
+  onClose: () => void;
 }
 
 export interface SwarmGraphTabProps extends SwarmMemberNodeActions {
@@ -68,6 +101,13 @@ export interface SwarmGraphTabProps extends SwarmMemberNodeActions {
   inspectedMember: SwarmMemberRecord | null;
   /** True when this runtime was mounted by explicit cold resume (enables the parked-node 继续). */
   coldResumeEnabled?: boolean;
+  /** Proposal card currently expanded for inline editing right below/beside the graph. */
+  editingProposalName?: string | null;
+  onEditProposal?: (memberName: string | null) => void;
+  /** Inline quick-add child drawer bound to "+ 子节点" right on the graph. */
+  quickAdd?: SwarmQuickAddProps;
+  /** Execute a real merge only after the operator confirms a passed dry-run precheck. */
+  onConfirmMerge?: (memberName: string, sessionId: string) => void;
   goalExpanded: boolean;
   setGoalExpanded: (next: boolean | ((prev: boolean) => boolean)) => void;
   diffState: SwarmDiffState;

@@ -3,11 +3,19 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   ProfileInstallError,
-  installProfileBundles,
+  ensureProfileBundles,
   verifyProfileBundles,
 } from './profile-install.js';
 
-const KNOWN_FLAGS = new Set(['--dir', '--profile', '--verify', '--apply', '--assume-dsh-closed']);
+const KNOWN_FLAGS = new Set([
+  '--dir',
+  '--profile',
+  '--verify',
+  '--apply',
+  '--assume-dsh-closed',
+  '--force',
+  '--online',
+]);
 
 function argValue(args: string[], flag: string): string | undefined {
   const index = args.indexOf(flag);
@@ -33,6 +41,8 @@ function main(argv: string[]): number {
   const verifyOnly = argv.includes('--verify');
   const apply = argv.includes('--apply');
   const assumeDshClosed = argv.includes('--assume-dsh-closed');
+  const force = argv.includes('--force');
+  const preferOffline = !argv.includes('--online');
 
   if (!explicitDir && (!profileArg || !profileArg.trim())) {
     return fail(
@@ -80,10 +90,26 @@ function main(argv: string[]): number {
     return 0;
   }
 
-  const result = installProfileBundles({ profileDir, assumeDshClosed });
-  console.log(
-    'pnpm ' + result.pnpmVersion + ' installed ' + result.installed + ' declared dependencies into ' + profileDir + '.',
-  );
+  const result = ensureProfileBundles({ profileDir, assumeDshClosed, force, preferOffline });
+  if (result.skipped) {
+    console.log(
+      'All ' +
+        result.installed +
+        ' declared dependencies already resolve in ' +
+        profileDir +
+        '; skipped pnpm install (pass --force to reinstall).',
+    );
+  } else {
+    console.log(
+      'pnpm ' +
+        result.pnpmVersion +
+        ' installed ' +
+        result.installed +
+        ' declared dependencies into ' +
+        profileDir +
+        '.',
+    );
+  }
   if (result.bundlesNotDeclared.length > 0) {
     console.log(
       result.bundlesNotDeclared.length + ' bundles are not profile dependencies (DSH ships them): ' + result.bundlesNotDeclared.join(', '),

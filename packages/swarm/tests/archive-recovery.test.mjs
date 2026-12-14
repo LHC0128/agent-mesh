@@ -86,6 +86,20 @@ function assertCoveredExactlyOnce(store, head) {
 }
 
 describe('archive torn tail recovery', () => {
+  it('deduplicates replayed chunks and ignores archive rows beyond the saved cursor', async () => {
+    const { store, filePath, now } = await makeStore();
+    await postBodies(store, bodiesFrom(8));
+    const entries = await readArchive(filePath);
+    const ahead = { ...entries[0], message: { ...entries[0].message, seq: 5, body: 'uncommitted' } };
+    const retry = [entries[2], entries[3], ahead].map((row) => JSON.stringify(row)).join('\n');
+    await fs.appendFile(`${filePath}.board.archive.jsonl`, retry + '\n');
+    const reopened = await openStore(filePath, now);
+    assertCoveredExactlyOnce(reopened, 8);
+    assert.equal(reopened.readMessage(5).body, 'message 5');
+    const turn = await reopened.beginTurn(SWARM_COORDINATOR_NAME);
+    assert.deepEqual(turn.messages.map((message) => message.body), bodiesFrom(8));
+  });
+
   it('heals a torn archive tail on read: complete entries kept, warning exposed, board still contiguous', async () => {
     const { store, filePath, now } = await makeStore();
     await postBodies(store, bodiesFrom(8));

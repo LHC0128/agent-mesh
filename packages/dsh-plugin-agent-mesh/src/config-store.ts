@@ -9,6 +9,14 @@ import type {
   SessionConfigOption,
   SessionModeState,
 } from '@agent-mesh/acp-core';
+import type {
+  AdapterQuotaBucket,
+  AdapterQuotaCredits,
+  AdapterQuotaGroup,
+  AdapterQuotaSnapshot,
+  AdapterQuotaStatus,
+  AdapterQuotaSupport,
+} from '@agent-mesh/adapters';
 import { isAcpPermissionPolicy } from './permissions.js';
 
 export interface AdapterOverrideConfig {
@@ -25,6 +33,7 @@ export interface AdapterOverrideConfig {
 }
 
 export interface AgentMeshSettings {
+  interactiveWarmMode: 'economy' | 'balanced' | 'responsive';
   defaultPermissionPolicy: AcpPermissionPolicy;
   defaultWorkspaceMode: 'worktree' | 'inherit';
   defaultCwd: string;
@@ -35,6 +44,10 @@ export interface SessionBindingMessage {
   id: string;
   role: 'user' | 'assistant' | 'thought' | 'tool' | 'error';
   text: string;
+  cursorId?: string;
+  toolCallId?: string;
+  status?: string;
+  kind?: string;
 }
 
 export interface SessionBindingRecord {
@@ -63,6 +76,7 @@ export const DEFAULT_CONFIG_FILE = path.join(os.homedir(), '.dsh', 'agent-mesh',
 
 export function createDefaultSettings(): AgentMeshSettings {
   return {
+    interactiveWarmMode: 'balanced',
     defaultPermissionPolicy: 'ask_user',
     defaultWorkspaceMode: 'inherit',
     defaultCwd: '',
@@ -147,6 +161,8 @@ export function normalizeSettings(
   }
 
   return {
+    interactiveWarmMode: obj.interactiveWarmMode === 'economy' || obj.interactiveWarmMode === 'responsive' ||
+      obj.interactiveWarmMode === 'balanced' ? obj.interactiveWarmMode : fallback.interactiveWarmMode,
     defaultPermissionPolicy: isValidPolicy(obj.defaultPermissionPolicy)
       ? obj.defaultPermissionPolicy
       : fallback.defaultPermissionPolicy ?? base.defaultPermissionPolicy,
@@ -279,6 +295,30 @@ function resolveBindingsFile(configFile: string | null | undefined): string | nu
   return path.join(path.dirname(baseConfig), 'bindings.json');
 }
 
+function isEvictableLowLevelBindingMessage(row: SessionBindingMessage): boolean {
+  if (row.role === 'thought') return true;
+  if (row.role === 'tool') return Boolean(row.toolCallId) || row.kind !== 'swarm_receipt';
+  return false;
+}
+
+/**
+ * Caps persisted binding messages at `maxItems` by evicting the oldest low-level thought/tool
+ * records before dropping `user`, `assistant`, or `error` turns.
+ */
+function trimBindingMessages(messages: SessionBindingMessage[], maxItems: number): SessionBindingMessage[] {
+  if (messages.length <= maxItems) return messages;
+  let excess = messages.length - maxItems;
+  const kept: SessionBindingMessage[] = [];
+  for (const item of messages) {
+    if (excess > 0 && isEvictableLowLevelBindingMessage(item)) {
+      excess -= 1;
+      continue;
+    }
+    kept.push(item);
+  }
+  return kept.length > maxItems ? kept.slice(kept.length - maxItems) : kept;
+}
+
 export function normalizeBindingRecord(
   dshSessionId: string,
   raw: unknown,
@@ -302,13 +342,21 @@ export function normalizeBindingRecord(
         ? m.role
         : undefined;
     if (!role || typeof m.text !== 'string') continue;
+    const cursorId = optTrimmedString(m.cursorId);
+    const toolCallId = optTrimmedString(m.toolCallId);
+    const status = optTrimmedString(m.status);
+    const kind = optTrimmedString(m.kind);
     messages.push({
       id: typeof m.id === 'string' && m.id ? m.id : `${messages.length}`,
       role,
       text: m.text,
+      ...(cursorId ? { cursorId } : {}),
+      ...(toolCallId ? { toolCallId } : {}),
+      ...(status ? { status } : {}),
+      ...(kind ? { kind } : {}),
     });
   }
-  const trimmedMessages = messages.length > 150 ? messages.slice(-150) : messages;
+  const trimmedMessages = trimBindingMessages(messages, 150);
 
   return {
     dshSessionId,
@@ -352,11 +400,19 @@ export async function saveBindings(
   await atomicWriteJson(target, 'bindings', JSON.stringify(bindings) + '\n');
 }
 
+export interface AdapterFeatureFlags {
+  steering?: boolean;
+  fork?: boolean;
+  promptQueueing?: boolean;
+}
+
 /** Cached probe result for one adapter. */
 export interface AdapterCapabilitySnapshot {
   modes: SessionModeState | null;
   models: AcpModelState | null;
   configOptions: SessionConfigOption[] | null;
+  features?: AdapterFeatureFlags;
+  accountTier?: string;
   updatedAt: string;
   /** Optional stamp of external overlay inputs (e.g. DSH desktop cordis.patch.yml mtime) used to invalidate stale caches. */
   sourceStamp?: string;
@@ -366,6 +422,16 @@ function resolveCapabilitiesFile(configFile: string | null | undefined): string 
   if (configFile === null) return null;
   const baseConfig = configFile === undefined ? DEFAULT_CONFIG_FILE : configFile;
   return path.join(path.dirname(baseConfig), 'capabilities.json');
+}
+
+function normalizeFeatureFlags(raw: unknown): AdapterFeatureFlags | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const out: AdapterFeatureFlags = {};
+  if (typeof obj.steering === 'boolean') out.steering = obj.steering;
+  if (typeof obj.fork === 'boolean') out.fork = obj.fork;
+  if (typeof obj.promptQueueing === 'boolean') out.promptQueueing = obj.promptQueueing;
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function normalizeCapabilitySnapshot(raw: unknown): AdapterCapabilitySnapshot | undefined {
@@ -382,12 +448,16 @@ function normalizeCapabilitySnapshot(raw: unknown): AdapterCapabilitySnapshot | 
   const configOptions = Array.isArray(obj.configOptions)
     ? (obj.configOptions as SessionConfigOption[])
     : null;
-  if (!modes && !models && !configOptions) return undefined;
+  const features = normalizeFeatureFlags(obj.features);
+  const accountTier = optTrimmedString(obj.accountTier);
+  if (!modes && !models && !configOptions && !features && !accountTier) return undefined;
   const sourceStamp = optTrimmedString(obj.sourceStamp);
   return {
     modes,
     models,
     configOptions,
+    ...(features ? { features } : {}),
+    ...(accountTier ? { accountTier } : {}),
     updatedAt: optTrimmedString(obj.updatedAt) ?? new Date().toISOString(),
     ...(sourceStamp ? { sourceStamp } : {}),
   };
@@ -415,4 +485,170 @@ export async function saveCapabilities(
   const target = resolveCapabilitiesFile(configFile);
   if (!target) return;
   await atomicWriteJson(target, 'capabilities', JSON.stringify(capabilities) + '\n');
+}
+
+const VALID_QUOTA_SUPPORTS = new Set<AdapterQuotaSupport>(['full', 'account-only', 'unsupported']);
+const VALID_QUOTA_STATUSES = new Set<AdapterQuotaStatus>([
+  'ok',
+  'limited',
+  'account_only',
+  'unauthenticated',
+  'unsupported',
+  'unavailable',
+  'error',
+]);
+
+function resolveQuotasFile(configFile: string | null | undefined): string | null {
+  if (configFile === null) return null;
+  const baseConfig = configFile === undefined ? DEFAULT_CONFIG_FILE : configFile;
+  return path.join(path.dirname(baseConfig), 'quotas.json');
+}
+
+function clampQuotaPercent(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  if (value <= 0) return 0;
+  if (value >= 100) return 100;
+  return Math.round(value);
+}
+
+function normalizeIsoDateString(value: unknown): string | undefined {
+  const text = optTrimmedString(value);
+  if (!text) return undefined;
+  const ms = Date.parse(text);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+}
+
+function normalizeQuotaBucket(raw: unknown): AdapterQuotaBucket | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const id = optTrimmedString(obj.id);
+  const label = optTrimmedString(obj.label);
+  if (!id || !label) return undefined;
+  if (typeof obj.remainingPercent !== 'number' || !Number.isFinite(obj.remainingPercent)) {
+    return undefined;
+  }
+  const remainingPercent = clampQuotaPercent(obj.remainingPercent);
+  const usedPercent =
+    typeof obj.usedPercent === 'number' && Number.isFinite(obj.usedPercent)
+      ? clampQuotaPercent(obj.usedPercent)
+      : 100 - remainingPercent;
+  const window = optTrimmedString(obj.window);
+  const resetAt = normalizeIsoDateString(obj.resetAt);
+  const description = optTrimmedString(obj.description);
+  return {
+    id,
+    label,
+    ...(window ? { window } : {}),
+    remainingPercent,
+    usedPercent,
+    ...(resetAt ? { resetAt } : {}),
+    ...(description ? { description } : {}),
+  };
+}
+
+function normalizeQuotaGroup(raw: unknown): AdapterQuotaGroup | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const id = optTrimmedString(obj.id);
+  const name = optTrimmedString(obj.name);
+  if (!id || !name || !Array.isArray(obj.buckets)) return undefined;
+  const buckets: AdapterQuotaBucket[] = [];
+  for (const item of obj.buckets) {
+    const normalized = normalizeQuotaBucket(item);
+    if (normalized) buckets.push(normalized);
+  }
+  if (buckets.length === 0) return undefined;
+  const description = optTrimmedString(obj.description);
+  return {
+    id,
+    name,
+    ...(description ? { description } : {}),
+    buckets,
+  };
+}
+
+function normalizeQuotaCredits(raw: unknown): AdapterQuotaCredits | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.hasCredits !== 'boolean' || typeof obj.unlimited !== 'boolean') {
+    return undefined;
+  }
+  const balance = optTrimmedString(obj.balance);
+  return {
+    hasCredits: obj.hasCredits,
+    unlimited: obj.unlimited,
+    ...(balance !== undefined ? { balance } : {}),
+  };
+}
+
+/** Validates and strips a persisted quota snapshot, dropping unknown or PII fields. */
+export function normalizeQuotaSnapshot(
+  adapterId: string,
+  raw: unknown,
+): AdapterQuotaSnapshot | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const support =
+    typeof obj.support === 'string' && VALID_QUOTA_SUPPORTS.has(obj.support as AdapterQuotaSupport)
+      ? (obj.support as AdapterQuotaSupport)
+      : undefined;
+  const status =
+    typeof obj.status === 'string' && VALID_QUOTA_STATUSES.has(obj.status as AdapterQuotaStatus)
+      ? (obj.status as AdapterQuotaStatus)
+      : undefined;
+  const fetchedAt = normalizeIsoDateString(obj.fetchedAt);
+  if (!support || !status || !fetchedAt) return undefined;
+
+  const groups: AdapterQuotaGroup[] = [];
+  if (Array.isArray(obj.groups)) {
+    for (const item of obj.groups) {
+      const normalized = normalizeQuotaGroup(item);
+      if (normalized) groups.push(normalized);
+    }
+  }
+  const plan = optTrimmedString(obj.plan);
+  const source = optTrimmedString(obj.source);
+  const note = optTrimmedString(obj.note);
+  const credits = normalizeQuotaCredits(obj.credits);
+  const durationMs =
+    typeof obj.durationMs === 'number' && Number.isFinite(obj.durationMs) && obj.durationMs >= 0
+      ? obj.durationMs
+      : undefined;
+
+  return {
+    adapterId: optTrimmedString(obj.adapterId) ?? adapterId,
+    support,
+    status,
+    ...(plan ? { plan } : {}),
+    ...(source ? { source } : {}),
+    ...(note ? { note } : {}),
+    groups,
+    ...(credits ? { credits } : {}),
+    fetchedAt,
+    ...(durationMs !== undefined ? { durationMs } : {}),
+  };
+}
+
+export function loadQuotasSync(
+  configFile: string | null | undefined,
+): Record<string, AdapterQuotaSnapshot> {
+  const target = resolveQuotasFile(configFile);
+  if (!target) return {};
+  const raw = readJsonDataFileSync(target, 'agent-mesh quotas');
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, AdapterQuotaSnapshot> = {};
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    const normalized = normalizeQuotaSnapshot(id, value);
+    if (normalized) out[id] = normalized;
+  }
+  return out;
+}
+
+export async function saveQuotas(
+  configFile: string | null | undefined,
+  quotas: Record<string, AdapterQuotaSnapshot>,
+): Promise<void> {
+  const target = resolveQuotasFile(configFile);
+  if (!target) return;
+  await atomicWriteJson(target, 'quotas', JSON.stringify(quotas, null, 2) + '\n');
 }

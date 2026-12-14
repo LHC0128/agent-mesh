@@ -131,3 +131,21 @@ test('安装态跳过时结论里保留未核对说明', () => {
   assert.equal(state.verdict, 'ready');
   assert.match(state.reasons.join('\n'), /安装态未核对/);
 });
+
+test('profile 的 link 指向其他工作树时必须报错，避免误以为桌面版已加载当前构建', () => {
+  const input = baseInput();
+  input.install = {
+    status: 'ok',
+    profileDir: 'C:/Users/test/.dsh/profiles/desktop',
+    dependencyCount: 12,
+    linkMismatch: {
+      actual: 'D:/Code/Agent 互联/packages/dsh-plugin-agent-mesh',
+      expected: 'D:/Code/Agent 互联/.tmp/wt-feature/packages/dsh-plugin-agent-mesh',
+    },
+  };
+  const state = decideDesktopState(input);
+  assert.equal(state.verdict, 'link-mismatch');
+  assert.equal(state.ok, false);
+  assert.match(state.reasons.join('\n'), /wt-feature/);
+  assert.match(state.steps.join('\n'), /合并回主工作树/);
+});

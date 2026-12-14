@@ -27,6 +27,32 @@ export function swarmPermissionFromPolicy(policy?: AcpPermissionPolicy | null): 
 }
 
 
+export function acpPolicyFromSwarmPermission(permission?: string | null): AcpPermissionPolicy {
+  if (permission === 'read_only') return 'read_only';
+  if (permission === 'workspace_full') return 'auto_allow';
+  return 'ask_user';
+}
+
+
+/** Formats a raw or grouped JSON model ID (e.g. `["opencode-go","deepseek-v4.1-flash"]`) into a readable label. */
+export function formatModelLabel(modelId: string | null | undefined, caps?: AmCaps | null): string {
+  const raw = String(modelId || '').trim();
+  if (!raw) return '';
+  const option = caps?.models?.options.find((opt) => opt.id === raw);
+  if (option?.label && !option.label.startsWith('[') && !option.label.startsWith('{')) {
+    return option.label;
+  }
+  if (raw.startsWith('[')) {
+    const tokens = raw.match(/"([^"]+)"/g);
+    if (tokens && tokens.length > 0) {
+      const last = tokens[tokens.length - 1].slice(1, -1).trim();
+      if (last) return last;
+    }
+  }
+  return raw;
+}
+
+
 /** Handles both flat ACP config options and grouped `{ group, name, options }` lists. */
 function flattenConfigOptions(rawOptions: unknown): AmCapOption[] {
   if (!Array.isArray(rawOptions)) return [];

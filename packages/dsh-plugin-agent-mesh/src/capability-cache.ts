@@ -6,13 +6,19 @@ import type {
   SessionModeState,
 } from '@agent-mesh/acp-core';
 
-import { saveCapabilities, type AdapterCapabilitySnapshot } from './config-store.js';
+import {
+  saveCapabilities,
+  type AdapterCapabilitySnapshot,
+  type AdapterFeatureFlags,
+} from './config-store.js';
 
 /** Inputs a probe or warm session can capture for one adapter. */
 export interface CapabilityRecordInput {
   modes?: SessionModeState | null;
   models?: AcpModelState | null;
   configOptions?: SessionConfigOption[] | null;
+  features?: AdapterFeatureFlags;
+  accountTier?: string;
 }
 
 export interface CapabilityCacheDeps {
@@ -48,9 +54,21 @@ export class CapabilityCache {
     for (const [id, snap] of this.cache) {
       this.signatures.set(
         id,
-        JSON.stringify([snap.modes, snap.models, snap.configOptions, snap.sourceStamp ?? null]),
+        JSON.stringify([
+          snap.modes,
+          snap.models,
+          snap.configOptions,
+          snap.features ?? null,
+          snap.accountTier ?? null,
+          snap.sourceStamp ?? null,
+        ]),
       );
     }
+  }
+
+  /** Cached subscription tier name captured from ACP session metadata, if any. */
+  getAccountTier(adapterId: string): string | undefined {
+    return this.cache.get(adapterId)?.accountTier;
   }
 
   /** Cached snapshot, discarded when the adapter's `--patch` source changed since recording. */
@@ -91,8 +109,21 @@ export class CapabilityCache {
     const modes = caps.modes ?? null;
     const models = caps.models ?? null;
     const configOptions = caps.configOptions ?? null;
+    const existingFeatures = this.cache.get(adapterId)?.features;
+    const features = caps.features
+      ? { ...(existingFeatures ?? {}), ...caps.features }
+      : existingFeatures;
+    const existingAccountTier = this.cache.get(adapterId)?.accountTier;
+    const accountTier = caps.accountTier?.trim() || existingAccountTier;
     const sourceStamp = this.resolveSourceStamp(this.deps.resolveLaunchSpec(adapterId));
-    const sig = JSON.stringify([modes, models, configOptions, sourceStamp ?? null]);
+    const sig = JSON.stringify([
+      modes,
+      models,
+      configOptions,
+      features ?? null,
+      accountTier ?? null,
+      sourceStamp ?? null,
+    ]);
     if (this.signatures.get(adapterId) === sig) {
       return;
     }
@@ -101,6 +132,8 @@ export class CapabilityCache {
       modes,
       models,
       configOptions,
+      ...(features && Object.keys(features).length > 0 ? { features } : {}),
+      ...(accountTier ? { accountTier } : {}),
       updatedAt,
       ...(sourceStamp ? { sourceStamp } : {}),
     };

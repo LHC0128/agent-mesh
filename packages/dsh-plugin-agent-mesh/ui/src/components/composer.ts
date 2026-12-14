@@ -11,7 +11,7 @@ import { ErrorRow, useDismissPopover } from './common.js';
 import { buildSlotMetaSummary, createMentionPillElement, getCaretTriggerInfo, resolveSwarmSlots, serializeEditorNode, sortMembersTree, updateMentionPillElement } from './editor.js';
 import { focusEditorAtEnd } from '../composer-draft.js';
 import { AgentFace, displayAdapterName } from '../marks.js';
-import { commandInsertText, commandLabel, matchCommandItems, RAW_NAME_STYLE, SKILL_CONFIDENCE_LABELS, SKILL_SCOPE_LABELS, SKILL_SCOPE_STYLE, skillCatalogStatusNode, skillTagStyle } from '../skill-catalog-state.js';
+import { commandInsertText, commandLabel, filterCommandsBySigil, matchCommandItems, RAW_NAME_STYLE, SKILL_CONFIDENCE_LABELS, SKILL_SCOPE_LABELS, SKILL_SCOPE_STYLE, skillCatalogStatusNode, skillTagStyle } from '../skill-catalog-state.js';
 import { buildPromptContent, formatMention, hostPathFor, MAX_ATTACHMENT_BYTES, readFileAsBase64, searchProjectFiles, TEXT_LIKE, uid } from '../prompt.js';
 import { STATUS_LABELS } from '../theme.js';
 import { AgentSlotPopover, SwarmComposerBar } from './swarm-composer.js';
@@ -21,6 +21,7 @@ interface MeshComposerProps {
   sessionId: string;
   adapterId: string;
   adapterTitle?: string;
+  pair?: string;
   busy?: boolean;
   /** A stop request is in flight; the button says so instead of silently repeating the click. */
   stopping?: boolean;
@@ -33,12 +34,23 @@ interface MeshComposerProps {
   swarmMode?: boolean;
   activeSwarm?: SwarmDetailView | null;
   swarmDraft?: AmSwarmDraft | null;
+  supportsNativeSteering?: boolean;
+  supportsFork?: boolean;
+  hasRewindableCursor?: boolean;
+  hasBoundSession?: boolean;
+  hasWorktree?: boolean;
+  seedDraft?: { seq: number; text: string } | null;
   onSend: (prompt: string, content: AmPromptContent[], attachments: AmDisplayAttachment[]) => void;
+  onInterject?: (prompt: string, content: AmPromptContent[], attachments: AmDisplayAttachment[]) => void;
   onQueue: (item: AmQueueItem) => void;
   onSwarmSend?: (text: string, segments: AmMessageSegment[]) => void;
   onCancel: () => void;
   onSteer: (itemId: string) => void;
   onDequeue: (itemId: string) => void;
+  onFork?: () => void;
+  onRewindLatest?: () => void;
+  onNewSession?: () => void;
+  onShowDiff?: () => void;
   onOpenSwarmDock?: () => void;
   onExitSwarm?: () => void;
 }
@@ -57,6 +69,8 @@ export function MeshComposer(props: MeshComposerProps) {
   const editorRef = React.useRef<HTMLElement | null>(null);
   const popRef = React.useRef<HTMLElement | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const currentInput = React.useRef({ sessionId, adapterId, attachments });
+  currentInput.current = { sessionId, adapterId, attachments };
   useDismissPopover(
     Boolean(menu),
     (next) => {
@@ -135,6 +149,17 @@ export function MeshComposer(props: MeshComposerProps) {
   React.useEffect(() => {
     editorRef.current?.focus?.();
   }, [sessionId, adapterId]);
+  React.useEffect(() => {
+    if (!props.seedDraft) return;
+    const text = props.seedDraft.text || '';
+    const el = editorRef.current;
+    if (el) {
+      el.textContent = text;
+      focusEditorAtEnd(el);
+    }
+    setDraft(text);
+    setMenu(null);
+  }, [props.seedDraft?.seq]);
   // A composer swap (the Agent switch) carries the draft over instead of dropping what was typed.
   React.useEffect(() => {
     const seed = store.composerDrafts.get(sessionId) || '';
@@ -311,13 +336,14 @@ export function MeshComposer(props: MeshComposerProps) {
         items: baseItems,
         index: nextIndex,
         loading: Boolean(cwd),
+        fileError: undefined,
       };
     });
     if (searchTimer.current) clearTimeout(searchTimer.current);
     if (!cwd) return;
     const seq = (searchSeq.current = (searchSeq.current || 0) + 1);
     searchTimer.current = setTimeout(async () => {
-      const files = await searchProjectFiles(cwd, query);
+      const { files, error: fileError } = await searchProjectFiles(cwd, query);
       if (searchSeq.current !== seq) return;
       const fileItems: AmComposerMenuItem[] = files.map((file) => ({
         entryKind: 'file',
@@ -331,9 +357,81 @@ export function MeshComposer(props: MeshComposerProps) {
         const combined = [...baseItems, ...fileItems];
         const clampedIndex =
           combined.length > 0 ? Math.min(prev.index || 0, combined.length - 1) : 0;
-        return { ...prev, items: combined, index: clampedIndex, loading: false };
+        return { ...prev, items: combined, index: clampedIndex, loading: false, fileError };
       });
     }, 35);
+  };
+
+  const buildCommandItems = (): AmComposerCommandItem[] => {
+    const cliCommands = props.commands || [];
+    const cliNames = new Set(
+      cliCommands.map((entry) =>
+        String(entry.displayName || entry.name || '')
+          .replace(/^[\s$/]+/, '')
+          .toLowerCase(),
+      ),
+    );
+    const builtIn: AmComposerCommandItem[] = [
+      {
+        name: 'swarm',
+        displayName: 'swarm',
+        kind: 'command',
+        source: 'plugin',
+        description: activeSwarm
+          ? '向当前协同发送任务（支持 @ 成员与模型配置）'
+          : '启动 Swarm 多 Agent 协同模式',
+      },
+    ];
+    if (props.supportsFork && props.hasBoundSession && !cliNames.has('fork')) {
+      builtIn.push({
+        name: 'fork',
+        displayName: 'fork',
+        kind: 'command',
+        source: 'plugin',
+        description: '从当前对话分叉出独立新会话',
+      });
+    }
+    if (props.hasRewindableCursor && props.hasBoundSession && !cliNames.has('rewind')) {
+      builtIn.push({
+        name: 'rewind',
+        displayName: 'rewind',
+        kind: 'command',
+        source: 'plugin',
+        description: '回退到上一条用户消息并重新编辑',
+      });
+    }
+    if (busy && !cliNames.has('stop')) {
+      builtIn.push({
+        name: 'stop',
+        displayName: 'stop',
+        kind: 'command',
+        source: 'plugin',
+        description: '停止当前正在运行的回合',
+      });
+    }
+    if (props.hasBoundSession && !cliNames.has('new')) {
+      builtIn.push({
+        name: 'new',
+        displayName: 'new',
+        kind: 'command',
+        source: 'plugin',
+        description: '结束当前外部会话并开始新对话',
+      });
+    }
+    if (props.hasWorktree && !cliNames.has('diff')) {
+      builtIn.push({
+        name: 'diff',
+        displayName: 'diff',
+        kind: 'command',
+        source: 'plugin',
+        description: '查看当前隔离工作树的代码变更',
+      });
+    }
+    const builtInNames = new Set(builtIn.map((entry) => entry.name.toLowerCase()));
+    return [
+      ...builtIn,
+      ...cliCommands.filter((entry) => !builtInNames.has(entry.name.toLowerCase())),
+    ];
   };
 
   const refreshTriggerFromCaret = (): void => {
@@ -350,25 +448,15 @@ export function MeshComposer(props: MeshComposerProps) {
     }
     if (trigger.kind === 'command') {
       const query = trigger.query;
-      const builtIn = [
-        {
-          name: 'swarm',
-          description: activeSwarm
-            ? '向当前协同发送任务（支持 @ 成员与模型配置）'
-            : '启动 Swarm 多 Agent 协同模式',
-        },
-      ];
-      const allCommands = [
-        ...builtIn,
-        ...(props.commands || []).filter((entry) => entry.name.toLowerCase() !== 'swarm'),
-      ];
+      const allCommands = filterCommandsBySigil(buildCommandItems(), trigger.sigil);
       // Both the shown name and the advertised one match, prefix-stripped: a catalog entry for
       // codex is advertised as `$v1-full`, so typing `v1` has to find it.
       const matched = matchCommandItems(allCommands, query);
-      if (matched.length > 0) {
+      if (matched.length > 0 || (trigger.sigil === '/' && query === '')) {
         setEditingSlotId(null);
         setMenu({
           kind: 'command',
+          sigil: trigger.sigil,
           query,
           rangeInfo: trigger,
           index: 0,
@@ -494,18 +582,72 @@ export function MeshComposer(props: MeshComposerProps) {
     requestAnimationFrame(() => editorRef.current?.focus?.());
   };
 
-  const applyCommand = (command: AmComposerCommandItem): void => {
-    if (!command) return;
-    if (command.name === 'swarm') {
+  const runPluginCommand = (name: string): boolean => {
+    if (name === 'swarm') {
       if (!activeSwarm) s.setSwarmDraft(sessionId, { active: true });
+      return true;
+    }
+    if (name === 'fork' && props.onFork) {
+      props.onFork();
+      return true;
+    }
+    if (name === 'rewind' && props.onRewindLatest) {
+      props.onRewindLatest();
+      return true;
+    }
+    if (name === 'stop' && busy) {
+      props.onCancel();
+      return true;
+    }
+    if (name === 'new' && props.onNewSession) {
+      props.onNewSession();
+      return true;
+    }
+    if (name === 'diff' && props.onShowDiff) {
+      props.onShowDiff();
+      return true;
+    }
+    return false;
+  };
+
+  const applyCommand = (command: AmComposerCommandItem, rangeInfo: AmCaretTrigger | null = null): void => {
+    if (!command) return;
+    if (command.source === 'plugin' && runPluginCommand(command.name)) {
       clearEditorDom();
       setMenu(null);
       requestAnimationFrame(() => editorRef.current?.focus?.());
       return;
     }
+    const inserted = commandInsertText(command);
     const el = editorRef.current;
-    if (el) {
-      el.textContent = commandInsertText(command);
+    if (
+      el &&
+      rangeInfo &&
+      rangeInfo.node &&
+      el.contains(rangeInfo.node) &&
+      rangeInfo.node.nodeType === 3
+    ) {
+      const maxLen = (rangeInfo.node.nodeValue || '').length;
+      const start = Math.max(0, Math.min(rangeInfo.startOffset, maxLen));
+      const end = Math.max(start, Math.min(rangeInfo.endOffset, maxLen));
+      const range = document.createRange();
+      range.setStart(rangeInfo.node, start);
+      range.setEnd(rangeInfo.node, end);
+      range.deleteContents();
+      const textNode = document.createTextNode(inserted);
+      range.insertNode(textNode);
+      const afterRange = document.createRange();
+      afterRange.setStart(textNode, inserted.length);
+      afterRange.collapse(true);
+      const sel = window.getSelection?.();
+      if (sel) {
+        sel.removeAllRanges();
+        sel.addRange(afterRange);
+      }
+      lastRangeRef.current = afterRange.cloneRange();
+      syncFromEditor({ pruneRemovedSlots: false });
+    } else if (el) {
+      el.textContent = inserted;
       const range = document.createRange();
       range.selectNodeContents(el);
       range.collapse(false);
@@ -516,34 +658,71 @@ export function MeshComposer(props: MeshComposerProps) {
       }
       syncFromEditor({ pruneRemovedSlots: false });
     } else {
-      setDraft(commandInsertText(command));
+      setDraft(inserted);
     }
     setMenu(null);
     requestAnimationFrame(() => editorRef.current?.focus?.());
   };
 
-  const submit = (): void => {
+  const submitAsInterject = (): void => {
+    if (!props.onInterject) return;
+    const serialized = editorRef.current
+      ? serializeEditorNode(editorRef.current, swarmDraft.slots || [], s.adapters)
+      : { text: draft, segments: [] };
+    const text = serialized.text.trim();
+    if (!text && attachments.length === 0) return;
+    const built = buildPromptContent(attachments, promptCaps);
+    if (built.error !== undefined) {
+      setError(built.error);
+      return;
+    }
+    const prompt = [text, ...built.mentions].filter(Boolean).join(' ').trim();
+    const display = attachments.map((item) => ({
+      kind: item.kind,
+      name: item.name,
+      ...(item.preview ? { preview: item.preview } : {}),
+    }));
+    setError('');
+    clearEditorDom();
+    setAttachments([]);
+    setMenu(null);
+    props.onInterject(prompt, built.blocks, display);
+  };
+
+  const submit = async (): Promise<void> => {
     const serialized = editorRef.current
       ? serializeEditorNode(editorRef.current, swarmDraft.slots || [], s.adapters)
       : { text: draft, segments: [] };
     const text = serialized.text.trim();
     const segments = serialized.segments;
     if (!text && attachments.length === 0) return;
-    if (/^\/swarm(?:\s|$)/i.test(text)) {
-      const rest = text.replace(/^\/swarm\s*/i, '').trim();
-      if (!rest) {
-        if (!activeSwarm) s.setSwarmDraft(sessionId, { active: true });
+    const pluginMatch = /^\/(swarm|fork|rewind|stop|new|diff)(?:\s|$)/i.exec(text);
+    if (pluginMatch) {
+      const cmdName = pluginMatch[1].toLowerCase();
+      const rest = text.slice(pluginMatch[0].length).trim();
+      if (cmdName === 'swarm') {
+        if (!rest) {
+          if (!activeSwarm) s.setSwarmDraft(sessionId, { active: true });
+          clearEditorDom();
+          setMenu(null);
+          return;
+        }
+        setError('');
+        clearEditorDom();
+        setAttachments([]);
+        setMenu(null);
+        setEditingSlotId(null);
+        props.onSwarmSend?.(rest, segments);
+        return;
+      }
+      const isPluginOwned = buildCommandItems().some(
+        (entry) => entry.source === 'plugin' && entry.name === cmdName,
+      );
+      if (!rest && isPluginOwned && runPluginCommand(cmdName)) {
         clearEditorDom();
         setMenu(null);
         return;
       }
-      setError('');
-      clearEditorDom();
-      setAttachments([]);
-      setMenu(null);
-      setEditingSlotId(null);
-      props.onSwarmSend?.(rest, segments);
-      return;
     }
     if ((swarmMode || (swarmDraft.slots || []).length > 0) && props.onSwarmSend) {
       setError('');
@@ -553,6 +732,19 @@ export function MeshComposer(props: MeshComposerProps) {
       setEditingSlotId(null);
       props.onSwarmSend(text, segments);
       return;
+    }
+    // Do not clear text or attachments until the existing transcript is safe to write.
+    if (!busy && !s.transcriptReady(sessionId, adapterId)) {
+      const editor = editorRef.current;
+      const previous = editor?.textContent;
+      const ready = await s.restoreBeforeSend(sessionId, adapterId);
+      const current = currentInput.current;
+      if (current.sessionId !== sessionId || current.adapterId !== adapterId || current.attachments !== attachments ||
+          editorRef.current !== editor || editor?.textContent !== previous || s.busyPairs.has(`${sessionId}:${adapterId}`)) return;
+      if (!ready) {
+        setError('历史消息恢复失败，已保留输入，请重试。');
+        return;
+      }
     }
     const built = buildPromptContent(attachments, promptCaps);
     if (built.error !== undefined) {
@@ -601,7 +793,7 @@ export function MeshComposer(props: MeshComposerProps) {
         event.preventDefault();
         const item = menu.items[Math.min(menu.index, menu.items.length - 1)];
         if (menu.kind === 'mention') applyMention(item as AmComposerMenuItem);
-        else applyCommand(item as AmComposerCommandItem);
+        else applyCommand(item as AmComposerCommandItem, menu.rangeInfo || null);
         return;
       }
       if (event.key === 'Escape') {
@@ -610,9 +802,20 @@ export function MeshComposer(props: MeshComposerProps) {
         return;
       }
     }
-    if (event.key === 'Enter' && !event.shiftKey && !isComposing) {
-      event.preventDefault();
-      submit();
+    if (event.key === 'Enter' && !isComposing) {
+      if (busy && (event.ctrlKey || event.metaKey) && props.onInterject) {
+        event.preventDefault();
+        submitAsInterject();
+        return;
+      }
+      if (!event.shiftKey) {
+        event.preventDefault();
+        if (busy && props.supportsNativeSteering && props.onInterject) {
+          submitAsInterject();
+        } else {
+          submit();
+        }
+      }
     }
   };
 
@@ -684,8 +887,10 @@ export function MeshComposer(props: MeshComposerProps) {
         skillCatalogStatusNode(adapterId, cwd),
         menu.items.length === 0
           ? h('div', { className: 'am-pop-empty' }, '没有可用命令')
-          : menu.items.map((item, index) =>
-              h(
+          : menu.items.map((item, index) => {
+              const argHint = item.inputHint || item.input?.hint || '';
+              const desc = item.description || '';
+              return h(
                 'button',
                 {
                   key: item.name,
@@ -696,9 +901,10 @@ export function MeshComposer(props: MeshComposerProps) {
                   'aria-selected': String(index === menu.index),
                   onMouseDown: (e) => e.preventDefault(),
                   onMouseEnter: () => setMenu((prev) => (prev ? { ...prev, index } : prev)),
-                  onClick: () => applyCommand(item),
+                  onClick: () => applyCommand(item, menu.rangeInfo || null),
                 },
-                h('span', null, commandLabel(item)),
+                h('span', { className: 'am-pop-cmd-name' }, commandLabel(item)),
+                argHint ? h('span', { className: 'am-pop-cmd-arg' }, argHint) : null,
                 item.rawName && item.rawName !== commandLabel(item)
                   ? h('span', { className: 'am-cmd-raw', style: RAW_NAME_STYLE }, item.rawName)
                   : null,
@@ -716,13 +922,11 @@ export function MeshComposer(props: MeshComposerProps) {
                       SKILL_SCOPE_LABELS[item.originScope],
                     )
                   : null,
-                h(
-                  'span',
-                  { className: 'am-menu-hint' },
-                  item.description || item.input?.hint || '',
-                ),
-              ),
-            ),
+                desc
+                  ? h('span', { className: 'am-pop-cmd-hint', title: desc }, desc)
+                  : null,
+              );
+            }),
       );
     }
 
@@ -763,13 +967,15 @@ export function MeshComposer(props: MeshComposerProps) {
             : item.entryKind === 'member'
               ? h(AgentFace, { adapterId: item.adapterId, size: 18 })
               : null,
-          h('span', null, item.label),
+          h('span', { className: 'am-pop-mention-label' }, item.label),
           item.hint ? h('span', { className: 'am-menu-hint' }, item.hint) : null,
         ),
       );
     });
     if (menu.loading) {
       rows.push(h('div', { key: 'loading', className: 'am-pop-empty' }, '搜索项目文件…'));
+    } else if (menu.fileError) {
+      rows.push(h('div', { key: 'file-error', className: 'am-pop-empty' }, menu.fileError));
     } else if (rows.length === 0) {
       rows.push(
         h(
@@ -787,8 +993,10 @@ export function MeshComposer(props: MeshComposerProps) {
       ? '输入协同指令，@成员 或 @智能体 派发任务（↑↓ 回车选择）…'
       : '输入协同目标，@ 选择智能体（↑↓ 回车确认），Enter 启动 Swarm'
     : busy
-      ? 'Agent 处理中：Enter 入队，Shift+Enter 换行'
-      : `向 ${displayAdapterName(adapterId, props.adapterTitle)} 发送消息（@ 智能体或文件，/swarm 协同）`;
+      ? props.supportsNativeSteering
+        ? 'Agent 处理中：Enter 原生插话，Shift+Enter 换行'
+        : 'Agent 处理中：Enter 入队，Ctrl+Enter 插话，Shift+Enter 换行'
+      : `向 ${displayAdapterName(adapterId, props.adapterTitle)} 发送消息（@ 智能体或文件，/ 命令，$ Skill）`;
 
   return h(
     React.Fragment,
@@ -955,6 +1163,21 @@ export function MeshComposer(props: MeshComposerProps) {
       h(
         'div',
         { className: 'am-ctrl-group' },
+        busy && (draft.trim() || attachments.length > 0) && props.onInterject
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'am-interject-btn',
+                title: props.supportsNativeSteering
+                  ? '原生插话：直接注入当前回合，不中断生成'
+                  : '插话：中断当前回合并立即发送',
+                disabled: Boolean(props.stopping),
+                onClick: submitAsInterject,
+              },
+              '插话',
+            )
+          : null,
         busy
           ? h(
               'button',

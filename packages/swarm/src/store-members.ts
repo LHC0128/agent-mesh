@@ -24,6 +24,7 @@ import {
   type SwarmJoinGroup,
   type SwarmMemberRecord,
   type SwarmMemberState,
+  type SwarmPermission,
   type SwarmRecord,
   type SwarmSessionVersion,
   type SwarmPlannedWake,
@@ -35,7 +36,7 @@ import {
   type SwarmTurnSettleInput,
   type SwarmTurnSettleResult,
 } from './contracts.js';
-import { foldDelta } from './delta.js';
+import type { SwarmBoardReads } from './store-board.js';
 import type { SwarmRouteResult } from './router.js';
 import {
   cloneMember,
@@ -64,8 +65,7 @@ export interface SwarmMemberDeps {
   createMessage(input: SwarmBoardMessageInput): SwarmBoardMessage;
   appendMessage(message: SwarmBoardMessage): SwarmBoardLogEntry;
   route(message: SwarmBoardMessage, userOrigin: boolean): SwarmRouteResult;
-  collectRange(fromSeq: number, toSeq: number): SwarmBoardMessage[];
-  findMessageSender(seq: number): string | null | undefined;
+  readDelta: SwarmBoardReads['readDelta'];
   replaySpawn(record: SwarmIntentRecord): SwarmSpawnResult;
   /** Structure events recorded after `seq` (the member's delivered cursor). */
   readStructureEventsAfter(seq: number): SwarmStructureEvent[];
@@ -102,6 +102,7 @@ export class SwarmMemberOps {
           reasoningEffort: input.reasoningEffort ?? null,
           permission: input.permission,
           workspaceMode,
+          ...(input.standby ? { standby: true } : {}),
           ...(joinGroup !== undefined ? { joinGroup } : {}),
         })
       : '';
@@ -152,6 +153,7 @@ export class SwarmMemberOps {
       lastTurnHadExternalEvidence: true,
       sessionTurnCount: 0,
       scopeSummary: summarizeBriefScope(body) || null,
+      ...(input.standby ? { standby: true } : {}),
       activeVersion: 1,
       sessionHistory: [],
       lastError: null,
@@ -181,7 +183,8 @@ export class SwarmMemberOps {
       body,
     });
     const briefEntry = this.deps.appendMessage(briefMessage);
-    const routed = this.deps.route(briefEntry.message, false);
+    // Keep the role brief unread: the first ordinary wake delivers it with the actual task.
+    const routed = member.standby ? { planned: [], skipped: [] } : this.deps.route(briefEntry.message, false);
     if (joinGroup && routed.planned.length > 0) {
       this.registerJoinMembers(parent.name, joinGroup, [member.name]);
     }
@@ -274,6 +277,12 @@ export class SwarmMemberOps {
       throw new SwarmError('INVALID_REQUEST', 'read_only members cannot use an isolated worktree.');
     }
     const body = assertPostBody(input.brief);
+    if (input.standby !== undefined && typeof input.standby !== 'boolean') {
+      throw new SwarmError('INVALID_REQUEST', 'standby must be a boolean.');
+    }
+    if (input.standby && input.joinGroup !== undefined) {
+      throw new SwarmError('INVALID_REQUEST', 'A standby member cannot join a batch before dispatch.');
+    }
     const joinGroup = input.joinGroup !== undefined ? assertJoinGroupId(input.joinGroup) : undefined;
     return { parent, workspaceMode, body, joinGroup };
   }
@@ -301,6 +310,7 @@ export class SwarmMemberOps {
           reasoningEffort: input.reasoningEffort ?? null,
           permission: input.permission,
           workspaceMode,
+          ...(input.standby ? { standby: true } : {}),
           ...(joinGroup !== undefined ? { joinGroup } : {}),
         })
       : '';
@@ -356,6 +366,7 @@ export class SwarmMemberOps {
       sessionTurnCount: 0,
       scopeSummary: summarizeBriefScope(body) || null,
       brief: body,
+      ...(input.standby ? { standby: true } : {}),
       joinGroup: joinGroup ?? null,
       activeVersion: 1,
       sessionHistory: [],
@@ -536,8 +547,9 @@ export class SwarmMemberOps {
         body,
       });
       const entry = this.deps.appendMessage(brief);
-      const routed = this.deps.route(entry.message, false);
       briefMessages.push(cloneMessage(entry.message));
+      if (member.standby) continue;
+      const routed = this.deps.route(entry.message, false);
       plannedWakes.push(...routed.planned.map(cloneWake));
       skipped.push(...routed.skipped.map(cloneSkipped));
       if (member.joinGroup && routed.planned.length > 0) {
@@ -733,7 +745,7 @@ export class SwarmMemberOps {
     return targets;
   }
 
-  async beginTurn(name: string): Promise<SwarmTurnEnvelope | null> {
+  async beginTurn(name: string, audience: 'board' | 'inbox', isolateReviews = false): Promise<SwarmTurnEnvelope | null> {
     this.deps.requireActive();
     const member = this.deps.getMember(name);
     if (member.state === 'killed') {
@@ -759,9 +771,11 @@ export class SwarmMemberOps {
     }
 
     const fromSeq = member.deliveredSeq;
-    const toSeq = this.deps.swarm.boardHeadSeq;
-    const unread = this.deps.collectRange(fromSeq + 1, toSeq);
-    const { kept, folded } = foldDelta(unread, member, (seq) => this.deps.findMessageSender(seq));
+    const split = isolateReviews && audience === 'inbox' && member.role === 'worker' && member.permission === 'read_only';
+    const { kept, foldedCount, foldedBodyChars, foldedSeqRange, nextReviewSeq } =
+      this.deps.readDelta(member, audience, split);
+    const toSeq = nextReviewSeq === undefined ? this.deps.swarm.boardHeadSeq : nextReviewSeq - 1;
+    if (nextReviewSeq !== undefined) member.pendingWakeSeq = Math.max(member.pendingWakeSeq, nextReviewSeq);
 
     member.state = 'working';
     member.deliveredSeq = toSeq;
@@ -774,8 +788,9 @@ export class SwarmMemberOps {
       fromSeq,
       toSeq,
       messages: kept.map(cloneMessage),
-      foldedCount: folded.length,
-      foldedSeqRange: folded.length > 0 ? [folded[0].seq, folded[folded.length - 1].seq] : null,
+      foldedCount,
+      foldedBodyChars,
+      foldedSeqRange,
       structureEvents: this.deps.readStructureEventsAfter(member.structureSeenSeq ?? 0),
       structureThroughSeq: this.deps.swarm.structureSeq ?? 0,
     };
@@ -797,6 +812,11 @@ export class SwarmMemberOps {
     }
 
     if (input.outcome === 'failed') {
+      const unsent = input.undelivered;
+      if (unsent && member.state === 'working' && member.deliveredSeq === unsent.toSeq &&
+          Number.isSafeInteger(unsent.fromSeq) && unsent.fromSeq >= member.ackedSeq && unsent.fromSeq < unsent.toSeq) {
+        member.deliveredSeq = unsent.fromSeq;
+      }
       member.state = 'failed';
       member.lastError = input.error ?? 'turn failed';
     } else {
@@ -877,6 +897,36 @@ export class SwarmMemberOps {
     const member = this.deps.getMember(name);
     member.state = state;
     if (error !== undefined) member.lastError = error;
+    member.updatedAt = this.deps.now().toISOString();
+    this.deps.markDirty();
+    await this.deps.persist();
+    return cloneMember(member);
+  }
+
+  /** Syncs operator-changed runtime model, reasoning effort, or permission onto a live member. */
+  async updateMemberRuntimeConfig(
+    name: string,
+    patch: {
+      model?: string | null;
+      reasoningEffort?: string | null;
+      permission?: SwarmPermission;
+    },
+  ): Promise<SwarmMemberRecord> {
+    const member = this.deps.getMember(name);
+    if (patch.permission !== undefined) {
+      if (patch.permission !== 'read_only' && patch.permission !== 'workspace_full') {
+        throw new SwarmError('INVALID_REQUEST', `Unknown permission "${String(patch.permission)}".`);
+      }
+      if (permissionRank(patch.permission) > permissionRank(this.deps.swarm.permissionCeiling)) {
+        throw new SwarmError(
+          'SCOPE_DENIED',
+          `Permission "${patch.permission}" exceeds swarm ceiling "${this.deps.swarm.permissionCeiling}".`,
+        );
+      }
+      member.permission = patch.permission;
+    }
+    if (patch.model !== undefined) member.model = patch.model;
+    if (patch.reasoningEffort !== undefined) member.reasoningEffort = patch.reasoningEffort;
     member.updatedAt = this.deps.now().toISOString();
     this.deps.markDirty();
     await this.deps.persist();

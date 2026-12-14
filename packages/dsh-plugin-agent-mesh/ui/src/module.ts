@@ -1,14 +1,24 @@
 /**
  * Built module exports: the object the DSH loader factory returns.
  */
-import { isDshSessionArchived, isDshSessionOpenable, pruneDeadBindings } from './actions.js';
+import { forkConversation, interjectMessage, isDshSessionArchived, isDshSessionOpenable, openRightPane, pruneDeadBindings, rewindConversationToMessage } from './actions.js';
 import { apiJson, closeAcpSession, decideApproval, describeError, describeMerge, loadSessionDiff, mergeSession, runSkillSync, saveSettings, setSessionPermissionPolicy } from './api.js';
+import { searchProjectFiles } from './prompt.js';
 import { SwarmStartForm } from './components/board.js';
 import { StatusPill } from './components/common.js';
 import { MeshComposer } from './components/composer.js';
 import { ComposerAgentSwitch, MeshConversation, RightPaneConversation, WorktreeActions } from './components/conversation.js';
-import { matchMentionTrigger, parseMentionedMembers, resolveSwarmSlots, sortMembersTree } from './components/editor.js';
-import { ActiveSessionsSection, AgentProfileCard, AgentRoster } from './components/settings.js';
+import { getCaretTriggerInfo, matchDollarTrigger, matchMentionTrigger, parseMentionedMembers, resolveSwarmSlots, sortMembersTree } from './components/editor.js';
+import { ActiveSessionsSection, AgentProfileCard, AgentRoster, SkillSyncSection } from './components/settings.js';
+import { StartupActivity } from './components/startup-activity.js';
+import { AdapterQuotaDetails, AdapterQuotaSummary } from './components/quota.js';
+import {
+  formatCompactBucketLabel,
+  formatQuotaResetCountdown,
+  quotaTone,
+  refreshAdapterQuota,
+  refreshAllAdapterQuotas,
+} from './quota-state.js';
 import { AgentSlotPopover, SwarmComposerBar } from './components/swarm-composer.js';
 import { RightPaneSwarm, directedEdges, memberSignals } from './components/swarm.js';
 import { SwarmMemberFocusView } from './components/swarm-focus.js';
@@ -17,20 +27,25 @@ import { SYSTEM_WRAPPER_LABELS, SystemWrapperCard, splitSystemWrappers, summariz
 import { SwarmSection, SwarmWorkbench, buildSpawnPayload } from './components/swarm-workbench.js';
 import { AttentionInbox } from './components/attention-inbox.js';
 import { SwarmGraphTab } from './components/swarm-graph-tab.js';
+import { SwarmObjectiveCard } from './components/swarm-objective-card.js';
 import { SwarmMembersTab } from './components/swarm-members-tab.js';
 import { SwarmMemberCard } from './components/swarm-member-card.js';
 import { SwarmProposalCard } from './components/swarm-proposal-card.js';
 import { SwarmColdResumeNotice, SwarmRecoveredList, SwarmWorktreeHealthRows } from './components/swarm-recovered.js';
 import { AgentSwitch, ModelConfigSwitch, PermissionSwitch, WorktreeToggle } from './components/switches.js';
 import { ExecutionLog, TranscriptView, groupTranscriptItems, groupTranscriptTurns } from './components/transcript.js';
+import { ApprovalQueueRows, filterSessionApprovals, permissionKindLabel, summarizeApprovalTitle } from './components/approval-card.js';
 import { getSwarmTopology } from './components/topology.js';
 import { extractCaps } from './config.js';
-import { commandInsertText, matchCommandItems, skillComposerCommands, skillInvokeText, sortCommandItems } from './skill-catalog-state.js';
-import { SkillBoardTab } from './components/skill-board.js';
+import { commandInsertText, ensureSkillCatalog, filterCommandsBySigil, matchCommandItems, skillComposerCommands, skillInvokeText, sortCommandItems } from './skill-catalog-state.js';
+import { attachCursorToLatestUserMessage, sessionSupportsNativeFork, sessionSupportsNativeSteering, sliceMessagesBefore } from './session-rewind.js';
+import { ProjectSkillCatalogSection, SkillBoardTab, classifySkillCategory, groupCatalogSkills } from './components/skill-board.js';
 import { store } from './store.js';
+import { trimTranscriptMessages } from './turn-tool-events.js';
+import { buildHistoryFeed } from './swarm-history.js';
 import { MODE_LABELS, PERMISSION_POLICY_OPTIONS, STATUS_LABELS, STATUS_TONES } from './theme.js';
 import { turnTimers } from './turn-timer.js';
-import { parseMarkdownProgress } from './markdown.js';
+import { getMarkdown, parseMarkdownProgress } from './markdown.js';
 import { streamReveal } from './stream-reveal.js';
 import { applyAgentMesh } from './app.js';
 import type { AmPluginExports } from './ui-types.js';
@@ -44,21 +59,38 @@ import type { AmPluginExports } from './ui-types.js';
 function buildTestables(): Record<string, unknown> {
   return {
     store,
+    trimTranscriptMessages,
+    buildHistoryFeed,
     commandInsertText,
     skillInvokeText,
     matchCommandItems,
+    filterCommandsBySigil,
     skillComposerCommands,
     sortCommandItems,
+    getCaretTriggerInfo,
+    matchDollarTrigger,
+    attachCursorToLatestUserMessage,
+    sliceMessagesBefore,
+    sessionSupportsNativeSteering,
+    sessionSupportsNativeFork,
+    interjectMessage,
+    rewindConversationToMessage,
+    forkConversation,
     apiJson,
     describeError,
     StatusPill,
     WorktreeActions,
     TranscriptView,
     ExecutionLog,
+    ApprovalQueueRows,
+    filterSessionApprovals,
+    permissionKindLabel,
+    summarizeApprovalTitle,
     groupTranscriptItems,
     groupTranscriptTurns,
     turnTimers,
     streamReveal,
+    getMarkdown,
     parseMarkdownProgress,
     loadSessionDiff,
     mergeSession,
@@ -86,6 +118,13 @@ function buildTestables(): Record<string, unknown> {
     PermissionSwitch,
     AgentProfileCard,
     AgentRoster,
+    AdapterQuotaSummary,
+    AdapterQuotaDetails,
+    formatCompactBucketLabel,
+    formatQuotaResetCountdown,
+    quotaTone,
+    refreshAdapterQuota,
+    refreshAllAdapterQuotas,
     MeshConversation,
     MeshComposer,
     RightPaneSwarm,
@@ -95,11 +134,17 @@ function buildTestables(): Record<string, unknown> {
     splitSystemWrappers,
     summarizeSystemWrapper,
     SwarmGraphTab,
+    SwarmObjectiveCard,
     SwarmMembersTab,
     SwarmRecoveredList,
     SwarmWorktreeHealthRows,
     SwarmColdResumeNotice,
     SkillBoardTab,
+    ProjectSkillCatalogSection,
+    SkillSyncSection,
+    classifySkillCategory,
+    groupCatalogSkills,
+    ensureSkillCatalog,
     RightPaneConversation,
     SwarmComposerBar,
     AgentSlotPopover,
@@ -115,7 +160,10 @@ function buildTestables(): Record<string, unknown> {
     pruneDeadBindings,
     isDshSessionArchived,
     isDshSessionOpenable,
+    openRightPane,
+    searchProjectFiles,
     ActiveSessionsSection,
+    StartupActivity,
   };
 }
 

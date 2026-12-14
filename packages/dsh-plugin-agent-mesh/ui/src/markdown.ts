@@ -9,12 +9,25 @@
  */
 import type { AmInlineToken, AmMarkdownBlock } from './ui-composer-types.js';
 import type { AmNode } from './ui-types.js';
-import { h, memoComponent, React } from './runtime.js';
+import { getHostMarkdownText, h, memoComponent, React } from './runtime.js';
 
 /** Small markdown subset with an LRU parse cache and one-click code copy. */
 const MARKDOWN_CACHE_MAX = 512;
 
 const markdownBlocksCache = new Map<string, AmMarkdownBlock[]>();
+
+const HOST_MARKDOWN_LABELS = {
+  code: {
+    copyLabel: '复制',
+    copiedLabel: '已复制',
+    toolbarLabels: {
+      codeLabel: '代码',
+      wrapLabel: '自动换行',
+      unwrapLabel: '取消换行',
+    },
+  },
+  footnotes: '',
+};
 
 
 function tokenizeInline(text: string): Array<string | AmInlineToken> {
@@ -76,10 +89,54 @@ export function parseMarkdownBlocks(rawText: string, keyOffset = 0): AmMarkdownB
       let firstLine = 0;
       while (firstLine < pieces.length && pieces[firstLine].length === 0) firstLine += 1;
       if (firstLine === pieces.length) continue;
+      const cleanPieces = pieces.slice(firstLine);
+      const blockKey = `${keyPrefix}-p${pIndex}`;
+      if (cleanPieces.length === 1) {
+        if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(cleanPieces[0])) {
+          parsed.push({ type: 'hr', key: blockKey, lines: [] });
+          continue;
+        }
+        const heading = /^\s*(#{1,6})\s+(.+?)\s*#*$/.exec(cleanPieces[0]);
+        if (heading) {
+          parsed.push({
+            type: 'heading',
+            level: Math.min(6, Math.max(1, heading[1].length)) as 1 | 2 | 3 | 4 | 5 | 6,
+            key: blockKey,
+            lines: [tokenizeInline(heading[2])],
+          });
+          continue;
+        }
+      }
+      if (cleanPieces.every((line) => /^\s*[-*+]\s+/.test(line))) {
+        parsed.push({
+          type: 'list',
+          ordered: false,
+          key: blockKey,
+          lines: cleanPieces.map((line) => tokenizeInline(line.replace(/^\s*[-*+]\s+/, ''))),
+        });
+        continue;
+      }
+      if (cleanPieces.every((line) => /^\s*\d+\.\s+/.test(line))) {
+        parsed.push({
+          type: 'list',
+          ordered: true,
+          key: blockKey,
+          lines: cleanPieces.map((line) => tokenizeInline(line.replace(/^\s*\d+\.\s+/, ''))),
+        });
+        continue;
+      }
+      if (cleanPieces.every((line) => /^\s*>/.test(line))) {
+        parsed.push({
+          type: 'quote',
+          key: blockKey,
+          lines: cleanPieces.map((line) => tokenizeInline(line.replace(/^\s*>\s?/, ''))),
+        });
+        continue;
+      }
       parsed.push({
         type: 'para',
-        key: `${keyPrefix}-p${pIndex}`,
-        lines: pieces.slice(firstLine).map((piece) => tokenizeInline(piece)),
+        key: blockKey,
+        lines: cleanPieces.map((piece) => tokenizeInline(piece)),
       });
     }
     buffer = [];
@@ -247,6 +304,51 @@ const MarkdownBlockInner = function MarkdownBlock(props: {
       h(CopyCodeButton, { code: block.code }),
     );
   }
+  if (block.type === 'hr') {
+    return h('hr');
+  }
+  if (block.type === 'heading') {
+    const tag = `h${block.level}`;
+    return h(
+      tag,
+      null,
+      ...renderTokens(block.lines[0] || [], `${block.key}-h`),
+      props.caret ? streamCaret('stream-caret') : null,
+    );
+  }
+  if (block.type === 'list') {
+    const tag = block.ordered ? 'ol' : 'ul';
+    const lastLine = block.lines.length - 1;
+    return h(
+      tag,
+      null,
+      ...block.lines.map((lineTokens, lineIndex) =>
+        h(
+          'li',
+          { key: `${block.key}-${lineIndex}` },
+          ...renderTokens(lineTokens, `${block.key}-${lineIndex}`),
+          props.caret && lineIndex === lastLine ? streamCaret('stream-caret') : null,
+        ),
+      ),
+    );
+  }
+  if (block.type === 'quote') {
+    return h(
+      'blockquote',
+      null,
+      ...block.lines.map((lineTokens, lineIndex) =>
+        lineIndex === 0
+          ? renderTokens(lineTokens, `${block.key}-${lineIndex}`)
+          : h(
+              React.Fragment,
+              { key: `${block.key}-${lineIndex}` },
+              h('br'),
+              ...renderTokens(lineTokens, `${block.key}-${lineIndex}`),
+            ),
+      ),
+      props.caret ? streamCaret('stream-caret') : null,
+    );
+  }
   return h(
     'p',
     null,
@@ -274,6 +376,18 @@ export function getMarkdownBlock(): typeof MarkdownBlockInner {
 
 const MarkdownInner = function Markdown(props: { text: string; streaming?: boolean }) {
   const progressRef = React.useRef<AmMarkdownParseProgress | null>(null);
+  const HostMarkdownText = getHostMarkdownText();
+  if (HostMarkdownText) {
+    if (!props.text && props.streaming) {
+      return h('div', { className: 'am-md' }, h('p', null, streamCaret('stream-caret')));
+    }
+    return h(
+      'div',
+      { className: 'am-md-host' },
+      h(HostMarkdownText, { text: props.text, labels: HOST_MARKDOWN_LABELS }),
+      props.streaming ? streamCaret('stream-caret') : null,
+    );
+  }
   const progress = parseMarkdownProgress(props.text, progressRef.current);
   progressRef.current = progress;
   if (progress.blocks.length === 0 && props.streaming) {
@@ -301,16 +415,27 @@ export function getMarkdown(): typeof MarkdownInner {
 }
 
 
-const ThoughtBlockInner = function ThoughtBlock(props: { text: string; defaultOpen?: boolean }) {
+const ThoughtBlockInner = function ThoughtBlock(props: {
+  text: string;
+  defaultOpen?: boolean;
+  streaming?: boolean;
+}) {
   // Expanded inside the execution log (defaultOpen) so one click on the log reveals the whole record.
   const [open, setOpen] = React.useState(Boolean(props.defaultOpen));
+  const label = props.streaming
+    ? open
+      ? '▾ 正在思考…'
+      : '▸ 正在思考…'
+    : open
+      ? '▾ 收起思考过程'
+      : '▸ 已思考';
   return h(
     'div',
     { className: 'am-think' },
     h(
       'button',
       { type: 'button', className: 'am-think-toggle', onClick: () => setOpen((v) => !v) },
-      open ? '▾ 收起思考过程' : '▸ 已思考',
+      label,
     ),
     open ? h('div', { className: 'am-think-body' }, props.text) : null,
   );

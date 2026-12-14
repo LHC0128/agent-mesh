@@ -97,6 +97,7 @@ export async function probeAcpAgent(
       models: session.models ?? null,
       configOptions: session.configOptions ?? null,
       ...(availableCommands ? { availableCommands } : {}),
+      initMeta: (init._meta as Record<string, unknown> | null | undefined) ?? null,
       sessionMeta: session._meta ?? null,
       ...(stderrTail ? { stderrTail } : {}),
     };

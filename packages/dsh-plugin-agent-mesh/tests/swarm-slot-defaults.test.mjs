@@ -100,6 +100,8 @@ test('a single @Agent capsule renders a fan-out rule, never a one-worker cap', (
   assert.match(block, /model="model-x"/);
   assert.match(block, /reasoning_effort="low"/);
   assert.match(block, /NOT a headcount cap/);
+  assert.match(block, /delegate the task via swarm_spawn to at least one worker/);
+  assert.match(block, /instead of performing the work directly as coordinator/);
   assert.match(block, /repeatedly with the same adapter_id/);
   assert.match(block, /distinct lowercase member names/);
   assert.match(block, /shared join_group id/);

@@ -14,6 +14,7 @@ import type {
   ManagedWorktree,
   RemoveWorktreeOptions,
 } from '@agent-mesh/worktree-manager';
+import type { AdapterQuotaFetcher, AdapterQuotaSnapshot } from '@agent-mesh/adapters';
 
 import type { PendingPermissionView, PermissionResolution } from './approval-queue.js';
 import type {
@@ -27,6 +28,7 @@ import type {
  * the web panel and the swarm layer can depend on the shapes without importing the class. */
 
 export interface AgentMeshPluginConfig {
+  startupLimits?: import('./startup-scheduler.js').StartupLimits;
   defaultPermissionPolicy?: AcpPermissionPolicy;
   customSpecs?: Record<string, AcpLaunchSpec>;
   trustedHosts?: string[];
@@ -34,6 +36,8 @@ export interface AgentMeshPluginConfig {
   configFile?: string | null;
   /** Override the directory that holds swarm state files (defaults to `<config dir>/swarms`). */
   swarmDir?: string;
+  /** Optional read-only quota fetcher override for isolated tests. */
+  quotaFetcher?: AdapterQuotaFetcher;
 }
 
 /**
@@ -50,11 +54,16 @@ export interface SessionMcpAttachment {
 export interface SessionMcpProvider {
   createAttachment(context: {
     adapterId: string;
+    permissionPolicy?: AcpPermissionPolicy;
     cwd: string;
     /** MCP entries the caller already requested for this session. */
     existing: McpServer[];
   }): Promise<SessionMcpAttachment | null> | SessionMcpAttachment | null;
   onSessionClosed?(sessionId: string): void;
+  /** May authorize one specific attached MCP invocation under a read-only policy. */
+  permitsReadOnlyCall?(sessionId: string, request: Parameters<AcpPermissionDecisionHandler>[0]): boolean;
+  /** Reserved sessions must be addressed explicitly, never selected by adapter + cwd. */
+  isSessionReserved?(sessionId: string): boolean;
 }
 
 export interface QuickAskOptions {
@@ -88,6 +97,7 @@ export interface QuickAskResult {
 }
 
 export interface MeshSpawnOptions {
+  signal?: AbortSignal;
   adapterId: string;
   cwd: string;
   workspaceMode?: 'inherit' | 'worktree';
@@ -125,12 +135,18 @@ export interface MeshWarmRequest {
 }
 
 export interface MeshSessionView {
+  phase: 'initializing' | 'ready' | 'running' | 'awaiting_approval' | 'error' | 'closed';
   session: ManagedAcpSession;
   workspaceMode: 'inherit' | 'worktree';
   worktree?: ManagedWorktree;
 }
 
+export type StartupSnapshot = ReturnType<import('./startup-scheduler.js').StartupScheduler['stats']> & {
+  interactiveWarm: ReturnType<import('./interactive-warm.js').InteractiveWarmCoordinator['stats']>;
+};
+
 export type MeshEvent =
+  | { type: 'startup_updated'; startup: StartupSnapshot; timestamp: string }
   | ManagedSessionEvent
   | { type: 'approval_requested'; approval: PendingPermissionView; timestamp: string }
   | {
@@ -161,6 +177,25 @@ export type MeshEvent =
       type: 'capabilities_updated';
       adapterId: string;
       capabilities: AdapterCapabilitySnapshot;
+      timestamp: string;
+    }
+  | {
+      type: 'quota_updated';
+      adapterId: string;
+      quota: AdapterQuotaSnapshot;
+      timestamp: string;
+    }
+  | {
+      /**
+       * Emitted by `quickAsk` as soon as the target managed session is known (spawned or reused),
+       * strictly before `session/prompt` runs. Lets the UI bind `requestKey -> sessionId` in time
+       * to receive the first turn's live SSE `turn_event` stream.
+       */
+      type: 'ask_bound';
+      requestKey: string;
+      sessionId: string;
+      adapterId: string;
+      reused: boolean;
       timestamp: string;
     }
   | {

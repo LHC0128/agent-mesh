@@ -17,9 +17,11 @@ import type {
 } from '@agentclientprotocol/sdk';
 import type { AcpTurnEvent } from './events.js';
 
-export type AcpAgentId = 'dsh' | 'qoder' | 'antigravity' | 'codex' | 'claude' | (string & {});
+export type AcpAgentId = 'dsh' | 'qoder' | 'antigravity' | 'codex' | 'claude' | 'minimax' | (string & {});
 
 export type AcpAdapterTier = 'native-acp' | 'official-acp-adapter' | 'shim';
+
+export type AcpStartupStage = 'connect' | 'initialize' | 'session/new' | 'session/load';
 
 export interface AcpLaunchSpec {
   id: AcpAgentId;
@@ -63,6 +65,19 @@ export interface AcpModelState {
   [key: string]: unknown;
 }
 
+export interface AcpCursorCapabilities {
+  fork?: Record<string, unknown> | null;
+  rewind?: Record<string, unknown> | null;
+  [key: string]: unknown;
+}
+
+export interface AcpSessionCursor {
+  cursorId: string;
+  capabilities?: AcpCursorCapabilities;
+  anchor?: unknown;
+  updatedAt: string;
+}
+
 export interface AcpNewSessionResult {
   sessionId: string;
   modes?: SessionModeState | null;
@@ -72,6 +87,18 @@ export interface AcpNewSessionResult {
 }
 
 export type AcpLoadSessionResult = AcpNewSessionResult;
+export type AcpForkSessionResult = AcpNewSessionResult;
+
+export interface AcpSteerOptions {
+  content?: AcpPromptContent[];
+  idleBehavior?: 'promptRequired';
+}
+
+export interface AcpSteerResult {
+  outcome: 'injected' | 'startedNewTurn' | 'promptRequired';
+  reason?: string;
+  _meta?: Record<string, unknown> | null;
+}
 
 export interface AcpSetModeResult {
   _meta?: Record<string, unknown> | null;
@@ -173,6 +200,7 @@ export interface AcpProbeReport {
   models?: AcpModelState | null;
   configOptions?: SessionConfigOption[] | null;
   availableCommands?: AvailableCommand[];
+  initMeta?: Record<string, unknown> | null;
   sessionMeta?: Record<string, unknown> | null;
   stderrTail?: string;
   error?: {

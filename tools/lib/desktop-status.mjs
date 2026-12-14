@@ -22,7 +22,7 @@ function packagesAhead(hostPackages, startedMs) {
 
 /**
  * @param {object} input
- * @param {{status: 'ok'|'missing'|'skipped', profileDir?: string|null, dependencyCount?: number, missing?: string[], bundleDeclared?: boolean, detail?: string}} input.install
+ * @param {{status: 'ok'|'missing'|'skipped', profileDir?: string|null, dependencyCount?: number, missing?: string[], bundleDeclared?: boolean, detail?: string, linkMismatch?: {actual: string, expected: string}|null}} input.install
  * @param {{stale: string[], uiStale: boolean}} input.build
  * @param {{status: 'ok'|'failed'|'skipped', detail?: string}} input.load
  * @param {number|null} input.startedMs
@@ -66,6 +66,26 @@ export function decideDesktopState(input) {
       'fix-install',
       false,
       'profile 里没有可用的 Agent Mesh 安装：先修安装，热重载或重启都不会加载未安装的插件。',
+      reasons,
+      steps,
+    );
+  }
+
+  if (install.status === 'ok' && install.linkMismatch) {
+    const reasons = [
+      'profile 里的 ' + PLUGIN_PACKAGE_NAME + ' 指向 ' + install.linkMismatch.actual + '，不是当前工作树 ' + install.linkMismatch.expected + '。',
+      '在当前工作树构建产物不会生效到该 profile（常见原因：当前在 Git Worktree，或 profile 用了副本而非 link:）。',
+    ];
+    const steps = [
+      '若这是预期（在 Worktree 开发，desktop 挂主仓库）：合并回主工作树后再在主工作树跑 pnpm desktop。',
+      '若要把该 profile 切到当前工作树：改用 link: 指向当前插件目录后执行 pnpm dsh:profile-install --dir "' +
+        (install.profileDir || '<profile 绝对路径>') +
+        '" --apply --force。',
+    ];
+    return finish(
+      'link-mismatch',
+      false,
+      'profile 的插件挂载目标不是当前工作树：本次构建不会被该桌面实例加载。',
       reasons,
       steps,
     );

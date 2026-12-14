@@ -124,10 +124,12 @@ function renderInboxItem(item: SwarmInboxItem, props: AttentionInboxProps): unkn
  * data-open, so an operator never loses the list (or a focused action) by toggling it.
  */
 export function AttentionInbox(props: AttentionInboxProps) {
-  const [open, setOpen] = React.useState(false);
+  // Auto-open when actionable items exist so human decisions surface immediately; stays quiet when empty.
+  const [manualOpen, setManualOpen] = React.useState<boolean | null>(null);
   const inbox = props.inbox;
   const counts = inbox?.counts;
   const total = counts ? counts.total : 0;
+  const open = manualOpen !== null ? manualOpen : total > 0;
   return h(
     'div',
     {
@@ -147,14 +149,14 @@ export function AttentionInbox(props: AttentionInboxProps) {
           'data-role': 'inbox-toggle',
           'aria-expanded': String(open),
           title: open ? '收起分诊抽屉' : '展开分诊抽屉',
-          onClick: () => setOpen((value) => !value),
+          onClick: () => setManualOpen(!open),
         },
         h(
           'span',
           { className: 'am-inbox-badge', 'data-empty': String(total === 0) },
           String(total),
         ),
-        h('span', { className: 'am-inbox-title' }, '注意力收件箱'),
+        h('span', { className: 'am-inbox-title' }, total > 0 ? '待你拍板' : '注意力收件箱'),
         ...KIND_ORDER.map((kind) =>
           h(
             'span',
@@ -169,7 +171,7 @@ export function AttentionInbox(props: AttentionInboxProps) {
           ),
         ),
       ),
-      h('span', { className: 'am-inbox-hint' }, open ? '收起' : '分诊'),
+      h('span', { className: 'am-inbox-hint' }, open ? '收起' : total > 0 ? '展开分诊' : '空闲'),
     ),
     h(
       'div',

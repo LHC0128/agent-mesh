@@ -201,7 +201,7 @@ describe('crash recovery: corrupt files fail closed', () => {
     assert.equal(await fs.readFile(filePath, 'utf8'), corrupt, 'a failed open must not reset the state file');
   });
 
-  it('rejects a structurally corrupt version 2 state instead of resetting it', async () => {
+  it('rejects a structurally corrupt current state instead of resetting it', async () => {
     const { store, filePath } = await makeStore();
     await postBodies(store, ['one']);
     const state = await readState(filePath);
@@ -210,7 +210,7 @@ describe('crash recovery: corrupt files fail closed', () => {
     delete withoutSwarm.swarm;
     await writeState(filePath, withoutSwarm);
     await assert.rejects(() => SwarmStore.open({ filePath }), corruptStateError(/Corrupt swarm state file/));
-    assert.equal((await readState(filePath)).version, 2, 'the corrupt file was not replaced');
+    assert.equal((await readState(filePath)).version, state.version, 'the corrupt file was not replaced');
 
     await writeState(filePath, { ...state, members: 'not-an-array' });
     await assert.rejects(() => SwarmStore.open({ filePath }), corruptStateError(/members must be an array/));

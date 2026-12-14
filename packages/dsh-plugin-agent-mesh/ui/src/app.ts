@@ -3,7 +3,7 @@
  * Moved verbatim from the former single-file panel client; behaviour is unchanged.
  */
 import type { AmHostContext, AmHostListStore } from './ui-types.js';
-import { injectedLayoutSvc, injectedSessionsSvc, injectedUiWorkspaceSvc, injectedWorkspacesSvc, setAppCtx, setInjectedLayoutSvc, setInjectedSessionsSvc, setInjectedUiWorkspaceSvc, setInjectedWorkspacesSvc } from './host.js';
+import { injectedBetterSidebarSvc, injectedLayoutSvc, injectedSessionsSvc, injectedSidebarRightSvc, injectedUiWorkspaceSvc, injectedWorkspacesSvc, setAppCtx, setInjectedBetterSidebarSvc, setInjectedLayoutSvc, setInjectedSessionsSvc, setInjectedSidebarRightSvc, setInjectedUiWorkspaceSvc, setInjectedWorkspacesSvc } from './host.js';
 import { en, NS, zh } from './i18n.js';
 import { cssTemplate, RIGHT_TAB_ID } from './theme.js';
 import { keepRowsVisible, pruneDeadBindings, resetTakeover, syncTakeover } from './actions.js';
@@ -187,6 +187,15 @@ export function applyAgentMesh(ctx: AmHostContext): void {
 
   // 5. Right sidebar tab: dedicated Swarm dock
   try {
+    ctx.inject?.(['sidebarRight'], (scope) => {
+      const rightSvc = scope.get?.('sidebarRight') || scope.sidebarRight;
+      scope.effect?.(() => {
+        setInjectedSidebarRightSvc(rightSvc || null);
+        return () => {
+          if (injectedSidebarRightSvc === rightSvc) setInjectedSidebarRightSvc(null);
+        };
+      }, 'agent-mesh: sidebarRight binding');
+    });
     ctx.inject?.(['sidebarRightTabs'], (scope) => {
       const tabs = scope.get?.('sidebarRightTabs');
       const registerTab = tabs?.register;
@@ -196,9 +205,8 @@ export function applyAgentMesh(ctx: AmHostContext): void {
           registerTab({
             id: RIGHT_TAB_ID,
             kind: RIGHT_TAB_ID,
-            patterns: ['agent-mesh://**'],
-            priority: 'plugin',
-            canOpen: () => true,
+            keepMounted: true,
+            priority: 'extension',
             title: () => '协同看板',
           }),
         'agent-mesh: right sidebar tab type',
@@ -233,7 +241,13 @@ export function applyAgentMesh(ctx: AmHostContext): void {
   // 6. Optional Better Sidebar tab: Swarm dock in DSH right sidebar launcher
   try {
     ctx.inject?.(['betterSidebar'], (scope) => {
-      const sidebar = scope.get?.('betterSidebar');
+      const sidebar = scope.get?.('betterSidebar') || scope.betterSidebar;
+      scope.effect?.(() => {
+        setInjectedBetterSidebarSvc(sidebar || null);
+        return () => {
+          if (injectedBetterSidebarSvc === sidebar) setInjectedBetterSidebarSvc(null);
+        };
+      }, 'agent-mesh: betterSidebar binding');
       const registerTab = sidebar?.registerTab;
       if (!registerTab) return;
       scope.effect?.(

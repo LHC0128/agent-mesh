@@ -98,6 +98,38 @@ test('/api/files confines caller-supplied cwd to allowed roots', async () => {
     const missing = await fetch(`${baseUrl}/agent-mesh/api/files`);
     assert.equal(missing.status, 400);
     assert.match((await missing.json()).error, /cwd/);
+
+    // Bound workspace cwd: a DSH conversation bound to an arbitrary project folder (outside temp dir,
+    // before its first ACP session spawns) is allowed, while broad roots (filesystem/home root) stay blocked.
+    const boundProject = path.join(os.homedir(), `.agent-mesh-test-bound-${Date.now()}`);
+    await fs.mkdir(boundProject, { recursive: true });
+    try {
+      await fs.writeFile(path.join(boundProject, 'bound.txt'), 'ok\n', 'utf8');
+      await service.upsertBinding('dsh-bound-1', { adapterId: 'dsh', cwd: boundProject });
+      const boundRes = await fetch(
+        `${baseUrl}/agent-mesh/api/files?cwd=${encodeURIComponent(boundProject)}`,
+      );
+      assert.equal(boundRes.status, 200);
+      const boundBody = await boundRes.json();
+      assert.ok(
+        boundBody.files.some((file) => file.path === 'bound.txt'),
+        JSON.stringify(boundBody),
+      );
+
+      // Even if a binding records a broad root (filesystem root or home directory), it is never allowed.
+      await service.upsertBinding('dsh-broad-root', { adapterId: 'dsh', cwd: outside });
+      const broadRootRes = await fetch(
+        `${baseUrl}/agent-mesh/api/files?cwd=${encodeURIComponent(outside)}`,
+      );
+      assert.equal(broadRootRes.status, 400);
+      await service.upsertBinding('dsh-home-root', { adapterId: 'dsh', cwd: os.homedir() });
+      const homeRootRes = await fetch(
+        `${baseUrl}/agent-mesh/api/files?cwd=${encodeURIComponent(os.homedir())}`,
+      );
+      assert.equal(homeRootRes.status, 400);
+    } finally {
+      await fs.rm(boundProject, { recursive: true, force: true }).catch(() => {});
+    }
   } finally {
     for (const dispose of disposers) await dispose();
     await service.dispose().catch(() => {});

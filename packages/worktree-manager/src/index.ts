@@ -1,5 +1,6 @@
 export {
   inspectRepo,
+  isGitWorktree,
   createWorktree,
   listWorktrees,
   diffWorktree,

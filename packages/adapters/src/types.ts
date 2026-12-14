@@ -1,4 +1,5 @@
 import type { AcpAdapterTier, AcpAgentId, AcpLaunchSpec } from '@agent-mesh/acp-core';
+import type { AdapterQuotaSupport } from './quota-types.js';
 
 export interface AdapterSkillDirEntry {
   label: string;
@@ -73,6 +74,8 @@ export interface AdapterDefinition {
    * (0 commands); readers treat an absent flag as true. Never guess `false` from docs.
    */
   readonly advertisesSkillCommands?: boolean;
+  /** Subscription quota data available via official read-only CLI mechanisms. */
+  readonly quotaSupport?: AdapterQuotaSupport;
   discover(ctx: AdapterDiscoveryContext): AdapterDiscoveryResult;
   buildLaunchSpec(command: string, ctx: AdapterDiscoveryContext): AcpLaunchSpec;
 }
@@ -90,4 +93,6 @@ export interface DiscoveredAcpAdapter {
   quirks?: AdapterQuirks;
   /** Mirrors {@link AdapterDefinition.advertisesSkillCommands}; absent means unknown (true). */
   advertisesSkillCommands?: boolean;
+  /** Mirrors {@link AdapterDefinition.quotaSupport}; defaults to 'unsupported'. */
+  quotaSupport?: AdapterQuotaSupport;
 }

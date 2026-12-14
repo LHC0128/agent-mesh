@@ -337,6 +337,125 @@ describe('board protocol', () => {
     assert.equal(envelope.messages.at(-1).body, 'read this');
   });
 
+  it('routes only actionable deltas to the coordinator without losing the shared history', async () => {
+    const { store } = await makeStore();
+    await spawnWorker(store, 'b');
+    await spawnWorker(store, 'c');
+    const owner = SWARM_COORDINATOR_NAME;
+    const assignment = await store.post({ caller: owner, kind: 'directive', mentions: ['b'], body: 'build' });
+    for (let i = 0; i < 20; ++i) {
+      await store.post({ caller: 'b', kind: 'status_update', mentions: ['c'], body: 'x'.repeat(500) });
+    }
+    await store.post({ caller: 'b', kind: 'review_request', mentions: ['c'], body: 'review' });
+    await store.post({ caller: 'c', kind: 'question', mentions: ['b'], body: 'clarify' });
+    await store.post({ caller: 'b', kind: 'ack', mentions: [], replyToSeq: assignment.message.seq, body: 'reply' });
+    await store.post({ caller: null, kind: 'directive', mentions: ['all'], body: 'scope' });
+    await store.post({ caller: 'c', kind: 'blocker', mentions: [], body: 'blocked' });
+    await store.post({ caller: 'c', kind: 'result', mentions: [owner], body: 'done' });
+    const turn = await store.beginTurn(owner, 'inbox');
+    assert.deepEqual(turn.messages.map((m) => m.body), ['reply', 'scope', 'blocked', 'done']);
+    assert.equal(turn.foldedCount, 25);
+    const omitted = store.readBoard().filter((m) => !turn.messages.some((seen) => seen.seq === m.seq));
+    assert.equal(turn.foldedBodyChars, omitted.reduce((n, m) => n + m.body.length, 0));
+    assert.ok(turn.foldedBodyChars >= 10_000);
+    assert.equal(store.readBoard({ sender: 'b' }).filter((m) => m.body.length === 500).length, 20);
+    await store.endTurn(owner, { outcome: 'succeeded', hadExternalEvidence: true });
+    await store.post({ caller: null, kind: 'directive', mentions: [owner], body: 'next' });
+    assert.deepEqual((await store.beginTurn(owner, 'inbox')).messages.map((m) => m.body), ['next']);
+  });
+
+  it('splits independent pending reviews, restores an unsent claim and never loses the next task', async () => {
+    const { store } = await makeStore();
+    await spawnWorker(store, 'b');
+    await spawnWorker(store, 'c', { permission: 'read_only', workspaceMode: 'inherit' });
+    await spawnWorker(store, 'd');
+    const assign = (body, owner = 'b') => store.post({ caller: SWARM_COORDINATOR_NAME, kind: 'directive', body, mentions: [owner], reviewer: 'c' });
+    const submit = (parent, body, artifactRef) => store.post({
+      caller: parent.message.review.owner, kind: 'review_request', body,
+      replyToSeq: parent.message.seq, reviewAction: 'submit', artifactRef });
+    const a = await submit(await assign('scope A'), 'evidence A', 'v1');
+    const b = await submit(await assign('scope B', 'd'), 'evidence B', 'v1');
+    const later = await store.post({ caller: 'd', kind: 'status_update', body: 'after second review', mentions: ['b'] });
+    const claim = () => store.beginTurn('c', 'inbox', true);
+    const first = await claim();
+    assert.deepEqual(first.messages.filter(m => m.review).map(m => m.seq), [a.message.seq]);
+    assert.ok(first.toSeq < b.message.seq);
+    assert.ok(!first.foldedSeqRange || first.foldedSeqRange[1] <= first.toSeq);
+    await store.endTurn('c', { outcome: 'failed', undelivered: first, error: 'session failed' });
+    const retry = await claim();
+    assert.deepEqual(retry.messages, first.messages);
+    assert.equal((await store.endTurn('c', { outcome: 'succeeded' })).requeue, true);
+    const next = await claim();
+    assert.deepEqual(next.messages.filter(m => m.review).map(m => m.seq), [b.message.seq]);
+    assert.equal(next.foldedBodyChars, later.message.body.length);
+    assert.equal(next.foldedCount, 1);
+    assert.equal((await store.endTurn('c', { outcome: 'succeeded' })).requeue, false);
+    assert.equal(await claim(), null);
+  });
+
+  it('only current review steps enter a delayed inbox while criteria and past revisions remain on the board', async () => {
+    const { store } = await makeStore();
+    await spawnWorker(store, 'b');
+    await spawnWorker(store, 'c', { permission: 'read_only', workspaceMode: 'inherit' });
+    await spawnWorker(store, 'd');
+    const assign = (body, owner = 'b') => store.post({ caller: SWARM_COORDINATOR_NAME, kind: 'directive', body, mentions: [owner], reviewer: 'c' });
+    const submit = (parent, body, artifactRef) => store.post({
+      caller: parent.message.review.owner, kind: 'review_request', body,
+      replyToSeq: parent.message.seq, reviewAction: 'submit', artifactRef });
+    const original = await assign('requirements A');
+    const first = await submit(original, 'old deliverable', 'v1');
+    const changes = await store.post({ caller: 'c', kind: 'handoff', reviewAction: 'changes',
+      replyToSeq: first.message.seq, body: 'old feedback' });
+    const current = await submit(changes, 'fixed deliverable', 'v2');
+    // An independent owner supplies the same version label without bypassing the per-pair review cap.
+    const independent = await submit(await assign('requirements B', 'd'), 'second scope', 'v2');
+    assert.equal(independent.message.review.taskSeq, independent.message.replyToSeq);
+    const inbox = await store.beginTurn('c', 'inbox');
+    assert.deepEqual(inbox.messages.filter(m => m.review).map(m => m.seq), [current.message.seq, independent.message.seq]);
+    assert.equal(store.readMessage(first.message.seq).body, 'old deliverable');
+    assert.equal(store.readMessage(changes.message.seq).body, 'old feedback');
+    assert.equal(store.readMessage(original.message.seq).body, 'requirements A');
+  });
+
+  it('ties formal verdicts to exact, single-use submissions across reopen and concurrent retries', async () => {
+    const { store, filePath, now } = await makeStore();
+    await spawnWorker(store, 'b');
+    await spawnWorker(store, 'c', { permission: 'read_only', workspaceMode: 'inherit' });
+    await spawnWorker(store, 'd');
+    const task = { caller: SWARM_COORDINATOR_NAME, kind: 'directive', body: 'criteria', mentions: ['b'], reviewer: 'c' };
+    await assert.rejects(store.post({ ...task, caller: 'd' }), { code: 'SCOPE_DENIED' });
+    await assert.rejects(store.post({ ...task, reviewer: 'd' }), { code: 'INVALID_REQUEST' });
+    await assert.rejects(store.post({ ...task, joinGroup: 'batch' }), { code: 'INVALID_REQUEST' });
+    const assigned = await store.post(task);
+    const submit = { caller: 'b', kind: 'review_request', reviewAction: 'submit', body: 'check',
+      replyToSeq: assigned.message.seq, artifactRef: 'v1', idempotencyKey: 'first' };
+    await assert.rejects(store.post({ ...submit, caller: 'd' }), { code: 'SCOPE_DENIED' });
+    await assert.rejects(store.post({ ...submit, mentions: ['d'] }), { code: 'INVALID_REQUEST' });
+    const held = await store.post({ ...submit, reviewGateFailed: true, idempotencyKey: 'blocked' });
+    assert.equal(held.message.review, undefined);
+    assert.deepEqual(held.plannedWakes, []);
+    const sent = await store.post(submit);
+    assert.deepEqual(sent.message.mentions, ['c']);
+    const restored = await SwarmStore.open({ filePath, now });
+    assert.equal((await restored.post(submit)).message.seq, sent.message.seq);
+    await assert.rejects(restored.post({ ...submit, artifactRef: 'v2' }), { code: 'CONFLICT' });
+    const verdict = { caller: 'c', kind: 'result', replyToSeq: sent.message.seq, body: 'verified', reviewAction: 'pass' };
+    await assert.rejects(restored.post({ ...verdict, caller: 'b' }), { code: 'SCOPE_DENIED' });
+    await assert.rejects(restored.post({ ...verdict, caller: 'd' }), { code: 'SCOPE_DENIED' });
+    const changes = await restored.post({ ...verdict, kind: 'handoff', reviewAction: 'changes' });
+    await assert.rejects(restored.post(verdict), { code: 'CONFLICT' });
+    const retry = { ...submit, replyToSeq: changes.message.seq, idempotencyKey: 'second' };
+    await assert.rejects(restored.post(retry), { code: 'INVALID_REQUEST' });
+    const next = await restored.post({ ...retry, artifactRef: 'v2' });
+    const answers = await Promise.allSettled([1, 2].map((i) => restored.post({ ...verdict,
+      replyToSeq: next.message.seq, idempotencyKey: `pass-${i}` })));
+    assert.equal(answers.filter((r) => r.status === 'fulfilled').length, 1);
+    const turn = await restored.beginTurn(SWARM_COORDINATOR_NAME, 'inbox');
+    assert.deepEqual(turn.messages.map((m) => m.body), ['verified']);
+    assert.equal(turn.messages[0].review.artifactRef, 'v2');
+    assert.equal(turn.messages[0].review.taskSeq, assigned.message.seq);
+  });
+
   it('filters board reads', async () => {
     const { store } = await makeStore();
     await spawnWorker(store, 'w1');

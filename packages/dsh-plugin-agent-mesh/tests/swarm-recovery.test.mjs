@@ -176,6 +176,7 @@ test('recovered scan lists only interrupted swarms, skips closed/corrupt files, 
     await fs.writeFile(path.join(swarmDir, 'swarm_not-hex.json'), '{}', 'utf8');
 
     const stateBefore = await fs.readFile(interruptedFile, 'utf8');
+    await fs.appendFile(`${interruptedFile}.board.jsonl`, '{"v":2,"message":');
     const boardBefore = await fs.readFile(`${interruptedFile}.board.jsonl`, 'utf8');
 
     const recovered = await swarm.listRecoveredSwarms();
@@ -203,7 +204,8 @@ test('recovered scan lists only interrupted swarms, skips closed/corrupt files, 
 
     assert.deepEqual(service.listSessions(), [], 'recovery must not spawn ACP sessions');
 
-    // Read-only guarantee for intact files: open() only repairs torn tails, never rewrites state.
+    // A writer could still be appending the final record. Both reads leave it alone.
+    assert.equal((await swarm.readRecoveredBoard(INTERRUPTED_ID)).length, 2);
     assert.equal(await fs.readFile(interruptedFile, 'utf8'), stateBefore);
     assert.equal(await fs.readFile(`${interruptedFile}.board.jsonl`, 'utf8'), boardBefore);
   } finally {
@@ -251,6 +253,13 @@ test('readRecoveredBoard pages the recovered board, rejects unsafe ids, and neve
       .filter((event) => event.scope === 'recover-swarm-board');
     assert.equal(boardDiagnostics.length, 2);
     assert.ok(boardDiagnostics.every((event) => event.message.length > 0));
+
+    const filePath = path.join(swarmDir, `${INTERRUPTED_ID}.json`);
+    const state = JSON.parse(await fs.readFile(filePath, 'utf8'));
+    await fs.writeFile(filePath, JSON.stringify({ ...state, archivedThroughSeq: 1 }));
+    await fs.writeFile(`${filePath}.board.archive.jsonl`, 'bad record\n{}\n');
+    assert.deepEqual(await swarm.readRecoveredBoard(INTERRUPTED_ID), []);
+    assert.match(diagnostics.diagnostics().at(-1).message, /Corrupt board log/);
   } finally {
     diagnostics.unsubscribe();
     await disposeQuietly(() => swarm.dispose());
@@ -391,6 +400,72 @@ test('web API exposes read-only recovered swarms and their board with 200/400 st
     });
     await fs.rm(swarmDir, { recursive: true, force: true });
   }
+});
+
+async function recoveryRace(t) {
+  const swarmDir = await createTempDir('mesh-resume-race-');
+  const service = new AgentMeshService({ configFile: null, customSpecs: {
+    worker: { id: 'worker', title: 'Fake', tier: 'native-acp', command: process.execPath, args: [fakeAgent] },
+  } });
+  const swarm = new SwarmService(service, { swarmDir });
+  t.after(async () => {
+    await swarm.dispose();
+    await service.dispose();
+    await fs.rm(swarmDir, { recursive: true, force: true });
+  });
+  const store = await SwarmStore.create({ filePath: path.join(swarmDir, `${INTERRUPTED_ID}.json`) }, {
+    id: INTERRUPTED_ID, projectId: swarmDir, hostSessionId: 'old', coordinatorAdapterId: 'worker',
+    allowedAdapters: ['worker'], goal: 'resume once',
+  });
+  await store.proposeMember({ caller: 'coordinator', name: 'worker', adapterId: 'worker',
+    permission: 'workspace_full', workspaceMode: 'inherit', brief: 'unique assignment' });
+  return { service, swarm };
+}
+
+test('concurrent mounts and member resumes share one runtime, one brief and one session', async (t) => {
+  const { service, swarm } = await recoveryRace(t);
+  let mounts = 0;
+  swarm.subscribe((e) => { if (e.type === 'swarm_started') mounts++; });
+  await Promise.all([swarm.resumeRecoveredSwarm(INTERRUPTED_ID), swarm.resumeRecoveredSwarm(INTERRUPTED_ID)]);
+  assert.equal(mounts, 1);
+  assert.equal(swarm.detail(INTERRUPTED_ID).memberPhases.worker, 'parked');
+  await assert.rejects(swarm.approveProposals(INTERRUPTED_ID, { mode: 'start', names: [' worker '] }), /resumed/);
+  await assert.rejects(swarm.discardProposals(INTERRUPTED_ID, {}), /no pending proposal/);
+  assert.equal(service.listSessions().length, 0);
+  const [a, b] = await Promise.all([
+    swarm.resumeMember(INTERRUPTED_ID, 'worker'), swarm.resumeColdMember(INTERRUPTED_ID, 'worker'),
+  ]);
+  assert.ok(a.sessionId);
+  assert.equal(a.sessionId, b.sessionId);
+  await swarm.idle(INTERRUPTED_ID);
+  assert.equal(service.listSessions().length, 1);
+  assert.equal(swarm.detail(INTERRUPTED_ID).board.filter((m) => m.body === 'unique assignment').length, 1);
+  assert.equal(swarm.detail(INTERRUPTED_ID).memberPhases.worker, 'ready');
+  await service.closeSession(a.sessionId);
+  assert.equal(service.listSessions().length, 0);
+  assert.equal(service.getSession(a.sessionId).phase, 'closed');
+  assert.equal(swarm.detail(INTERRUPTED_ID).memberPhases.worker, 'closed');
+});
+
+test('shutdown waits for an interrupted cold start and reclaims the late session', async (t) => {
+  const { service, swarm } = await recoveryRace(t);
+  await swarm.resumeRecoveredSwarm(INTERRUPTED_ID);
+  const spawn = service.spawnSession.bind(service);
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  service.spawnSession = async (options) => {
+    const view = await spawn(options);
+    entered.resolve();
+    await release.promise;
+    return view;
+  };
+  const pending = swarm.resumeMember(INTERRUPTED_ID, 'worker');
+  await Promise.race([entered.promise, pending]);
+  const closing = swarm.shutdown(INTERRUPTED_ID);
+  release.resolve();
+  await assert.rejects(pending, /cancelled|closing/);
+  await closing;
+  assert.equal(service.listSessions().length, 0);
 });
 
 test('explicit cold resume mounts an interrupted swarm with zero ACP, archives old sessions and parks every member', async () => {

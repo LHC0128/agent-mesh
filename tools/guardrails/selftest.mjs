@@ -274,6 +274,51 @@ expectClean(
   }),
 );
 
+// 5b2b. ui host slot display: DSH inline styles defeat un-!important display rules
+expectViolation(
+  'ui/host-slot-display-important',
+  ctxFor({
+    uiSrc: [
+      {
+        rel: 'packages/demo/ui/src/theme.ts',
+        text: 'const CSS = `[data-conversation-content]:has(.am-mesh:not(.am-mesh-blank)) [data-slot="conversation.session"]{display:none}`;\n',
+      },
+    ],
+  }),
+  'real past bug: display:none without !important on conversation.session is overridden by DSH inline display:contents',
+);
+expectViolation(
+  'ui/host-slot-display-important',
+  ctxFor({
+    uiSrc: [
+      {
+        rel: 'packages/demo/ui/src/theme.ts',
+        text: 'const CSS = `[data-conversation-content]:has(.am-mesh-blank) [data-chain-overlay-fallback="conversation.composer"]{display:contents}`;\n',
+      },
+    ],
+  }),
+  'chain overlay fallback also carries inline display and requires !important',
+);
+expectClean(
+  'ui/host-slot-display-important',
+  ctxFor({
+    uiSrc: [
+      {
+        rel: 'packages/demo/ui/src/theme.ts',
+        text:
+          'const CSS = `\n' +
+          '/* [data-slot="conversation.session"]{display:none} */\n' +
+          '[data-conversation-content]:has(.am-mesh:not(.am-mesh-blank)) [data-slot="conversation.session"]{display:none !important}\n' +
+          '[data-conversation-content]:has(.am-mesh-blank) [data-chain-overlay-fallback="conversation.composer"]{display:contents !important}\n' +
+          '[data-slot="conversation.session"] > .child{display:none}\n' +
+          '.am-box:has([data-slot="x"]){display:none}\n' +
+          '`;\n',
+      },
+    ],
+  }),
+  '!important host slot rules, child selectors, :has() references, and comments must pass',
+);
+
 // 5b3. ui modules: a module over the ceiling must be rejected, a normal module must pass
 expectViolation(
   'structure/max-ui-module-lines',

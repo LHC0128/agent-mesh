@@ -1,10 +1,12 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import type { McpServer } from '@agent-mesh/acp-core';
+import type { AcpPermissionPolicy, McpServer } from '@agent-mesh/acp-core';
 import {
   SWARM_BUDGET_REFILL_DEFAULT,
   SWARM_COORDINATOR_NAME,
   SwarmError,
+  permissionRank,
   type SwarmBoardMessage,
+  type SwarmGoalUpdate,
   type SwarmMemberRecord,
   type SwarmPermission,
   type SwarmProposalUpdateInput,
@@ -14,17 +16,23 @@ import {
 } from '@agent-mesh/swarm';
 import type { SwarmMcpBackend, SwarmMcpMemberContext } from '@agent-mesh/swarm-mcp';
 
+import { toSwarmPermission } from './permissions.js';
 import type { AgentMeshService, SessionMcpAttachment, SessionMcpProvider } from './service.js';
 import { start, retireMember, shutdown } from './swarm-lifecycle.js';
+import { reviewStats } from './swarm-metrics.js';
+import { recordRestore } from './swarm-members.js';
 import {
   SwarmMcpGateway,
   createSwarmMcpDispatcher,
   createSwarmMcpServerEntry,
+  visibleTools,
   type SwarmMcpDispatcher,
   type SwarmMcpGatewayRoute,
   type SwarmMcpJsonRpcMessage,
 } from './swarm-mcp-gateway.js';
 import type { SwarmHost } from './swarm-host.js';
+import { permitsQoderRequest, permitsSwarmCall, qoderToolView } from './swarm-permissions.js';
+import { memberUpdateGoal, updateSwarmGoal } from './swarm-objective.js';
 import { memberPost, memberReadBoard, memberSpawn, memberStatus, resolveMemberToken } from './swarm-member-tools.js';
 import { pauseMember, resumeMember } from './swarm-pause.js';
 import {
@@ -61,7 +69,7 @@ import {
   type SwarmBlockerResolution,
   type SwarmBlockersForSessionOptions,
 } from './swarm-inbox-resolve.js';
-import { afterPost, emitBudgetIfChanged } from './swarm-turns.js';
+import { afterPost, emitBudgetIfChanged, emitMember, saveSwarmMessage } from './swarm-turns.js';
 import { errorMessage, resolveSwarmDir } from './swarm-util.js';
 import {
   BOARD_VIEW_LIMIT,
@@ -154,6 +162,7 @@ export class SwarmService implements SessionMcpProvider {
   private readonly now: () => Date;
   private readonly onMcpLog?: (entry: SwarmMcpLogRecord) => void;
   private readonly runtimes = new Map<string, SwarmRuntime>();
+  private readonly mounting = new Map<string, Promise<SwarmDetailView>>();
   private readonly tokens = new Map<string, TokenRecord>();
   private readonly sessionTokens = new Map<string, string>();
   private readonly listeners = new Set<(event: SwarmEvent) => void>();
@@ -260,6 +269,100 @@ export class SwarmService implements SessionMcpProvider {
     return rt;
   }
 
+  private findMembersBySession(
+    sessionId: string,
+  ): Array<{ rt: SwarmRuntime; member: SwarmMemberRecord }> {
+    const key = sessionId.trim();
+    if (!key) return [];
+    const matches: Array<{ rt: SwarmRuntime; member: SwarmMemberRecord }> = [];
+    for (const rt of this.runtimes.values()) {
+      for (const member of rt.store.listMembers()) {
+        if (
+          rt.memberSessions.get(member.name) === key ||
+          member.sessionId === key ||
+          (member.role === 'coordinator' && rt.coordinatorSessionId === key)
+        ) {
+          matches.push({ rt, member });
+        }
+      }
+    }
+    return matches;
+  }
+
+  assertSessionPermissionAllowed(sessionId: string, policy: AcpPermissionPolicy): void {
+    const requested = toSwarmPermission(policy);
+    for (const { rt } of this.findMembersBySession(sessionId)) {
+      const ceiling = rt.store.readSwarmRecord().permissionCeiling;
+      if (permissionRank(requested) > permissionRank(ceiling)) {
+        throw new SwarmError(
+          'SCOPE_DENIED',
+          `Permission policy "${policy}" exceeds swarm ceiling "${ceiling}".`,
+        );
+      }
+    }
+  }
+
+  async syncMemberSessionModel(
+    sessionId: string,
+    modelId: string,
+    previousModelId: string | null,
+  ): Promise<void> {
+    for (const { rt, member } of this.findMembersBySession(sessionId)) {
+      const updated = await rt.store.updateMemberRuntimeConfig(member.name, { model: modelId });
+      emitMember(this.host, rt, updated);
+      if (member.role !== 'coordinator' && previousModelId !== modelId) {
+        recordRestore(this.host, rt, {
+          swarmId: rt.id,
+          memberName: member.name,
+          sessionId,
+          adapterId: member.adapterId,
+          kind: 'model',
+          previousValue: previousModelId,
+          appliedValue: modelId,
+          createdAt: this.host.timestamp(),
+        });
+      }
+    }
+  }
+
+  async syncMemberSessionEffort(
+    sessionId: string,
+    configId: string,
+    value: string,
+    previousValue: string | null,
+  ): Promise<void> {
+    for (const { rt, member } of this.findMembersBySession(sessionId)) {
+      const updated = await rt.store.updateMemberRuntimeConfig(member.name, {
+        reasoningEffort: value,
+      });
+      emitMember(this.host, rt, updated);
+      if (member.role !== 'coordinator' && previousValue !== value) {
+        recordRestore(this.host, rt, {
+          swarmId: rt.id,
+          memberName: member.name,
+          sessionId,
+          adapterId: member.adapterId,
+          kind: 'reasoning_effort',
+          configId,
+          previousValue,
+          appliedValue: value,
+          createdAt: this.host.timestamp(),
+        });
+      }
+    }
+  }
+
+  async syncMemberSessionPermission(
+    sessionId: string,
+    policy: AcpPermissionPolicy,
+  ): Promise<void> {
+    const permission = toSwarmPermission(policy);
+    for (const { rt, member } of this.findMembersBySession(sessionId)) {
+      const updated = await rt.store.updateMemberRuntimeConfig(member.name, { permission });
+      emitMember(this.host, rt, updated);
+    }
+  }
+
   /**
    * Highest board sequence eligible for that session's auto-resolution. Captured *before* the
    * operator's turn so a question the member posts during the turn is not pre-answered.
@@ -343,10 +446,12 @@ export class SwarmService implements SessionMcpProvider {
 
   async createAttachment(context: {
     adapterId: string;
+    permissionPolicy?: AcpPermissionPolicy;
     cwd: string;
     existing: McpServer[];
   }): Promise<SessionMcpAttachment | null> {
-    if (context.existing.some((entry) => entry.name === SWARM_MCP_SERVER_NAME)) return null;
+    if (context.existing.some(entry => entry.name === SWARM_MCP_SERVER_NAME ||
+        (context.adapterId === 'qoder' && entry.name.startsWith(`${SWARM_MCP_SERVER_NAME}-`)))) return null;
     let baseUrl: string;
     try {
       baseUrl = await this.ensureGateway();
@@ -361,9 +466,12 @@ export class SwarmService implements SessionMcpProvider {
     }
 
     const token = randomBytes(24).toString('hex');
-    this.tokens.set(token, { swarmId: null, memberName: null, sessionId: null });
+    this.tokens.set(token, {
+      swarmId: null, memberName: null, sessionId: null,
+      initialTools: qoderToolView(context.adapterId, context.permissionPolicy, true),
+    });
     return {
-      entries: [createSwarmMcpServerEntry({ baseUrl, token }) as unknown as McpServer],
+      entries: [createSwarmMcpServerEntry({ baseUrl, token, adapterId: context.adapterId })],
       bind: (sessionId: string) => {
         const record = this.tokens.get(token);
         if (record) record.sessionId = sessionId;
@@ -373,6 +481,20 @@ export class SwarmService implements SessionMcpProvider {
         this.tokens.delete(token);
       },
     };
+  }
+
+  permitsReadOnlyCall(sessionId: string, request: Parameters<typeof permitsQoderRequest>[2]): boolean {
+    return permitsQoderRequest(this.host, sessionId, request);
+  }
+
+  isSessionReserved(sessionId: string): boolean {
+    for (const rt of this.runtimes.values()) {
+      if (rt.coordinatorSessionId === sessionId) return true;
+      for (const id of rt.memberSessions.values()) {
+        if (id === sessionId) return true;
+      }
+    }
+    return false;
   }
 
   onSessionClosed(sessionId: string): void {
@@ -417,7 +539,7 @@ export class SwarmService implements SessionMcpProvider {
     if (!record) return { kind: 'unauthorized' };
     const rt = record.swarmId ? this.runtimes.get(record.swarmId) : undefined;
     if (!rt || rt.closing || !record.memberName) {
-      return { kind: 'idle' };
+      return { kind: 'idle', view: record.initialTools };
     }
     let member: SwarmMemberRecord;
     try {
@@ -435,7 +557,23 @@ export class SwarmService implements SessionMcpProvider {
     return {
       kind: 'bound',
       memberName: member.name,
-      dispatch: (message: SwarmMcpJsonRpcMessage) => this.dispatch(ctx, message),
+      dispatch: async (message: SwarmMcpJsonRpcMessage) => {
+        if (member.adapterId === 'qoder' && (message.method === 'tools/call' || message.method === 'tools/list')) {
+          const session = record.sessionId
+            ? this.service.getSession(record.sessionId, { includeEvents: false })?.session : undefined;
+          const policy = session?.metadata?.permissionPolicy;
+          if (message.method === 'tools/list') {
+            const canDelegate = member.role === 'coordinator' && rt.store.readSwarmRecord().permissionCeiling === 'read_only';
+            const view = qoderToolView(member.adapterId, policy ?? member.permission, canDelegate);
+            return { jsonrpc: '2.0', id: message.id, result: { tools: visibleTools(view, ctx) } };
+          }
+          if (!session || policy === 'deny_all' || (policy === 'read_only' &&
+              !permitsSwarmCall(this.host, token, message.params?.name, message.params?.arguments ?? {}))) {
+            return { jsonrpc: '2.0', id: message.id, error: { code: -32602, message: 'Swarm operation not permitted.' } };
+          }
+        }
+        return this.dispatch(ctx, message);
+      },
     };
   }
 
@@ -443,6 +581,7 @@ export class SwarmService implements SessionMcpProvider {
     return {
       resolve: (token) => resolveMemberToken(this.host, token),
       status: async (ctx) => memberStatus(this.host, ctx),
+      updateGoal: (ctx, input) => memberUpdateGoal(this.host, ctx, input),
       post: async (ctx, input) => memberPost(this.host, ctx, input),
       readBoard: async (ctx, input) => memberReadBoard(this.host, ctx, input),
       spawn: async (ctx, input) => memberSpawn(this.host, ctx, input),
@@ -483,6 +622,11 @@ export class SwarmService implements SessionMcpProvider {
     }));
   }
 
+  metrics(swarmId: string) {
+    const rt = this.requireHistoryRuntime(swarmId);
+    return { swarmId, runtime: rt.metrics.snapshot(), reviews: reviewStats(rt.store) };
+  }
+
   detail(swarmId: string): SwarmDetailView {
     const rt = this.requireRuntime(swarmId);
     // One snapshot, not one per field: loop edges have no narrow read in @agent-mesh/swarm.
@@ -494,6 +638,12 @@ export class SwarmService implements SessionMcpProvider {
     return {
       swarm: snapshot.swarm,
       members: snapshot.members,
+      memberPhases: Object.fromEntries(snapshot.members.map(({ name, sessionId }) => {
+        if (rt.spawningMembers.has(name)) return [name, 'starting'];
+        const id = rt.memberSessions.get(name) ?? sessionId;
+        if (id) return [name, this.service.getSession(id, { includeEvents: false })?.phase ?? 'missing'];
+        return [name, rt.coldResumedMembers?.has(name) ? 'parked' : 'unbound'];
+      })),
       edges: snapshot.edges,
       joinGroups: snapshot.joinGroups,
       budget: snapshot.budget,
@@ -550,7 +700,15 @@ export class SwarmService implements SessionMcpProvider {
    * health and archived session attempts are reported on the returned detail view.
    */
   async resumeRecoveredSwarm(swarmId: string): Promise<SwarmDetailView> {
-    return mountRecoveredSwarm(this.host, swarmId);
+    const pending = this.mounting.get(swarmId);
+    if (pending) return pending;
+    const mount = mountRecoveredSwarm(this.host, swarmId);
+    this.mounting.set(swarmId, mount);
+    try {
+      return await mount;
+    } finally {
+      this.mounting.delete(swarmId);
+    }
   }
 
   /**
@@ -598,6 +756,11 @@ export class SwarmService implements SessionMcpProvider {
     return this.gatewayBaseUrl;
   }
 
+  async updateGoal(swarmId: string, input: SwarmGoalUpdate): Promise<SwarmDetailView> {
+    await updateSwarmGoal(this.host, swarmId, 'user', input);
+    return this.detail(swarmId);
+  }
+
   async send(swarmId: string, input: SwarmHostPostInput): Promise<SwarmPostResult> {
     const rt = this.requireRuntime(swarmId);
     const settings = this.service.getSettings();
@@ -621,6 +784,9 @@ export class SwarmService implements SessionMcpProvider {
     const wakes = await resumeRecoveredTargets(this.host, rt, result.plannedWakes);
     const posted =
       wakes.length === result.plannedWakes.length ? result : { ...result, plannedWakes: wakes };
+    if (input.fromConversation === true) {
+      await saveSwarmMessage(this.host, rt, 'user', input.body, result.message.id);
+    }
     afterPost(this.host, rt, posted);
     return posted;
   }
@@ -899,6 +1065,7 @@ export class SwarmService implements SessionMcpProvider {
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
+    await Promise.allSettled(this.mounting.values());
     for (const swarmId of Array.from(this.runtimes.keys())) {
       try {
         await this.shutdown(swarmId);

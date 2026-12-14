@@ -1,8 +1,10 @@
 import http from 'node:http';
+import { swarmServerName, type SwarmToolView } from './swarm-permissions.js';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import {
   SWARM_MCP_TOOLS,
+  callSwarmTool,
   toolsForMember,
   type SwarmMcpBackend,
   type SwarmMcpMemberContext,
@@ -30,7 +32,7 @@ export interface SwarmMcpJsonRpcMessage {
  */
 export type SwarmMcpGatewayRoute =
   | { kind: 'unauthorized' }
-  | { kind: 'idle' }
+  | { kind: 'idle'; view?: SwarmToolView }
   | {
       kind: 'bound';
       memberName: string;
@@ -80,31 +82,15 @@ function toolResult(value: unknown, isError = false): Record<string, unknown> {
   };
 }
 
-function requireString(args: Record<string, unknown>, key: string): string {
-  const value = args[key];
-  if (typeof value !== 'string' || !value.trim()) {
-    throw new Error(`"${key}" must be a non-empty string.`);
-  }
-  return value;
+export function visibleTools(view: SwarmToolView, ctx?: SwarmMcpMemberContext) {
+  const tools = ctx ? toolsForMember(ctx) : SWARM_MCP_TOOLS;
+  if (view === 'none') return [];
+  if (!view) return tools;
+  return tools.filter(({ name }) => name === 'swarm_status' || name === 'swarm_post' ||
+    name === 'swarm_read_board' || (name === 'swarm_spawn' && view === 'readonly-coordinator'));
 }
 
-function optionalString(args: Record<string, unknown>, key: string): string | undefined {
-  const value = args[key];
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== 'string') throw new Error(`"${key}" must be a string.`);
-  return value;
-}
-
-function optionalNumber(args: Record<string, unknown>, key: string): number | undefined {
-  const value = args[key];
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error(`"${key}" must be a number.`);
-  }
-  return value;
-}
-
-function dispatchIdle(message: SwarmMcpJsonRpcMessage): Record<string, unknown> {
+function dispatchIdle(message: SwarmMcpJsonRpcMessage, view?: SwarmToolView): Record<string, unknown> {
   const id = message.id as string | number;
   const params = (message.params ?? {}) as Record<string, unknown>;
   switch (message.method) {
@@ -125,7 +111,7 @@ function dispatchIdle(message: SwarmMcpJsonRpcMessage): Record<string, unknown> 
       if (SWARM_MCP_TOOLS.length === 0) {
         return { jsonrpc: '2.0', id, error: { code: -32603, message: EMPTY_TOOL_LIST_TEXT } };
       }
-      return { jsonrpc: '2.0', id, result: { tools: SWARM_MCP_TOOLS } };
+      return { jsonrpc: '2.0', id, result: { tools: visibleTools(view) } };
     case 'tools/call':
       return { jsonrpc: '2.0', id, result: toolResult(IDLE_TOOL_CALL_TEXT, true) };
     default:
@@ -134,61 +120,6 @@ function dispatchIdle(message: SwarmMcpJsonRpcMessage): Record<string, unknown> 
         id,
         error: { code: -32601, message: `Method not found: ${message.method ?? '(none)'}` },
       };
-  }
-}
-
-async function callTool(
-  backend: SwarmMcpBackend,
-  ctx: SwarmMcpMemberContext,
-  name: string,
-  args: Record<string, unknown>,
-): Promise<unknown> {
-  switch (name) {
-    case 'swarm_status':
-      return backend.status(ctx);
-    case 'swarm_post': {
-      const mentions = args.mentions;
-      if (mentions !== undefined && !Array.isArray(mentions)) {
-        throw new Error('"mentions" must be an array of member names.');
-      }
-      const joinGroup = optionalString(args, 'join_group');
-      return backend.post(ctx, {
-        idempotency_key: requireString(args, 'idempotency_key'),
-        kind: requireString(args, 'kind'),
-        body: requireString(args, 'body'),
-        mentions: (mentions ?? []).map((m) => {
-          if (typeof m !== 'string') throw new Error('"mentions" must contain only strings.');
-          return m;
-        }),
-        priority: optionalString(args, 'priority'),
-        reply_to_seq: optionalNumber(args, 'reply_to_seq'),
-        ...(joinGroup !== undefined ? { join_group: joinGroup } : {}),
-      });
-    }
-    case 'swarm_read_board':
-      return backend.readBoard(ctx, {
-        from_seq: optionalNumber(args, 'from_seq'),
-        to_seq: optionalNumber(args, 'to_seq'),
-        limit: optionalNumber(args, 'limit'),
-        sender: optionalString(args, 'sender'),
-        mentions_me: typeof args.mentions_me === 'boolean' ? args.mentions_me : undefined,
-      });
-    case 'swarm_spawn': {
-      const joinGroup = optionalString(args, 'join_group');
-      return backend.spawn(ctx, {
-        idempotency_key: requireString(args, 'idempotency_key'),
-        name: requireString(args, 'name'),
-        brief: requireString(args, 'brief'),
-        adapter_id: requireString(args, 'adapter_id'),
-        permission: requireString(args, 'permission'),
-        workspace_mode: optionalString(args, 'workspace_mode'),
-        model: optionalString(args, 'model'),
-        reasoning_effort: optionalString(args, 'reasoning_effort'),
-        ...(joinGroup !== undefined ? { join_group: joinGroup } : {}),
-      });
-    }
-    default:
-      throw new Error(`Unhandled tool "${name}".`);
   }
 }
 
@@ -225,19 +156,11 @@ export function createSwarmMcpDispatcher(backend: SwarmMcpBackend): SwarmMcpDisp
       case 'tools/call': {
         const name = typeof params.name === 'string' ? params.name : '';
         const args = (params.arguments ?? {}) as Record<string, unknown>;
-        const allowed = toolsForMember(ctx).some((tool) => tool.name === name);
-        if (!allowed) {
-          return {
-            jsonrpc: '2.0',
-            id,
-            result: toolResult(`Tool "${name}" is not available to member "${ctx.memberName}".`, true),
-          };
-        }
         try {
           return {
             jsonrpc: '2.0',
             id,
-            result: toolResult(await callTool(backend, ctx, name, args)),
+            result: toolResult(await callSwarmTool(backend, ctx, name, args)),
           };
         } catch (error) {
           const text = error instanceof Error ? error.message : String(error);
@@ -361,7 +284,7 @@ export class SwarmMcpGateway {
     for (const message of messages) {
       if (message.id === undefined || message.id === null) continue;
       responses.push(
-        route.kind === 'bound' ? await route.dispatch(message) : dispatchIdle(message),
+        route.kind === 'bound' ? await route.dispatch(message) : dispatchIdle(message, route.view),
       );
     }
 
@@ -389,6 +312,7 @@ export function createSwarmMcpServerEntry(options: {
   baseUrl: string;
   token: string;
   serverName?: string;
+  adapterId?: string;
 }): {
   type: 'http';
   name: string;
@@ -399,7 +323,7 @@ export function createSwarmMcpServerEntry(options: {
   if (!options.token) throw new Error('Swarm MCP token must not be empty.');
   return {
     type: 'http',
-    name: options.serverName ?? 'agent-mesh-swarm',
+    name: options.serverName ?? swarmServerName(options.token, options.adapterId),
     url: `${options.baseUrl.replace(/\/+$/, '')}/mcp`,
     headers: [{ name: 'Authorization', value: `Bearer ${options.token}` }],
   };

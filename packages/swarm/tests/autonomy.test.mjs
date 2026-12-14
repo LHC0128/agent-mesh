@@ -45,6 +45,32 @@ function spawnInput(overrides = {}) {
 }
 
 describe('swarm autonomy proposals', () => {
+  it('keeps standby briefs unread across park, approval and reopen until the first task', async () => {
+    const { store, filePath } = await makeStore({ autonomyMode: 'supervised' });
+    const args = spawnInput({ standby: true, idempotencyKey: 'standby' });
+    await store.proposeMember(args);
+    await assert.rejects(() => store.proposeMember({ ...args, standby: false }), /different payload/);
+    await store.approveProposedMembers(['w1'], 'waiting');
+    const approved = await SwarmStore.open({ filePath });
+    const result = await approved.approveProposedMembers(['w1'], 'start');
+    assert.equal(result.briefMessages.length, 1);
+    assert.deepEqual(result.plannedWakes, []);
+    assert.equal(approved.snapshot().budget.used, 0);
+    const resumed = await SwarmStore.open({ filePath });
+    assert.equal(await resumed.beginTurn('w1'), null);
+    await resumed.post({ caller: 'coordinator', kind: 'directive', body: 'do it', mentions: ['w1'] });
+    const first = await resumed.beginTurn('w1', 'inbox');
+    assert.deepEqual(first.messages.map(m => m.body), [args.brief, 'do it']);
+  });
+
+  it('rejects malformed standby flags and cannot leave a join waiting for an idle member', async () => {
+    const { store } = await makeStore();
+    await assert.rejects(() => store.spawnMember(spawnInput({ standby: 'false' })), /boolean/);
+    await assert.rejects(() => store.spawnMember(spawnInput({ standby: true, joinGroup: 'batch' })), /standby/);
+    assert.equal(store.readSwarmRecord().boardHeadSeq, 0);
+    assert.deepEqual(store.readJoinGroups(), []);
+  });
+
   it('records a proposal with no session, worktree, board row, budget or wake', async () => {
     const { store } = await makeStore({ autonomyMode: 'supervised' });
     assert.equal(store.readSwarmRecord().autonomyMode, 'supervised');

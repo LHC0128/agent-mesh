@@ -7,11 +7,14 @@ export type SkillOriginScope = 'global' | 'project';
 /** Evidence source passed to `upsertCatalogSkills`. */
 export type SkillCatalogEvidence = 'session' | 'probe';
 
-/** A skill advertised by an ACP session's `availableCommands` update. */
+export type SkillCatalogEntryKind = 'command' | 'skill';
+
+/** A skill or native command advertised by an ACP session's `availableCommands` update. */
 export interface SkillCatalogAdvertisement {
   /** Command name exactly as advertised; codex prefixes skill commands with `$`. */
   name: string;
   description?: string;
+  inputHint?: string;
 }
 
 export interface SkillCatalogSkill {
@@ -20,6 +23,8 @@ export interface SkillCatalogSkill {
   /** User-facing name: leading `$` and `/` stripped; never empty. */
   displayName: string;
   description: string;
+  inputHint?: string;
+  kind?: SkillCatalogEntryKind;
   confidence: SkillConfidence;
   /** Present only when directory scanning proved the location. */
   originScope?: SkillOriginScope;

@@ -1,5 +1,4 @@
 import path from 'node:path';
-import type { McpServer } from '@agent-mesh/acp-core';
 import {
   SWARM_COORDINATOR_NAME,
   SwarmError,
@@ -31,14 +30,11 @@ async function buildRolloverHandoff(
   member: SwarmMemberRecord,
   handoff?: string,
 ): Promise<string> {
-  const swarm = rt.store.readSwarmRecord();
+  // executeTurn reads the latest objective at dispatch; never freeze a copy into a pending handoff.
   const lines: string[] = [
     `<rollover_handoff member="${member.name}" branch="${member.branch ?? ''}">`,
     'Your ACP session was rotated to a fresh context window while keeping your workspace and board cursors.',
   ];
-  if (swarm.goal) {
-    lines.push(`Swarm goal: ${swarm.goal.slice(0, 1000)}`);
-  }
   const briefMsg = rt.store
     .readBoard({ mentionsMe: member.name, limit: 20 })
     .find((entry) => entry.kind === 'brief');
@@ -93,7 +89,25 @@ export async function rolloverMember(
   }
 
   await host.waitForMemberIdle(rt, memberName);
+  return rotateSession(host, rt, memberName, options, reason);
+}
 
+// Already inside a claimed turn: never cancel or wait on our own inFlight entry.
+export async function rotateForReview(
+  host: SwarmHost, rt: SwarmRuntime, memberName: string, taskSeq: number,
+): Promise<SwarmRolloverResult> {
+  const member = rt.store.getMember(memberName);
+  if (!rt.inFlight.has(memberName) || member.state !== 'working' || member.role !== 'worker' ||
+      member.permission !== 'read_only' || !member.sessionId || rt.memberSessions.get(memberName) !== member.sessionId) {
+    throw new SwarmError('STATE_CONFLICT', 'Review session is no longer active.');
+  }
+  return rotateSession(host, rt, memberName, {}, `review #${taskSeq}`, taskSeq);
+}
+
+async function rotateSession(
+  host: SwarmHost, rt: SwarmRuntime, memberName: string, options: SwarmRolloverOptions,
+  reason: string, taskSeq?: number,
+): Promise<SwarmRolloverResult> {
   const member = rt.store.getMember(memberName);
   if (member.state === 'killed') {
     throw new SwarmError('STATE_CONFLICT', `Member "${memberName}" is killed and cannot rollover.`);
@@ -101,6 +115,19 @@ export async function rolloverMember(
 
   const previousSessionId = member.sessionId ?? rt.memberSessions.get(memberName) ?? null;
   const previousView = previousSessionId ? host.service.getSession(previousSessionId) : undefined;
+  const previousPolicy = previousView?.session.metadata?.permissionPolicy;
+  if (taskSeq !== undefined && previousPolicy !== 'read_only' && previousPolicy !== 'deny_all') {
+    throw new SwarmError('SCOPE_DENIED', 'Cannot verify read-only review permissions.');
+  }
+  const ensureCurrent = () => {
+    const current = rt.store.getMember(memberName);
+    if (rt.closing || host.isDisposed() || current.state === 'killed' || current.sessionId !== member.sessionId ||
+        rt.pausingMembers.has(memberName) || current.permission !== member.permission ||
+        (taskSeq !== undefined && previousSessionId &&
+          host.service.getSession(previousSessionId, { includeEvents: false })?.session.metadata?.permissionPolicy !== previousPolicy)) {
+      throw new SwarmError('STATE_CONFLICT', `Session changed while rotating ${memberName}.`);
+    }
+  };
   const existingWorktree: ManagedWorktree | undefined =
     member.workspaceMode === 'worktree'
       ? previousView?.worktree ??
@@ -142,8 +169,10 @@ export async function rolloverMember(
   }
 
   const baseUrl = await host.ensureGateway();
+  ensureCurrent();
   const newToken = issueMemberToken(host, rt, member.name);
   let newView: MeshSessionView;
+  const started = performance.now();
   try {
     newView = await host.service.spawnSession({
       adapterId: member.adapterId,
@@ -151,8 +180,8 @@ export async function rolloverMember(
       workspaceMode: member.workspaceMode,
       ...(existingWorktree ? { worktree: existingWorktree } : {}),
       label: `swarm-${member.name}`,
-      permissionPolicy: toAcpPermission(member.permission),
-      mcpServers: [createSwarmMcpServerEntry({ baseUrl, token: newToken }) as unknown as McpServer],
+      permissionPolicy: previousPolicy === 'deny_all' ? 'deny_all' : toAcpPermission(member.permission),
+      mcpServers: [createSwarmMcpServerEntry({ baseUrl, token: newToken, adapterId: member.adapterId })],
       metadata: { swarmId: rt.id, memberName: member.name, rolloverFrom: previousSessionId },
       applySessionPreferences: false,
     });
@@ -161,13 +190,24 @@ export async function rolloverMember(
     throw error;
   }
 
+  rt.metrics.recordStartup(member, performance.now() - started);
   const newSessionId = newView.session.id;
   host.sessionTokens.set(newSessionId, newToken);
   const tokenRecord = host.tokens.get(newToken);
   if (tokenRecord) tokenRecord.sessionId = newSessionId;
 
+  let updated: SwarmMemberRecord;
   try {
+    ensureCurrent();
     await applyMemberPreferences(host, rt, member.name, newSessionId);
+    ensureCurrent();
+    updated = await rt.store.setMemberSession(member.name, {
+      sessionId: newSessionId,
+      worktreePath: newView.worktree?.worktreePath ?? member.worktreePath,
+      branch: newView.worktree?.branch ?? member.branch,
+      worktreeCommit,
+      reason,
+    });
   } catch (error) {
     unbindToken(host, newToken);
     host.sessionTokens.delete(newSessionId);
@@ -177,13 +217,6 @@ export async function rolloverMember(
     throw error;
   }
 
-  const updated = await rt.store.setMemberSession(member.name, {
-    sessionId: newSessionId,
-    worktreePath: newView.worktree?.worktreePath ?? member.worktreePath,
-    branch: newView.worktree?.branch ?? member.branch,
-    worktreeCommit,
-    reason,
-  });
   rt.memberSessions.set(member.name, newSessionId);
   clearNativeSubagentTracking(rt, member.name);
 
@@ -204,7 +237,8 @@ export async function rolloverMember(
 
   // Overlap handoff git-stat collection with tearing down the old ACP process tree.
   const [handoffBlock] = await Promise.all([
-    buildRolloverHandoff(rt, updated, options.handoff),
+    taskSeq === undefined ? buildRolloverHandoff(rt, updated, options.handoff)
+      : `<rollover_handoff>Fresh independent review #${taskSeq}. Use current criteria and evidence, not earlier verdicts.</rollover_handoff>`,
     closePrevious,
   ]);
   rt.pendingHandoffs.set(member.name, handoffBlock);
@@ -234,7 +268,7 @@ export async function rolloverMember(
       body: resumePrompt,
       mentions: [member.name],
     });
-  } else if (updated.pendingWakeSeq > updated.deliveredSeq) {
+  } else if (taskSeq === undefined && updated.pendingWakeSeq > updated.deliveredSeq) {
     scheduleWake(host, rt, member.name, 0);
   }
 

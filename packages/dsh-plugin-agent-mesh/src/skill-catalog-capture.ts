@@ -6,6 +6,7 @@ import { upsertCatalogSkills } from '@agent-mesh/skill-sync';
 interface AdvertisedSkillCommand {
   name: string;
   description: string;
+  inputHint?: string;
 }
 
 interface SkillCatalogUpsertInput {
@@ -22,9 +23,16 @@ export interface SkillCatalogCaptureOptions {
 
 /** Keeps the announced name byte-for-byte; normalizeSkillName only affects displayName. */
 function toAdvertisedSkillCommands(
-  commands: ReadonlyArray<{ name: string; description: string }>,
+  commands: ReadonlyArray<{ name: string; description: string; input?: { hint?: string } | null }>,
 ): AdvertisedSkillCommand[] {
-  return commands.map((command) => ({ name: command.name, description: command.description }));
+  return commands.map((command) => {
+    const inputHint = command.input?.hint?.trim();
+    return {
+      name: command.name,
+      description: command.description,
+      ...(inputHint ? { inputHint } : {}),
+    };
+  });
 }
 
 /**
@@ -92,7 +100,7 @@ export class SkillCatalogCapture {
   async captureProbe(
     adapterId: string,
     cwd: string,
-    commands: ReadonlyArray<{ name: string; description: string }>,
+    commands: ReadonlyArray<{ name: string; description: string; input?: { hint?: string } | null }>,
   ): Promise<void> {
     await this.queueWrite('skill-catalog.probe-capture', {
       adapterId,

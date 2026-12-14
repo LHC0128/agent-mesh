@@ -111,7 +111,7 @@ async function createHarness(options = {}) {
   const now = () => new Date(clock);
 
   const service = new AgentMeshService({
-    configFile: null,
+    configFile: options.persistBindings ? path.join(swarmDir, 'config.json') : null,
     customSpecs: {
       coord: {
         id: 'coord',
@@ -198,6 +198,40 @@ async function spawnWorker(harness, swarmId, options) {
   return member;
 }
 
+test('swarm coordinator answers and follow-ups survive a disconnected chat and a fresh binding load', async () => {
+  const harness = await createHarness({ persistBindings: true });
+  try {
+    const goal = '解释方程';
+    await harness.service.upsertBinding('chat', {
+      adapterId: 'coord', messages: [{ id: 'u1', role: 'user', text: goal }],
+    });
+    const started = await harness.swarm.start({
+      coordinatorAdapterId: 'coord', cwd: harness.repo, conversationId: 'chat',
+      allowedAdapters: ['coord'], goal,
+    });
+    const id = started.swarm.id;
+    await harness.swarm.idle(id);
+    assert.equal(harness.service.getBinding('chat').acpSessionId, started.coordinatorSessionId);
+    const followup = '举一个例子';
+    await harness.swarm.send(id, { body: followup, fromConversation: true });
+    await harness.swarm.idle(id);
+    const disk = JSON.parse(await fs.readFile(path.join(harness.swarmDir, 'bindings.json'), 'utf8'));
+    const messages = disk.chat.messages;
+    assert.deepEqual(messages.map((m) => m.role), ['user', 'assistant', 'user', 'assistant']);
+    assert.equal(messages[0].text, goal);
+    assert.equal(messages[2].text, followup);
+    const prompts = (await harness.logs()).filter((record) => record.type === 'prompt');
+    assert.equal(messages[1].text, 'echo:' + prompts[0].text);
+    assert.equal(messages[3].text, 'echo:' + prompts[1].text);
+    await harness.service.deleteBinding('chat');
+    await harness.swarm.send(id, { body: '不要恢复已解绑的会话', fromConversation: true });
+    await harness.swarm.idle(id);
+    assert.equal(harness.service.getBinding('chat'), undefined);
+  } finally {
+    await harness.dispose();
+  }
+});
+
 test('swarm start attaches the swarm MCP and dispatches a coordinator turn with the board delta', async () => {
   const harness = await createHarness();
   try {
@@ -216,7 +250,7 @@ test('swarm start attaches the swarm MCP and dispatches a coordinator turn with 
     const idle = await mcpRpc(entry, 'tools/list');
     assert.deepEqual(
       idle.body.result.tools.map((tool) => tool.name),
-      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn'],
+      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn', 'swarm_update_goal'],
       'the tool list stays visible before a swarm is bound, so an agent that caches it at connect time still sees it',
     );
     const idleCall = await mcpTool(entry, 'swarm_status', {});
@@ -234,7 +268,7 @@ test('swarm start attaches the swarm MCP and dispatches a coordinator turn with 
     const bound = await mcpRpc(entry, 'tools/list');
     assert.deepEqual(
       bound.body.result.tools.map((tool) => tool.name),
-      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn'],
+      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn', 'swarm_update_goal'],
       'the coordinator token now exposes the swarm tools',
     );
 
@@ -305,6 +339,13 @@ test('swarm_spawn creates a real worktree session that carries the swarm MCP ent
     assert.equal(workerPrompts.length, 1);
     assert.ok(workerPrompts[0].text.includes('<swarm_protocol role="worker" name="w1" depth="1">'));
     assert.ok(workerPrompts[0].text.includes('implement the parser'));
+    assert.match(workerPrompts[0].text, /mentions=\["coordinator"\]/);
+    const briefs = harness.events.filter((event) =>
+      event.type === 'swarm_board_posted' && event.message.kind === 'brief' &&
+      event.message.mentions.includes('w1'));
+    assert.equal(briefs.length, 1, 'the live board must receive the worker assignment once');
+    assert.equal(briefs[0].message.body, 'implement the parser');
+    assert.equal(briefs[0].boardHeadSeq, briefs[0].message.seq);
   } finally {
     await harness.dispose();
   }
@@ -1384,8 +1425,8 @@ test('one @Agent capsule fans out homogeneous workers: warm adoption, parallel c
     const toolList = await mcpRpc(entry, 'tools/list');
     assert.deepEqual(
       toolList.body.result.tools.map((tool) => tool.name),
-      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn'],
-      'the MCP tool surface stays the same four constant tools',
+      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn', 'swarm_update_goal'],
+      'the coordinator gets the goal tool',
     );
 
     // The coordinator repeats swarm_spawn for the same adapter and one shared join group.

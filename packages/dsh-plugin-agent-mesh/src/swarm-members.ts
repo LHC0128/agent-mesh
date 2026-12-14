@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { AcpPrewarmedSession, McpServer } from '@agent-mesh/acp-core';
+import { getAdapterDefinition } from '@agent-mesh/adapters';
 import type { SwarmMemberRecord, SwarmWorkspaceMode } from '@agent-mesh/swarm';
 import { createWorktree, removeWorktree, type ManagedWorktree } from '@agent-mesh/worktree-manager';
 
@@ -33,7 +34,9 @@ export function startPrewarm(
   rt: SwarmRuntime,
   adapterIds: string[],
   slots: SwarmSlotPreference[] = [],
+  options: { worktreesAvailable?: boolean } = {},
 ): void {
+  const worktreesAvailable = options.worktreesAvailable ?? true;
   const requestedInherit = new Set<string>();
   const requestedWorktree = new Set<string>();
   for (const pref of slots) {
@@ -55,11 +58,20 @@ export function startPrewarm(
     }
     if (requestedInherit.has(adapterId) && !requestedWorktree.has(adapterId)) {
       targets.push({ adapterId, workspaceMode: 'inherit' });
-    } else {
-      targets.push({ adapterId, workspaceMode: 'worktree' });
+      continue;
+    }
+    if (!worktreesAvailable) {
+      // A worktree cannot exist outside a Git working tree: skip the speculative slot instead
+      // of failing createWorktree once per adapter. An explicit inherit preference is still
+      // worth warming; an explicit worktree spawn fails loudly at createWorktree later.
       if (requestedInherit.has(adapterId)) {
         targets.push({ adapterId, workspaceMode: 'inherit' });
       }
+      continue;
+    }
+    targets.push({ adapterId, workspaceMode: 'worktree' });
+    if (requestedInherit.has(adapterId)) {
+      targets.push({ adapterId, workspaceMode: 'inherit' });
     }
   }
 
@@ -87,10 +99,13 @@ export function startPrewarm(
             : null;
         slot.worktree = worktree;
         const token = randomBytes(24).toString('hex');
-        host.tokens.set(token, { swarmId: null, memberName: null, sessionId: null });
+        host.tokens.set(token, {
+          swarmId: null, memberName: null, sessionId: null,
+          initialTools: adapterId === 'qoder' && swarm.permissionCeiling === 'read_only' ? 'readonly-worker' : undefined,
+        });
         slot.token = token;
         slot.mcpServers = [
-          createSwarmMcpServerEntry({ baseUrl, token }) as unknown as McpServer,
+          createSwarmMcpServerEntry({ baseUrl, token, adapterId }),
         ];
         slot.entry = await host.service.prewarmSession({
           adapterId,
@@ -186,6 +201,7 @@ export async function createMemberSession(
   rt: SwarmRuntime,
   member: SwarmMemberRecord,
 ): Promise<{ view: MeshSessionView; token: string; slot: SwarmWarmSlot | null }> {
+  const started = performance.now();
   const baseUrl = await host.ensureGateway();
   const warm = await takeWarmSlot(host, rt, member);
   if (warm) {
@@ -203,6 +219,7 @@ export async function createMemberSession(
       prewarmed: warm.entry,
       ...(warm.worktree ? { worktree: warm.worktree } : {}),
     });
+    rt.metrics.recordStartup(member, performance.now() - started);
     return { view, token: warm.token, slot: warm.slot };
   }
 
@@ -213,10 +230,11 @@ export async function createMemberSession(
     workspaceMode: member.workspaceMode,
     label: `swarm-${member.name}`,
     permissionPolicy: toAcpPermission(member.permission),
-    mcpServers: [createSwarmMcpServerEntry({ baseUrl, token }) as unknown as McpServer],
+    mcpServers: [createSwarmMcpServerEntry({ baseUrl, token, adapterId: member.adapterId })],
     metadata: { swarmId: rt.id, memberName: member.name },
     applySessionPreferences: false,
   });
+  rt.metrics.recordStartup(member, performance.now() - started);
   return { view, token, slot: null };
 }
 
@@ -359,9 +377,15 @@ export async function applyMemberPreferences(
   }
 }
 
-function recordRestore(
+export function recordRestore(
   host: SwarmHost,
   rt: SwarmRuntime, restore: SwarmPendingRestore): void {
+  // Closing the worker already releases a session-local model. Only skip the write
+  // for explicitly verified adapters. Unknown adapters keep the existing restore path.
+  if (
+    restore.kind === 'model' &&
+    getAdapterDefinition(restore.adapterId)?.quirks?.persistsModelPreference === false
+  ) return;
   rt.restores.push(restore);
   host.emit({
     type: 'swarm_restores',

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, describe, it } from 'node:test';
-import { SWARM_MCP_TOOLS, SwarmMcpHttpServer } from '../dist/index.js';
+import { SWARM_MCP_TOOLS, SwarmMcpHttpServer, callSwarmTool } from '../dist/index.js';
 
 const manifestVersion = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
@@ -22,6 +22,10 @@ const backend = {
   async status(ctx) {
     calls.push({ tool: 'status', ctx });
     return { swarmId: ctx.swarmId, budget: { remaining: 12 } };
+  },
+  async updateGoal(ctx, input) {
+    calls.push({ tool: 'updateGoal', ctx, input });
+    return { revision: input.expectedRevision + 1 };
   },
   async post(ctx, input) {
     calls.push({ tool: 'post', ctx, input });
@@ -150,10 +154,78 @@ describe('swarm mcp tool exposure', () => {
     }
 
     const after = await rpc('tok-coord', { jsonrpc: '2.0', id: 2, method: 'tools/list' });
-    assert.equal(after.body.result.tools.length, 4);
+    assert.equal(after.body.result.tools.length, 5);
     assert.deepEqual(after.body.result.tools, before.body.result.tools);
     assert.ok(Object.isFrozen(SWARM_MCP_TOOLS), 'the tool list is a frozen constant');
     assert.ok(Object.isFrozen(SWARM_MCP_TOOLS[0].inputSchema));
+  });
+});
+
+describe('swarm_update_goal', () => {
+  const name = 'swarm_update_goal';
+  const coordinator = members.get('tok-coord');
+
+  it('advertises the coordinator schema without operator-only inputs', async () => {
+    const res = await rpc('tok-coord', { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+    const schema = res.body.result.tools.find((tool) => tool.name === name).inputSchema;
+    assert.deepEqual(schema.required, ['expectedRevision']);
+    assert.equal(schema.additionalProperties, false);
+    assert.deepEqual(Object.keys(schema.properties), ['expectedRevision', 'goal', 'focus', 'result', 'reason']);
+  });
+
+  it('refuses workers over HTTP and in shared dispatch, regardless of claimed identity', async () => {
+    calls.length = 0;
+    const update = { expectedRevision: 0, focus: 'verify' };
+    for (const token of ['tok-worker', 'tok-helper']) {
+      const res = await callTool(token, name, { ...update, ...coordinator });
+      assert.equal(res.body.result.isError, true);
+      assert.match(res.body.result.content[0].text, /not available/);
+      await assert.rejects(callSwarmTool(backend, members.get(token), name, update), /not available/);
+    }
+    for (const ctx of [{ ...coordinator, depth: 1 }, { ...coordinator, role: 'worker' }]) {
+      await assert.rejects(callSwarmTool(backend, ctx, name, update), /not available/);
+    }
+    assert.equal(calls.length, 0);
+  });
+
+  it('forwards only supplied fields, preserving null clears and revision zero', async () => {
+    calls.length = 0;
+    const edits = [
+      { expectedRevision: 0, goal: 'a'.repeat(300), reason: 'b'.repeat(300) },
+      { expectedRevision: 1, focus: 'c'.repeat(160) },
+      { expectedRevision: 2, focus: null, result: 'd'.repeat(500) },
+      { expectedRevision: 3, result: null },
+    ];
+    for (const input of edits) {
+      const res = await callTool('tok-coord', name, input);
+      assert.equal(res.body.result.isError, false);
+      assert.deepEqual(JSON.parse(res.body.result.content[0].text), { revision: input.expectedRevision + 1 });
+    }
+    assert.deepEqual(calls, edits.map((input) => ({ tool: 'updateGoal', ctx: coordinator, input })));
+  });
+
+  it('rejects invalid or privileged input before invoking the backend', async () => {
+    calls.length = 0;
+    const base = { expectedRevision: 0, focus: 'verify' };
+    const invalid = [
+      null, [], 'text', { focus: null }, { expectedRevision: 0 }, { expectedRevision: 0, reason: 'alone' },
+      ...[-1, 1.5, Number.MAX_SAFE_INTEGER + 1, '0', true, null].map((expectedRevision) => ({ ...base, expectedRevision })),
+      ...['actor', 'role', 'memberName', 'swarmId', 'updatedBy', 'unknown', '__proto__', 'constructor'].map(
+        (key) => ({ ...base, [key]: 'user' }),
+      ),
+      { ...base, locked: false }, { ...base, restoreRevision: 0 },
+      { ...base, goal: 'missing reason' }, { ...base, goal: null, reason: 'change' },
+      { ...base, goal: 'new', reason: '  ' }, { ...base, goal: ' ', reason: 'change' },
+      { ...base, goal: 'a'.repeat(301), reason: 'change' }, { ...base, reason: 'b'.repeat(301) },
+      { ...base, focus: 'c'.repeat(161) }, { ...base, result: 'd'.repeat(501) },
+      { ...base, focus: false }, { ...base, result: {} }, { ...base, reason: null },
+    ];
+    for (const input of invalid) {
+      const res = await callTool('tok-coord', name, input);
+      assert.equal(res.body.result.isError, true, JSON.stringify(input));
+    }
+    await assert.rejects(callSwarmTool(backend, coordinator, name, { ...base, result: undefined }), /result/);
+    assert.equal(calls.length, 0);
   });
 });
 

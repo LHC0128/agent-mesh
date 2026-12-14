@@ -1,6 +1,7 @@
 /** Read-only rendering helpers for rolled-over session versions (no ACP calls involved). */
 import type { AmChatMessage } from './ui-composer-types.js';
 import type { AmTurnEvent } from './ui-models.js';
+import { applyToolTurnEvent } from './turn-tool-events.js';
 
 /**
  * Replays an archived turn-event stream into the same message shape the live activity feed
@@ -28,33 +29,16 @@ export function buildHistoryFeed(events: AmTurnEvent[], sessionId: string): AmCh
         appendText('assistant', event.text);
         break;
       case 'tool_call':
-        feed.push({
-          id: event.toolCallId || nextId(),
-          role: 'tool',
-          text: event.title || event.kind || '工具调用',
-          toolCallId: event.toolCallId,
-          ...(event.status ? { status: event.status } : {}),
-          ...(event.kind ? { kind: event.kind } : {}),
-          ...(event.content ? { content: event.content } : {}),
-        });
-        break;
-      case 'tool_update': {
-        const index = feed.findIndex(
-          (message) => message.role === 'tool' && message.toolCallId === event.toolCallId,
-        );
-        if (index >= 0) {
-          feed[index] = {
-            ...feed[index],
-            ...(event.title ? { text: event.title } : {}),
-            ...(event.status ? { status: event.status } : {}),
-            ...(event.content ? { content: event.content } : {}),
-          };
+      case 'tool_update':
+      case 'permission_requested':
+      case 'permission_decided': {
+        const next = applyToolTurnEvent(feed, event, { createId: nextId });
+        if (next) {
+          feed.length = 0;
+          feed.push(...next);
         }
         break;
       }
-      case 'permission_requested':
-        feed.push({ id: nextId(), role: 'tool', text: `等待授权：${event.title}`, status: 'pending' });
-        break;
       default:
         break;
     }

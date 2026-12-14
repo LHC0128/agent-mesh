@@ -6,6 +6,7 @@ import {
   SKILL_CATALOG_SCHEMA_VERSION,
   type SkillCatalogAdvertisement,
   type SkillCatalogEntry,
+  type SkillCatalogEntryKind,
   type SkillCatalogEvidence,
   type SkillCatalogFile,
   type SkillCatalogSkill,
@@ -88,6 +89,10 @@ function isOriginScope(value: unknown): value is SkillOriginScope {
   return value === 'global' || value === 'project';
 }
 
+function isCatalogEntryKind(value: unknown): value is SkillCatalogEntryKind {
+  return value === 'command' || value === 'skill';
+}
+
 /** Resolve and normalize the cache file path (`~/.dsh/agent-mesh/skill-catalog.json`). */
 export function resolveSkillCatalogPath(options: SkillCatalogStoreOptions = {}): string {
   if (options.catalogPath) return path.resolve(options.catalogPath);
@@ -119,10 +124,15 @@ function parseCatalogSkill(value: unknown): SkillCatalogSkill | undefined {
   if (!rawName || !displayName || !confidence || !isSkillConfidence(confidence)) return undefined;
   const originScope = value.originScope;
   if (originScope !== undefined && !isOriginScope(originScope)) return undefined;
+  const inputHint = readString(value, 'inputHint')?.trim();
+  const kind = value.kind;
+  if (kind !== undefined && !isCatalogEntryKind(kind)) return undefined;
   return {
     rawName,
     displayName,
     description: readString(value, 'description') ?? '',
+    ...(inputHint ? { inputHint } : {}),
+    ...(isCatalogEntryKind(kind) ? { kind } : {}),
     confidence,
     ...(isOriginScope(originScope) ? { originScope } : {}),
   };
@@ -329,10 +339,16 @@ function buildAdvertisedSkills(
       throw new Error('Skill catalog advertisements require a non-empty name.');
     }
     const displayName = normalizeSkillName(skill.name);
+    const inputHint = skill.inputHint?.trim();
+    const kind: SkillCatalogEntryKind | undefined = skill.name.trim().startsWith('$')
+      ? 'skill'
+      : undefined;
     return {
       rawName: skill.name,
       displayName: displayName.length > 0 ? displayName : skill.name,
       description: skill.description ?? '',
+      ...(inputHint ? { inputHint } : {}),
+      ...(kind ? { kind } : {}),
       confidence,
       ...(originScope ? { originScope } : {}),
     };

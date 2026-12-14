@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { AcpPromptTurnResult, AcpTurnEvent } from '@agent-mesh/acp-core';
 import {
   SwarmError,
@@ -10,6 +11,8 @@ import {
 } from '@agent-mesh/swarm';
 
 import type { SwarmHost } from './swarm-host.js';
+import { rotateForReview } from './swarm-rollover.js';
+import { qoderToolView, type SwarmToolView } from './swarm-permissions.js';
 import {
   PromptOverlayResolver,
   builtinPromptOverlay,
@@ -42,6 +45,27 @@ export function scheduleWakes(
   rt: SwarmRuntime, wakes: SwarmPlannedWake[]): void {
   for (const wake of wakes) {
     scheduleWake(host, rt, wake.memberName, wake.delayMs);
+  }
+}
+
+// The panel may be closed when a background turn finishes. Only the coordinator's
+// public text belongs in the bound chat, never injected prompts or worker streams.
+export async function saveSwarmMessage(
+  host: SwarmHost, rt: SwarmRuntime, role: 'user' | 'assistant', text: string, id: string,
+): Promise<void> {
+  if (!text.trim() || !rt.coordinatorSessionId) return;
+  const dshSessionId = rt.conversationId ?? Object.values(host.service.listBindingSummaries())
+    .find((entry) => entry.acpSessionId === rt.coordinatorSessionId)?.dshSessionId;
+  if (!dshSessionId) return;
+  const current = host.service.getBinding(dshSessionId);
+  if (current?.acpSessionId !== rt.coordinatorSessionId || current.messages.some((message) => message.id === id)) return;
+  try {
+    await host.service.upsertBinding(dshSessionId, {
+      adapterId: current.adapterId, messages: [...current.messages, { id, role, text }],
+    });
+  } catch (error) {
+    // A storage error must never fail or reschedule an already completed ACP turn.
+    host.emitWarning(rt.id, `保存协同对话失败：${errorMessage(error)}`);
   }
 }
 
@@ -348,19 +372,20 @@ export function scheduleWake(
     if (existing.due <= due) return;
     clearTimeout(existing.timer);
   }
+  const scheduledAt = existing?.scheduledAt ?? performance.now();
   const timer = setTimeout(() => {
     rt.timers.delete(memberName);
     host.notifyIdleChanged();
-    void runTurn(host, rt, memberName);
+    void runTurn(host, rt, memberName, scheduledAt);
   }, Math.max(0, delayMs));
   timer.unref();
-  rt.timers.set(memberName, { timer, due });
+  rt.timers.set(memberName, { timer, due, scheduledAt });
   host.notifyIdleChanged();
 }
 
 async function runTurn(
   host: SwarmHost,
-  rt: SwarmRuntime, memberName: string): Promise<void> {
+  rt: SwarmRuntime, memberName: string, scheduledAt: number): Promise<void> {
   if (rt.closing || host.isDisposed()) return;
   if (rt.pausingMembers.has(memberName)) return;
   if (rt.inFlight.has(memberName) || rt.spawningMembers.has(memberName)) return;
@@ -371,7 +396,7 @@ async function runTurn(
 
   let envelope: SwarmTurnEnvelope | null;
   try {
-    envelope = await rt.store.beginTurn(memberName);
+    envelope = await rt.store.beginTurn(memberName, 'inbox', true);
   } catch (error) {
     rt.inFlight.delete(memberName);
     if (!(error instanceof SwarmError)) {
@@ -397,7 +422,7 @@ async function runTurn(
     let requeue = false;
     let releasedWakes: SwarmPlannedWake[] = [];
     try {
-      const result = await executeTurn(host, rt, memberName, envelope);
+      const result = await executeTurn(host, rt, memberName, envelope, scheduledAt);
       requeue = result.requeue;
       releasedWakes = result.releasedWakes;
     } catch (error) {
@@ -424,14 +449,53 @@ async function runTurn(
   });
 }
 
+// Runtime-scoped cursors; a new session (including rollover/cold resume) always gets a snapshot.
+// Keep only the most recent successful delivery per member, never one entry per retired session.
+interface PromptCursor {
+  sessionId: string;
+  toolView: SwarmToolView;
+  revision: number;
+  reviewTask: number | undefined;
+}
+const promptCursors = new WeakMap<SwarmRuntime, Map<string, PromptCursor>>();
+// Distinct from the successful prompt cursor: an interrupted review may already have
+// reached the model. The native context stays scoped even across unrelated follow-ups.
+const reviewContexts = new WeakMap<SwarmRuntime, Map<string, { sessionId: string; task: number }>>();
+
 async function executeTurn(
   host: SwarmHost,
   rt: SwarmRuntime,
   memberName: string,
   envelope: SwarmTurnEnvelope,
+  scheduledAt: number,
 ): Promise<{ requeue: boolean; releasedWakes: SwarmPlannedWake[] }> {
-  const member = rt.store.getMember(memberName);
-  const sessionId = member.sessionId ?? rt.memberSessions.get(memberName) ?? null;
+  let member = rt.store.getMember(memberName);
+  let sessionId = member.sessionId ?? rt.memberSessions.get(memberName) ?? null;
+  const submission = envelope.messages.find(m => m.review?.action === 'submit' && m.review.reviewer === memberName);
+  const task = submission?.review?.taskSeq;
+  if (sessionId && task !== undefined && member.role === 'worker' && member.permission === 'read_only') {
+    const contexts = reviewContexts.get(rt) ?? new Map<string, { sessionId: string; task: number }>();
+    reviewContexts.set(rt, contexts);
+    const prior = contexts.get(memberName);
+    // A manual rollover may already have opened a fresh session. Never forward the
+    // previous assignment’s generic handoff to the next independent review.
+    if (prior && prior.sessionId !== sessionId && prior.task !== task) {
+      rt.pendingHandoffs.delete(memberName);
+    }
+    if (prior?.sessionId === sessionId && prior.task !== task) {
+      try {
+        const rotated = await rotateForReview(host, rt, memberName, task);
+        sessionId = rotated.sessionId;
+        member = rotated.member;
+        if (rt.closing || host.isDisposed() || rt.pausingMembers.has(memberName)) throw new Error('Review interrupted.');
+      } catch (error) {
+        const reason = `Review #${task} not dispatched: ${errorMessage(error)}`;
+        const releasedWakes = await settleFailed(host, rt, memberName, reason, envelope);
+        return { requeue: false, releasedWakes };
+      }
+    }
+    contexts.set(memberName, { sessionId, task });
+  }
   emitMember(host, rt, member);
   host.emit({
     type: 'swarm_turn',
@@ -445,10 +509,12 @@ async function executeTurn(
   });
 
   if (!sessionId) {
-    const releasedWakes = await settleFailed(host, rt, memberName, 'Member has no ACP session.');
+    const releasedWakes = await settleFailed(host, rt, memberName, 'Member has no ACP session.', envelope);
     return { requeue: false, releasedWakes };
   }
 
+  // Rewind only if preparation failed. Once send starts, the agent may have acted.
+  let dispatched = false;
   try {
     const checkWorktreeDelta =
       member.role === 'worker' &&
@@ -458,22 +524,55 @@ async function executeTurn(
       checkWorktreeDelta && member.worktreePath
         ? await getWorktreeStatusFingerprint(member.worktreePath)
         : null;
-    const includeProtocol = !rt.protocolSentSessions.has(sessionId);
-    const charterBlock = includeProtocol
-      ? formatSwarmCharterBlock(rt.store.readSwarmRecord(), memberName)
-      : null;
+    const policy = member.adapterId === 'qoder'
+      ? host.service.getSession(sessionId, { includeEvents: false })?.session.metadata?.permissionPolicy
+      : undefined;
     const handoffBlock = rt.pendingHandoffs.get(memberName) ?? null;
     const promptOverlay = await promptOverlayFor(host, rt);
+    const snapshot = rt.store.readSwarmRecord();
+    let cursors = promptCursors.get(rt);
+    if (!cursors) {
+      cursors = new Map();
+      promptCursors.set(rt, cursors);
+    }
+    const last = cursors.get(memberName);
+    const toolView = qoderToolView(member.adapterId, policy ?? member.permission,
+      member.role === 'coordinator' && snapshot.permissionCeiling === 'read_only');
+    const includeProtocol = !rt.protocolSentSessions.has(sessionId) || last?.toolView !== toolView;
+    const cursor = !includeProtocol && last?.sessionId === sessionId ? last : undefined;
+    // Consume on dispatch: interruption, errors and intervening turns invalidate the reminder.
+    const priorTask = cursor?.reviewTask;
+    if (cursor) cursor.reviewTask = undefined;
+    const requests = envelope.messages.filter((m) => m.kind === 'review_request');
+    const request = requests.length === 1 ? requests[0] : undefined;
+    const reviewTask = member.permission === 'read_only' && promptOverlay.sources.review_contract === 'builtin' &&
+      request?.review?.action === 'submit' && request.mentions.includes(memberName)
+      ? request.review.taskSeq : undefined;
     const prompt = buildTurnPrompt(member, envelope, {
       includeProtocol,
-      charterBlock,
+      toolView,
+      charterBlock: includeProtocol ? formatSwarmCharterBlock(snapshot, memberName) : null,
+      objective: snapshot,
+      readAssignment: seq => rt.store.readMessage(seq),
+      ...(cursor ? { seenRevision: cursor.revision } : {}),
+      ...(reviewTask !== undefined && priorTask !== undefined ? { previousReviewTask: priorTask } : {}),
       handoffBlock,
       boardPath: includeProtocol ? rt.boardRelativePath : null,
       promptOverlay: promptOverlay.blocks,
     });
-    const turn = await host.service.send(sessionId, prompt, {
-      onEvent: (event) => trackTurnEvent(host, rt, memberName, event),
-    });
+    const turn = await rt.metrics.measure(member, envelope, prompt.length,
+      observe => {
+        dispatched = true;
+        return host.service.send(sessionId, prompt, {
+          onEvent: (event) => {
+            observe(event);
+            trackTurnEvent(host, rt, memberName, event);
+          },
+        });
+      },
+      () => rt.unblockingWait.has(memberName) && !rt.closing && !host.isDisposed(),
+      scheduledAt,
+    );
     rt.protocolSentSessions.add(sessionId);
     if (handoffBlock !== null) {
       rt.pendingHandoffs.delete(memberName);
@@ -494,6 +593,13 @@ async function executeTurn(
         outcome === 'cancelled' ? 'turn cancelled before producing a progress summary' : null,
       ),
     });
+    if (member.role === 'coordinator' && sessionId === rt.coordinatorSessionId && turn.text) {
+      await saveSwarmMessage(host, rt, 'assistant', turn.text, randomUUID());
+    }
+    if (turn.stopReason === 'end_turn') {
+      // A write during send belongs to the next turn. Cancellation or failure never acknowledges it.
+      cursors.set(memberName, { sessionId, revision: snapshot.objective.revision, reviewTask, toolView });
+    }
     emitMember(host, rt, settled.member);
     host.emit({
       type: 'swarm_turn',
@@ -529,7 +635,7 @@ async function executeTurn(
       emitBudgetIfChanged(host, rt);
       return { requeue: settled.requeue, releasedWakes: settled.releasedWakes };
     }
-    const releasedWakes = await settleFailed(host, rt, memberName, errorMessage(error));
+    const releasedWakes = await settleFailed(host, rt, memberName, errorMessage(error), dispatched ? undefined : envelope);
     return { requeue: false, releasedWakes };
   } finally {
     rt.waitingToolCalls.delete(memberName);
@@ -543,12 +649,14 @@ async function settleFailed(
   rt: SwarmRuntime,
   memberName: string,
   error: string,
+  unsent?: SwarmTurnEnvelope,
 ): Promise<SwarmPlannedWake[]> {
   let releasedWakes: SwarmPlannedWake[] = [];
   try {
     const settled = await rt.store.endTurn(memberName, {
       outcome: 'failed',
       error,
+      ...(unsent ? { undelivered: { fromSeq: unsent.fromSeq, toSeq: unsent.toSeq } } : {}),
       summary: `failed: ${error}`,
     });
     releasedWakes = settled.releasedWakes;
@@ -582,7 +690,7 @@ export function emitMember(
   });
 }
 
-export function afterPost(
+export function emitBoardPost(
   host: SwarmHost,
   rt: SwarmRuntime, result: SwarmPostResult): void {
   host.emit({
@@ -597,6 +705,12 @@ export function afterPost(
     boardHeadSeq: rt.store.readBoardStats().headSeq,
     timestamp: host.timestamp(),
   });
+}
+
+export function afterPost(
+  host: SwarmHost,
+  rt: SwarmRuntime, result: SwarmPostResult): void {
+  emitBoardPost(host, rt, result);
   scheduleWakes(host, rt, result.plannedWakes);
   emitBudgetIfChanged(host, rt);
 }

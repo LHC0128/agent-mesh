@@ -222,6 +222,34 @@ test('listProjectFiles caches scans, ranks filename matches ahead of path matche
   }
 });
 
+test('selecting one of 40 long conversations transfers only the requested transcript', async () => {
+  const { server, ctx, disposers } = createFakeWebHost();
+  const service = apply(ctx, { configFile: null });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${server.address().port}/agent-mesh/api/bindings`;
+  try {
+    for (let i = 0; i < 40; i++) {
+      await service.upsertBinding(`chat ${i}`, { adapterId: 'qoder',
+        messages: Array.from({ length: 100 }, (_, n) => ({
+          id: `m${n}`, role: n % 2 ? 'assistant' : 'user', text: `chat ${i}: ${'内容'.repeat(100)}`,
+        })),
+      });
+    }
+    const all = await (await fetch(url)).text();
+    const one = await (await fetch(`${url}?id=chat%2017`)).text();
+    const { bindings } = JSON.parse(one);
+    assert.deepEqual(Object.keys(bindings), ['chat 17']);
+    assert.equal(bindings['chat 17'].messages.length, 100);
+    assert.ok(Buffer.byteLength(one) * 39 < Buffer.byteLength(all));
+    assert.deepEqual((await (await fetch(`${url}?id=missing`)).json()).bindings, {});
+    assert.deepEqual((await (await fetch(`${url}?id=constructor`)).json()).bindings, {});
+  } finally {
+    for (const dispose of disposers) await dispose();
+    await service.dispose();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test('static UI assets support ETag/304 and SSE ?lite=1 coalesces deltas with strict ordering', async () => {
   const { server, ctx, disposers } = createFakeWebHost();
   const service = apply(ctx, { configFile: null });

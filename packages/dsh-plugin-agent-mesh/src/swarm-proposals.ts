@@ -9,7 +9,7 @@ import { SwarmError, assertAutonomyMode } from '@agent-mesh/swarm';
 import type { SwarmHost } from './swarm-host.js';
 import { scheduleBoardRefresh } from './swarm-board-file.js';
 import { bindMemberSession, createMemberSession, failMemberSession } from './swarm-members.js';
-import { afterPost, emitBudgetIfChanged, emitMember, scheduleWakes } from './swarm-turns.js';
+import { afterPost, emitBudgetIfChanged, emitMember, scheduleWake, scheduleWakes } from './swarm-turns.js';
 import type {
   SwarmApproveProposalsInput,
   SwarmApproveProposalsResult,
@@ -26,6 +26,23 @@ function requireOpenRuntime(host: SwarmHost, swarmId: string): SwarmRuntime {
     throw new SwarmError('STATE_CONFLICT', `Swarm ${swarmId} is closing.`);
   }
   return rt;
+}
+
+/** A crash-parked worker may also have a brief. Only the resume path owns it. */
+function proposalNames(rt: SwarmRuntime, names: string[] | undefined): string[] | undefined {
+  const cold = rt.coldResumedMembers;
+  if (!cold?.size) return names;
+  if (names) {
+    if (names.some((name) => cold.has(name.trim()))) {
+      throw new SwarmError('STATE_CONFLICT', 'Recovered members must be resumed, not approved or discarded.');
+    }
+    return names;
+  }
+  // Never pass undefined for an empty selection: it means all candidates to the store.
+  const targets = rt.store.listMembers().filter((member) => !cold.has(member.name) &&
+    (member.state === 'proposed' || (member.state === 'waiting' && !member.sessionId && member.brief)));
+  if (!targets.length) throw new SwarmError('STATE_CONFLICT', 'There is no pending proposal.');
+  return targets.map(({ name }) => name);
 }
 
 interface ApprovedMemberOutcome {
@@ -49,6 +66,8 @@ async function startApprovedMember(
     const ready = await bindMemberSession(host, rt, member.name, created);
     rt.spawningMembers.delete(member.name);
     emitMember(host, rt, ready);
+    // A directive may have arrived while the standby ACP session was being attached.
+    if (member.standby && ready.pendingWakeSeq > ready.deliveredSeq) scheduleWake(host, rt, ready.name, 0);
     return { member: ready, name: ready.name, error: '' };
   } catch (error) {
     rt.spawningMembers.delete(member.name);
@@ -78,7 +97,7 @@ export async function approveProposals(
   if (mode !== 'start' && mode !== 'waiting') {
     throw new SwarmError('INVALID_REQUEST', `Unknown approval mode "${String(mode)}".`);
   }
-  const result = await rt.store.approveProposedMembers(input.names, mode);
+  const result = await rt.store.approveProposedMembers(proposalNames(rt, input.names), mode);
   const boardHeadSeq = rt.store.readBoardStats().headSeq;
   for (const message of result.briefMessages) {
     host.emit({
@@ -132,7 +151,7 @@ export async function discardProposals(
   input: SwarmDiscardProposalsInput,
 ): Promise<SwarmDiscardProposalsResult> {
   const rt = requireOpenRuntime(host, swarmId);
-  const result = await rt.store.discardProposedMembers(input.names, input.feedback ?? null);
+  const result = await rt.store.discardProposedMembers(proposalNames(rt, input.names), input.feedback ?? null);
   if (result.directiveMessage) {
     afterPost(host, rt, {
       message: result.directiveMessage,

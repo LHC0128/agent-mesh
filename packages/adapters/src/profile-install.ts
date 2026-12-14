@@ -24,7 +24,21 @@ export interface ProfileInstallOptions {
   allowForeignPnpm?: boolean;
   /** Operator attestation that DSH is closed; only an explicit `true` overrides a running/unknown probe. */
   assumeDshClosed?: boolean;
+  /** Pass `--prefer-offline` to `pnpm install` to avoid unnecessary registry staleness checks. */
+  preferOffline?: boolean;
   deps?: Partial<ProfileInstallDeps>;
+}
+
+export interface EnsureProfileBundlesOptions extends ProfileInstallOptions {
+  /** Force running `pnpm install` even when every declared dependency already resolves. */
+  force?: boolean;
+}
+
+export interface EnsureProfileBundlesResult {
+  skipped: boolean;
+  pnpmVersion: string | null;
+  installed: number;
+  bundlesNotDeclared: string[];
 }
 
 export interface ProfileManifest {
@@ -240,7 +254,9 @@ export function installProfileBundles(options: ProfileInstallOptions): {
     );
   }
 
-  const install = d.runPnpm(pnpmPath, ['install'], options.profileDir);
+  const installArgs =
+    options.preferOffline === true ? ['install', '--prefer-offline'] : ['install'];
+  const install = d.runPnpm(pnpmPath, installArgs, options.profileDir);
   if (install.status !== 0) {
     throw new ProfileInstallError(
       `pnpm install failed: ${(install.stderr || install.stdout).trim().slice(-400)}`,
@@ -253,5 +269,34 @@ export function installProfileBundles(options: ProfileInstallOptions): {
     pnpmVersion: version.stdout.trim(),
     installed: verification.dependencies.length,
     bundlesNotDeclared: verification.bundlesNotDeclared,
+  };
+}
+
+/**
+ * Idempotent fast-path for profile installation:
+ * - First checks `verifyProfileBundles` read-only (<1ms).
+ * - If every declared dependency already resolves and `force !== true`, skips both the DSH
+ *   process gate and `pnpm install` completely (safe even while DSH is running).
+ * - Otherwise delegates to `installProfileBundles`, preserving all fail-closed safety guards.
+ */
+export function ensureProfileBundles(
+  options: EnsureProfileBundlesOptions,
+): EnsureProfileBundlesResult {
+  const force = options.force === true;
+  if (!force) {
+    const verification = verifyProfileBundles(options);
+    if (verification.missing.length === 0) {
+      return {
+        skipped: true,
+        pnpmVersion: null,
+        installed: verification.dependencies.length,
+        bundlesNotDeclared: verification.bundlesNotDeclared,
+      };
+    }
+  }
+  const result = installProfileBundles(options);
+  return {
+    skipped: false,
+    ...result,
   };
 }

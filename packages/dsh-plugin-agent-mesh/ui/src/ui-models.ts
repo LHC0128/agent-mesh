@@ -182,6 +182,7 @@ export interface AmSwarmSlotPreference {
 
 
 export interface AmSwarmStartInput {
+  conversationId?: string;
   coordinatorSessionId?: string;
   coordinatorAdapterId?: string;
   cwd?: string;
@@ -209,6 +210,7 @@ export interface AmSwarmStartInput {
 /* ------------------------------------------------------------------ */
 
 export interface AmStateSnapshot {
+  startup?: import('./contracts.js').StartupSnapshot;
   adapters?: AdapterDetailView[];
   settings?: AgentMeshSettings;
   sessions?: MeshSessionView[];

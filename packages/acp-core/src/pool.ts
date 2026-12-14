@@ -13,6 +13,7 @@ import { findLaunchSpecViolation } from './launch-guard.js';
 import { RingBuffer } from './ring-buffer.js';
 import type {
   AcpAgentId,
+  AcpStartupStage,
   AcpDiagnosticListener,
   AcpLaunchSpec,
   AcpNewSessionResult,
@@ -79,6 +80,7 @@ export interface AcpWarmPoolOptions {
 }
 
 export interface AcpWarmRequest {
+  onStartupStage?: (stage: AcpStartupStage) => void;
   spec: AcpLaunchSpec;
   /** Real project or worktree root. Must exist and be a directory. */
   cwd: string;
@@ -482,6 +484,8 @@ export class AcpWarmPool {
 
     let conn: AcpConnection | undefined;
     try {
+      if (this.drained) throw new AcpWarmPoolError('ABORTED', 'Pool drained before launch.');
+      request.onStartupStage?.('connect');
       conn = AcpConnection.connect(spec, {
         cwd,
         permissionPolicy: this.permissionPolicy,
@@ -490,7 +494,10 @@ export class AcpWarmPool {
       });
       entry.attach(conn);
       void conn.exited.then(() => this.handleProcessExit(entry));
+      request.onStartupStage?.('initialize');
       const init = await conn.initialize();
+      if (this.drained) throw new AcpWarmPoolError('ABORTED', 'Pool drained during initialize.');
+      request.onStartupStage?.('session/new');
       const session = await conn.newSession(cwd, mcpServers);
       entry.markWarm(init, session, Date.now() - startedAt);
 
@@ -517,6 +524,9 @@ export class AcpWarmPool {
       return entry;
     } catch (error) {
       const durationMs = Date.now() - startedAt;
+      if (this.drained && entry.state === 'destroyed') {
+        error = new AcpWarmPoolError('ABORTED', 'Pool drained while warming.', { cause: error });
+      }
       const aborted = error instanceof AcpWarmPoolError && error.code === 'ABORTED';
       entry.stopBuffering();
       if (entry.state !== 'destroyed') {
@@ -558,8 +568,9 @@ export class AcpWarmPool {
   /**
    * Takes the oldest idle entry that matches adapter, cwd, launch spec and MCP
    * servers. Returns `undefined` on a miss so the caller can cold-spawn explicitly.
+   * Pin an entry when an interactive slot owns attachments specific to that process.
    */
-  acquire(request: AcpWarmRequest): AcpPrewarmedSession | undefined {
+  acquire(request: AcpWarmRequest, entryId?: string): AcpPrewarmedSession | undefined {
     if (this.drained) {
       throw new AcpWarmPoolError('DRAINED', 'The warm pool has been drained; create a new pool.');
     }
@@ -571,6 +582,7 @@ export class AcpWarmPool {
 
     let chosen: WarmEntry | undefined;
     for (const id of this.byKey.get(key) ?? []) {
+      if (entryId !== undefined && id !== entryId) continue;
       const entry = this.entries.get(id);
       if (!entry || entry.state !== 'idle' || entry.dead) continue;
       if (!chosen || entry.idleSince < chosen.idleSince) {
@@ -647,7 +659,6 @@ export class AcpWarmPool {
         `Warm entry ${entry.entryId} is not owned by this pool (state '${entry.state}').`,
       );
     }
-    const previous = internal.state;
     internal.state = 'destroyed';
     this.untrack(internal);
     this.countDestroyed(reason);
@@ -659,10 +670,7 @@ export class AcpWarmPool {
       reason,
       timestamp: new Date().toISOString(),
     });
-    if (previous === 'warming') {
-      // The in-flight warm() notices the destroyed state and terminates the process itself.
-      return;
-    }
+    internal.stopBuffering();
     await this.terminateEntry(internal);
   }
 
@@ -688,25 +696,9 @@ export class AcpWarmPool {
     this.drained = true;
     this.stopTimer();
     const live = [...this.entries.values()];
-    const warming = live.filter((entry) => entry.state === 'warming');
-    const rest = live.filter((entry) => entry.state !== 'warming');
-
-    for (const entry of warming) {
-      entry.state = 'destroyed';
-      this.untrack(entry);
-      this.countDestroyed('drain');
-      this.emit({
-        type: 'destroyed',
-        entryId: entry.entryId,
-        adapterId: entry.spec.id,
-        cwd: entry.cwd,
-        reason: 'drain',
-        timestamp: new Date().toISOString(),
-      });
-    }
-
+    // Interrupt initialize/session-new instead of waiting for the RPC timeout.
     await Promise.all(
-      rest.map((entry) =>
+      live.map((entry) =>
         this.destroy(entry, 'drain').catch((error) => {
           // Drain must keep tearing down the remaining entries.
           reportDiagnostic(this.onDiagnostic, 'pool.drain-destroy', error);

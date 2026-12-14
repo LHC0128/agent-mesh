@@ -252,3 +252,24 @@ test('POST refresh delegates to the catalog engine and returns the catalog paylo
     }
   });
 });
+
+test('POST refresh with probe:true captures native commands and inputHints', async () => {
+  await withCatalogHome(async () => {
+    const fixture = await createFixture({ env: { FAKE_ACP_COMMAND_HINTS: '1' } });
+    try {
+      const response = await fetch(`${fixture.baseUrl}/agent-mesh/api/skills/catalog/refresh`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ adapterId: CATALOG_ADAPTER, cwd: fixture.project, probe: true }),
+      });
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      const help = body.skills.find((s) => s.rawName === 'help');
+      const dollar = body.skills.find((s) => s.rawName === '$fake-skill');
+      assert.equal(help?.inputHint, '[topic]');
+      assert.equal(dollar?.kind, 'skill');
+    } finally {
+      await destroyFixture(fixture);
+    }
+  });
+});

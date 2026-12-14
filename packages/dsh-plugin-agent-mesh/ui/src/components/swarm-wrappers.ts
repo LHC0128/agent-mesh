@@ -14,6 +14,7 @@ import type { AmNode } from '../ui-types.js';
 export const SYSTEM_WRAPPER_TAGS = [
   'swarm_protocol',
   'swarm_charter',
+  'swarm_objective',
   'swarm_board_delta',
   'swarm_board_pointer',
   'protocol_supplement',
@@ -84,6 +85,7 @@ export function splitSystemWrappers(text: string): AmSystemSegment[] {
 export const SYSTEM_WRAPPER_LABELS: Record<AmSystemWrapperTag, string> = {
   swarm_protocol: '协作协议',
   swarm_charter: '共享契约',
+  swarm_objective: '协同目标',
   swarm_board_delta: '看板增量',
   swarm_board_pointer: '看板指针',
   protocol_supplement: '协议补充',

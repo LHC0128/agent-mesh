@@ -22,6 +22,19 @@ export function matchMentionTrigger(beforeText: string): AmMentionTrigger | null
 }
 
 
+/** Detects an active `$query` immediately before the caret (works at line start or mid-sentence). */
+export function matchDollarTrigger(beforeText: string): AmMentionTrigger | null {
+  const source = String(beforeText || '');
+  const match = /(?:^|[^A-Za-z0-9._%+-])\$([\w:.-]*)$/.exec(source);
+  if (!match) return null;
+  const query = match[1];
+  return {
+    query,
+    atOffset: source.length - query.length - 1,
+  };
+}
+
+
 /** Computes payload slots and disambiguated display/prompt names when multiple slots share an adapter (e.g. 2x DSH). */
 export function resolveSwarmSlots(slots: AmSwarmDraftSlot[] | undefined): {
   slotsPayload: AmSwarmSlotPreference[];
@@ -302,6 +315,18 @@ export function getCaretTriggerInfo(root: HTMLElement | null): AmCaretTrigger | 
     };
   }
 
+  const dollar = matchDollarTrigger(beforeInNode);
+  if (dollar) {
+    return {
+      kind: 'command',
+      sigil: '$',
+      query: dollar.query.toLowerCase(),
+      node: textNode,
+      startOffset: dollar.atOffset,
+      endOffset: offset,
+    };
+  }
+
   // Check `/` slash command only when the entire content before caret has no pills and matches /^\/.../
   const hasPills = Boolean(root.querySelector?.('.am-mention-pill'));
   if (!hasPills) {
@@ -311,6 +336,7 @@ export function getCaretTriggerInfo(root: HTMLElement | null): AmCaretTrigger | 
       if (command) {
         return {
           kind: 'command',
+          sigil: '/',
           query: command[1].toLowerCase(),
           node: textNode,
           startOffset: 0,

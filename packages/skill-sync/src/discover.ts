@@ -43,10 +43,15 @@ function compareCatalogSkills(left: SkillCatalogSkill, right: SkillCatalogSkill)
 function withFallbacks(winner: SkillCatalogSkill, loser: SkillCatalogSkill): SkillCatalogSkill {
   const originScope = winner.originScope ?? loser.originScope;
   const description = winner.description.length > 0 ? winner.description : loser.description;
+  const inputHint =
+    winner.inputHint && winner.inputHint.length > 0 ? winner.inputHint : loser.inputHint;
+  const kind = winner.kind ?? loser.kind;
   return {
     rawName: winner.rawName,
     displayName: winner.displayName,
     description,
+    ...(inputHint ? { inputHint } : {}),
+    ...(kind ? { kind } : {}),
     confidence: winner.confidence,
     ...(originScope ? { originScope } : {}),
   };
@@ -97,6 +102,7 @@ async function scanScope(
       rawName: skill.name,
       displayName: displayName.length > 0 ? displayName : skill.name,
       description: skill.description ?? '',
+      kind: 'skill',
       confidence: 'scan-only',
       originScope: scope,
     };

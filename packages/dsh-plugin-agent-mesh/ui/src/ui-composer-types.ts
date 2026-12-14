@@ -3,7 +3,7 @@
  * editor serialisation and composer menu items.
  * Backend DTOs are re-exported from ./contracts.js, never copied.
  */
-import type { AdapterDetailView, MeshSessionView } from './contracts.js';
+import type { AdapterDetailView, MeshSessionView, SwarmAutonomyMode } from './contracts.js';
 import type { AmPlanEntry, AmPromptContent } from './ui-models.js';
 import type { AmSwarmPermission } from './ui-types.js';
 import type { AmSkillConfidence, AmSkillScope } from './skill-catalog-state.js';
@@ -65,8 +65,10 @@ export interface AmDisplayAttachment {
 
 export interface AmChatMessage {
   id: string;
+  boardSource?: { label: string; adapterId?: string };
   role: 'user' | 'assistant' | 'thought' | 'tool' | 'error';
   text: string;
+  cursorId?: string;
   streaming?: boolean;
   toolCallId?: string;
   status?: string;
@@ -129,6 +131,7 @@ export interface AmSwarmDraftSlot {
 export interface AmSwarmDraft {
   active: boolean;
   permissionCeiling: AmSwarmPermission;
+  autonomyMode?: SwarmAutonomyMode;
   slots: AmSwarmDraftSlot[];
 }
 
@@ -156,6 +159,36 @@ export interface AmMarkdownParaBlock {
 }
 
 
+export interface AmMarkdownHeadingBlock {
+  type: 'heading';
+  level: 1 | 2 | 3 | 4 | 5 | 6;
+  key: string;
+  lines: Array<Array<string | AmInlineToken>>;
+}
+
+
+export interface AmMarkdownHrBlock {
+  type: 'hr';
+  key: string;
+  lines: Array<Array<string | AmInlineToken>>;
+}
+
+
+export interface AmMarkdownListBlock {
+  type: 'list';
+  ordered: boolean;
+  key: string;
+  lines: Array<Array<string | AmInlineToken>>;
+}
+
+
+export interface AmMarkdownQuoteBlock {
+  type: 'quote';
+  key: string;
+  lines: Array<Array<string | AmInlineToken>>;
+}
+
+
 export interface AmMarkdownCodeBlock {
   type: 'code';
   key: string;
@@ -163,7 +196,13 @@ export interface AmMarkdownCodeBlock {
 }
 
 
-export type AmMarkdownBlock = AmMarkdownParaBlock | AmMarkdownCodeBlock;
+export type AmMarkdownBlock =
+  | AmMarkdownParaBlock
+  | AmMarkdownHeadingBlock
+  | AmMarkdownHrBlock
+  | AmMarkdownListBlock
+  | AmMarkdownQuoteBlock
+  | AmMarkdownCodeBlock;
 
 
 export interface AmMentionTrigger {
@@ -183,6 +222,7 @@ export interface AmCaretTriggerMention {
 
 export interface AmCaretTriggerCommand {
   kind: 'command';
+  sigil: '/' | '$';
   query: string;
   node: Text;
   startOffset: number;
@@ -285,6 +325,12 @@ export interface AmComposerCommandItem {
   rawName?: string;
   /** Prefix-stripped name used for matching and for the menu label. */
   displayName?: string;
+  /** Argument hint advertised by ACP `AvailableCommand.input?.hint`. */
+  inputHint?: string;
+  /** Entry kind: plugin/CLI command vs skill. */
+  kind?: 'command' | 'skill';
+  /** Origin layer for menu filtering. */
+  source?: 'plugin' | 'catalog' | 'session';
   /** Discovery confidence of a catalog skill; absent for a command the live session advertised. */
   confidence?: AmSkillConfidence;
   /** Where a catalog skill lives; absent for a command the live session advertised. */
@@ -302,11 +348,13 @@ export interface AmComposerMenuMention {
   items: AmComposerMenuItem[];
   index: number;
   loading: boolean;
+  fileError?: string;
 }
 
 
 export interface AmComposerMenuCommand {
   kind: 'command';
+  sigil: '/' | '$';
   query: string;
   rangeInfo: AmCaretTrigger | null;
   items: AmComposerCommandItem[];
@@ -334,4 +382,21 @@ export interface AmSessionCommandResponse {
   session?: MeshSessionView | null;
   result?: unknown;
   [key: string]: unknown;
+}
+
+export interface AmSteerResponse {
+  ok?: boolean;
+  mode?: 'native_steer';
+  outcome?: 'injected' | 'startedNewTurn' | 'promptRequired';
+  reason?: string;
+}
+
+export interface AmForkResponse {
+  ok?: boolean;
+  session?: MeshSessionView | null;
+}
+
+export interface AmRewindResponse {
+  ok?: boolean;
+  session?: MeshSessionView | null;
 }

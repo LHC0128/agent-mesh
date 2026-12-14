@@ -360,3 +360,29 @@ test('a clean scan expires advertised skills that were deleted from disk', async
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+test('persists optional inputHint and kind while preserving backward compatibility', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-catalog-hints-'));
+  const homeDir = path.join(root, 'home');
+  const cwd = path.join(root, 'repo');
+  try {
+    await upsertCatalogSkills({
+      adapterId: 'qoder',
+      cwd,
+      homeDir,
+      evidence: 'probe',
+      skills: [
+        { name: 'rewind', description: 'Rewind conversation', inputHint: '<message-id>' },
+        { name: '$ego-browser', description: 'Browse web' },
+      ],
+    });
+    const entry = await readCatalogEntry('qoder', cwd, { homeDir });
+    assert.ok(entry);
+    const rewind = entry.skills.find((s) => s.displayName === 'rewind');
+    const browser = entry.skills.find((s) => s.displayName === 'ego-browser');
+    assert.equal(rewind?.inputHint, '<message-id>');
+    assert.equal(browser?.kind, 'skill');
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});

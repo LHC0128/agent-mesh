@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { promises as disk } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { after, describe, it } from 'node:test';
-import { SWARM_COORDINATOR_NAME, SwarmStore } from '../dist/index.js';
+import { SWARM_COORDINATOR_NAME, SwarmGoalConflictError, SwarmStore, parseSwarmGoalUpdate } from '../dist/index.js';
 
 const tempDirs = [];
 
@@ -51,6 +52,72 @@ async function countLogLines(filePath) {
 }
 
 describe('swarm store durability', () => {
+  it('persists a second mutation made while the first state rename is in flight', async (t) => {
+    const { store, filePath } = await makeStore();
+    const rename = disk.rename;
+    let second;
+    t.mock.method(disk, 'rename', async (from, to) => {
+      if (to === filePath && !second) second = store.setStatus('closed');
+      return rename(from, to);
+    });
+    syncBuiltinESMExports();
+    t.after(() => {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    });
+    await store.setStatus('paused');
+    assert.ok(second);
+    await second;
+    const reopened = await SwarmStore.open({ filePath });
+    assert.equal(reopened.readSwarmRecord().status, 'closed');
+  });
+
+  it('preserves live post and spawn retries across batched archive rotation and restart', async () => {
+    const { store, filePath } = await makeStore({ maxLiveBoardMessages: 4, boardArchiveChunk: 2 });
+    const spawn = {
+      caller: SWARM_COORDINATOR_NAME, name: 'w1', brief: 'review', adapterId: 'qoder',
+      permission: 'read_only', idempotencyKey: 'create',
+    };
+    const post = {
+      caller: null, kind: 'status_update', body: 'tail', mentions: [], idempotencyKey: 'tail',
+    };
+    const [, created, posted] = await Promise.all([
+      Promise.all(Array.from({ length: 6 }, (_, i) =>
+        store.post({ ...post, body: String(i), idempotencyKey: String(i) }))),
+      store.spawnMember(spawn), store.post(post),
+    ]);
+    const reopened = await SwarmStore.open({ filePath });
+    assert.equal(reopened.readBoardStats().archivedThroughSeq, 4);
+    assert.deepEqual(await reopened.post(post), posted);
+    assert.deepEqual(await reopened.spawnMember(spawn), created);
+    await assert.rejects(reopened.post({ ...post, body: 'changed' }), /different payload/);
+    assert.equal(reopened.readBoardStats().headSeq, 8);
+  });
+
+  it('routes replies to archived and live parents even outside the unread window', async () => {
+    const { store, filePath } = await makeStore({ maxLiveBoardMessages: 4, boardArchiveChunk: 2 });
+    await store.spawnMember({
+      caller: SWARM_COORDINATOR_NAME, name: 'w1', brief: 'review', adapterId: 'qoder', permission: 'read_only',
+    });
+    const post = { caller: 'w1', kind: 'status_update', mentions: [], body: 'parent' };
+    await store.post(post);
+    await store.beginTurn('w1');
+    await store.endTurn('w1', { outcome: 'succeeded' });
+    for (const replyToSeq of [2, 1, 2, null, 6, 999]) {
+      await store.post({ ...post, caller: replyToSeq === null ? 'w1' : SWARM_COORDINATOR_NAME, replyToSeq });
+    }
+    await store.post({ caller: null, kind: 'directive', body: 'wake', mentions: ['w1'] });
+    const reopened = await SwarmStore.open({ filePath });
+    const turn = await reopened.beginTurn('w1');
+    assert.deepEqual(turn.messages.map((m) => m.seq), [3, 5, 7, 9]);
+    assert.equal(turn.foldedCount, 3);
+    assert.deepEqual(turn.foldedSeqRange, [4, 8]);
+    const page = reopened.readBoard({ fromSeq: 2, sender: SWARM_COORDINATOR_NAME, limit: 2 });
+    assert.deepEqual(page.map((m) => m.seq), [3, 4]);
+    page[0].mentions.push('w1');
+    assert.deepEqual(reopened.readMessage(3).mentions, []);
+  });
+
   it('keeps concurrent writes complete and in mutation order', async () => {
     const { store, filePath } = await makeStore();
     const total = 25;
@@ -443,188 +510,176 @@ describe('swarm store narrow reads', () => {
   });
 });
 
-describe('swarm store version 1 migration', () => {
-  const legacyReplayInput = {
-    caller: null,
-    kind: 'directive',
-    body: 'legacy follow up',
-    mentions: [SWARM_COORDINATOR_NAME],
-    priority: 'normal',
-    replyToSeq: 1,
-  };
-  const legacyRequestHash = createHash('sha256')
-    .update(JSON.stringify(legacyReplayInput))
-    .digest('hex');
+describe('swarm living goal', () => {
+  const invalid = { code: 'INVALID_REQUEST' };
+  const denied = { code: 'SCOPE_DENIED' };
 
-  const legacyState = {
-    version: 1,
-    swarm: {
-      id: 'swarm_legacy',
-      projectId: 'proj',
-      hostSessionId: 'sess-host',
-      title: null,
-      goal: 'legacy goal',
-      status: 'active',
-      attentionReason: null,
-      permissionCeiling: 'workspace_full',
-      allowedAdapters: ['antigravity', 'qoder'],
-      epoch: 1,
-      epochWakeCount: 1,
-      epochWakeLimit: 30,
-      maxActiveWorkers: 6,
-      boardHeadSeq: 2,
-      createdAt: '2026-12-11T00:00:00.000Z',
-      updatedAt: '2026-12-11T00:00:02.000Z',
-    },
-    members: [
-      {
-        name: SWARM_COORDINATOR_NAME,
-        memberId: 'sm_coord',
-        role: 'coordinator',
-        depth: 0,
-        spawnedBy: null,
-        adapterId: 'antigravity',
-        model: null,
-        reasoningEffort: null,
-        permission: 'workspace_full',
-        workspaceMode: 'inherit',
-        sessionId: 'sess-host',
-        worktreePath: null,
-        branch: null,
-        state: 'waiting',
-        deliveredSeq: 2,
-        ackedSeq: 2,
-        pendingWakeSeq: 2,
-        wakeCountedSeq: 2,
-        recentWakeAt: [1],
-        lastTurnHadExternalEvidence: true,
-        lastError: null,
-        createdAt: '2026-12-11T00:00:00.000Z',
-        updatedAt: '2026-12-11T00:00:02.000Z',
-      },
-    ],
-    board: [
-      {
-        seq: 1,
-        id: 'msg_one',
-        epoch: 1,
-        sender: null,
-        senderDepth: null,
-        kind: 'brief',
-        priority: 'normal',
-        mentions: [SWARM_COORDINATOR_NAME],
-        replyToSeq: null,
-        body: 'legacy goal',
-        createdAt: '2026-12-11T00:00:01.000Z',
-      },
-      {
-        seq: 2,
-        id: 'msg_two',
-        epoch: 1,
-        sender: SWARM_COORDINATOR_NAME,
-        senderDepth: 0,
-        kind: 'directive',
-        priority: 'normal',
-        mentions: [SWARM_COORDINATOR_NAME],
-        replyToSeq: 1,
-        body: 'legacy follow up',
-        createdAt: '2026-12-11T00:00:02.000Z',
-      },
-    ],
-    edges: [],
-    intents: {
-      'host:legacy-key': {
-        requestHash: legacyRequestHash,
-        result: {
-          message: {
-            seq: 2,
-            id: 'msg_two',
-            epoch: 1,
-            sender: SWARM_COORDINATOR_NAME,
-            senderDepth: 0,
-            kind: 'directive',
-            priority: 'normal',
-            mentions: [SWARM_COORDINATOR_NAME],
-            replyToSeq: 1,
-            body: 'legacy follow up',
-            createdAt: '2026-12-11T00:00:02.000Z',
-          },
-          plannedWakes: [
-            { memberName: SWARM_COORDINATOR_NAME, delayMs: 0, reason: 'user', fromSeq: 1 },
-          ],
-          skipped: [],
-          breakers: [],
-          warnings: [],
-          breakerMessages: [],
-        },
-      },
-    },
-  };
-
-  it('reads a version 1 file and migrates it to the split format', async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'am-swarm-legacy-'));
-    tempDirs.push(dir);
-    const filePath = path.join(dir, 'swarm.json');
-    await fs.writeFile(filePath, JSON.stringify(legacyState, null, 2), 'utf8');
-
-    const store = await SwarmStore.open({ filePath });
-    assert.equal(store.readBoardStats().headSeq, 2);
-    assert.deepEqual(
-      store.readBoard({ limit: 200 }).map((message) => message.body),
-      ['legacy goal', 'legacy follow up'],
-    );
-    assert.equal(store.snapshot().swarm.id, 'swarm_legacy');
-    assert.equal(store.snapshot().members.length, 1);
-
-    const state = JSON.parse(await fs.readFile(filePath, 'utf8'));
-    assert.equal(state.version, 2);
-    assert.equal(state.board, undefined, 'the board moved out of the state file');
-    assert.equal(state.intents, undefined, 'intents moved out of the state file');
-    assert.equal(state.archivedThroughSeq, 0);
-
-    const lines = await readLog(filePath);
-    assert.deepEqual(
-      lines.map((line) => line.message.seq),
-      [1, 2],
-    );
-    assert.equal(lines[1].intent.key, 'host:legacy-key');
-    assert.equal(lines[1].intent.seq, 2);
-
-    const reopened = await SwarmStore.open({ filePath });
-    assert.deepEqual(reopened.snapshot(), store.snapshot());
-    assert.equal(reopened.readBoard({ limit: 200 }).length, 2);
-  });
-
-  it('keeps the legacy idempotency key replayable after migration', async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'am-swarm-legacy-'));
-    tempDirs.push(dir);
-    const filePath = path.join(dir, 'swarm.json');
-    await fs.writeFile(filePath, JSON.stringify(legacyState, null, 2), 'utf8');
-
-    const store = await SwarmStore.open({ filePath });
-    const replayed = await store.post({
-      ...legacyReplayInput,
-      idempotencyKey: 'legacy-key',
+  it('keeps the latest objective across board rotation, inspection and idempotent replay', async () => {
+    const { store, filePath } = await makeStore({ maxLiveBoardMessages: 2, boardArchiveChunk: 2 });
+    const { id } = store.readSwarmRecord();
+    const { objective } = await store.updateGoal(id, 'user', {
+      expectedRevision: 0, goal: 'check rotation', reason: 'test', locked: true,
     });
+    const post = { caller: null, kind: 'status_update', body: 'tail', mentions: [], idempotencyKey: 'tail' };
+    await store.post({ ...post, body: '1', idempotencyKey: '1' });
+    await store.post({ ...post, body: '2', idempotencyKey: '2' });
+    await store.post({ ...post, body: '3', idempotencyKey: '3' });
+    const before = await store.post(post);
+    assert.deepEqual((await SwarmStore.inspectInterrupted({ filePath })).swarm.objective, objective);
+    const reopened = await SwarmStore.open({ filePath });
+    assert.equal(reopened.readBoardStats().archivedThroughSeq, 2);
+    assert.deepEqual(await reopened.post(post), before);
+    assert.deepEqual(reopened.readSwarmRecord().objective, objective);
+  });
 
-    assert.equal(replayed.message.seq, 2);
-    assert.deepEqual(replayed.plannedWakes, [
-      { memberName: SWARM_COORDINATOR_NAME, delayMs: 0, reason: 'user', fromSeq: 1 },
+  it('validates strict JSON patches and rejects spoofed actors and coerced values', () => {
+    for (const input of [
+      null, [], 1, {}, { focus: 'plan' }, { expectedRevision: 0 },
+      { expectedRevision: '0', locked: true }, { expectedRevision: -1, focus: null },
+      { expectedRevision: Number.MAX_SAFE_INTEGER + 1, result: null },
+      { expectedRevision: 0, goal: 'x', reason: '  ' }, { expectedRevision: 0, goal: 'x' },
+      { expectedRevision: 0, goal: 'x', reason: 'why', restoreRevision: 0 },
+      { expectedRevision: 0, goal: 'x'.repeat(301), reason: 'why' },
+      { expectedRevision: 0, goal: 'x', reason: 'y'.repeat(301) },
+      { expectedRevision: 0, focus: 'x'.repeat(161) }, { expectedRevision: 0, result: 'x'.repeat(501) },
+      { expectedRevision: 0, focus: false }, { expectedRevision: 0, result: ' ' },
+      { expectedRevision: 0, restoreRevision: 0.5 }, { expectedRevision: 0, locked: 'false' },
+      { expectedRevision: 0, locked: true, actor: 'user' }, { expectedRevision: 0, locked: true, history: [] },
+      { expectedRevision: 0, locked: false, goal: undefined }, { expectedRevision: 0, reason: 'only' },
+    ]) assert.throws(() => parseSwarmGoalUpdate(input), invalid);
+    const patch = {
+      expectedRevision: 1, goal: 'x'.repeat(300), reason: 'y'.repeat(300),
+      focus: 'f'.repeat(160), result: 'r'.repeat(500), locked: false,
+    };
+    assert.deepEqual(parseSwarmGoalUpdate(patch), patch);
+  });
+
+  it('tracks only goal changes, restores long originals, and isolates snapshots without waking members', async () => {
+    const original = '原始诉求　'.repeat(120);
+    const { store, filePath } = await makeStore({ input: { goal: original } });
+    const before = store.snapshot();
+    const { id, createdAt } = before.swarm;
+    assert.deepEqual(before.swarm.objective, {
+      originalGoal: original, revision: 0, focus: null, result: null, locked: false,
+      updatedAt: createdAt, updatedBy: 'user', history: [],
+    });
+    const initial = await store.updateGoal(id, 'coordinator', {
+      expectedRevision: 0, goal: '  summary ', focus: 'plan', reason: 'initial', result: 'draft',
+    });
+    assert.equal(initial.goal, 'summary');
+    initial.objective.history[0].goal = 'forged';
+    store.snapshot().swarm.objective.originalGoal = 'forged';
+    store.readSwarmRecord().objective.history.length = 0;
+    const phase = await store.updateGoal(id, 'coordinator', { expectedRevision: 1, focus: 'verify' });
+    assert.equal(phase.objective.result, null);
+    assert.equal(phase.objective.history[0].goal, 'summary');
+    await store.updateGoal(id, 'coordinator', { expectedRevision: 2, result: 'tests pending' });
+    const restored = await store.updateGoal(id, 'user', { expectedRevision: 3, restoreRevision: 0, locked: true });
+    assert.equal(restored.goal, original);
+    assert.equal(restored.objective.originalGoal, original);
+    assert.equal(restored.objective.focus, null);
+    assert.equal(restored.objective.result, null);
+    assert.equal(restored.status, 'active');
+    assert.deepEqual(store.snapshot().members, before.members);
+    assert.deepEqual(store.readBudget(), before.budget);
+    assert.equal(await countLogLines(filePath), 0);
+    const reopened = await SwarmStore.open({ filePath });
+    assert.deepEqual(reopened.readSwarmRecord(), restored);
+    await assert.rejects(reopened.updateGoal(id, 'user', { expectedRevision: 4, restoreRevision: 2 }), invalid);
+    const last = await reopened.updateGoal(id, 'user', { expectedRevision: 4, restoreRevision: 1 });
+    assert.equal(last.goal, 'summary');
+    assert.deepEqual(last.objective.history.map((h) => [h.revision, h.goal, h.updatedBy]), [
+      [1, 'summary', 'coordinator'], [4, original, 'user'], [5, 'summary', 'user'],
     ]);
-    assert.equal(store.readBoard({ limit: 200 }).length, 2, 'the replay did not duplicate the post');
   });
 
-  it('reports a legacy intent it cannot migrate instead of dropping it silently', async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'am-swarm-legacy-'));
-    tempDirs.push(dir);
-    const filePath = path.join(dir, 'swarm.json');
-    const broken = { ...legacyState, intents: { 'host:broken': { requestHash: 'b', result: null } } };
-    await fs.writeFile(filePath, JSON.stringify(broken, null, 2), 'utf8');
-
-    const store = await SwarmStore.open({ filePath });
-    assert.equal(store.readOpenWarnings().length, 1);
-    assert.match(store.readOpenWarnings()[0], /host:broken/);
+  it('allows one writer per revision; only a user may change locked goals, restore or release locks', async () => {
+    const { store, filePath } = await makeStore({ input: { goal: 'start' } });
+    const { id } = store.readSwarmRecord();
+    const patch = { expectedRevision: 0, goal: 'new', reason: 'changed scope' };
+    await assert.rejects(store.updateGoal('other', 'user', patch), { code: 'NOT_FOUND' });
+    await assert.rejects(store.updateGoal(id, 'worker', patch), denied);
+    const saved = store.updateGoal(id, 'user', { ...patch, locked: true });
+    await assert.rejects(store.updateGoal(id, 'coordinator', patch), (error) =>
+      error instanceof SwarmGoalConflictError && error.expectedRevision === 0 && error.currentRevision === 1);
+    const locked = await saved;
+    for (const update of [{ ...patch, goal: 'drift' }, { locked: false }, { restoreRevision: 0 }]) {
+      await assert.rejects(store.updateGoal(id, 'coordinator', { ...update, expectedRevision: 1 }), denied);
+    }
+    assert.deepEqual(store.readSwarmRecord(), locked);
+    const phase = await store.updateGoal(id, 'coordinator', { expectedRevision: 1, focus: 'review' });
+    assert.equal(phase.objective.locked, true);
+    assert.equal(phase.objective.focus, 'review');
+    const unlocked = await store.updateGoal(id, 'user', { expectedRevision: 2, locked: false });
+    assert.equal(unlocked.objective.revision, 3);
+    assert.equal(unlocked.objective.history.length, 1);
+    await store.close();
+    await assert.rejects(store.updateGoal(id, 'user', { ...patch, expectedRevision: 3 }), { code: 'STATE_CONFLICT' });
+    assert.deepEqual((await SwarmStore.open({ filePath })).readSwarmRecord().objective, unlocked.objective);
   });
+
+  it('does not rewrite a checkpoint for identical, invalid or unauthorized updates', async (t) => {
+    const { store } = await makeStore({ input: { goal: 'initial' } });
+    const before = store.readSwarmRecord();
+    const rename = t.mock.method(disk, 'rename');
+    syncBuiltinESMExports();
+    t.after(() => {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    });
+    const saved = await store.updateGoal(before.id, 'user', { expectedRevision: 0, goal: 'initial', reason: 'same' });
+    assert.deepEqual(saved, before);
+    await assert.rejects(store.updateGoal(before.id, 'user', { expectedRevision: 0, locked: 1 }), invalid);
+    await assert.rejects(store.updateGoal(before.id, 'coordinator', { expectedRevision: 0, locked: true }), denied);
+    assert.equal(rename.mock.callCount(), 0);
+  });
+
+  it('rejects unverifiable lock state, history and current goal instead of repairing them', async () => {
+    const { store, filePath } = await makeStore();
+    const { id } = store.readSwarmRecord();
+    await store.updateGoal(id, 'user', { expectedRevision: 0, goal: 'one', reason: 'first' });
+    const state = JSON.parse(await fs.readFile(filePath, 'utf8'));
+    for (const damage of [
+      (s) => { delete s.objective; },
+      (s) => { s.objective.locked = 'false'; },
+      (s) => { s.goal = 'forged'; },
+      (s) => { s.objective.history[0].revision = 2; },
+    ]) {
+      const copy = structuredClone(state);
+      damage(copy.swarm);
+      const raw = JSON.stringify(copy);
+      await fs.writeFile(filePath, raw);
+      await assert.rejects(SwarmStore.open({ filePath }), invalid);
+      assert.equal(await fs.readFile(filePath, 'utf8'), raw);
+    }
+  });
+});
+
+describe('swarm store file versions', () => {
+  for (const version of [1, 2]) {
+    it(`rejects version ${version} without modifying state, logs or adjacent swarms`, async () => {
+      const { store, dir, filePath } = await makeStore();
+      const legacyPath = path.join(dir, 'legacy.json');
+      const legacy = JSON.parse(await fs.readFile(filePath, 'utf8'));
+      legacy.version = version;
+      delete legacy.swarm.objective;
+      if (version === 1) Object.assign(legacy, { board: [], intents: {} });
+      const raw = JSON.stringify(legacy);
+      await fs.writeFile(legacyPath, raw);
+      const tail = '{"unfinished":';
+      if (version === 2) await fs.writeFile(`${legacyPath}.board.jsonl`, tail);
+      const files = await fs.readdir(dir);
+      for (const load of [SwarmStore.inspectInterrupted, SwarmStore.inspectBoard, SwarmStore.open]) {
+        await assert.rejects(load({ filePath: legacyPath }), {
+          code: 'INVALID_REQUEST', message: `Unsupported swarm file version: ${version}`,
+        });
+      }
+      assert.equal(await fs.readFile(legacyPath, 'utf8'), raw);
+      assert.deepEqual(await fs.readdir(dir), files);
+      if (version === 2) assert.equal(await fs.readFile(`${legacyPath}.board.jsonl`, 'utf8'), tail);
+      assert.deepEqual((await SwarmStore.open({ filePath })).snapshot(), store.snapshot());
+    });
+  }
 
   it('rejects an unknown state file version', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'am-swarm-legacy-'));

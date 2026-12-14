@@ -17,6 +17,7 @@ export const CODEX_ACP_SPEC: OfficialAcpAdapterSpec = {
   // Probe: 55 announced commands include a skill that exists only in the probed `.agents/skills`
   // source, for both the global and the project scope.
   nativeSkillSourceScopes: ['global', 'project'],
+  quotaSupport: 'full',
   skillDirs: {
     global: {
       label: 'Codex (global)',

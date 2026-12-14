@@ -46,6 +46,7 @@ export function WorktreeToggle(props: {
       {
         type: 'button',
         className: 'am-tool-btn',
+        'data-role': 'ws-toggle',
         'data-on': String(on),
         title: on
           ? '新会话使用独立 Git 工作树（仅作用于当前会话，不改变 Swarm 成员）'
@@ -53,7 +54,7 @@ export function WorktreeToggle(props: {
         onClick: () => setOpen((v) => !v),
       },
       on ? h(BranchIcon, { size: 14 }) : h(FolderIcon, { size: 14 }),
-      h('span', null, on ? '独立工作树' : '当前目录'),
+      h('span', { className: 'am-ws-label' }, on ? '独立工作树' : '当前目录'),
       h('span', { className: 'am-switch-caret' }, open ? '▴' : '▾'),
     ),
     open
@@ -97,6 +98,8 @@ export function WorktreeToggle(props: {
 interface ModelConfigSwitchProps {
   caps: AmCaps;
   isProbing?: boolean;
+  disabled?: boolean;
+  title?: string;
   currentModelId?: string;
   currentEffortId?: string;
   currentModeId?: string;
@@ -110,6 +113,8 @@ export function ModelConfigSwitch(props: ModelConfigSwitchProps) {
   const {
     caps,
     isProbing,
+    disabled,
+    title,
     currentModelId,
     currentEffortId,
     currentModeId,
@@ -149,6 +154,7 @@ export function ModelConfigSwitch(props: ModelConfigSwitchProps) {
     : '';
 
   const toggleOpen = () => {
+    if (disabled) return;
     setOpen((prev) => {
       if (!prev) setView('root');
       return !prev;
@@ -202,22 +208,28 @@ export function ModelConfigSwitch(props: ModelConfigSwitchProps) {
 
   return h(
     'div',
-    { className: 'am-switch-wrap', ref: wrapRef },
+    { className: 'am-switch-wrap', 'data-role': 'model-switch', ref: wrapRef },
     h(
       'button',
       {
         type: 'button',
         className: 'am-tool-btn',
-        title: '模型与推理设置（仅作用于当前会话，不改变 Swarm 成员）',
+        'data-role': 'model-trigger',
+        disabled: Boolean(disabled),
+        title: title || '模型与推理设置（仅作用于当前会话，不改变 Swarm 成员）',
         onClick: toggleOpen,
       },
-      h('span', null, hasModels ? shorten(modelLabel, 24) : hasModes ? modeLabel : '配置'),
+      h(
+        'span',
+        { className: 'am-model-label' },
+        hasModels ? shorten(modelLabel, 24) : hasModes ? modeLabel : '配置',
+      ),
       hasEfforts && effortLabel
         ? h('span', { className: 'am-cfg-trigger-effort' }, effortLabel)
         : null,
-      h('span', { className: 'am-switch-caret' }, open ? '▾' : '⌃'),
+      h('span', { className: 'am-switch-caret' }, open && !disabled ? '▾' : '⌃'),
     ),
-    open
+    open && !disabled
       ? h(
           'div',
           { className: 'am-cfg-card', role: 'menu', 'aria-label': '模型与推理设置' },
@@ -410,6 +422,10 @@ export function ModelConfigSwitch(props: ModelConfigSwitchProps) {
 /** DSH-style permission policy pill + floating card popover. */
 export function PermissionSwitch(props: {
   value?: AcpPermissionPolicy;
+  disabled?: boolean;
+  title?: string;
+  disabledPolicies?: AcpPermissionPolicy[];
+  disabledReason?: string;
   onChange: (policy: AcpPermissionPolicy) => void;
 }) {
   const [open, setOpen] = React.useState(false);
@@ -428,28 +444,35 @@ export function PermissionSwitch(props: {
         type: 'button',
         className: 'am-tool-btn',
         'data-permission': current.id,
-        title: `工具执行权限：${current.label}（仅作用于当前会话，不改变 Swarm 成员）`,
-        onClick: () => setOpen((v) => !v),
+        disabled: Boolean(props.disabled),
+        title: props.title || `工具执行权限：${current.label}（仅作用于当前会话，不改变 Swarm 成员）`,
+        onClick: () => {
+          if (!props.disabled) setOpen((v) => !v);
+        },
       },
       h(ShieldIcon, { size: 14 }),
-      h('span', null, current.shortLabel),
-      h('span', { className: 'am-switch-caret' }, open ? '▴' : '▾'),
+      h('span', { className: 'am-perm-label' }, current.shortLabel),
+      h('span', { className: 'am-switch-caret' }, open && !props.disabled ? '▴' : '▾'),
     ),
-    open
+    open && !props.disabled
       ? h(
           'div',
           { className: 'am-cfg-card', role: 'menu', 'aria-label': '工具执行权限' },
-          ...PERMISSION_POLICY_OPTIONS.map((p) =>
-            h(
+          ...PERMISSION_POLICY_OPTIONS.map((p) => {
+            const optDisabled = Boolean(props.disabledPolicies?.includes(p.id));
+            return h(
               'button',
               {
                 key: p.id,
                 type: 'button',
                 role: 'menuitem',
                 className: 'am-cfg-opt',
+                disabled: optDisabled,
+                title: optDisabled ? props.disabledReason || '受当前协同权限上限限制' : undefined,
                 'data-active': String(p.id === current.id),
                 'data-value': p.id,
                 onClick: () => {
+                  if (optDisabled) return;
                   setOpen(false);
                   props.onChange(p.id);
                 },
@@ -463,8 +486,8 @@ export function PermissionSwitch(props: {
               p.id === current.id
                 ? h('span', { className: 'am-menu-check', 'aria-hidden': true }, '✓')
                 : null,
-            ),
-          ),
+            );
+          }),
         )
       : null,
   );
@@ -519,11 +542,11 @@ export function AgentSwitch(props: AgentSwitchProps) {
       {
         type: 'button',
         className: 'am-switch',
-        title: '切换对话的 Agent',
+        title: `切换对话的 Agent（当前：${displayAdapterName(current)}）`,
         onClick: () => setOpen((v) => !v),
       },
       h(AgentFace, { adapterId: current, size: 16 }),
-      h('span', null, displayAdapterName(current)),
+      h('span', { className: 'am-switch-label' }, displayAdapterName(current)),
       h('span', { className: 'am-switch-caret' }, '▾'),
     ),
     open

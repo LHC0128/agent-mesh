@@ -47,6 +47,12 @@ export const dshAdapter: AdapterDefinition = {
   shortName: 'DeepSeek Harness',
   tier: 'native-acp',
   primary: true,
+  quotaSupport: 'unsupported',
+  quirks: {
+    // Verified with two real DSH sessions and a fresh probe after shutdown. The initial
+    // model may disappear from the select options as soon as another model is chosen.
+    persistsModelPreference: false,
+  },
   // ~/.dsh/skills is empty while DSH sessions list every ~/.agents/skills entry, so the CLI reads
   // the shared source itself. The ACP probe announces no commands at all, so project scope stays
   // link-based until it is measured (docs/ADAPTER_MATRIX.md marks this row as 未实测).

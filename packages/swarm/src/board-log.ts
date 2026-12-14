@@ -98,13 +98,14 @@ export interface LoadedBoardLog {
 }
 
 /**
- * Loads the append-only board log and heals the only two crash artefacts it can contain:
+ * Only a writer may heal the two crash artefacts in the append-only board log:
  * a torn trailing record (truncated away) and a missing record separator (restored). A torn
  * record is reported as an open warning; complete records are never dropped.
  */
 export async function loadBoardLogFile(
   boardLogPath: string,
   archivedThroughSeq: number,
+  repair: boolean,
   onWarning: (message: string) => void,
 ): Promise<LoadedBoardLog> {
   let raw: string;
@@ -119,9 +120,9 @@ export async function loadBoardLogFile(
 
   const parsed = parseBoardLog(raw, boardLogPath);
   for (const warning of parsed.warnings) onWarning(warning);
-  if (parsed.truncateToBytes !== null) {
+  if (repair && parsed.truncateToBytes !== null) {
     await fs.truncate(boardLogPath, parsed.truncateToBytes);
-  } else if (parsed.missingTrailingNewline) {
+  } else if (repair && parsed.missingTrailingNewline) {
     await fs.appendFile(boardLogPath, '\n', 'utf8');
   }
 
@@ -151,12 +152,7 @@ function archiveStatKey(stat: fsSync.Stats): string {
 
 export interface ArchiveLogCache {
   key: string;
-  entries: SwarmBoardLogEntry[];
-}
-
-export interface ArchiveLogRead {
-  entries: SwarmBoardLogEntry[];
-  cache: ArchiveLogCache | null;
+  messages: SwarmBoardMessage[];
 }
 
 /** Reads the archive JSONL, reusing the caller-owned cache while the file's stat key is unchanged. */
@@ -164,21 +160,28 @@ export function readArchiveLog(
   archivePath: string,
   cache: ArchiveLogCache | null,
   onWarning: (message: string) => void,
-): ArchiveLogRead {
+): ArchiveLogCache | null {
   let stat: fsSync.Stats;
   try {
     stat = fsSync.statSync(archivePath);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { entries: [], cache };
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
   }
 
   const key = archiveStatKey(stat);
   if (cache && cache.key === key) {
-    return { entries: cache.entries, cache };
+    return cache;
   }
 
   const parsed = parseBoardLog(fsSync.readFileSync(archivePath, 'utf8'), archivePath);
   for (const warning of parsed.warnings) onWarning(warning);
-  return { entries: parsed.entries, cache: { key, entries: parsed.entries } };
+  // Retrying a rotation after a crash can repeat a prefix of the last chunk.
+  // Normalize once so both range reads and parent lookups use the first copy.
+  const messages = parsed.entries.map((entry) => entry.message);
+  if (messages.some((m, i) => i > 0 && m.seq <= messages[i - 1].seq)) {
+    messages.sort((a, b) => a.seq - b.seq);
+    return { key, messages: messages.filter((m, i) => i === 0 || m.seq !== messages[i - 1].seq) };
+  }
+  return { key, messages };
 }

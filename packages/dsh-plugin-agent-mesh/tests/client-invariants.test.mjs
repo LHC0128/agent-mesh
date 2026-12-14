@@ -66,7 +66,7 @@ const createdElements = [];
 let hookIndex = 0;
 const hookState = [];
 
-function loadClientModule() {
+function loadClientModule(options = {}) {
   const source = readFileSync(path.join(uiDir, 'client.js'), 'utf8');
   let loaded;
   const windowStub = { __ModuleLoader__: { load: (mod) => (loaded = mod) } };
@@ -91,12 +91,18 @@ function loadClientModule() {
         },
       ];
     },
-    useEffect: () => {},
+    useEffect: options.useEffect ?? (() => {}),
     useRef: () => ({ current: null }),
   };
   return loaded.factory((name) => {
-    assert.equal(name, 'react', `unexpected require(${name}) from client.js`);
-    return fakeReact;
+    if (name === 'react') return fakeReact;
+    if (
+      name === '@deepseek-ai/dsh-client-ui-primitives/client' ||
+      name === '@deepseek-ai/dsh-client-ui-primitives'
+    ) {
+      return options.hostMarkdownText ? { MarkdownText: options.hostMarkdownText } : null;
+    }
+    assert.fail(`unexpected require(${name}) from client.js`);
   });
 }
 
@@ -229,12 +235,109 @@ const BINDINGS = {
   },
 };
 
+test('goal frames advance the live objective without rewinding the board or accepting stale versions', () => {
+  const { store, SwarmObjectiveCard, splitSystemWrappers, SYSTEM_WRAPPER_LABELS } = loadClientModule().__testables;
+  const detail = swarmDetail();
+  store.swarms = [detail];
+  let notified = 0;
+  store.scheduleNotify = () => { notified++; };
+  const current = {
+    ...detail.swarm, goal: '交付新版解析器', boardHeadSeq: 1,
+    objective: { ...detail.swarm.objective, revision: 2, updatedBy: 'coordinator',
+      focus: '补齐边界用例', result: '已完成拆分', locked: true },
+  };
+  const frame = (swarm) => ({ type: 'swarm_goal', swarmId: swarm.id, swarm });
+  assert.equal(store.applySwarmEvent(frame(current)), true);
+  assert.equal(store.applySwarmEvent(frame(detail.swarm)), true);
+  assert.equal(notified, 1);
+  assert.equal(store.swarms[0].swarm.boardHeadSeq, 4);
+  assert.equal(store.swarms[0].swarm.goal, current.goal);
+  const view = renderComponent(SwarmObjectiveCard, { s: store, swarm: store.swarms[0].swarm });
+  for (const label of ['交付新版解析器', '补齐边界用例', '已完成拆分', '已锁定', '解锁']) {
+    assert.ok(view.some((el) => textOf(el) === label), label);
+  }
+  const closed = renderComponent(SwarmObjectiveCard, { s: store, swarm: { ...current, status: 'closed' } });
+  assert.ok(closed.some((el) => textOf(el) === '已关闭'));
+  assert.ok(!closed.some((el) => ['编辑', '解锁'].includes(textOf(el))));
+  const [block] = splitSystemWrappers('<swarm_objective revision="2" locked="true">Goal</swarm_objective>');
+  assert.equal(SYSTEM_WRAPPER_LABELS[block.tag], '协同目标');
+});
+
+test('goal editing pins the revision and refreshes a conflict without replaying the draft', async () => {
+  const { store, SwarmObjectiveCard } = loadClientModule().__testables;
+  store.swarms = [swarmDetail()];
+  const latest = swarmDetail();
+  latest.swarm.goal = '新版目标';
+  latest.swarm.objective.revision = 1;
+  const http = stubFetch((url) => url.endsWith('/goal')
+    ? { ...jsonResponse({ error: 'conflict' }, false), status: 409 }
+    : jsonResponse({ swarms: [latest] }));
+  try {
+    const props = () => ({ s: store, swarm: store.swarms[0].swarm });
+    const render = () => rerenderComponent(SwarmObjectiveCard, props());
+    const btn = (list, label) => list.find((el) => el.type === 'button' && textOf(el) === label);
+    const initial = renderComponent(SwarmObjectiveCard, props());
+    assert.ok(initial.some((el) => textOf(el) === '等待协调者更新'));
+    btn(initial, '编辑').props.onClick();
+    assert.equal(render().find((el) => el.props.type === 'checkbox').props.checked, true);
+    render().find((el) => el.type === 'textarea').props.onChange({ target: { value: '我的草稿' } });
+    assert.equal(btn(render(), '保存目标').props.disabled, true);
+    render().find((el) => el.type === 'input' && !el.props.type).props.onChange({ target: { value: '缩小范围' } });
+    await btn(render(), '保存目标').props.onClick();
+    assert.deepEqual(http.calls.map((c) => c.url), ['/agent-mesh/api/swarms/swarm_1/goal', '/agent-mesh/api/swarms']);
+    assert.equal(http.calls[0].options.method, 'POST');
+    assert.deepEqual(JSON.parse(http.calls[0].options.body), {
+      expectedRevision: 0, goal: '我的草稿', reason: '缩小范围', locked: true,
+    });
+    const view = render();
+    assert.ok(view.some((el) => textOf(el) === '新版目标'));
+    assert.ok(view.some((el) => el.props.role === 'alert' && textOf(el).includes('版本冲突')));
+    assert.equal(view.find((el) => el.type === 'textarea').props.value, '我的草稿');
+    assert.ok(!btn(view, '保存目标'));
+  } finally {
+    http.restore();
+  }
+});
+
+test('goal history confirms restore of a long original by revision and applies the POST without SSE', async () => {
+  const { store, SwarmObjectiveCard } = loadClientModule().__testables;
+  const detail = swarmDetail();
+  const original = '原始需求'.repeat(100);
+  const { objective } = detail.swarm;
+  objective.originalGoal = original;
+  objective.revision = 4;
+  objective.history = [{ revision: 2, goal: detail.swarm.goal, updatedAt: objective.updatedAt,
+    updatedBy: 'coordinator', reason: '首次整理' }];
+  store.swarms = [detail];
+  const http = stubFetch(() => jsonResponse({ ...detail, swarm: { ...detail.swarm, goal: original,
+    objective: { ...objective, revision: 5 } } }));
+  try {
+    const props = { s: store, swarm: detail.swarm };
+    const render = () => rerenderComponent(SwarmObjectiveCard, props);
+    const click = (list, text) => list.find((el) => textOf(el) === text).props.onClick();
+    click(renderComponent(SwarmObjectiveCard, props), '历史');
+    assert.ok(render().some((el) => textOf(el) === '原因：首次整理'));
+    click(render(), '恢复原始诉求');
+    assert.equal(http.calls.length, 0);
+    await click(render(), '确认恢复');
+    assert.deepEqual(JSON.parse(http.calls[0].options.body), { expectedRevision: 4, restoreRevision: 0 });
+    assert.equal(store.swarms[0].swarm.goal, original);
+    assert.equal(store.swarms[0].swarm.objective.revision, 5);
+  } finally {
+    http.restore();
+  }
+});
+
 function swarmDetail() {
   return {
     swarm: {
       id: 'swarm_1',
       title: null,
       goal: '并行实现 parser',
+      objective: {
+        originalGoal: '并行实现 parser', focus: null, result: null, revision: 0, locked: false,
+        updatedAt: '2026-01-01T00:00:00Z', updatedBy: 'user', history: [],
+      },
       status: 'active',
       attentionReason: null,
       boardHeadSeq: 4,
@@ -514,6 +617,9 @@ test('right-pane tab type registers when sidebarRightTabs appears after apply', 
   );
   assert.equal(registered[0].id, 'agent-mesh-chat');
   assert.equal(registered[0].kind, 'agent-mesh-chat');
+  assert.equal(registered[0].priority, 'extension');
+  assert.equal(registered[0].keepMounted, true);
+  assert.equal(registered[0].patterns, undefined);
 
   const paneSlots = ctx.slotRegistrations.filter(
     (entry) =>
@@ -639,6 +745,68 @@ test('the SSE stream reports disconnects and merges session_status without refet
   } finally {
     fetcher.restore();
     globalThis.EventSource = previousEventSource;
+  }
+});
+
+test('changing warm mode resets throttling and reports interactive idle time without a live session', () => {
+  const plugin = loadClientModule();
+  plugin.apply(createFakeCtx(SESSION_SERVICES));
+  const { store, StartupActivity } = plugin.__testables;
+  const fetcher = stubFetch(() => jsonResponse({ status: 'warming' }));
+  try {
+    const choose = (interactiveWarmMode) => store.applySnapshot({ settings: { interactiveWarmMode }, sessions: [] });
+    const hint = () => store.prewarmAgent('worker', 'project');
+    choose('balanced');
+    hint(); hint();
+    assert.equal(fetcher.calls.length, 1);
+    choose('economy');
+    hint();
+    assert.equal(fetcher.calls.length, 1);
+    choose('balanced');
+    hint();
+    assert.equal(fetcher.calls.length, 2);
+    const interactiveWarm = { mode: 'balanced', limit: 2, hits: 1, misses: 3, warming: 0,
+      idle: [{ adapter: 'dsh', idleMs: 2000, retentionMs: 90000 }] };
+    store.applySnapshot({ startup: { interactiveWarm, running: [], waiting: [], recent: [] } });
+    const summary = renderTree(StartupActivity, {}).map(textOf).join(' ');
+    assert.match(summary, /空闲进程 1/);
+    assert.match(summary, /命中率 25%/);
+    assert.match(summary, /已空闲 2.0 秒/);
+  } finally {
+    fetcher.restore();
+  }
+});
+
+test('startup and approval events update visible phases without a refetch', () => {
+  const plugin = loadClientModule();
+  plugin.apply(createFakeCtx(SESSION_SERVICES));
+  const { store, StartupActivity, ActiveSessionsSection } = plugin.__testables;
+  seedStore(store);
+  const previous = globalThis.EventSource;
+  globalThis.EventSource = class { close() {} };
+  try {
+    store.connectSse();
+    const push = (event) => store.es.onmessage({ data: JSON.stringify(event) });
+    const rendered = (component) => renderTree(component, {}).map(textOf).join(' ');
+    const job = { id: 1, adapter: 'dsh', priority: 'interactive', stage: 'initialize', elapsedMs: 1500, stageMs: { initialize: 1500 } };
+    const stats = { active: 1, maxPerAdapter: 1, maxConcurrent: 2, running: [job], omitted: 0, recent: [],
+      waiting: [{ ...job, id: 2, blockedBy: 'adapter_limit' }, { ...job, id: 3, blockedBy: 'global_limit' }] };
+    store.applySnapshot({ startup: stats, sessions: [] });
+    const live = rendered(StartupActivity);
+    assert.match(live, /初始化握手/);
+    assert.match(live, /同一智能体的启动名额已满/);
+    assert.match(live, /全局启动名额已满/);
+    push({ type: 'startup_updated', startup: { ...stats, active: 0, running: [], waiting: [], recent: [{ ...job, outcome: 'succeeded' }] } });
+    assert.match(rendered(StartupActivity), /启动成功/);
+    assert.doesNotMatch(rendered(StartupActivity), /名额已满/);
+    const session = { id: 'live', adapterId: 'dsh', status: 'running', cwd: 'project' };
+    push({ type: 'approval_requested', approval: { id: 'a', sessionId: 'live' }, view: { session, phase: 'awaiting_approval' } });
+    assert.match(rendered(ActiveSessionsSection), /等待审批/);
+    push({ type: 'approval_resolved', approvalId: 'a', view: { session, phase: 'running' } });
+    assert.match(rendered(ActiveSessionsSection), /执行中/);
+    assert.doesNotMatch(rendered(ActiveSessionsSection), /等待审批/);
+  } finally {
+    globalThis.EventSource = previous;
   }
 });
 
@@ -815,7 +983,7 @@ test('the attention inbox bar shows the total and every category at both workben
   const bar = findElement(dock, (element) => element.props['data-role'] === 'attention-inbox');
   assert.ok(bar, 'the inbox must sit at the top of the dock workbench');
   assert.equal(bar.props['data-empty'], 'false');
-  assert.equal(bar.props['data-open'], 'false');
+  assert.equal(bar.props['data-open'], 'true', 'pending items auto-open the inbox drawer');
   const badge = findElement(dock, (element) => element.props.className === 'am-inbox-badge');
   assert.equal(textOf(badge), '4', 'the top bar shows the total pending count');
   const chips = dock.filter((element) => element.props.className === 'am-inbox-chip');
@@ -893,11 +1061,11 @@ test('the attention inbox bar shows the total and every category at both workben
   });
   assert.equal(standalone.filter((element) => element.props.className === 'am-inbox-item').length, 4);
   const toggle = findElement(standalone, (element) => element.props['data-role'] === 'inbox-toggle');
-  assert.equal(toggle.props['aria-expanded'], 'false');
+  assert.equal(toggle.props['aria-expanded'], 'true');
   toggle.props.onClick();
   assert.equal(typeof toggle.props.onClick, 'function', 'the toggle stays an interactive control');
 
-  // Empty projection: the same bar still explains that nothing needs a decision.
+  // Empty projection: the bar collapses quietly while keeping the empty explanation inside its drawer.
   const empty = renderTree(AttentionInbox, {
     inbox: {
       items: [],
@@ -907,6 +1075,9 @@ test('the attention inbox bar shows the total and every category at both workben
     pending: '',
     onAction() {},
   });
+  const emptyBar = findElement(empty, (element) => element.props['data-role'] === 'attention-inbox');
+  assert.equal(emptyBar.props['data-empty'], 'true');
+  assert.equal(emptyBar.props['data-open'], 'false', 'an empty inbox stays quietly collapsed');
   assert.ok(empty.some((element) => element.props.className === 'am-inbox-empty'));
 
   // The initial SSE snapshot carries the projection; no extra request is needed to render it.
@@ -991,7 +1162,7 @@ test('inbox actions reuse the existing routes and locate the matching work-graph
           String(element.props.key || '').startsWith(keyPrefix),
       );
     locateButton('blocker:').props.onClick();
-    assert.equal(store.rightSwarmTab, 'activity', 'a blocker locate opens the member activity');
+    assert.equal(store.rightSwarmTab, 'graph', 'a blocker locate keeps the right work graph visible while focusing left chat');
     assert.equal(store.rightInspectMember, 'worker-a');
     assert.equal(
       store.focusedMemberName('dsh-1'),
@@ -1015,7 +1186,7 @@ test('inbox actions reuse the existing routes and locate the matching work-graph
       ),
       'the diff action reuses the existing session diff endpoint',
     );
-    assert.equal(store.rightSwarmTab, 'activity');
+    assert.equal(store.rightSwarmTab, 'graph', 'diff drawer stays on the work graph in dock mode');
     assert.equal(store.rightInspectMember, 'worker-a');
 
     actionButton('merge_dry_run', '合并预检').props.onClick();
@@ -1025,7 +1196,7 @@ test('inbox actions reuse the existing routes and locate the matching work-graph
     );
     assert.ok(mergeCall, 'the merge action reuses the existing merge endpoint');
     assert.equal(mergeCall.body.dryRun, true, 'the inbox merge entry must stay a conservative dry-run');
-    assert.equal(store.rightSwarmTab, 'activity');
+    assert.equal(store.rightSwarmTab, 'graph', 'merge precheck drawer surfaces above the work graph');
     assert.equal(store.rightInspectMember, 'worker-a');
   } finally {
     fetcher.restore();
@@ -1717,8 +1888,8 @@ test('SwarmStartForm allows starting a swarm with any discovered adapter even wh
   );
   assert.deepEqual(
     optionValues.filter((value) => !String(value).startsWith('adapter:')),
-    ['autonomous', 'supervised', 'manual_step'],
-    'the start form must offer all three autonomy modes',
+    ['autonomous', 'supervised'],
+    'the start form offers the two clear autonomy modes (autonomous vs supervised)',
   );
   assert.equal(select.props.value, 'adapter:qoder');
 
@@ -1816,6 +1987,11 @@ test('MeshConversation starts Swarm under any agent (dsh/qoder/antigravity) with
         `passive capability currentModeId must not be forced on ${adapterId}`,
       );
       assert.equal(body.goal, `由 ${adapterId} 主持协同`);
+      assert.equal(body.conversationId, 'dsh-1');
+      const save = fetcher.calls.find((entry) => entry.url === '/agent-mesh/api/bindings/dsh-1');
+      assert.ok(save && fetcher.calls.indexOf(save) < fetcher.calls.indexOf(swarmCall));
+      assert.equal(JSON.parse(save.options.body).messages.at(-1).text, body.goal);
+      assert.equal(store.messagesByPair.get(`dsh-1:${adapterId}`).at(-1).kind, 'swarm_receipt');
     } finally {
       fetcher.restore();
     }
@@ -2392,15 +2568,16 @@ test('popup highlight uses explicit RGBA contrast, topology renders pixel avatar
   assert.ok(
     graphPaneEls.some(
       (el) =>
-        el.props.className === 'am-topo-roster-scope' &&
-        textOf(el).includes('Implement parser module'),
+        (el.props.className === 'am-topo-card-summary' ||
+          el.props.className === 'am-topo-card-scope') &&
+        deepText(el).includes('Implement parser module'),
     ),
-    'collaboration graph tab must display each member scopeSummary',
+    'collaboration graph tab must display each member scopeSummary directly on its node card',
   );
   assert.ok(
     graphPaneEls.some(
       (el) =>
-        el.props.className === 'am-topo-chip' && textOf(el).includes('9 轮·建议轮换'),
+        el.props.className === 'am-topo-chip' && textOf(el).includes('9 轮·建议新会话'),
     ),
     'collaboration graph tab must highlight members past the rollover turn threshold',
   );
@@ -2412,9 +2589,9 @@ test('popup highlight uses explicit RGBA contrast, topology renders pixel avatar
   assert.ok(
     enrichedTopoEls.some(
       (el) =>
-        el.type === 'title' &&
-        textOf(el).includes('分工：Implement parser module') &&
-        textOf(el).includes('9 轮'),
+        el.props.className === 'am-topo-node' &&
+        String(el.props.title || '').includes('分工：Implement parser module') &&
+        String(el.props.title || '').includes('9 轮'),
     ),
     'SwarmTopology node tooltips must include scopeSummary and sessionTurnCount',
   );
@@ -3376,6 +3553,223 @@ test('the streaming scroller follows only its own element and reserves its gutte
   );
 });
 
+test('the conversation takeover fills the native scrollport with the swarm strip above the transcript', async () => {
+  const source = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
+  const css = extractCssTemplate(source);
+  const takeover = '[data-conversation-scroll] > [data-composer-seat]:has(.am-mesh:not(.am-mesh-blank):not(.am-mesh-pane))';
+  assert.match(
+    ruleBody(css, takeover),
+    /margin-top:0/,
+    'the elected conversation must not ride the sticky composer compact seat with an auto top margin',
+  );
+  assert.match(
+    ruleBody(css, takeover),
+    /flex:1 1 auto/,
+    'the seat must fill the native scrollport so the first message starts at the top',
+  );
+  assert.match(
+    ruleBody(css, '[data-conversation-scroll]:has(> [data-composer-seat] .am-mesh:not(.am-mesh-blank):not(.am-mesh-pane))'),
+    /justify-content:flex-start/,
+    'the hero phase centres the composer stack; a started takeover must stay top-aligned',
+  );
+  assert.match(
+    ruleBody(
+      css,
+      '[data-conversation-content]:has(.am-mesh:not(.am-mesh-blank):not(.am-mesh-pane)) [data-slot="conversation.session"]',
+    ),
+    /display:none\s*!important/,
+    'DSH sets inline display:contents on conversation.session; !important is required so its empty viewArea does not steal half the scrollport height above the takeover',
+  );
+  assert.match(
+    ruleBody(
+      css,
+      '[data-conversation-content] [data-conversation-scroll] > [data-composer-seat]:has(.am-mesh:not(.am-mesh-blank):not(.am-mesh-pane)) .am-mesh:not(.am-mesh-blank):not(.am-mesh-pane)',
+    ),
+    /padding-top:12px/,
+    'a started takeover keeps native top breathing room below the conversation tab bar',
+  );
+  assert.match(
+    ruleBody(
+      css,
+      '[data-conversation-content] [data-conversation-scroll] > [data-composer-seat]:has(.am-mesh:not(.am-mesh-blank):not(.am-mesh-pane)) .am-mesh:not(.am-mesh-blank):not(.am-mesh-pane)',
+    ),
+    /padding-bottom:0/,
+    'started takeovers (coordinator and focused member) share bottom clearance via .am-status-row',
+  );
+  assert.equal(
+    css.includes('.am-mesh-focus{padding-bottom:14px}'),
+    false,
+    'focused member chat no longer needs a separate padding-bottom workaround now that it renders .am-status-row',
+  );
+  assert.match(
+    ruleBody(css, '.am-swarm-strip'),
+    /flex:none/,
+    'the swarm strip is the pinned header of the takeover, never a shrinking transcript row',
+  );
+
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const { store, MeshConversation } = moduleExports.__testables;
+  seedStore(store);
+  store.targetBySession.set('dsh-1', 'qoder');
+  store.boundSessionByPair.set('dsh-1:qoder', 'acp-2');
+  store.messagesByPair.set('dsh-1:qoder', [{ id: 'm1', role: 'user', text: '并行实现 parser' }]);
+  const elements = renderTree(MeshConversation, { sessionId: 'dsh-1' });
+  const root = elements.find(
+    (element) =>
+      typeof element.props.className === 'string' &&
+      element.props.className.includes('am-mesh') &&
+      element.props.className.includes('am-root'),
+  );
+  assert.ok(root, 'the conversation must render its takeover root');
+  const stripIndex = root.children.findIndex(
+    (child) => child && child.props && child.props.className === 'am-swarm-strip',
+  );
+  const transcriptIndex = root.children.findIndex(
+    (child) => child && typeof child.type === 'function' && child.type.name === 'TranscriptView',
+  );
+  assert.ok(stripIndex >= 0, 'an active swarm must render the status strip');
+  assert.ok(transcriptIndex >= 0, 'the takeover must render the transcript');
+  assert.ok(
+    stripIndex < transcriptIndex,
+    'the strip is the pinned sibling above the transcript, not part of the scrolling message flow',
+  );
+  assert.equal(root.props.className.includes('am-mesh-blank'), false);
+});
+
+test('swarm receipt keeps the member clock live until idle and surfaces an undelivered result', () => {
+  const client = loadClientModule();
+  client.apply(createFakeCtx(SESSION_SERVICES));
+  const { store, MeshConversation, MeshComposer, turnTimers, TranscriptView } = client.__testables;
+  seedStore(store);
+  const pair = 'dsh-1:qoder';
+  store.targetBySession.set('dsh-1', 'qoder');
+  store.boundSessionByPair.set(pair, 'acp-2');
+  const detail = swarmDetail();
+  detail.coordinatorSessionId = 'acp-2';
+  detail.members = detail.members.slice(0, 2);
+  store.upsertSwarm(detail);
+  const [coord, worker] = detail.members;
+  const messages = [
+    { id: 'u1', role: 'user', text: '请汇报' },
+    { id: 'r1', role: 'tool', text: '已启动 Swarm 协同', kind: 'swarm_receipt' },
+  ];
+  store.messagesByPair.set(pair, messages);
+  const render = () => renderTree(MeshConversation, { sessionId: 'dsh-1' });
+  const update = (member, state) => store.applySwarmEvent({
+    type: 'swarm_member_state', swarmId: detail.swarm.id, member: { ...member, state },
+  });
+  turnTimers.reset();
+  turnTimers.noteActive(pair, 'u1', Date.now() - 17_400);
+  const active = render();
+  assert.ok(active.some((el) => textOf(el).includes('@coordinator 工作中')));
+  assert.ok(active.some((el) => el.props.className === 'am-turn-status-time' && /^17\./.test(textOf(el))));
+  assert.ok(!active.some((el) => el.props.className === 'am-turn-done'));
+  assert.equal(active.find((el) => el.type === MeshComposer).props.busy, false);
+  update(worker, 'working');
+  update(coord, 'waiting');
+  assert.ok(render().some((el) => textOf(el).includes('@worker-a 工作中')));
+  store.applySwarmEvent({
+    type: 'swarm_board_posted', swarmId: detail.swarm.id, boardHeadSeq: 5,
+    message: { seq: 5, kind: 'result', sender: worker.name, mentions: [], body: '结果' },
+  });
+  update(worker, 'waiting');
+  const idle = render();
+  assert.ok(idle.some((el) => textOf(el).includes('结果 #5 尚未送达协调者')));
+  assert.ok(!idle.some((el) => el.props.className === 'am-turn-done'));
+  update({ ...coord, deliveredSeq: 5 }, 'waiting');
+  assert.ok(render().some((el) => textOf(el).includes('当前无成员在执行')));
+  const closed = renderTree(TranscriptView, { messages, adapterId: 'qoder' });
+  assert.ok(!closed.some((el) => el.props.className === 'am-turn-done'));
+});
+
+test('idle swarm shows a matched board result once, even after a later status post or follow-up', () => {
+  const client = loadClientModule();
+  client.apply(createFakeCtx(SESSION_SERVICES));
+  const { store, MeshConversation, TranscriptView } = client.__testables;
+  seedStore(store);
+  const detail = store.swarms[0];
+  for (const member of detail.members) member.state = 'waiting';
+  detail.board[0].body += '\n\n<user_assigned_agents>\nworker-a\n</user_assigned_agents>';
+  detail.board.push(
+    { seq: 5, sender: 'worker-a', kind: 'result', body: '工作成果', replyToSeq: 3 },
+    { seq: 6, sender: 'coordinator', kind: 'ack', body: '已收到' },
+  );
+  const pair = 'dsh-1:qoder';
+  store.boundSessionByPair.set(pair, 'acp-2');
+  const question = { id: 'u1', role: 'user', text: detail.swarm.goal };
+  store.messagesByPair.set(pair, [question]);
+  const render = () => renderTree(MeshConversation, { sessionId: 'dsh-1' });
+  const messages = () => render().find((el) => el.type === TranscriptView).props.messages;
+  const idle = render();
+  assert.ok(idle.some((el) => textOf(el).includes('@worker-a · 看板结果 #5')));
+  assert.ok(idle.some((el) => textOf(el).includes('待命')));
+  assert.deepEqual(messages().map((m) => m.text), [question.text, '工作成果']);
+  assert.deepEqual(store.messagesByPair.get(pair), [question], 'projection leaves the real chat untouched');
+  store.appendMessage(pair, { role: 'user', text: '再问一件事' });
+  assert.deepEqual(messages().map((m) => m.text), [question.text, '工作成果', '再问一件事']);
+  store.messagesByPair.set(pair, [question, { id: 'a1', role: 'assistant', text: '汇总答复' }]);
+  assert.deepEqual(messages().map((m) => m.text), [question.text, '汇总答复']);
+});
+
+test('coordinator and worker streams settle independently and a new turn starts a new answer', () => {
+  const { store } = loadClientModule().__testables;
+  seedStore(store);
+  const pair = 'dsh-1:qoder';
+  store.boundSessionByPair.set(pair, 'acp-2');
+  store.appendTurnEvent('acp-2', { type: 'text_delta', text: '第一' });
+  store.appendTurnEvent('acp-2', { type: 'text_delta', text: '段' });
+  store.appendTurnEvent('acp-1', { type: 'text_delta', text: '成员回复' });
+  store.applySwarmEvent({ type: 'swarm_turn', swarmId: 'swarm_1', memberName: 'worker-a', phase: 'failed' });
+  assert.equal(store.sessionFeedBySessionId.get('acp-1')[0].streaming, false);
+  assert.equal(store.messagesByPair.get(pair)[0].streaming, true);
+  store.applySwarmEvent({
+    type: 'swarm_turn', swarmId: 'swarm_1', memberName: 'coordinator', sessionId: 'acp-2', phase: 'settled',
+  });
+  assert.equal(store.messagesByPair.get(pair)[0].streaming, false);
+  store.appendTurnEvent('acp-2', { type: 'text_delta', text: '第二段' });
+  assert.deepEqual(store.messagesByPair.get(pair).map((m) => m.text), ['第一段', '第二段']);
+});
+
+test('store.appendMessage is the single owner of hero-to-active row engagement on the first message', () => {
+  const statusCalls = [];
+  const sessionsSvc = {
+    list: {
+      getSnapshot: () => ({
+        phase: 'ready',
+        current: 'dsh-new',
+        byId: { 'dsh-new': { cwd: 'D:/repo', updatedAt: 1 } },
+      }),
+      subscribe: () => () => {},
+    },
+    handleSessionStatus: (id, running) => statusCalls.push([id, running]),
+  };
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx({ sessions: sessionsSvc }));
+  const { store } = moduleExports.__testables;
+  store.targetBySession.set('dsh-new', 'qoder');
+
+  // Before any message arrives, the blank session stays in hero phase (no engagement nudge).
+  assert.equal(statusCalls.length, 0, 'a blank bound session must not exit hero phase before its first message');
+
+  // Appending the very first message (through any caller) engages the host row immediately.
+  store.appendMessage('dsh-new:qoder', { role: 'user', text: 'hello' });
+  assert.deepEqual(
+    statusCalls,
+    [
+      ['dsh-new', true],
+      ['dsh-new', false],
+    ],
+    'the 0 -> 1 message transition must exit hero phase once without per-caller keepRowsVisible wiring',
+  );
+
+  // Subsequent messages on the same session must not re-nudge.
+  store.appendMessage('dsh-new:qoder', { role: 'assistant', text: 'hi' });
+  assert.equal(statusCalls.length, 2, 'subsequent messages must not re-trigger hero engagement');
+});
+
+
+
 test('the work graph and member roster render dashed proposals with batch approve, park and discard actions', async () => {
   const source = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
   const css = extractCssTemplate(source);
@@ -3386,9 +3780,14 @@ test('the work graph and member roster render dashed proposals with batch approv
   );
   assert.match(ruleBody(css, '.am-tree-row[data-proposed="true"]'), /dashed/);
   assert.match(
+    ruleBody(css, '.am-topo-node[data-state=proposed]'),
+    /dashed/,
+    'the topology must draw a proposed member as a dashed ghost card',
+  );
+  assert.match(
     ruleBody(css, '.am-topo-node[data-state=proposed] .am-topo-avatar-bg'),
-    /stroke-dasharray:4 3/,
-    'the topology must draw a proposed member as a dashed ghost node',
+    /dashed/,
+    'the proposed node avatar keeps a dashed ring',
   );
 
   const { SwarmGraphTab, SwarmMembersTab } = loadClientModule().__testables;
@@ -3467,8 +3866,10 @@ test('the work graph and member roster render dashed proposals with batch approv
     'the proposal card must name the proposed member',
   );
   assert.ok(
-    graphElements.some((el) => el.type === 'g' && el.props['data-state'] === 'proposed'),
-    'the topology keeps the proposal visible as a ghost node',
+    graphElements.some(
+      (el) => el.props.className === 'am-topo-node' && el.props['data-state'] === 'proposed',
+    ),
+    'the topology keeps the proposal visible as a ghost node card',
   );
   const buttonByText = (text) =>
     findElement(graphElements, (el) => el.type === 'button' && textOf(el) === text);
@@ -4063,9 +4464,8 @@ function graphNode(elements, memberName) {
   return elements.find(
     (element) =>
       element.props.className === 'am-topo-node' &&
-      element.children.some(
-        (child) => child && child.type === 'title' && deepText(child).includes('@' + memberName),
-      ),
+      (String(element.props.title || '').includes('@' + memberName) ||
+        deepText(element).includes('@' + memberName)),
   );
 }
 
@@ -4125,7 +4525,11 @@ test('clicking a graph node focuses that member in the main conversation and hig
 
     assert.equal(store.focusedMemberName('dsh-1'), 'worker-a');
     assert.equal(store.rightInspectMember, 'worker-a', 'the right pane inspects what it focused');
-    assert.equal(store.rightSwarmTab, 'activity');
+    assert.equal(
+      store.rightSwarmTab,
+      'graph',
+      'clicking a graph node focuses the left main conversation without hiding the right work graph',
+    );
     assert.ok(
       fetcher.calls.some((call) => call.url === '/agent-mesh/api/sessions/acp-1'),
       'focusing a member that owns a session must load its history',
@@ -4134,7 +4538,6 @@ test('clicking a graph node focuses that member in the main conversation and hig
     assert.equal(feed.length, 2);
     assert.ok(feed.some((entry) => entry.text.includes('历史轨迹：已完成 lexer')));
 
-    store.setRightPaneState({ tab: 'graph' });
     const highlighted = renderTree(RightPaneSwarm, { sessionId: 'dsh-1' });
     const selectedNodes = highlighted.filter(
       (element) =>
@@ -4142,13 +4545,6 @@ test('clicking a graph node focuses that member in the main conversation and hig
     );
     assert.equal(selectedNodes.length, 1, 'exactly one graph node is the focused member');
     assert.ok(deepText(selectedNodes[0]).includes('@worker-a'));
-    const selectedRoster = highlighted.filter(
-      (element) =>
-        element.props.className === 'am-topo-roster-item' &&
-        element.props['data-selected'] === 'true',
-    );
-    assert.equal(selectedRoster.length, 1, 'the member roster highlights the same focus');
-    assert.ok(deepText(selectedRoster[0]).includes('@worker-a'));
 
     const left = renderTree(MeshConversation, { sessionId: 'dsh-1' });
     const focusBar = left.find((element) => element.props['data-role'] === 'member-focus-bar');
@@ -4254,16 +4650,21 @@ test('a focused worker banner offers Diff and returns to the coordinator without
     const diffBox = findElement(withDiff, (element) => element.props.className === 'am-diff-box');
     assert.ok(diffBox && deepText(diffBox).includes('+const lexer = 1;'));
 
-    const note = withDiff.find((element) => element.props.className === 'am-focus-note');
-    assert.ok(note, 'the focused worker composer explains where it routes');
-    const noteText = deepText(note);
-    assert.ok(noteText.includes('槽位偏好仅在协调者焦点生效'));
-    assert.ok(noteText.includes('不会创建新成员'));
-    assert.ok(noteText.includes('不会直接派发'));
-    const routingInput = withDiff.find(
-      (element) => element.type === 'input' && element.props['data-role'] === 'member-focus-input',
+    const composerShell = withDiff.find(
+      (element) => element.props['data-role'] === 'member-focus-composer',
     );
-    assert.ok(routingInput, 'the focused worker composer exposes a real input');
+    assert.ok(
+      composerShell && String(composerShell.props.className || '').includes('am-composer'),
+      'the focused worker composer follows the DSH/coordinator .am-composer design language',
+    );
+    const routePill = withDiff.find(
+      (element) => element.props['data-role'] === 'member-focus-route',
+    );
+    assert.ok(routePill && deepText(routePill).includes('@worker-a'), 'route pill names the focused target');
+    const routingInput = withDiff.find(
+      (element) => element.type === 'textarea' && element.props['data-role'] === 'member-focus-input',
+    );
+    assert.ok(routingInput, 'the focused worker composer exposes a multi-line textarea');
     assert.notEqual(routingInput.props.disabled, true, 'the focused input is usable, not a disabled stand-in');
     assert.ok(
       withDiff.some((element) => element.props['data-role'] === 'member-focus-feedback'),
@@ -4535,6 +4936,7 @@ test('coordinator focus keeps one @Agent chip as /send slots addressed to the co
     );
     assert.equal(sends.length, 1);
     const body = JSON.parse(sends[0].options.body);
+    assert.equal(body.fromConversation, true);
     assert.deepEqual(body.mentions, ['coordinator']);
     assert.equal(body.slots.length, 1, 'the lone @Agent chip travels as slots on the same board post');
     assert.equal(body.slots[0].adapterId, 'qoder');
@@ -4791,7 +5193,7 @@ test('system prompt wrappers fold into compact cards and expand to the untouched
   assert.match(ruleBody(css, '.am-sys-wrap-toggle'), /cursor:pointer/);
   assert.match(ruleBody(css, '.am-sys-wrap-raw'), /overflow:auto/);
   assert.match(ruleBody(css, '.am-focus-bar'), /--am-accent-tint/);
-  assert.match(ruleBody(css, '.am-focus-composer'), /dashed/);
+  assert.match(ruleBody(css, '.am-composer'), /border-radius:28px/);
   assert.match(ruleBody(css, '.am-focus-input:disabled'), /cursor:not-allowed/);
 });
 
@@ -4873,8 +5275,10 @@ test('the work graph lists interrupted swarms, mounts one only on click and offe
     'worker-a': { state: 'missing', message: 'worktree directory D:/wt-worker-a no longer exists' },
   };
   // A cold-resumed node has no live session and is parked in waiting.
+  mountedDetail.memberPhases = { 'worker-a': 'parked' };
   mountedDetail.members[1] = {
     ...mountedDetail.members[1],
+    brief: 'already delivered before interruption',
     sessionId: null,
     state: 'waiting',
   };
@@ -4914,6 +5318,7 @@ test('the work graph lists interrupted swarms, mounts one only on click and offe
     assert.equal(store.rightSwarmTab, 'graph');
 
     const graphElements = renderTree(RightPaneSwarm, { sessionId: 'dsh-1' });
+    assert.ok(graphElements.some((el) => textOf(el) === '等待恢复'));
     const healthRows = findElement(
       graphElements,
       (element) => element.props['data-role'] === 'worktree-health',
@@ -5058,7 +5463,7 @@ test('the work graph pauses members over HTTP, prefills + 子节点 and reuses o
       'the destructive merge keeps its conservative default: precheck only',
     );
 
-    // 3. "+ 子节点" opens the existing dispatch form with this node preselected as the parent.
+    // 3. "+ 子节点" opens the inline quick-add drawer directly on the work graph without leaving the tree.
     const addChildTree = renderTree(RightPaneSwarm, { sessionId: 'dsh-1' });
     const addChild = findElement(
       addChildTree,
@@ -5066,7 +5471,7 @@ test('the work graph pauses members over HTTP, prefills + 子节点 and reuses o
     );
     assert.ok(addChild, 'the active node card must offer + 子节点');
     addChild.props.onClick();
-    assert.equal(store.rightSwarmTab, 'members', 'the child prefill lands on the member form');
+    assert.equal(store.rightSwarmTab, 'graph', 'the child prefill stays on the work graph');
 
     const parentValues = [];
     const spawnCalls = [];
@@ -5176,25 +5581,27 @@ test('the work graph pauses members over HTTP, prefills + 子节点 and reuses o
       'the full-canvas page must host the same workbench, not a second shell',
     );
     assert.equal(
-      dockTree.filter((el) => el.type === 'svg' && el.props.className === 'am-topo').length,
+      dockTree.filter((el) => el.type === 'svg' && String(el.props.className || '').includes('am-topo')).length,
       1,
-      'the dock renders exactly one topology',
+      'the dock renders exactly one topology edge layer',
     );
     assert.equal(
-      fullTree.filter((el) => el.type === 'svg' && el.props.className === 'am-topo').length,
+      fullTree.filter((el) => el.type === 'svg' && String(el.props.className || '').includes('am-topo')).length,
       1,
-      'the full page renders exactly one topology',
+      'the full page renders exactly one topology edge layer',
+    );
+    assert.ok(
+      fullTree.some((el) => el.props['data-role'] === 'dual-pane-workbench'),
+      'the full page renders a dual-pane layout keeping the graph and side inspector visible together',
     );
     const selectedNodeName = (tree) => {
       const node = tree.find(
         (el) =>
-          el.type === 'g' &&
           el.props.className === 'am-topo-node' &&
           el.props['data-selected'] === 'true',
       );
       if (!node) return null;
-      const title = node.children.find((child) => child && child.type === 'title');
-      return title ? textOf(title) : null;
+      return String(node.props.title || '') || deepText(node);
     };
     assert.match(String(selectedNodeName(dockTree)), /@worker-a/, 'the dock marks the selected node');
     assert.match(String(selectedNodeName(fullTree)), /@worker-a/, 'the full page marks the same node');
@@ -5220,4 +5627,1492 @@ test('the work graph pauses members over HTTP, prefills + 子节点 and reuses o
   } finally {
     fetcher.restore();
   }
+});
+
+test('mixed-initiative UX polish: composer autonomy toggle, ghost-card click-to-edit, inline quick-add child, and two-step safe merge', async () => {
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const { store, SwarmComposerBar, MeshConversation, SwarmGraphTab } = moduleExports.__testables;
+  seedStore(store);
+
+  // 1. Primary chat composer bar renders a single slim toggle (派发需审批 <-> 自动派发) without redundant text/buttons.
+  store.swarms = [];
+  store.setSwarmDraft('dsh-1', { active: true });
+  const barEls = renderTree(SwarmComposerBar, {
+    sessionId: 'dsh-1',
+    activeSwarm: null,
+    draftState: store.getSwarmDraft('dsh-1'),
+    editingSlotId: null,
+    onEditSlot() {},
+    onAddAgent() {},
+  });
+  const autonomyBtn = findElement(
+    barEls,
+    (el) => el.type === 'button' && el.props['data-role'] === 'draft-autonomy',
+  );
+  assert.ok(autonomyBtn, 'SwarmComposerBar must expose the single autonomy toggle button');
+  assert.equal(autonomyBtn.props['data-mode'], 'supervised', 'chat quick-start defaults to supervised');
+  assert.ok(deepText(autonomyBtn).includes('派发需审批'));
+  const barText = barEls.map(deepText).join('');
+  assert.equal(barText.includes('权限上限'), false, 'redundant permission ceiling button is removed');
+  assert.equal(barText.includes('退出协同'), false, 'redundant exit button is removed');
+  assert.equal(barText.includes('Swarm 协同模式'), false, 'verbose intro text is removed');
+  autonomyBtn.props.onClick();
+  assert.equal(store.getSwarmDraft('dsh-1').autonomyMode, 'autonomous');
+
+  const convEls = renderComponent(MeshConversation, { sessionId: 'dsh-1' });
+  const composer = findElement(
+    convEls,
+    (el) => typeof el.type === 'function' && typeof el.props?.onSwarmSend === 'function',
+  );
+  const startCalls = [];
+  const fetcher = stubFetch((url, options = {}) => {
+    if (url === '/agent-mesh/api/swarms' && options.method === 'POST') {
+      startCalls.push(JSON.parse(options.body));
+      return jsonResponse({ ...swarmDetail(), coordinatorSessionId: 'acp-1' });
+    }
+    return jsonResponse({ ok: true });
+  });
+  try {
+    await composer.props.onSwarmSend('先出方案再执行');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(startCalls.length, 1);
+    assert.equal(
+      startCalls[0].autonomyMode,
+      'autonomous',
+      'MeshConversation must forward the toggled autonomyMode from SwarmComposerBar',
+    );
+  } finally {
+    fetcher.restore();
+  }
+
+  // 2. Clicking a proposed ghost card on the work graph selects it for inline edit without switching tabs.
+  const detail = swarmDetail();
+  const ghost = {
+    ...detail.members[1],
+    name: 'ghost-ui',
+    memberId: 'm-ghost',
+    state: 'proposed',
+    sessionId: null,
+    worktreePath: null,
+    branch: null,
+    brief: '重构面板布局',
+  };
+  detail.members.push(ghost);
+  const events = [];
+  const graphEls = renderTree(SwarmGraphTab, {
+    swarm: detail.swarm,
+    detail,
+    proposals: {
+      autonomyMode: 'supervised',
+      setAutonomyMode() {},
+      pending: '',
+      feedback: '',
+      setFeedback() {},
+      proposedMembers: [ghost],
+      parkedMembers: [],
+      proposalAdapters: ADAPTERS,
+      approve() {},
+      discard() {},
+      startParked() {},
+      updateProposal() {},
+      deleteProposal() {},
+    },
+    orderedMembers: detail.members,
+    inspectedMember: detail.members[0],
+    editingProposalName: null,
+    onEditProposal: (name) => events.push(['editProposal', name]),
+    quickAdd: {
+      open: true,
+      parent: 'worker-a',
+      adapterId: 'qoder',
+      name: '',
+      model: '',
+      effort: '',
+      permission: 'workspace_full',
+      workspaceMode: 'worktree',
+      brief: '实现测试',
+      readyAdapters: ADAPTERS.filter((a) => a.found),
+      caps: { models: null, efforts: null },
+      pending: '',
+      setAdapterId() {},
+      setName() {},
+      setModel() {},
+      setEffort() {},
+      setPermission() {},
+      setWorkspaceMode() {},
+      setBrief() {},
+      onSubmit: () => events.push(['submitQuickChild']),
+      onClose: () => events.push(['closeQuickChild']),
+    },
+    onConfirmMerge: (member, sid) => events.push(['confirmMerge', member, sid]),
+    goalExpanded: false,
+    setGoalExpanded() {},
+    diffState: {
+      member: 'worker-a',
+      sessionId: 'acp-1',
+      text: '+export const ok = true;',
+      precheckOk: true,
+      precheckVerdict: '预检通过：可干净合并回 main',
+      merged: false,
+    },
+    setDiffState() {},
+    inspectMember: (name, tab) => events.push(['inspect', name, tab]),
+  });
+
+  const ghostCard = graphNode(graphEls, 'ghost-ui');
+  assert.ok(ghostCard, 'ghost card renders directly on the graph');
+  ghostCard.props.onClick();
+  assert.deepEqual(events.shift(), ['editProposal', 'ghost-ui']);
+
+  // 3. Inline quick-add child drawer renders right on the graph and submits.
+  const quickAddDrawer = findElement(graphEls, (el) => el.props['data-role'] === 'quick-add-child');
+  assert.ok(quickAddDrawer, 'quick-add child drawer renders directly on the work graph');
+  const submitChildBtn = findElement(
+    graphEls,
+    (el) => el.type === 'button' && el.props['data-action'] === 'submit-quick-child',
+  );
+  submitChildBtn.props.onClick();
+  assert.deepEqual(events.shift(), ['submitQuickChild']);
+
+  // 4. Diff drawer keeps merge behind explicit confirmation: request-merge first, never auto-merging.
+  const reqMergeBtn = findElement(
+    graphEls,
+    (el) => el.type === 'button' && el.props['data-action'] === 'request-merge',
+  );
+  assert.ok(reqMergeBtn, 'a clean precheck surfaces the two-step merge confirmation button');
+  assert.equal(
+    graphEls.some((el) => el.type === 'button' && el.props['data-action'] === 'execute-merge'),
+    false,
+    'execute-merge must stay hidden until the operator clicks 确认合并回主分支',
+  );
+});
+
+test('swarm efficiency panel stays collapsed in both workbenches and follows the selected swarm', () => {
+  const { SwarmWorkbench, store } = loadClientModule().__testables;
+  seedStore(store);
+  store.rightSwarmId = 'swarm_1';
+  for (const variant of ['dock', 'full']) {
+    const root = renderComponent(SwarmWorkbench, { variant });
+    const header = root.find(e => typeof e.type === 'function' && e.props.setTab && e.props.swarmId);
+    assert.ok(header);
+    const button = els => els.find(e => e.props.className === 'am-eff-toggle');
+    const closed = renderComponent(header.type, header.props);
+    assert.equal(button(closed).props['aria-expanded'], false);
+    assert.equal(closed.filter(e => typeof e.type === 'function').length, 0);
+    button(closed).props.onClick();
+    const panel = els => els.find(e => typeof e.type === 'function');
+    const opened = rerenderComponent(header.type, header.props);
+    assert.equal(button(opened).props['aria-expanded'], true);
+    assert.equal(panel(opened).props.key, 'swarm_1');
+    const switched = rerenderComponent(header.type, { ...header.props, swarmId: 'another' });
+    assert.equal(panel(switched).props.key, 'another', 'changing swarms remounts the panel with no previous data');
+    button(switched).props.onClick();
+    assert.equal(panel(rerenderComponent(header.type, header.props)), undefined);
+  }
+});
+
+test('swarm efficiency panel reports partial usage, preserves last snapshot on error and aborts on close', async () => {
+  let capture = false;
+  let cleanup;
+  let lastDeps;
+  const { store, SwarmWorkbench } = loadClientModule({
+    useEffect: (effect, deps) => {
+      if (!capture || lastDeps?.every((value, i) => value === deps[i])) return;
+      cleanup?.();
+      lastDeps = deps;
+      cleanup = effect();
+    },
+  }).__testables;
+  seedStore(store);
+  const root = renderComponent(SwarmWorkbench, { variant: 'dock' });
+  const header = root.find(e => e.props.setTab && e.props.swarmId);
+  const props = { ...header.props, swarmId: '甲 / 1' };
+  renderComponent(header.type, props).find(e => e.props.className === 'am-eff-toggle').props.onClick();
+  const panel = rerenderComponent(header.type, props).find(e => typeof e.type === 'function');
+  const reportedUsage = { totalTokens: 900, inputTokens: 800, outputTokens: 100 };
+  const data = {
+    swarmId: props.swarmId,
+    runtime: {
+      startedAt: '2026-01-01T00:00:00Z',
+      totals: { attempts: 3, completed: 2, inFlight: 1, cancelled: 0, failed: 0, promptChars: 1500, peakPromptChars: 900,
+        failedToolCalls: 2, zeroUsageTurns: 1,
+        firstEvents: 2, firstEventMs: 300, toolTurns: 0, toolBusyMs: 0,
+        posts: 3, foldedPosts: 9, foldedBodyChars: 600, usageTurns: 1, reportedUsage },
+      members: [
+        { name: 'leader', role: 'coordinator', attempts: 1, promptChars: 300, usageTurns: 0, reportedUsage: null },
+        { name: 'tester', role: 'worker', attempts: 2, promptChars: 1200, usageTurns: 1, reportedUsage },
+      ],
+    },
+    reviews: { completeHistory: false, assigned: 2, passed: 1, pending: 1, returned: 3, submitted: 4,
+      firstPass: 0, passedAfterRework: 1, undelivered: 1 },
+  };
+  const delayed = Promise.withResolvers();
+  const replies = [jsonResponse(data), jsonResponse({}, false), delayed.promise];
+  const fetcher = stubFetch(() => replies.shift());
+  const labels = els => els.map(textOf).join('|');
+  const rerender = () => rerenderComponent(panel.type, panel.props);
+  try {
+    capture = true;
+    const loading = renderComponent(panel.type, panel.props);
+    assert.equal(loading.find(e => e.type === 'button').props.disabled, true);
+    await flushAsyncWork();
+    const shown = rerender();
+    const text = labels(shown);
+    assert.equal(fetcher.calls.length, 1);
+    assert.equal(fetcher.calls[0].url, `/agent-mesh/api/swarms/${encodeURIComponent(props.swarmId)}/metrics`);
+    assert.deepEqual(shown.filter(e => e.props.scope === 'row').map(textOf), ['tester', 'leader']);
+    assert.match(text, /回合返回 2/);
+    assert.match(text, /工具调用失败 2 次/);
+    assert.match(text, /发送到首事件：150 ms（2 次）/);
+    assert.match(text, /工具占用：暂无样本/);
+    assert.match(text, /1 个回合返回全零用量，未计入统计，不代表免费/);
+    for (const label of ['未上报', '900（1/2 回合）', '1/3 回合', '折叠 75%', '历史不完整', '返工后通过 1 项', '1 次交接未送达']) {
+      assert.ok(text.includes(label), label);
+    }
+    shown.find(e => textOf(e) === '刷新').props.onClick();
+    rerender();
+    await flushAsyncWork();
+    const failed = rerender();
+    assert.match(labels(failed), /仍显示上次结果/);
+    assert.match(labels(failed), /tester/);
+    failed.find(e => textOf(e) === '重试').props.onClick();
+    rerender();
+    assert.equal(fetcher.calls.length, 3);
+    cleanup();
+    assert.equal(fetcher.calls[2].options.signal.aborted, true);
+    delayed.resolve(jsonResponse({ ...data, runtime: { ...data.runtime, members: [] } }));
+    await flushAsyncWork();
+    assert.match(labels(rerender()), /tester/, 'a late response cannot overwrite the snapshot');
+  } finally {
+    cleanup?.();
+    fetcher.restore();
+  }
+});
+
+test('right dock slims to Graph + Board, graph cards host rollover/retire, focus view switches versions, and skills move to project-scoped Settings', async () => {
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const { store, RightPaneSwarm, SwarmWorkbench, ProjectSkillCatalogSection } = moduleExports.__testables;
+  seedStore(store);
+  const detail = swarmDetail();
+  detail.members[1].sessionHistory = [
+    { version: 1, sessionId: 'acp-old', worktreeCommit: '1234567890ab', reason: 'rollover', createdAt: '2026-12-11T00:01:00.000Z' },
+    { version: 2, sessionId: 'acp-1', worktreeCommit: 'abcdef123456', reason: null, createdAt: '2026-12-11T00:05:00.000Z' },
+  ];
+  detail.members[1].activeVersion = 2;
+  store.swarms = [detail];
+  store.rightSwarmId = detail.swarm.id;
+  store.rightSwarmTab = 'graph';
+  store.rightInspectMember = 'worker-a';
+
+  // 1. Right dock exposes ONLY 工作图 + 看板 tabs; 实时过程 / 成员 / 技能 are gone from dock.
+  const dockEls = renderTree(RightPaneSwarm, { sessionId: 'dsh-1' });
+  const dockTabLabels = dockEls
+    .filter((el) => el.type === 'button' && el.props.className === 'am-tab')
+    .map((el) => textOf(el));
+  assert.equal(dockTabLabels.length, 2, 'right dock keeps only 2 pure tabs');
+  assert.equal(dockTabLabels[0], '工作图');
+  assert.match(dockTabLabels[1], /^看板/);
+
+  // 2. Selected active graph node exposes 新会话 & 移除 in a single row and moves version badge to header.
+  const rolloverBtn = dockEls.find((el) => el.type === 'button' && el.props['data-role'] === 'rollover');
+  assert.ok(rolloverBtn, 'selected worker node on graph exposes 新会话');
+  assert.equal(textOf(rolloverBtn), '新会话');
+  const verPill = dockEls.find((el) => el.type === 'button' && el.props['data-role'] === 'open-versions');
+  assert.ok(verPill, 'multi-version worker renders version badge');
+  assert.equal(verPill.props.className, 'am-topo-ver-pill', 'version badge lives in card header, not action bar');
+  const css = extractCssTemplate(await fs.readFile(path.join(uiDir, 'client.js'), 'utf8'));
+  const actionsRule = ruleBody(css, '.am-topo-actions');
+  assert.match(actionsRule, /flex-wrap:nowrap/, 'node card action buttons must stay on a single row');
+  assert.ok(
+    dockEls.some((el) => el.type === 'button' && el.props['data-role'] === 'retire'),
+    'selected worker node on graph exposes 移除',
+  );
+
+  // 3. Full-screen dual-pane workbench keeps only 实时过程 + 看板 on its right inspector column.
+  const fullEls = renderTree(SwarmWorkbench, { variant: 'full' });
+  const fullTabLabels = fullEls
+    .filter((el) => el.type === 'button' && el.props.className === 'am-tab')
+    .map((el) => textOf(el));
+  assert.equal(fullTabLabels.length, 2, 'full-screen right inspector keeps only 实时过程 + 看板');
+  assert.equal(fullTabLabels[0], '实时过程');
+  assert.match(fullTabLabels[1], /^看板/);
+
+  // 4. ProjectSkillCatalogSection lets the user pick a project directory and shows enabled CLIs.
+  const skillEls = renderTree(ProjectSkillCatalogSection, {});
+  const projectSelect = findElement(
+    skillEls,
+    (el) => el.type === 'select' && el.props['data-role'] === 'skill-project-select',
+  );
+  assert.ok(projectSelect, 'ProjectSkillCatalogSection exposes a project directory selector');
+  assert.ok(
+    skillEls.some((el) => el.props['data-adapter'] === 'qoder'),
+    'ProjectSkillCatalogSection renders a card for each discovered enabled CLI',
+  );
+});
+
+test('openRightPane falls back across betterSidebar, sidebarRight.openTab and openTabIn without failing prematurely', () => {
+  const moduleExports = loadClientModule();
+  const calls = [];
+  const baseServices = {
+    ...SESSION_SERVICES,
+    betterSidebar: {
+      isTabEnabled: () => true,
+      openTab: (tab, target) => {
+        calls.push(['betterSidebar', tab, target]);
+        throw new Error('betterSidebar unavailable');
+      },
+    },
+    sidebarRight: {
+      openTab: (tabId, options) => {
+        calls.push(['sidebarRight.openTab', tabId, options]);
+        throw new Error('sidebarRight: no session surface is mounted');
+      },
+      openTabIn: (sessionId, tabId, options) => {
+        calls.push(['sidebarRight.openTabIn', sessionId, tabId, options]);
+      },
+    },
+  };
+  const ctx = createFakeCtx(baseServices);
+  moduleExports.apply(ctx);
+  const { openRightPane } = moduleExports.__testables;
+
+  const err1 = openRightPane({ mode: 'swarm', dshSessionId: 'dsh-1', swarmId: 'sw-1', tab: 'graph' });
+  assert.equal(err1, '', 'falling through to sidebarRight.openTabIn must succeed');
+  assert.deepEqual(
+    calls.map((c) => c[0]),
+    ['betterSidebar', 'sidebarRight.openTab', 'sidebarRight.openTabIn'],
+  );
+
+  // When betterSidebar has disabled the tab, skip it and use sidebarRight.openTab directly.
+  calls.length = 0;
+  baseServices.betterSidebar.isTabEnabled = () => false;
+  baseServices.sidebarRight.openTab = (tabId, options) => {
+    calls.push(['sidebarRight.openTab', tabId, options]);
+  };
+  const err2 = openRightPane({ mode: 'swarm', dshSessionId: 'dsh-1', swarmId: 'sw-1', tab: 'graph' });
+  assert.equal(err2, '');
+  assert.deepEqual(calls.map((c) => c[0]), ['sidebarRight.openTab']);
+
+  // Only return the failure message if every available opener throws.
+  baseServices.sidebarRight.openTab = () => {
+    throw new Error('boom');
+  };
+  baseServices.sidebarRight.openTabIn = () => {
+    throw new Error('boom2');
+  };
+  const err3 = openRightPane({ mode: 'swarm', dshSessionId: 'dsh-1', swarmId: 'sw-1', tab: 'graph' });
+  assert.equal(err3, '打开右侧面板失败');
+});
+
+test('searchProjectFiles returns local error without polluting global store.lastError', async () => {
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const { searchProjectFiles, store } = moduleExports.__testables;
+  seedStore(store);
+  store.setError('');
+
+  const stub = stubFetch(() =>
+    jsonResponse({ error: 'Project file root is outside the allowed roots' }, false),
+  );
+  try {
+    const result = await searchProjectFiles('D:\\Code\\other', 'app');
+    assert.deepEqual(result.files, []);
+    assert.match(result.error || '', /搜索项目文件失败/);
+    assert.equal(
+      store.lastError,
+      '',
+      '@ file search error must stay local to the mention menu and never leak into composer/dock ErrorRow',
+    );
+  } finally {
+    stub.restore();
+  }
+});
+
+test('applySwarmEvent(swarm_started) preserves already-known workers', () => {
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const { store } = moduleExports.__testables;
+  seedStore(store);
+  const detail = swarmDetail();
+  store.swarms = [detail];
+
+  const coordOnly = detail.members[0];
+  store.applySwarmEvent({
+    type: 'swarm_started',
+    swarmId: detail.swarm.id,
+    swarm: detail.swarm,
+    members: [coordOnly],
+    budget: detail.budget,
+    coordinatorSessionId: detail.coordinatorSessionId,
+    timestamp: new Date().toISOString(),
+  });
+
+  const updated = store.swarms.find((entry) => entry.swarm.id === detail.swarm.id);
+  assert.ok(updated);
+  assert.deepEqual(
+    updated.members.map((m) => m.name),
+    ['coordinator', 'worker-a', 'worker-b'],
+    'a delayed swarm_started event must not wipe out an already-registered worker',
+  );
+});
+
+test('SSE ask_bound binds unbound pairs and reused idle sessions before /ask resolves, and orphan tool_update renders', () => {
+  const { store } = loadClientModule().__testables;
+  const instances = [];
+  const previousEventSource = globalThis.EventSource;
+  globalThis.EventSource = class {
+    constructor(url) {
+      this.url = url;
+      instances.push(this);
+    }
+    close() {}
+  };
+
+  try {
+    seedStore(store);
+    // Simulate a prior idle session still bound to another pair before quickAsk reuses it.
+    store.boundSessionByPair.set('dsh-old:qoder', 'acp-first');
+    store.connectSse();
+    const es = instances[0];
+
+    const pair = 'dsh-new:qoder';
+    assert.equal(store.findPairByBoundSession('acp-first'), 'dsh-old:qoder');
+
+    es.onmessage({
+      data: JSON.stringify({
+        type: 'ask_bound',
+        requestKey: pair,
+        sessionId: 'acp-first',
+        adapterId: 'qoder',
+        reused: true,
+        view: {
+          session: {
+            id: 'acp-first',
+            adapterId: 'qoder',
+            status: 'running',
+            cwd: 'D:/repo',
+            updatedAt: '2026-12-14T00:00:00.000Z',
+          },
+          workspaceMode: 'inherit',
+        },
+      }),
+    });
+
+    assert.equal(
+      store.boundSessionByPair.get('dsh-old:qoder'),
+      undefined,
+      'ask_bound must clear stale pair bindings when an idle session is reused',
+    );
+    assert.equal(store.boundSessionByPair.get(pair), 'acp-first');
+    assert.equal(store.findPairByBoundSession('acp-first'), pair);
+
+    for (const event of [
+      { type: 'thought_delta', sessionId: 'acp-first', text: '先检查文件' },
+      { type: 'tool_call', sessionId: 'acp-first', toolCallId: 'tc-1', title: 'read package.json', status: 'in_progress' },
+      { type: 'tool_update', sessionId: 'acp-first', toolCallId: 'tc-1', status: 'completed' },
+      { type: 'tool_update', sessionId: 'acp-first', toolCallId: 'tc-orphan', title: 'late tool', status: 'completed' },
+      { type: 'text_delta', sessionId: 'acp-first', text: '正在输出答案' },
+    ]) {
+      es.onmessage({
+        data: JSON.stringify({
+          type: 'turn_event',
+          sessionId: 'acp-first',
+          event,
+        }),
+      });
+    }
+
+    const msgs = store.messagesByPair.get(pair) || [];
+    assert.deepEqual(
+      msgs.map((m) => [m.role, m.text, m.status || '']),
+      [
+        ['thought', '先检查文件', ''],
+        ['tool', 'read package.json', 'completed'],
+        ['tool', 'late tool', 'completed'],
+        ['assistant', '正在输出答案', ''],
+      ],
+      'all live turn_events (including orphan tool_update) must land on the newly bound pair before /ask returns',
+    );
+  } finally {
+    globalThis.EventSource = previousEventSource;
+  }
+});
+
+test('ExecutionLog defaults to collapsed while running, expands on user toggle, and preserves user choice', () => {
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const { ExecutionLog } = moduleExports.__testables;
+
+  const entries = [
+    { id: 't1', role: 'thought', text: '分析需求与上下文', streaming: true },
+    { id: 'c1', role: 'tool', toolCallId: 'tc-1', text: 'read src/index.ts', status: 'in_progress' },
+  ];
+
+  // 1. Running log starts collapsed while surfacing the running badge on the header.
+  createdElements.length = 0;
+  hookIndex = 0;
+  hookState.length = 0;
+  ExecutionLog({ entries, failed: 0, running: true });
+  const liveRoot = findElement(createdElements, (el) => el.props.className === 'am-exec-log');
+  assert.equal(liveRoot.props['data-open'], 'false', 'running execution log must default to collapsed');
+  const liveHead = findElement(createdElements, (el) => el.props.className === 'am-exec-log-head');
+  assert.equal(liveHead.props['aria-expanded'], 'false');
+  const runningBadge = findElement(createdElements, (el) => el.props.className === 'am-exec-log-running');
+  assert.ok(runningBadge, 'collapsed running log must keep its 运行中 badge visible');
+  assert.equal(
+    findElement(createdElements, (el) => el.props.className === 'am-exec-log-body'),
+    undefined,
+    'collapsed running execution log must not mount its body until expanded',
+  );
+
+  // 2. Clicking the header expands it and renders live thinking + tool rows.
+  liveHead.props.onClick();
+  createdElements.length = 0;
+  hookIndex = 0;
+  ExecutionLog({ entries, failed: 0, running: true });
+  assert.equal(
+    findElement(createdElements, (el) => el.props.className === 'am-exec-log').props['data-open'],
+    'true',
+    'clicking the header must expand the running execution log',
+  );
+  assert.equal(
+    findElement(createdElements, (el) => el.props.className === 'am-exec-log-head').props['aria-expanded'],
+    'true',
+  );
+  const liveBody = findElement(createdElements, (el) => el.props.className === 'am-exec-log-body');
+  assert.ok(liveBody, 'expanded running execution log must mount its body');
+  const liveRows = liveBody.children
+    .filter((child) => typeof child.type === 'function')
+    .flatMap((row) => renderComponent(row.type, row.props));
+  assert.ok(
+    liveRows.some((el) => el.props.className === 'am-think-body' && textOf(el) === '分析需求与上下文'),
+    'live thought text must be visible when expanded',
+  );
+  assert.ok(
+    liveRows.some((el) => el.props.className === 'am-tool' && el.props['data-status'] === 'in_progress'),
+    'live tool call status must be visible when expanded',
+  );
+  assert.ok(
+    liveRows.some((el) => textOf(el).includes('read src/index.ts')),
+    'live tool call title must be visible when expanded',
+  );
+  // Tail thought while streaming uses the live thinking label.
+  const tailThoughtEls = renderComponent(
+    liveBody.children.find((child) => typeof child.type === 'function').type,
+    { text: '继续思考', defaultOpen: true, streaming: true },
+  );
+  assert.ok(
+    tailThoughtEls.some((el) => el.props.className === 'am-think-toggle' && textOf(el) === '▾ 正在思考…'),
+    'streaming tail thought must show 正在思考… label',
+  );
+
+  // 3. Streaming in a new record keeps the user's expanded state intact; clicking again collapses it
+  // and keeps it collapsed as more records stream in and after completion.
+  createdElements.length = 0;
+  hookIndex = 0;
+  ExecutionLog({
+    entries: [...entries, { id: 'c2', role: 'tool', toolCallId: 'tc-2', text: 'grep foo', status: 'in_progress' }],
+    failed: 0,
+    running: true,
+  });
+  assert.equal(
+    findElement(createdElements, (el) => el.props.className === 'am-exec-log').props['data-open'],
+    'true',
+    'user-expanded running log must stay open as new records stream in',
+  );
+
+  findElement(createdElements, (el) => el.props.className === 'am-exec-log-head').props.onClick();
+
+  createdElements.length = 0;
+  hookIndex = 0;
+  ExecutionLog({
+    entries: [
+      ...entries,
+      { id: 'c2', role: 'tool', toolCallId: 'tc-2', text: 'grep foo', status: 'in_progress' },
+      { id: 'c3', role: 'tool', toolCallId: 'tc-3', text: 'read README.md', status: 'in_progress' },
+    ],
+    failed: 0,
+    running: true,
+  });
+  assert.equal(
+    findElement(createdElements, (el) => el.props.className === 'am-exec-log').props['data-open'],
+    'false',
+    'user-collapsed running log must stay collapsed as new records stream in',
+  );
+  assert.equal(
+    findElement(createdElements, (el) => el.props.className === 'am-exec-log-body'),
+    undefined,
+  );
+
+  createdElements.length = 0;
+  hookIndex = 0;
+  ExecutionLog({
+    entries: [
+      { id: 't1', role: 'thought', text: '分析需求与上下文', streaming: false },
+      { id: 'c1', role: 'tool', toolCallId: 'tc-1', text: 'read src/index.ts', status: 'completed' },
+    ],
+    failed: 0,
+    running: false,
+  });
+  assert.equal(
+    findElement(createdElements, (el) => el.props.className === 'am-exec-log').props['data-open'],
+    'false',
+    'collapsed log must stay collapsed after completion',
+  );
+  assert.equal(
+    findElement(createdElements, (el) => el.props.className === 'am-exec-log-body'),
+    undefined,
+  );
+});
+
+test('command popup CSS keeps command names unwrapped and truncates long descriptions', async () => {
+  const clientSource = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
+  const css = extractCssTemplate(clientSource);
+  assert.match(ruleBody(css, '.am-pop'), /overflow-x:hidden/, '.am-pop must prevent horizontal overflow');
+  assert.match(ruleBody(css, '.am-pop-item'), /min-width:0/, '.am-pop-item must allow shrinking');
+  const cmdName = ruleBody(css, '.am-pop-cmd-name');
+  assert.match(cmdName, /white-space:nowrap/, 'command names must stay single-line');
+  assert.match(cmdName, /flex:0 0 auto/, 'command names must not collapse to 1-char columns');
+  const cmdHint = ruleBody(css, '.am-pop-cmd-hint');
+  assert.match(cmdHint, /min-width:0/);
+  assert.match(cmdHint, /text-overflow:ellipsis/);
+  assert.doesNotMatch(cmdHint, /flex:none/, 'command descriptions must shrink instead of crushing names');
+});
+
+test('$ trigger matching, sigil filtering, cursor attachment, and busy interject + rewind UI', () => {
+  const mod = loadClientModule();
+  const {
+    matchDollarTrigger,
+    filterCommandsBySigil,
+    attachCursorToLatestUserMessage,
+    sliceMessagesBefore,
+    MeshComposer,
+    TranscriptView,
+  } = mod.__testables;
+
+  assert.deepEqual(matchDollarTrigger('$ego'), { query: 'ego', atOffset: 0 });
+  assert.deepEqual(matchDollarTrigger('请使用 $ego-b'), { query: 'ego-b', atOffset: 4 });
+  assert.equal(matchDollarTrigger('foo$bar'), null);
+
+  const mixed = [
+    { name: 'swarm', source: 'plugin' },
+    { name: 'compact', source: 'catalog' },
+    { name: '$ego-browser', rawName: '$ego-browser', kind: 'skill', source: 'catalog' },
+    { name: 'verify-agent-mesh', kind: 'skill', originScope: 'project', source: 'catalog' },
+  ];
+  assert.deepEqual(
+    filterCommandsBySigil(mixed, '$').map((item) => item.name),
+    ['$ego-browser', 'verify-agent-mesh'],
+  );
+  assert.equal(filterCommandsBySigil(mixed, '/').length, 4);
+
+  const msgs = [
+    { id: 'u1', role: 'user', text: 'first' },
+    { id: 'a1', role: 'assistant', text: 'reply 1' },
+    { id: 'u2', role: 'user', text: 'second' },
+  ];
+  const withCursor = attachCursorToLatestUserMessage(msgs, 'before-msg-2', { fork: {} });
+  assert.equal(withCursor?.[2].cursorId, 'before-msg-2');
+  assert.deepEqual(
+    sliceMessagesBefore(withCursor, 'u2').kept.map((m) => m.id),
+    ['u1', 'a1'],
+  );
+
+  // Transcript renders rewind action on user messages with cursorId when idle, hidden when busy
+  const idleTranscript = renderTree(TranscriptView, {
+    messages: withCursor,
+    adapterId: 'codex',
+    busy: false,
+    onRewind() {},
+  });
+  assert.equal(
+    idleTranscript.some((el) => el.type === 'button' && el.props.className === 'am-msg-action-btn'),
+    true,
+  );
+  const busyTranscript = renderTree(TranscriptView, {
+    messages: withCursor,
+    adapterId: 'codex',
+    busy: true,
+    onRewind() {},
+  });
+  assert.equal(
+    busyTranscript.some((el) => el.type === 'button' && el.props.className === 'am-msg-action-btn'),
+    false,
+  );
+
+  // Composer keeps Stop button and shows Interject button when busy with draft
+  const composerProps = {
+    sessionId: 'dsh-1',
+    adapterId: 'codex',
+    cwd: 'D:/repo',
+    queue: [],
+    busy: true,
+    supportsNativeSteering: true,
+    onSend() {},
+    onInterject() {},
+    onQueue() {},
+    onCancel() {},
+    onSteer() {},
+    onDequeue() {},
+  };
+  renderComponent(MeshComposer, composerProps);
+  hookState[1] = '请改用方案B';
+  const busyEls = rerenderComponent(MeshComposer, composerProps);
+  assert.ok(
+    findElement(busyEls, (el) => el.type === 'button' && el.props.className === 'am-interject-btn'),
+    'busy composer with draft must expose the interject button',
+  );
+  assert.ok(
+    findElement(busyEls, (el) => el.type === 'button' && el.props.className === 'am-send-circle'),
+    'busy composer must keep the stop button',
+  );
+});
+
+test('board page scrolls vertically, skill rows prevent overflow, and skills view is single-agent categorized with collapsible sync strip', async () => {
+  const source = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
+  const css = extractCssTemplate(source);
+
+  // 1. Vertical scrolling & overflow protection CSS
+  const scrollRule = ruleBody(css, '.am-board-scroll');
+  assert.match(scrollRule, /overflow-y:auto/, 'full-canvas board page must scroll vertically');
+  assert.match(scrollRule, /min-height:0/, 'board scroll container must allow shrinking in flex hosts');
+  const rowRule = ruleBody(css, '.am-skill-row');
+  assert.match(rowRule, /min-width:0/, 'skill row must allow child truncation');
+  const nameRule = ruleBody(css, '.am-skill-name');
+  assert.match(nameRule, /min-width:0/, 'skill name must allow shrinking');
+  assert.match(nameRule, /overflow:hidden/, 'skill name must clip rather than spill into adjacent columns');
+  assert.match(nameRule, /text-overflow:ellipsis/, 'skill name must ellipsize long names');
+
+  const moduleExports = loadClientModule();
+  const ctx = createFakeCtx(SESSION_SERVICES);
+  moduleExports.apply(ctx);
+  const {
+    store,
+    SkillSyncSection,
+    ProjectSkillCatalogSection,
+    classifySkillCategory,
+    groupCatalogSkills,
+    ensureSkillCatalog,
+  } = moduleExports.__testables;
+  seedStore(store);
+
+  // 2. Board page wraps .am-board inside .am-board-scroll
+  const board = ctx.slotRegistrations.find((entry) => entry.meta.name === 'main');
+  const boardEls = renderComponent(board.component, { ctx });
+  const scrollWrap = findElement(
+    boardEls,
+    (el) => typeof el.props.className === 'string' && el.props.className.includes('am-board-scroll'),
+  );
+  assert.ok(scrollWrap, 'AgentMeshBoardPage must wrap .am-board inside .am-board-scroll');
+  assert.ok(
+    findElement(boardEls, (el) => el.props.className === 'am-board'),
+    'AgentMeshBoardPage keeps .am-board container',
+  );
+
+  // 3. Pure classification & search helpers split project / global / native cleanly
+  const sampleSkills = [
+    { rawName: 'repo-only', displayName: 'repo-only', description: 'Local project helper', confidence: 'confirmed', originScope: 'project' },
+    { rawName: 'ego-browser', displayName: 'ego-browser', description: 'Shared web automation', confidence: 'confirmed', originScope: 'global' },
+    { rawName: 'forge-team:frontend-design-direction', displayName: 'forge-team:frontend-design-direction', description: 'Plugin UI skill', confidence: 'confirmed' },
+  ];
+  assert.equal(classifySkillCategory(sampleSkills[0]), 'project');
+  assert.equal(classifySkillCategory(sampleSkills[1]), 'global');
+  assert.equal(classifySkillCategory(sampleSkills[2]), 'native');
+
+  const grouped = groupCatalogSkills(sampleSkills);
+  assert.deepEqual(
+    grouped.map((g) => [g.id, g.skills.length]),
+    [['project', 1], ['global', 1], ['native', 1]],
+  );
+  const searched = groupCatalogSkills(sampleSkills, 'FORGE-TEAM');
+  assert.deepEqual(
+    searched.map((g) => g.skills.length),
+    [0, 0, 1],
+    'search query filters case-insensitively across categories',
+  );
+
+  // 4. ProjectSkillCatalogSection renders single-agent tabs & omits redundant uniform confidence tags
+  const cwd = 'D:/repo';
+  const fetcher = stubFetch(async (url) => {
+    const u = new URL(url, 'http://127.0.0.1');
+    const adapterId = u.searchParams.get('adapterId');
+    const payload =
+      adapterId === 'qoder'
+        ? {
+            adapterId: 'qoder',
+            cwd,
+            updatedAt: '2026-12-14T00:00:00.000Z',
+            advertisesCommands: true,
+            skills: sampleSkills,
+          }
+        : {
+            adapterId,
+            cwd,
+            updatedAt: '2026-12-14T00:00:00.000Z',
+            advertisesCommands: true,
+            skills: [
+              { rawName: 'mixed-a', displayName: 'mixed-a', description: 'A', confidence: 'confirmed', originScope: 'global' },
+              { rawName: 'mixed-b', displayName: 'mixed-b', description: 'B', confidence: 'expected' },
+            ],
+          };
+    return { ok: true, status: 200, async json() { return payload; } };
+  });
+  try {
+    await ensureSkillCatalog('qoder', cwd);
+    await ensureSkillCatalog('antigravity', cwd);
+    await ensureSkillCatalog('dsh', cwd);
+  } finally {
+    fetcher.restore();
+  }
+
+  const uniformEls = renderComponent(ProjectSkillCatalogSection, {});
+  const agentTabs = uniformEls.filter((el) => el.props['data-role'] === 'skill-agent-tab');
+  assert.equal(agentTabs.length, store.adapters.filter((a) => a.found && a.enabled).length);
+  const activePanels = uniformEls.filter((el) => el.props['data-role'] === 'skill-agent-panel');
+  assert.equal(activePanels.length, 1, 'only one agent skill panel is rendered at a time');
+  assert.equal(
+    uniformEls.some((el) => el.props.className === 'am-skill-adapter-grid'),
+    false,
+    'multi-column cross-agent grid must be removed',
+  );
+  const catTabs = uniformEls.filter((el) => el.props['data-role'] === 'skill-category-tab');
+  assert.deepEqual(
+    catTabs.map((el) => el.props['data-category']),
+    ['all', 'project', 'global', 'native'],
+  );
+  const uniformRows = uniformEls.filter((el) => el.props.className === 'am-skill-row');
+  assert.equal(uniformRows.length, 3);
+  assert.equal(
+    uniformRows.some((row) => row.children.some((c) => c && c.props?.className === 'am-skill-meta')),
+    false,
+    'uniform confidence must be shown once in header rather than repeated on every row',
+  );
+
+  // Switching to an agent with mixed confidence renders per-row confidence badges
+  const agyTab = agentTabs.find((el) => el.props['data-adapter'] === 'antigravity');
+  assert.ok(agyTab, 'antigravity tab exists');
+  agyTab.props.onClick();
+  const mixedEls = rerenderComponent(ProjectSkillCatalogSection, {});
+  const mixedPanel = findElement(mixedEls, (el) => el.props['data-role'] === 'skill-agent-panel');
+  assert.equal(mixedPanel.props['data-adapter'], 'antigravity');
+  const mixedRows = mixedEls.filter((el) => el.props.className === 'am-skill-row');
+  assert.equal(mixedRows.length, 2);
+  assert.equal(
+    mixedRows.every((row) => row.children.some((c) => c && c.props?.className === 'am-skill-meta')),
+    true,
+    'mixed confidence levels render per-row confidence tags',
+  );
+
+  // 5. SkillSyncSection defaults to collapsed strip while surfacing conflict alerts
+  store.skillsReport = {
+    scope: 'global',
+    sourceDir: 'C:\\Users\\test\\.agents\\skills',
+    sourceExists: true,
+    skills: [{ name: 'ego-browser' }],
+    issues: [],
+    targets: [
+      {
+        target: { id: 'dsh', label: 'DeepSeek Harness (global)', targetDir: 'C:\\Users\\test\\dsh\\skills', native: true },
+        counts: { native: 1, redundant: 0, conflict: 0, linked: 0, missing: 0 },
+        entries: [{ name: 'ego-browser', state: 'native' }],
+      },
+      {
+        target: { id: 'antigravity', label: 'Antigravity (global)', targetDir: 'C:\\Users\\test\\.gemini\\config\\skills', native: true },
+        counts: { native: 0, redundant: 0, conflict: 1, linked: 0, missing: 0 },
+        entries: [{ name: 'ego-browser', state: 'conflict', reason: '目标目录已有同名真实目录' }],
+      },
+    ],
+  };
+  const syncCollapsed = renderComponent(SkillSyncSection, {});
+  const syncToggle = findElement(syncCollapsed, (el) => el.props['data-role'] === 'skill-sync-details-toggle');
+  assert.ok(syncToggle, 'SkillSyncSection exposes expand/collapse toggle');
+  assert.equal(syncToggle.props['aria-expanded'], 'false', 'SkillSyncSection collapses details by default');
+  assert.equal(
+    syncCollapsed.some((el) => el.props['data-role'] === 'skill-sync-details'),
+    false,
+    'target entry rows are hidden while collapsed',
+  );
+  const alertBox = findElement(syncCollapsed, (el) => el.props['data-role'] === 'skill-sync-alerts');
+  assert.ok(alertBox, 'collapsed SkillSyncSection still surfaces conflict alerts');
+  assert.match(textOf(alertBox.children[0]), /Antigravity \(global\) \/ ego-browser/);
+
+  syncToggle.props.onClick();
+  const syncExpanded = rerenderComponent(SkillSyncSection, {});
+  assert.ok(
+    findElement(syncExpanded, (el) => el.props['data-role'] === 'skill-sync-details'),
+    'clicking toggle expands the detailed target breakdown',
+  );
+});
+
+test('worker focus view aligns composer layout with coordinator and exposes model & permission controls', async () => {
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const { store, SwarmMemberFocusView, ModelConfigSwitch, PermissionSwitch } = moduleExports.__testables;
+  seedStore(store);
+
+  const workerSession = {
+    session: {
+      id: 'acp-1',
+      adapterId: 'qoder',
+      status: 'idle',
+      cwd: 'D:/repo',
+      updatedAt: '2026-12-11T00:00:00.000Z',
+      models: {
+        currentModelId: '["opencode-go","deepseek-v4.1-flash"]',
+        availableModels: [
+          { modelId: '["opencode-go","deepseek-v4.1-flash"]', name: 'DeepSeek V4.1 Flash' },
+          { modelId: 'qwen-coder', name: 'Qwen Coder' },
+        ],
+      },
+      modes: {
+        currentModeId: 'default',
+        availableModes: [
+          { id: 'default', name: '默认' },
+          { id: 'plan', name: '计划' },
+        ],
+      },
+      configOptions: [
+        {
+          id: 'reasoning_effort',
+          category: 'thought_level',
+          currentValue: 'medium',
+          options: [
+            { value: 'low', name: 'Low' },
+            { value: 'medium', name: 'Medium' },
+            { value: 'high', name: 'High' },
+          ],
+        },
+      ],
+      metadata: { permissionPolicy: 'ask_user' },
+    },
+  };
+  store.sessions = [workerSession];
+  const detail = focusedSwarmDetail();
+  const worker = detail.members.find((m) => m.name === 'worker-a');
+  worker.model = '["opencode-go","deepseek-v4.1-flash"]';
+  worker.reasoningEffort = 'medium';
+  worker.permission = 'workspace_full';
+  store.swarms = [detail];
+
+  const fetcher = stubFetch((url) => {
+    if (url.endsWith('/model') || url.endsWith('/config-option') || url.endsWith('/mode') || url.endsWith('/permission-policy')) {
+      return jsonResponse({ ok: true, session: workerSession });
+    }
+    return jsonResponse({ ok: true });
+  });
+
+  try {
+    const props = {
+      member: worker,
+      members: detail.members,
+      swarmId: 'swarm_1',
+      permissionCeiling: 'workspace_full',
+      onBack() {},
+    };
+    const els = renderComponent(SwarmMemberFocusView, props);
+    assert.ok(
+      els.some((el) => el.props.className === 'am-focus-composer-bar'),
+      'worker focus composer renders top context bar like coordinator',
+    );
+    assert.ok(
+      els.some((el) => el.props.className === 'am-status-row'),
+      'worker focus renders .am-status-row below composer for aligned bottom clearance',
+    );
+    assert.equal(
+      els.some((el) => el.props.className === 'am-swarm-bar' || el.props.className === 'am-slot-row'),
+      false,
+      'worker focus never renders swarm slot bars',
+    );
+
+    const meta = findElement(els, (el) => el.props.className === 'am-focus-meta');
+    assert.ok(meta, 'focus header shows scope metadata');
+    assert.ok(
+      deepText(meta).includes('DeepSeek V4.1 Flash'),
+      `expected readable model label in header, got: ${deepText(meta)}`,
+    );
+    assert.equal(
+      deepText(meta).includes('["opencode-go"'),
+      false,
+      'raw JSON model array must not leak into focus header',
+    );
+
+    const modelSwitch = findElement(els, (el) => el.type === ModelConfigSwitch);
+    const permSwitch = findElement(els, (el) => el.type === PermissionSwitch);
+    assert.ok(modelSwitch, 'worker focus renders ModelConfigSwitch');
+    assert.ok(permSwitch, 'worker focus renders PermissionSwitch');
+    assert.equal(modelSwitch.props.disabled, false);
+    assert.equal(permSwitch.props.disabled, false);
+    assert.equal(permSwitch.props.value, 'ask_user');
+
+    await modelSwitch.props.onModelChange('qwen-coder');
+    await modelSwitch.props.onEffortChange('high');
+    await modelSwitch.props.onModeChange('plan');
+    await permSwitch.props.onChange('auto_allow');
+
+    assert.ok(fetcher.calls.some((c) => c.url === '/agent-mesh/api/sessions/acp-1/model'));
+    assert.ok(fetcher.calls.some((c) => c.url === '/agent-mesh/api/sessions/acp-1/config-option'));
+    assert.ok(fetcher.calls.some((c) => c.url === '/agent-mesh/api/sessions/acp-1/mode'));
+    assert.ok(fetcher.calls.some((c) => c.url === '/agent-mesh/api/sessions/acp-1/permission-policy'));
+
+    // Under read_only ceiling, auto_allow and ask_user must be disabled in PermissionSwitch
+    const roEls = renderComponent(SwarmMemberFocusView, {
+      ...props,
+      permissionCeiling: 'read_only',
+    });
+    const roPermSwitch = findElement(roEls, (el) => el.type === PermissionSwitch);
+    assert.deepEqual(roPermSwitch.props.disabledPolicies, ['auto_allow', 'ask_user']);
+    const permMenu = renderComponent(PermissionSwitch, roPermSwitch.props);
+    const permTrigger = findElement(permMenu, (el) => el.type === 'button' && el.props['data-permission']);
+    permTrigger.props.onClick();
+    const openPermMenu = rerenderComponent(PermissionSwitch, roPermSwitch.props);
+    const autoAllowOpt = findElement(
+      openPermMenu,
+      (el) => el.type === 'button' && el.props['data-value'] === 'auto_allow',
+    );
+    const readOnlyOpt = findElement(
+      openPermMenu,
+      (el) => el.type === 'button' && el.props['data-value'] === 'read_only',
+    );
+    assert.equal(autoAllowOpt.props.disabled, true);
+    assert.equal(readOnlyOpt.props.disabled, false);
+
+    // Killed or sessionless workers keep switches disabled
+    const killedEls = renderComponent(SwarmMemberFocusView, {
+      ...props,
+      member: { ...worker, state: 'killed' },
+    });
+    assert.equal(findElement(killedEls, (el) => el.type === ModelConfigSwitch).props.disabled, true);
+    assert.equal(findElement(killedEls, (el) => el.type === PermissionSwitch).props.disabled, true);
+
+    // Raw JSON fallback without option label still strips brackets cleanly
+    store.sessions = [];
+    const fallbackEls = renderComponent(SwarmMemberFocusView, props);
+    const fallbackMeta = findElement(fallbackEls, (el) => el.props.className === 'am-focus-meta');
+    assert.ok(deepText(fallbackMeta).includes('deepseek-v4.1-flash'), deepText(fallbackMeta));
+    assert.equal(deepText(fallbackMeta).includes('["opencode-go"'), false);
+
+    const css = extractCssTemplate(readFileSync(path.join(uiDir, 'client.js'), 'utf8'));
+    assert.equal(
+      /overflow:hidden/.test(ruleBody(css, '.am-focus-bar-left')),
+      false,
+      '.am-focus-bar-left must not clip upward model/permission popovers',
+    );
+    assert.match(ruleBody(css, '.am-mesh-focus > .am-empty-card'), /margin:auto 0/);
+    assert.match(ruleBody(css, '.am-focus-composer-bar'), /border-bottom:0\.5px solid/);
+  } finally {
+    fetcher.restore();
+  }
+});
+
+test('narrow composer compresses agent switch to logo-only and keeps worker empty-state composer bottom-anchored', () => {
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const { store, AgentSwitch, SwarmMemberFocusView } = moduleExports.__testables;
+  seedStore(store);
+  const detail = focusedSwarmDetail();
+  const workingWorker = {
+    ...detail.members.find((m) => m.name === 'worker-a'),
+    state: 'working',
+  };
+  store.sessionFeedBySessionId.set('acp-1', []);
+
+  // AgentSwitch wraps its label in .am-switch-label and keeps agent name in title for narrow logo-only mode
+  const switchEls = renderComponent(AgentSwitch, { current: 'dsh', onPick() {} });
+  const trigger = findElement(switchEls, (el) => el.type === 'button' && el.props.className === 'am-switch');
+  assert.ok(trigger, 'AgentSwitch renders trigger button');
+  assert.ok(String(trigger.props.title || '').includes('DeepSeek Harness'));
+  assert.ok(
+    findElement(switchEls, (el) => el.props.className === 'am-switch-label'),
+    'AgentSwitch wraps label in .am-switch-label so narrow @container can collapse it to logo-only',
+  );
+
+  // Worker empty state wraps .am-empty-card inside .am-focus-empty so composer remains bottom-anchored
+  const focusEls = renderComponent(SwarmMemberFocusView, {
+    member: workingWorker,
+    members: detail.members,
+    swarmId: 'swarm_1',
+    onBack() {},
+  });
+  const emptyWrap = findElement(focusEls, (el) => el.props.className === 'am-focus-empty');
+  assert.ok(emptyWrap, 'empty worker transcript must render inside .am-focus-empty flex filler');
+  assert.ok(
+    findElement(focusEls, (el) => el.props.className === 'am-empty-card'),
+    'empty state card remains present inside .am-focus-empty',
+  );
+
+  const css = extractCssTemplate(readFileSync(path.join(uiDir, 'client.js'), 'utf8'));
+  assert.match(ruleBody(css, '.am-composer'), /container-type:inline-size/);
+  assert.match(ruleBody(css, '.am-composer'), /container-name:am-composer/);
+  assert.match(ruleBody(css, '[data-role="model-switch"]'), /min-width:0/);
+  assert.match(ruleBody(css, '[data-role="model-trigger"]'), /overflow:hidden/);
+  assert.match(ruleBody(css, '.am-model-label'), /text-overflow:ellipsis/);
+  assert.match(ruleBody(css, '.am-focus-empty'), /flex:1 1 auto/);
+  assert.match(ruleBody(css, '.am-focus-composer'), /margin-top:auto/);
+  assert.ok(css.includes('@container am-composer (max-width:560px)'));
+  assert.ok(css.includes('.am-switch-label,.am-ws-label{display:none}'));
+  assert.ok(css.includes('@container am-composer (max-width:460px)'));
+  assert.ok(css.includes('.am-cfg-trigger-effort,.am-swarm-toggle-label{display:none}'));
+  assert.ok(css.includes('@container am-composer (max-width:360px)'));
+  assert.ok(css.includes('.am-perm-label'));
+});
+
+test('Markdown delegates to DSH host MarkdownText when provided and falls back cleanly with headings/lists/quotes', () => {
+  // 1. Plain function host MarkdownText
+  const calls = [];
+  function FakeHostMarkdown(props) {
+    calls.push(props);
+    return null;
+  }
+  const withFnHost = loadClientModule({ hostMarkdownText: FakeHostMarkdown });
+  const MarkdownFn = withFnHost.__testables.getMarkdown();
+  const latexSample = '## 含时薛定谔方程\n\n$$i\\hbar\\frac{\\partial\\psi}{\\partial t} = \\hat{H}\\psi$$';
+  const fnEls = renderComponent(MarkdownFn, { text: latexSample, streaming: false });
+  assert.ok(findElement(fnEls, (el) => el.props.className === 'am-md-host'));
+  assert.ok(findElement(fnEls, (el) => el.type === FakeHostMarkdown));
+  assert.equal(calls.length, 0); // createElement records element; verify props on element
+  const hostEl = findElement(fnEls, (el) => el.type === FakeHostMarkdown);
+  assert.equal(hostEl.props.text, latexSample);
+  assert.equal(hostEl.props.labels.code.copyLabel, '复制');
+
+  // 2. React.memo()-style object host MarkdownText
+  const memoHost = {
+    $$typeof: Symbol.for('react.memo'),
+    type: FakeHostMarkdown,
+    compare: null,
+  };
+  const withMemoHost = loadClientModule({ hostMarkdownText: memoHost });
+  const MarkdownMemo = withMemoHost.__testables.getMarkdown();
+  const memoEls = renderComponent(MarkdownMemo, { text: '# 标题\n\n$E=mc^2$', streaming: true });
+  assert.ok(findElement(memoEls, (el) => el.type === memoHost));
+  assert.ok(findElement(memoEls, (el) => el.props.className === 'am-stream-caret'));
+
+  // 3. Fallback parser when host MarkdownText is unavailable
+  const noHost = loadClientModule();
+  const { parseMarkdownProgress, getMarkdown } = noHost.__testables;
+  const doc = [
+    '# 主标题',
+    '',
+    '## 二级标题',
+    '',
+    '---',
+    '',
+    '- 第一项 **加粗**',
+    '- 第二项 `code`',
+    '',
+    '1. 有序一',
+    '2. 有序二',
+    '',
+    '> 引用内容',
+  ].join('\n');
+  const full = parseMarkdownProgress(doc);
+  assert.deepEqual(
+    full.blocks.map((b) => b.type),
+    ['heading', 'heading', 'hr', 'list', 'list', 'quote'],
+  );
+  assert.equal(full.blocks[0].level, 1);
+  assert.equal(full.blocks[1].level, 2);
+  assert.equal(full.blocks[3].ordered, false);
+  assert.equal(full.blocks[4].ordered, true);
+
+  let growing = null;
+  for (let end = 1; end <= doc.length; end += 4) {
+    growing = parseMarkdownProgress(doc.slice(0, end), growing);
+  }
+  growing = parseMarkdownProgress(doc, growing);
+  assert.deepEqual(
+    growing.blocks.map((b) => ({ type: b.type, key: b.key, lines: b.lines })),
+    full.blocks.map((b) => ({ type: b.type, key: b.key, lines: b.lines })),
+    'incremental fallback parse must match full parse',
+  );
+
+  const MarkdownFallback = getMarkdown();
+  const fallbackEls = renderTree(MarkdownFallback, { text: doc, streaming: false });
+  assert.ok(fallbackEls.some((el) => el.type === 'h1'));
+  assert.ok(fallbackEls.some((el) => el.type === 'h2'));
+  assert.ok(fallbackEls.some((el) => el.type === 'hr'));
+  assert.ok(fallbackEls.some((el) => el.type === 'ul'));
+  assert.ok(fallbackEls.some((el) => el.type === 'ol'));
+  assert.ok(fallbackEls.some((el) => el.type === 'blockquote'));
+
+  const css = extractCssTemplate(readFileSync(path.join(uiDir, 'client.js'), 'utf8'));
+  assert.match(ruleBody(css, '.am-md-host'), /white-space:normal/);
+});
+
+test('AgentRoster and AgentProfileCard render subscription quotas cleanly and manually refresh without toggling cards', async () => {
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const {
+    store,
+    AgentRoster,
+    AgentProfileCard,
+    quotaTone,
+    formatCompactBucketLabel,
+    formatQuotaResetCountdown,
+  } = moduleExports.__testables;
+
+  assert.equal(quotaTone(80), 'ok');
+  assert.equal(quotaTone(20), 'warn');
+  assert.equal(quotaTone(0), 'err');
+  assert.equal(
+    formatCompactBucketLabel('Gemini Models', { id: 'b1', label: '5 小时窗口', window: '5h', remainingPercent: 62, usedPercent: 38 }, true),
+    'Gemini · 5h',
+  );
+  assert.equal(
+    formatCompactBucketLabel('Codex', { id: 'b2', label: '周窗口', window: 'weekly', remainingPercent: 84, usedPercent: 16 }, false),
+    '周 窗口',
+  );
+  const baseMs = Date.parse('2026-12-14T00:00:00.000Z');
+  assert.equal(formatQuotaResetCountdown('2026-12-14T02:20:00.000Z', baseMs), '2 小时 20 分后重置');
+  assert.equal(formatQuotaResetCountdown('2026-12-16T04:00:00.000Z', baseMs), '2 天 4 小时后重置');
+  assert.equal(formatQuotaResetCountdown('2026-12-14T00:00:30.000Z', baseMs), '即将重置');
+
+  store.settings = { defaultPermissionPolicy: 'ask_user', defaultWorkspaceMode: 'inherit', defaultCwd: '', adapters: {} };
+  store.adapters = [
+    {
+      id: 'antigravity',
+      title: 'Antigravity',
+      tier: 'native-acp',
+      protocol: 'ACP v1',
+      primary: true,
+      found: true,
+      enabled: true,
+      command: 'agy',
+      args: ['acp', '--stdio'],
+      quotaSupport: 'full',
+      quota: {
+        adapterId: 'antigravity',
+        support: 'full',
+        status: 'ok',
+        plan: 'Google AI Pro',
+        source: 'agy usage --json',
+        groups: [
+          {
+            id: 'g-0',
+            name: 'Gemini Models',
+            description: 'Gemini 4 Neon / Carbon',
+            buckets: [
+              { id: 'gem-5h', label: '5 小时窗口', window: '5h', remainingPercent: 62, usedPercent: 38, resetAt: '2026-12-14T12:00:00Z' },
+            ],
+          },
+          {
+            id: 'g-1',
+            name: 'Claude and GPT models',
+            buckets: [
+              { id: '3p-w', label: '周窗口', window: 'weekly', remainingPercent: 48, usedPercent: 52 },
+            ],
+          },
+        ],
+        fetchedAt: new Date().toISOString(),
+      },
+    },
+    {
+      id: 'codex',
+      title: 'Codex',
+      tier: 'official-acp-adapter',
+      protocol: 'ACP v1',
+      primary: false,
+      found: true,
+      enabled: true,
+      command: 'codex-acp',
+      args: [],
+      quotaSupport: 'full',
+      quota: {
+        adapterId: 'codex',
+        support: 'full',
+        status: 'limited',
+        plan: 'ChatGPT Plus',
+        source: 'codex app-server',
+        groups: [
+          {
+            id: 'codex',
+            name: 'Codex',
+            buckets: [
+              { id: 'c-5h', label: '5 小时窗口', window: '5h', remainingPercent: 0, usedPercent: 100 },
+            ],
+          },
+        ],
+        credits: { hasCredits: false, unlimited: false, balance: '0' },
+        fetchedAt: new Date().toISOString(),
+      },
+    },
+    {
+      id: 'qoder',
+      title: 'Qoder CLI',
+      tier: 'native-acp',
+      protocol: 'ACP v1',
+      primary: true,
+      found: true,
+      enabled: true,
+      command: 'qoderclicn',
+      args: ['--acp'],
+      quotaSupport: 'account-only',
+      quota: {
+        adapterId: 'qoder',
+        support: 'account-only',
+        status: 'account_only',
+        plan: 'Qoder Teams',
+        source: 'qoderclicn status -o json',
+        note: '官方 CLI 暂未提供独立只读额度接口，可在 Qoder 会话中输入 /usage 查看积分。',
+        groups: [],
+        fetchedAt: new Date().toISOString(),
+      },
+    },
+    {
+      id: 'dsh',
+      title: 'DeepSeek Harness',
+      tier: 'native-acp',
+      protocol: 'ACP v1',
+      primary: true,
+      found: true,
+      enabled: true,
+      command: 'dsh',
+      args: [],
+      quotaSupport: 'unsupported',
+    },
+  ];
+
+  const rosterTree = renderTree(AgentRoster, {});
+  assert.ok(rosterTree.some((el) => el.props.className === 'am-quota-plan' && textOf(el) === 'Google AI Pro'));
+  assert.ok(rosterTree.some((el) => el.props.className === 'am-quota-plan' && textOf(el) === 'ChatGPT Plus'));
+  assert.ok(rosterTree.some((el) => el.props.className === 'am-quota-plan' && textOf(el) === 'Qoder Teams'));
+  assert.ok(rosterTree.some((el) => el.props.className === 'am-quota-note' && textOf(el).includes('暂不支持只读查询')));
+
+  // Unsupported adapter card (dsh) must omit per-card refresh button; supported cards (agy/codex/qoder) keep it.
+  const refreshCardBtns = rosterTree.filter(
+    (el) => el.type === 'button' && textOf(el).trim() === '刷新额度',
+  );
+  // 3 supported cards + 1 expanded AgentProfileCard detail header (antigravity selected by default)
+  assert.equal(refreshCardBtns.length, 4);
+
+  const batchBtn = findElement(
+    rosterTree,
+    (el) => el.type === 'button' && textOf(el).trim() === '刷新全部额度',
+  );
+  assert.ok(batchBtn, 'AgentRoster toolbar must render 刷新全部额度 button');
+
+  const profileTree = renderTree(AgentProfileCard, { adapter: store.adapters[1] });
+  assert.ok(profileTree.some((el) => el.props.className === 'am-quota-detail'));
+  assert.ok(profileTree.some((el) => el.props.className === 'am-quota-credits' && textOf(el).includes('无额外 Credits')));
+
+  let stopped = false;
+  const fetcher = stubFetch((url) => {
+    if (url.includes('/quota/refresh')) {
+      return jsonResponse({
+        quota: store.adapters[0].quota,
+        adapters: store.adapters,
+      });
+    }
+    return jsonResponse({});
+  });
+  try {
+    refreshCardBtns[0].props.onClick({
+      stopPropagation() {
+        stopped = true;
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(stopped, true, 'clicking per-card refresh must stopPropagation');
+    assert.ok(
+      fetcher.calls.some((c) => c.url === '/agent-mesh/api/adapters/antigravity/quota/refresh' && c.options.method === 'POST'),
+    );
+
+    batchBtn.props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.ok(
+      fetcher.calls.some((c) => c.url === '/agent-mesh/api/adapters/quota/refresh' && c.options.method === 'POST'),
+    );
+  } finally {
+    fetcher.restore();
+  }
+});
+
+test('TranscriptView resets sticky scroll, jump pill, and busy tracking on pair switch', () => {
+  const source = readFileSync(path.join(uiDir, 'client.js'), 'utf8');
+  let loaded;
+  new Function('window', source)({ __ModuleLoader__: { load: (mod) => (loaded = mod) } });
+  const states = [];
+  const refs = [];
+  const layoutEffects = [];
+  const effects = [];
+  let sIdx = 0;
+  let rIdx = 0;
+  let lIdx = 0;
+  let eIdx = 0;
+  const statefulReact = {
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+    Fragment: 'Fragment',
+    useState: (init) => {
+      const i = sIdx++;
+      if (!(i in states)) states[i] = typeof init === 'function' ? init() : init;
+      return [states[i], (v) => { states[i] = typeof v === 'function' ? v(states[i]) : v; }];
+    },
+    useRef: (init) => {
+      const i = rIdx++;
+      if (!(i in refs)) refs[i] = { current: init === undefined ? null : init };
+      return refs[i];
+    },
+    useLayoutEffect: (fn, deps) => {
+      const i = lIdx++;
+      const prev = layoutEffects[i];
+      if (!prev || !deps || deps.some((d, k) => !Object.is(d, prev.deps?.[k]))) {
+        layoutEffects[i] = { fn, deps };
+        fn();
+      }
+    },
+    useEffect: (fn, deps) => {
+      const i = eIdx++;
+      const prev = effects[i];
+      if (!prev || !deps || deps.some((d, k) => !Object.is(d, prev.deps?.[k]))) {
+        effects[i] = { fn, deps };
+        fn();
+      }
+    },
+  };
+  const mod = loaded.factory((name) => {
+    if (name === 'react') return statefulReact;
+    if (name.startsWith('@deepseek-ai/dsh-client-ui-primitives')) return null;
+    assert.fail(`unexpected require(${name})`);
+  });
+  const { TranscriptView, turnTimers } = mod.__testables;
+  turnTimers.reset();
+
+  const scroller = { scrollTop: 100, scrollHeight: 900, clientHeight: 400 };
+  const renderPair = (pair, busy, messages) => {
+    sIdx = 0; rIdx = 0; lIdx = 0; eIdx = 0;
+    const tree = TranscriptView({ pair, adapterId: 'qoder', busy, messages });
+    // Attach scroller to bodyRef (first ref in TranscriptView).
+    refs[0].current = scroller;
+    return tree;
+  };
+
+  // 1. Mount busy pair A, simulate user scrolling away from bottom (sticky=false, showJump=true).
+  const msgsA = [{ id: 'ua', role: 'user', text: 'busy prompt' }];
+  const treeA = renderPair('chatA:qoder', true, msgsA);
+  const bodyA = treeA.children[0];
+  scroller.scrollTop = 10;
+  bodyA.props.onScroll();
+  assert.equal(states[0], true, 'scrolling up surfaces the jump-to-bottom button');
+
+  // 2. Switch to idle pair B: sticky resets, showJump clears, scrollTop snaps to scrollHeight,
+  //    and pairB must NOT inherit pairA busy->idle transition into turnTimers.
+  const msgsB = [
+    { id: 'ub', role: 'user', text: 'idle prompt' },
+    { id: 'ab', role: 'assistant', text: 'idle reply' },
+  ];
+  renderPair('chatB:qoder', false, msgsB);
+  // Run layout/effects again now that refs[0].current points to scroller.
+  sIdx = 0; rIdx = 0; lIdx = 0; eIdx = 0;
+  layoutEffects.length = 0;
+  renderPair('chatB:qoder', false, msgsB);
+  assert.equal(states[0], false, 'switching pair hides stale jump-to-bottom pill');
+  assert.equal(refs[1].current, true, 'switching pair restores sticky auto-scroll');
+  assert.equal(scroller.scrollTop, scroller.scrollHeight, 'switching pair snaps scrollTop to bottom');
+  assert.equal(
+    turnTimers.duration('chatB:qoder', 'ub'),
+    undefined,
+    'switching from busy pairA to idle pairB must not record a fake completion duration on pairB',
+  );
+  turnTimers.reset();
 });

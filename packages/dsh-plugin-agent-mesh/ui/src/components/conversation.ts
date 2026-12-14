@@ -8,22 +8,26 @@ import { store, useMeshStore } from '../store.js';
 import type { AmDomEvent, AmHostContext, AmMessageInput, AmNode, AmWorkspaceMode } from '../ui-types.js';
 import { cancelAsk, cancelSession, closeAcpSession, describeMerge, loadSessionDiff, mergeSession, setSessionConfigOption, setSessionMode, setSessionModel, setSessionPermissionPolicy } from '../api.js';
 import { asPermissionPolicy, extractCaps } from '../config.js';
-import { closeAcpSessionSafe, openRightPane, persistBinding, resolveSessionCwd, sendToExternalAgent, startConversation, steerQueuedItem } from '../actions.js';
+import { closeAcpSessionSafe, forkConversation, interjectMessage, openRightPane, persistBinding, resolveSessionCwd, rewindConversationToMessage, sendToExternalAgent, startConversation, steerQueuedItem } from '../actions.js';
 import { appCtx } from '../host.js';
 import { readComposerBar, readComposerDraft } from '../composer-draft.js';
-import type { AmMessageSegment } from '../ui-composer-types.js';
+import type { AmChatMessage, AmMessageSegment } from '../ui-composer-types.js';
+import { sessionSupportsNativeFork, sessionSupportsNativeSteering } from '../session-rewind.js';
 import { resolveSwarmSlots } from './editor.js';
 import { skillComposerCommands, useSkillCatalog } from '../skill-catalog-state.js';
 import { AgentFace, AgentMeshNavIcon, BranchIcon, displayAdapterName } from '../marks.js';
 import { SWARM_COORDINATOR } from './board.js';
 import { AgentSwitch, ModelConfigSwitch, PermissionSwitch, WorktreeToggle } from './switches.js';
 import { ErrorRow, NoticeRows, shorten, StatusPill, UsageMeter } from './common.js';
-import { ApprovalQueueRows, PlanBlock, TranscriptView } from './transcript.js';
+import { sessionPill } from './runtime-phase.js';
+import { ApprovalQueueRows, filterSessionApprovals } from './approval-card.js';
+import { PlanBlock, TranscriptView } from './transcript.js';
 import { MeshComposer } from './composer.js';
 import { RightPaneSwarm } from './swarm.js';
 import { SwarmMemberFocusView } from './swarm-focus.js';
 import { planFocusedSend } from '../swarm-focus-routing.js';
-import type { AcpPermissionPolicy, AdapterDetailView } from '../contracts.js';
+import { withBoardResults } from '../swarm-results.js';
+import type { AcpPermissionPolicy, AdapterDetailView, SwarmDetailView } from '../contracts.js';
 
 const MERGE_STRATEGIES = [
   { id: 'merge', label: 'merge' },
@@ -157,12 +161,38 @@ interface MeshConversationProps {
 }
 
 
+// An open swarm can sit idle between requests. Only member activity owns the live clock.
+function swarmProgress(detail: SwarmDetailView) {
+  const { members, swarm, board } = detail;
+  if (swarm.status === 'paused') return { running: false, label: '协同已暂停' };
+  if (swarm.status === 'closed') return { running: false, label: '协同已关闭' };
+  if (swarm.status === 'needs_attention') return { running: false, label: '协同需要处理，请查看看板' };
+  const active = members.filter((m) => ['working', 'spawning', 'queued'].includes(m.state));
+  if (active.length > 1) return { running: true, label: `${active.length} 名成员处理中` };
+  const member = active[0];
+  if (member) {
+    const action = member.state === 'spawning' ? '启动中' : member.state === 'queued' ? '排队中' : '工作中';
+    return { running: true, label: `@${member.name} ${action}` };
+  }
+  const failed = members.find((m) => m.state === 'failed');
+  if (failed) return { running: false, label: `@${failed.name} 执行失败，请查看看板` };
+  if (members.some((m) => m.state === 'proposed')) return { running: false, label: '等待审批' };
+  const coordinator = members.find((m) => m.role === 'coordinator');
+  const result = board?.[board.length - 1];
+  if (coordinator && result?.kind === 'result' && result.sender !== coordinator.name &&
+      result.seq > coordinator.deliveredSeq) {
+    return { running: false, label: `看板结果 #${result.seq} 尚未送达协调者，可发送“请汇总看板结果”` };
+  }
+  return { running: false, label: '当前无成员在执行' };
+}
+
 export function MeshConversation(props: MeshConversationProps) {
   const s = useMeshStore();
   const sessionId = props.matched?.sessionId || props.sessionId;
   const active = s.targetFor(sessionId);      const [diffOpen, setDiffOpen] = React.useState(false);
   const [splitError, setSplitError] = React.useState('');
   const [cancelling, setCancelling] = React.useState(false);
+  const [seedDraft, setSeedDraft] = React.useState<{ seq: number; text: string } | null>(null);
 
   const pair = `${sessionId}:${active}`;
   const adapter = s.adapters.find((a) => a.id === active);
@@ -179,14 +209,22 @@ export function MeshConversation(props: MeshConversationProps) {
   const swarmDraft = s.getSwarmDraft(sessionId);
   const swarmMode = Boolean(activeSwarm || swarmDraft.active);
   const [swarmBusy, setSwarmBusy] = React.useState(false);
+  const progress = activeSwarm && activeSwarm.coordinatorSessionId === boundSessionId
+    ? swarmProgress(activeSwarm) : undefined;
   const caps = extractCaps(adapter, liveView?.session);
   const isProbing = s.probingIds.has(active);
   const wsMode = s.getWorkspaceMode(sessionId);
   const busy = s.busyPairs.has(pair);
   const diffText = s.diffByPair.get(pair);
-  const messages = s.messagesByPair.get(pair) || [];
+  const history = s.messagesByPair.get(pair) || [];
+  const messages = activeSwarm && progress
+    ? withBoardResults(history, activeSwarm) : history;
   const cwd = liveView?.session?.cwd || resolveSessionCwd(appCtx, sessionId);
   const promptCaps = liveView?.session?.agentCapabilities?.promptCapabilities ?? null;
+  const supportsNativeSteering = sessionSupportsNativeSteering(liveView, adapter);
+  const supportsFork = sessionSupportsNativeFork(liveView, adapter);
+  const rewindableMessages = messages.filter((m) => m.role === 'user' && Boolean(m.cursorId));
+  const hasRewindableCursor = rewindableMessages.length > 0;
   // Catalog first (it exists before any session), live-session commands as the fallback.
   const catalog = useSkillCatalog(active, cwd || s.settings?.defaultCwd || '');
   const commands = skillComposerCommands(catalog, boundSessionId ? s.commandsBySession.get(boundSessionId) || [] : []);
@@ -197,19 +235,23 @@ export function MeshConversation(props: MeshConversationProps) {
   const pairStats = s.statsByPair.get(pair);
 
   React.useEffect(() => {
+    setSplitError('');
+  }, [sessionId]);
+
+  React.useEffect(() => {
     s.ensureProbed(active);
   }, [active]);
 
   // Opening a conversation that has nothing in memory restores its saved transcript from disk.
   React.useEffect(() => {
     s.ensureTranscript(pair);
-  }, [pair]);
+  }, [pair, s.bindings[sessionId]?.updatedAt]);
 
   React.useEffect(() => {
     if (!liveBoundSessionId && wsMode === 'inherit' && cwd) {
       s.prewarmAgent(active, cwd);
     }
-  }, [active, liveBoundSessionId, wsMode, cwd]);
+  }, [active, liveBoundSessionId, wsMode, cwd, s.settings?.interactiveWarmMode]);
 
   // Restoring a persisted focus (pane remount or DSH session switch) also pulls its history once.
   React.useEffect(() => {
@@ -294,7 +336,7 @@ export function MeshConversation(props: MeshConversationProps) {
         s.reportError(error, '切换权限策略失败');
       }
     }
-    await persistBinding(sessionId, active, { permissionPolicy: nextPolicy });
+    await persistBinding(sessionId, active, { permissionPolicy: nextPolicy, metadataOnly: Boolean(activeSwarm) });
     if (s.sseState !== 'open') await s.refreshState();
   };
 
@@ -329,8 +371,24 @@ export function MeshConversation(props: MeshConversationProps) {
     await s.setTarget(sessionId, 'dsh');
   };
 
-  const relatedApprovals = s.pendingApprovals.filter(
-    (a) => (liveBoundSessionId && a.sessionId === liveBoundSessionId) || a.adapterId === active,
+  const handleRewindMessage = async (message: AmChatMessage) => {
+    if (!message.cursorId) return;
+    const restoredText = await rewindConversationToMessage({
+      sessionKey: sessionId,
+      adapterId: active,
+      messageId: message.id,
+      cursorId: message.cursorId,
+    });
+    if (restoredText !== null) {
+      setSeedDraft((prev) => ({ seq: (prev?.seq ?? 0) + 1, text: restoredText }));
+    }
+  };
+
+  const relatedApprovals = filterSessionApprovals(
+    s.pendingApprovals,
+    liveBoundSessionId,
+    active,
+    busy,
   );
 
   /** A conversation with nothing in it keeps the composer alone in the resident composer's spot. */
@@ -372,6 +430,7 @@ export function MeshConversation(props: MeshConversationProps) {
       member: focusedWorker,
       members: activeSwarm?.members || [],
       swarmId: activeSwarm?.swarm.id || '',
+      permissionCeiling: activeSwarm?.swarm.permissionCeiling,
       onBack: () => {
         // Pure view state: no ACP call, no binding write, the coordinator session is untouched.
         s.clearSwarmFocus(sessionId);
@@ -435,8 +494,10 @@ export function MeshConversation(props: MeshConversationProps) {
           .filter((a) => a.found && a.enabled)
           .map((a) => a.id);
         const payload: AmSwarmStartInput = {
+          conversationId: sessionId,
           goal: cleanText,
           permissionCeiling: swarmDraft.permissionCeiling || 'workspace_full',
+          autonomyMode: swarmDraft.autonomyMode || 'supervised',
           allowedAdapters: readyAdapterIds,
           ...(slotsPayload.length > 0 ? { slots: slotsPayload } : {}),
           ...(liveBoundSessionId
@@ -451,32 +512,33 @@ export function MeshConversation(props: MeshConversationProps) {
               }),
         };
         s.appendMessage(pair, userMessagePayload);
+        await persistBinding(sessionId, active, {
+          title: cleanText.slice(0, 28) || displayAdapterName(active),
+          cwd: cwd || '',
+          workspaceMode: wsMode,
+          modelId: currentModelId,
+          reasoningEffort: currentEffortId,
+          modeId: currentModeId,
+          permissionPolicy: currentPermissionPolicy,
+        });
         const detail = await s.startSwarm(payload);
         if (detail?.coordinatorSessionId) {
           s.boundSessionByPair.set(pair, detail.coordinatorSessionId);
-          await persistBinding(sessionId, active, {
-            acpSessionId: detail.coordinatorSessionId,
-            title: cleanText.slice(0, 28) || displayAdapterName(active),
-            cwd: detail.swarm?.projectId || cwd || '',
-            workspaceMode: wsMode,
-            modelId: currentModelId,
-            reasoningEffort: currentEffortId,
-            modeId: currentModeId,
-            permissionPolicy: currentPermissionPolicy,
-          });
         }
         s.appendMessage(pair, {
           role: 'tool',
           text: `已启动 Swarm 协同（${(detail.members || []).length} 成员），可在右侧看板实时查看协作图、留言板与子 Agent 过程。`,
-          status: 'completed',
+          kind: 'swarm_receipt',
         });
         s.setSwarmDraft(sessionId, { active: false, slots: [] });
-        openRightPane({
-          mode: 'swarm',
-          dshSessionId: sessionId,
-          swarmId: detail.swarm.id,
-          tab: 'graph',
-        });
+        setSplitError(
+          openRightPane({
+            mode: 'swarm',
+            dshSessionId: sessionId,
+            swarmId: detail.swarm.id,
+            tab: 'graph',
+          }),
+        );
         if (s.sseState !== 'open') await s.refreshState();
         return;
       }
@@ -496,10 +558,11 @@ export function MeshConversation(props: MeshConversationProps) {
       s.appendMessage(pair, userMessagePayload);
       await s.swarmAction(activeSwarm.swarm.id, '/send', {
         body: cleanText,
+        fromConversation: true,
         mentions: plan.mentions,
         ...(focusIsCoordinator && slotsPayload.length > 0 ? { slots: slotsPayload } : {}),
       });
-      s.appendMessage(pair, { role: 'tool', text: plan.confirmation, status: 'completed' });
+      s.appendMessage(pair, { role: 'tool', text: plan.confirmation, kind: 'swarm_receipt' });
       s.setSwarmDraft(sessionId, { slots: [] });
       if (s.sseState !== 'open') await s.refreshSwarms();
     } catch (error) {
@@ -517,11 +580,12 @@ export function MeshConversation(props: MeshConversationProps) {
       onPick: pickAgent,
       onEnd: () => void closeConversation(),
     }),
+    liveBoundSessionId ? sessionPill(liveView) : null,
     h(
       'button',
       {
         type: 'button',
-        className: 'am-tool-btn',
+        className: 'am-tool-btn am-swarm-toggle',
         'data-on': String(swarmMode),
         title: activeSwarm
           ? '当前会话正在进行 Swarm 协同，点击打开右侧协同看板'
@@ -536,7 +600,8 @@ export function MeshConversation(props: MeshConversationProps) {
           if (!nextActive) exitSwarmMode();
         },
       },
-      activeSwarm ? '⚡ 协同中' : '⚡ 协同',
+      h('span', { className: 'am-swarm-toggle-icon', 'aria-hidden': true }, '⚡'),
+      h('span', { className: 'am-swarm-toggle-label' }, activeSwarm ? '协同中' : '协同'),
     ),
     h(ModelConfigSwitch, {
       caps,
@@ -595,6 +660,7 @@ export function MeshConversation(props: MeshConversationProps) {
                 s.appendMessage(pair, {
                   role: 'tool',
                   text: describeMerge(result, dryRun),
+                  kind: 'panel_notice',
                 }),
             }),
           ),
@@ -607,7 +673,10 @@ export function MeshConversation(props: MeshConversationProps) {
           h(
             'div',
             { className: 'am-swarm-strip-main' },
-            h(StatusPill, { status: activeSwarm.swarm.status }),
+            h(StatusPill, {
+              status: activeSwarm.swarm.status === 'active' && progress && !progress.running
+                ? 'waiting' : activeSwarm.swarm.status,
+            }),
             h('strong', null, shorten(activeSwarm.swarm.title || activeSwarm.swarm.goal || 'Swarm 协同', 36)),
             h(
               'span',
@@ -641,7 +710,18 @@ export function MeshConversation(props: MeshConversationProps) {
         )
       : null,
     plan.length > 0 ? h(PlanBlock, { entries: plan }) : null,
-    splitError ? h('div', { className: 'am-error-inline' }, splitError) : null,
+    splitError
+      ? h(
+          'div',
+          { className: 'am-error-inline', role: 'alert' },
+          splitError,
+          h(
+            'button',
+            { type: 'button', className: 'am-chip-x', title: '关闭', onClick: () => setSplitError('') },
+            '×',
+          ),
+        )
+      : null,
     h(NoticeRows, { notices, onDismiss: (id) => s.dismissNotice(pair, id) }),
     messages.length > 0
       ? h(TranscriptView, {
@@ -649,8 +729,21 @@ export function MeshConversation(props: MeshConversationProps) {
           adapterId: active,
           pair,
           streamScope: `chat:${pair}`,
-          lastTurnMs: pairStats?.lastMs,
-          busy: busy || swarmBusy,
+          lastTurnMs: progress ? undefined : pairStats?.lastMs,
+          busy: busy || swarmBusy || progress?.running || relatedApprovals.length > 0,
+          waitingApproval: relatedApprovals.length > 0,
+          phase:
+            relatedApprovals.length > 0
+              ? relatedApprovals.length > 1
+                ? `等待你的授权（${relatedApprovals.length} 项）`
+                : '等待你的授权'
+              : swarmBusy
+                ? '正在提交协同请求…'
+                : progress?.running
+                  ? progress.label
+                  : busy && !liveBoundSessionId ? '正在连接会话，启动进度见「活跃会话」' : undefined,
+          idleLabel: progress?.running ? undefined : progress?.label,
+          onRewind: (m) => void handleRewindMessage(m),
         })
       : h(
           'div',
@@ -679,6 +772,12 @@ export function MeshConversation(props: MeshConversationProps) {
       swarmMode,
       activeSwarm,
       swarmDraft,
+      supportsNativeSteering,
+      supportsFork,
+      hasRewindableCursor,
+      hasBoundSession: Boolean(liveBoundSessionId),
+      hasWorktree: Boolean(liveView?.worktree && liveBoundSessionId),
+      seedDraft,
       onOpenSwarmDock: () => openSwarmDock('graph'),
       onExitSwarm: exitSwarmMode,
       onSwarmSend: (text, segments) => void handleSwarmSend(text, segments),
@@ -697,6 +796,31 @@ export function MeshConversation(props: MeshConversationProps) {
           attachments,
           cwd,
         }),
+      onInterject: (text, content, attachments) =>
+        void interjectMessage({
+          sessionKey: sessionId,
+          adapterId: active,
+          prompt: text,
+          content,
+          attachments,
+          cwd,
+        }),
+      onFork: () => void forkConversation({ sessionKey: sessionId, adapterId: active, cwd }),
+      onRewindLatest: () => {
+        const latest = rewindableMessages[rewindableMessages.length - 1];
+        if (latest) void handleRewindMessage(latest);
+      },
+      onNewSession: () => void closeConversation(),
+      onShowDiff: () => {
+        if (!liveBoundSessionId) return;
+        void loadSessionDiff(liveBoundSessionId)
+          .then((text) => {
+            s.diffByPair.set(pair, text);
+            setDiffOpen(true);
+            s.notify();
+          })
+          .catch((error) => s.reportError(error, '读取 Diff 失败'));
+      },
       onQueue: (item) => s.enqueue(pair, item),
       onDequeue: (id) => s.dequeue(pair, id),
       onSteer: (id) =>

@@ -17,7 +17,9 @@ import { mcpServersSignature, sameAcpCwd, type AcpPrewarmedSession } from './poo
 import { RingBuffer } from './ring-buffer.js';
 import type {
   AcpAgentId,
+  AcpStartupStage,
   AcpDiagnosticListener,
+  AcpForkSessionResult,
   AcpLaunchSpec,
   AcpModelState,
   AcpNewSessionResult,
@@ -25,13 +27,17 @@ import type {
   AcpPermissionPolicy,
   AcpPromptTurnOptions,
   AcpPromptTurnResult,
+  AcpSessionCursor,
   AcpSetConfigOptionResult,
   AcpSetModeResult,
+  AcpSteerOptions,
+  AcpSteerResult,
   AcpUsageSnapshot,
 } from './types.js';
 
 const DEFAULT_MAX_RECENT_EVENTS = 200;
 const DEFAULT_MAX_ARCHIVED_SESSIONS = 50;
+const DEFAULT_MAX_CURSORS = 200;
 
 export type ManagedAcpSessionStatus = 'idle' | 'running' | 'closed' | 'error';
 
@@ -55,10 +61,12 @@ export interface ManagedAcpSession {
   status: ManagedAcpSessionStatus;
   agentInfo: Implementation | null;
   agentCapabilities?: AgentCapabilities;
+  initMeta?: Record<string, unknown> | null;
   modes: SessionModeState | null;
   models: AcpModelState | null;
   configOptions: SessionConfigOption[] | null;
   availableCommands?: AvailableCommand[];
+  cursors?: AcpSessionCursor[];
   usage?: AcpUsageSnapshot;
   plan?: PlanEntry[];
   recentEvents: AcpTurnEvent[];
@@ -68,6 +76,7 @@ export interface ManagedAcpSession {
 }
 
 export interface AcpSessionSpawnOptions {
+  onStartupStage?: (stage: AcpStartupStage) => void;
   cwd: string;
   permissionPolicy?: AcpPermissionPolicy;
   onPermissionRequest?: AcpPermissionDecisionHandler;
@@ -106,6 +115,7 @@ export interface AcpSetModelOptions {
 interface SessionEntry {
   conn: AcpConnection;
   info: Omit<ManagedAcpSession, 'recentEvents'>;
+  mcpServers: McpServer[];
   events: RingBuffer<AcpTurnEvent>;
   unsubTurn: () => void;
   unsubUpdate: () => void;
@@ -118,6 +128,7 @@ export class AcpSessionManager {
   private readonly sessions = new Map<string, SessionEntry>();
   private readonly closed = new Map<string, SessionEntry>();
   private readonly closing = new Map<string, Promise<void>>();
+  private readonly starting = new Map<AcpConnection, { cancelled: boolean }>();
   private readonly eventListeners = new Set<(event: ManagedSessionEvent) => void>();
   private readonly maxRecentEvents: number;
   private readonly maxArchivedSessions: number;
@@ -156,6 +167,7 @@ export class AcpSessionManager {
   private snapshot(entry: SessionEntry, includeEvents = true): ManagedAcpSession {
     return {
       ...entry.info,
+      ...(entry.info.cursors ? { cursors: entry.info.cursors.map((c) => ({ ...c })) } : {}),
       recentEvents: includeEvents ? entry.events.toArray() : [],
       ...(entry.info.metadata ? { metadata: { ...entry.info.metadata } } : {}),
     };
@@ -165,6 +177,20 @@ export class AcpSessionManager {
     entry.events.push(event);
     const timestamp = new Date().toISOString();
     entry.info.updatedAt = timestamp;
+    if (event.type === 'cursor_update') {
+      const existing = entry.info.cursors ?? [];
+      const filtered = existing.filter((item) => item.cursorId !== event.cursorId);
+      filtered.push({
+        cursorId: event.cursorId,
+        ...(event.capabilities ? { capabilities: event.capabilities } : {}),
+        ...(event.anchor !== undefined ? { anchor: event.anchor } : {}),
+        updatedAt: timestamp,
+      });
+      if (filtered.length > DEFAULT_MAX_CURSORS) {
+        filtered.splice(0, filtered.length - DEFAULT_MAX_CURSORS);
+      }
+      entry.info.cursors = filtered;
+    }
     if (live) {
       this.emit({
         type: 'turn_event',
@@ -230,8 +256,15 @@ export class AcpSessionManager {
     throw new Error(`Managed ACP session not found: ${id}`);
   }
 
-  private isClosed(entry: SessionEntry): boolean {
-    return entry.info.status === 'closed';
+  /** Terminal close and process exit win over a late response from an in-flight turn. */
+  private transition(entry: SessionEntry, status: 'idle' | 'running' | 'error'): void {
+    if (entry.info.status === 'closed' || entry.info.status === status) return;
+    if (status === 'idle' && entry.info.status !== 'running') return;
+    entry.info.status = status;
+    entry.info.updatedAt = new Date().toISOString();
+    this.emit({
+      type: 'session_status', sessionId: entry.info.id, status, timestamp: entry.info.updatedAt,
+    });
   }
 
   async spawn(spec: AcpLaunchSpec, options: AcpSessionSpawnOptions): Promise<ManagedAcpSession> {
@@ -301,6 +334,7 @@ export class AcpSessionManager {
         init = prewarmed.initialize;
         session = prewarmed.session;
       } else {
+        options.onStartupStage?.('connect');
         conn = AcpConnection.connect(spec, {
           cwd: options.cwd,
           permissionPolicy: policy,
@@ -308,11 +342,21 @@ export class AcpSessionManager {
           requestTimeoutMs: options.requestTimeoutMs,
           onDiagnostic: this.onDiagnostic,
         });
+        const startup = { cancelled: false };
+        this.starting.set(conn, startup);
+        const checkStartup = (): void => {
+          if (startup.cancelled) throw new Error('Managed ACP session startup cancelled by closeAll.');
+        };
         attachListeners(conn);
+        options.onStartupStage?.('initialize');
         init = await conn.initialize();
+        checkStartup();
+        options.onStartupStage?.(options.resumeSessionId ? 'session/load' : 'session/new');
         session = options.resumeSessionId
           ? await conn.loadSession(options.resumeSessionId, options.cwd, mcpServers)
           : await conn.newSession(options.cwd, mcpServers);
+        checkStartup();
+        this.starting.delete(conn);
       }
 
       const now = new Date().toISOString();
@@ -325,6 +369,7 @@ export class AcpSessionManager {
         status: 'idle',
         agentInfo: init.agentInfo ?? null,
         agentCapabilities: init.agentCapabilities,
+        initMeta: (init._meta as Record<string, unknown> | null | undefined) ?? null,
         modes: session.modes ?? null,
         models: session.models ?? null,
         configOptions: session.configOptions ?? null,
@@ -336,6 +381,7 @@ export class AcpSessionManager {
       const entry: SessionEntry = {
         conn,
         info,
+        mcpServers: [...mcpServers],
         events: new RingBuffer<AcpTurnEvent>(this.maxRecentEvents),
         unsubTurn,
         unsubUpdate,
@@ -357,18 +403,7 @@ export class AcpSessionManager {
       const snap = this.snapshot(entry);
       this.emit({ type: 'session_spawned', session: snap, timestamp: info.createdAt });
 
-      void conn.exited.then(() => {
-        if (entry.info.status !== 'closed') {
-          entry.info.status = 'error';
-          entry.info.updatedAt = new Date().toISOString();
-          this.emit({
-            type: 'session_status',
-            sessionId: entry.info.id,
-            status: 'error',
-            timestamp: entry.info.updatedAt,
-          });
-        }
-      });
+      void conn.exited.then(() => this.transition(entry, 'error'));
 
       return snap;
     } catch (error) {
@@ -379,6 +414,7 @@ export class AcpSessionManager {
           // Spawn already failed; the cleanup failure must not replace the spawn error.
           reportDiagnostic(this.onDiagnostic, 'session-manager.spawn-teardown', cleanupError);
         });
+        this.starting.delete(conn);
       }
       throw error;
     }
@@ -394,39 +430,16 @@ export class AcpSessionManager {
       throw new Error(`Managed ACP session is busy: ${id}`);
     }
 
-    entry.info.status = 'running';
-    entry.info.updatedAt = new Date().toISOString();
-    this.emit({
-      type: 'session_status',
-      sessionId: id,
-      status: 'running',
-      timestamp: entry.info.updatedAt,
-    });
-
+    if (options?.signal?.aborted) {
+      return { stopReason: 'cancelled', text: '', thoughts: '', toolCalls: [] };
+    }
+    this.transition(entry, 'running');
     try {
       const result = await entry.conn.promptTurn(entry.info.acpSessionId, prompt, options);
-      if (!this.isClosed(entry)) {
-        entry.info.status = 'idle';
-        entry.info.updatedAt = new Date().toISOString();
-        this.emit({
-          type: 'session_status',
-          sessionId: id,
-          status: 'idle',
-          timestamp: entry.info.updatedAt,
-        });
-      }
+      this.transition(entry, 'idle');
       return result;
     } catch (error) {
-      if (!this.isClosed(entry)) {
-        entry.info.status = 'error';
-        entry.info.updatedAt = new Date().toISOString();
-        this.emit({
-          type: 'session_status',
-          sessionId: id,
-          status: 'error',
-          timestamp: entry.info.updatedAt,
-        });
-      }
+      this.transition(entry, 'error');
       throw error;
     }
   }
@@ -435,6 +448,79 @@ export class AcpSessionManager {
     const entry = this.requireOpenEntry(id);
     await entry.conn.cancel(entry.info.acpSessionId);
     entry.info.updatedAt = new Date().toISOString();
+  }
+
+  async steer(
+    id: string,
+    prompt: string,
+    options?: AcpSteerOptions,
+  ): Promise<AcpSteerResult> {
+    const entry = this.requireOpenEntry(id);
+    return entry.conn.steer(entry.info.acpSessionId, prompt, options);
+  }
+
+  async forkSessionId(
+    id: string,
+    options?: { cursorId?: string; mcpServers?: McpServer[]; cwd?: string },
+  ): Promise<AcpForkSessionResult> {
+    const entry = this.requireOpenEntry(id);
+    if (entry.info.status === 'running') {
+      throw new Error(`Managed ACP session is busy: ${id}`);
+    }
+    return entry.conn.forkSession(
+      entry.info.acpSessionId,
+      options?.cwd ?? entry.info.cwd,
+      {
+        mcpServers: options?.mcpServers ?? entry.mcpServers,
+        ...(options?.cursorId ? { cursorId: options.cursorId } : {}),
+      },
+    );
+  }
+
+  async rewindToCursor(
+    id: string,
+    cursorId: string,
+    options?: { mcpServers?: McpServer[] },
+  ): Promise<ManagedAcpSession> {
+    const cleanCursor = cursorId.trim();
+    if (!cleanCursor) {
+      throw new Error('Rewind requires a non-empty cursorId.');
+    }
+    const entry = this.requireOpenEntry(id);
+    if (entry.info.status === 'running') {
+      throw new Error(`Managed ACP session is busy: ${id}`);
+    }
+    const oldAcpId = entry.info.acpSessionId;
+    const forked = await entry.conn.forkSession(oldAcpId, entry.info.cwd, {
+      mcpServers: options?.mcpServers ?? entry.mcpServers,
+      cursorId: cleanCursor,
+    });
+    entry.info.acpSessionId = forked.sessionId;
+    if (forked.modes !== undefined && forked.modes !== null) {
+      entry.info.modes = forked.modes;
+    }
+    if (forked.models !== undefined && forked.models !== null) {
+      entry.info.models = forked.models;
+    }
+    if (forked.configOptions !== undefined && forked.configOptions !== null) {
+      entry.info.configOptions = forked.configOptions;
+    }
+    if (entry.info.cursors) {
+      const idx = entry.info.cursors.findIndex((c) => c.cursorId === cleanCursor);
+      if (idx >= 0) {
+        entry.info.cursors = entry.info.cursors.slice(0, idx);
+      }
+    }
+    delete entry.info.plan;
+    entry.info.updatedAt = new Date().toISOString();
+    this.emit({
+      type: 'session_status',
+      sessionId: id,
+      status: entry.info.status,
+      timestamp: entry.info.updatedAt,
+    });
+    await entry.conn.closeSessionBestEffort(oldAcpId);
+    return this.snapshot(entry);
   }
 
   async setMode(id: string, modeId: string): Promise<AcpSetModeResult> {
@@ -546,21 +632,20 @@ export class AcpSessionManager {
     entry.info.updatedAt = new Date().toISOString();
     entry.unsubTurn();
     entry.unsubUpdate();
-    this.emit({
-      type: 'session_closed',
-      sessionId: id,
-      timestamp: entry.info.updatedAt,
-    });
     this.archive(entry);
-
-    const promise = (async () => {
+    const promise = Promise.resolve().then(async () => {
       try {
         await entry.conn.closeSessionBestEffort(entry.info.acpSessionId);
       } finally {
         await entry.conn.close();
       }
-    })();
+    });
     this.closing.set(id, promise);
+    this.emit({
+      type: 'session_closed',
+      sessionId: id,
+      timestamp: entry.info.updatedAt,
+    });
     try {
       await promise;
     } finally {
@@ -571,7 +656,11 @@ export class AcpSessionManager {
   async closeAll(): Promise<void> {
     const ids = [...this.sessions.keys()];
     const inFlight = [...this.closing.values()];
-    await Promise.all([...ids.map((id) => this.close(id)), ...inFlight]);
+    const startups = [...this.starting].map(([conn, startup]) => {
+      startup.cancelled = true;
+      return conn.close();
+    });
+    await Promise.all([...ids.map((id) => this.close(id)), ...inFlight, ...startups]);
   }
 
   private archive(entry: SessionEntry): void {
