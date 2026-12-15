@@ -217,7 +217,7 @@ test('English hosts see English status labels, notices and empty states with no 
   for (const text of noticeText) assert.doesNotMatch(text, CJK, `notice stack text "${text}" must be English`);
 
   const discovery = visibleStrings(renderTree(AgentDiscoveryGuide, { adapters: [] }));
-  assert.ok(discovery.includes('No local Agent CLI has been found yet.'));
+  assert.ok(discovery.includes('The agent list has not loaded yet.'));
   for (const text of discovery) assert.doesNotMatch(text, CJK, `discovery text "${text}" must be English`);
 
   const inbox = visibleStrings(
@@ -235,5 +235,5 @@ test('the same screens stay Chinese on a Chinese host', () => {
   const { STATUS_LABELS, AgentDiscoveryGuide } = clientIn('zh');
   assert.equal(STATUS_LABELS.running, '运行中');
   const discovery = visibleStrings(renderTree(AgentDiscoveryGuide, { adapters: [] }));
-  assert.ok(discovery.includes('尚未发现任何本机 Agent CLI。'));
+  assert.ok(discovery.includes('尚未收到 Agent 列表。'));
 });

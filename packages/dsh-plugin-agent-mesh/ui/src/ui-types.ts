@@ -644,6 +644,7 @@ export interface MeshStore {
   /** Notice queue, oldest first, at most MAX_TOASTS entries. */
   toasts: AmToast[];
   sseState: 'connecting' | 'open' | 'error';
+  sseIssue: 'sseHost' | 'sseOrigin' | 'sseLogin' | 'sseDenied' | 'sseService' | 'sseStream' | null;
   notifyTimer: ReturnType<typeof setTimeout> | null;
   notifyRaf: number | null;
   skillsReport?: AmSkillSyncInspectionReport | null;

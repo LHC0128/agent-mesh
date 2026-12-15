@@ -76,6 +76,7 @@ export interface ManagedAcpSession {
 }
 
 export interface AcpSessionSpawnOptions {
+  enableElicitation?: boolean;
   onStartupStage?: (stage: AcpStartupStage) => void;
   cwd: string;
   permissionPolicy?: AcpPermissionPolicy;
@@ -320,6 +321,9 @@ export class AcpSessionManager {
         if (mcpServersSignature(prewarmed.mcpServers) !== mcpServersSignature(mcpServers)) {
           throw new Error('Prewarmed entry was warmed with a different MCP server list.');
         }
+        if (prewarmed.connection.elicitationEnabled !== (options.enableElicitation === true)) {
+          throw new Error('Prewarmed entry was warmed with different elicitation capabilities.');
+        }
         // Synchronous on purpose: no notification can slip between the pool's buffer
         // and these listeners.
         const handoff = prewarmed.takeOver();
@@ -337,6 +341,7 @@ export class AcpSessionManager {
         options.onStartupStage?.('connect');
         conn = AcpConnection.connect(spec, {
           cwd: options.cwd,
+          enableElicitation: options.enableElicitation,
           permissionPolicy: policy,
           onPermissionRequest: options.onPermissionRequest,
           requestTimeoutMs: options.requestTimeoutMs,

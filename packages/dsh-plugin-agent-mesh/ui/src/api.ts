@@ -26,6 +26,7 @@ export async function apiJson<T = unknown>(url: string, options: AmHttpOptions =
       ...(options.headers || {}),
     },
   });
+  if (res.type === 'opaqueredirect') throw new ApiError(302, 'Redirect');
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new ApiError(res.status, data.error || `HTTP ${res.status}`);

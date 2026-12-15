@@ -18,6 +18,7 @@ import type { SessionMcpProvider } from './service-contracts.js';
  * user's first prompt can adopt a ready process. The service owns the pool and disposal flag;
  * this coordinator only owns slot state and the claim race. */
 export interface InteractiveWarmDeps {
+  enableElicitation(adapter: string): boolean;
   mode(): WarmMode;
   canPrewarm(adapter: string): boolean;
   changed(): void;
@@ -269,7 +270,8 @@ export class InteractiveWarmCoordinator {
       const spec = this.deps.resolveLaunchSpec(adapterId);
       if (!spec) return null;
       acquired = this.deps.pool.acquire(
-        { spec, cwd: slot.cwd, mcpServers: slot.attachments.servers }, warmed.entryId,
+        { spec, cwd: slot.cwd, mcpServers: slot.attachments.servers,
+          enableElicitation: this.deps.enableElicitation(adapterId) }, warmed.entryId,
       );
       return acquired ? { entry: acquired, attachments: slot.attachments } : null;
     } finally {

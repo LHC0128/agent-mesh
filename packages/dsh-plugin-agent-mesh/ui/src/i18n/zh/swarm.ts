@@ -357,7 +357,7 @@ export const swarm = {
   stepApproveProposal: '审批提案',
   stepRejectProposal: '驳回提案',
   stepMergePrecheck: '合并预检',
-  noActiveSwarm: '当前没有进行中的 Swarm 协同。在左侧聊天框点击「⚡ 协同」或输入 /swarm 任务目标 即可一键启动。',
+  noActiveSwarm: '当前没有进行中的 Swarm 协同。在左侧聊天框点击「协同」或输入 /swarm 任务目标 即可一键启动。',
   runningSessions: '运行中的 Agent 会话 ({count})',
   backgroundSession: '独立后台会话',
   jumpToLinkedTitle: '点击跳转到关联对话',

@@ -1,6 +1,8 @@
 import type {
   AgentCapabilities,
   AvailableCommand,
+  CreateElicitationRequest,
+  CreateElicitationResponse,
   Implementation,
   McpServer,
   PermissionOption,
@@ -35,6 +37,11 @@ export interface AcpLaunchSpec {
 }
 
 export type AcpPermissionPolicy = 'auto_allow' | 'read_only' | 'deny_all' | 'ask_user';
+
+export type AcpElicitationHandler = (
+  params: CreateElicitationRequest,
+  signal: AbortSignal,
+) => Promise<CreateElicitationResponse>;
 
 export type AcpPermissionDecisionHandler = (
   request: RequestPermissionRequest,
@@ -142,6 +149,7 @@ export interface AcpUsageSnapshot {
 
 export interface AcpPromptTurnOptions {
   signal?: AbortSignal;
+  onElicitation?: AcpElicitationHandler;
   onEvent?: AcpTurnEventListener;
   content?: AcpPromptContent[];
   /**
@@ -165,6 +173,7 @@ export interface AcpPromptTurnResult {
 
 export interface AcpConnectionOptions {
   cwd: string;
+  enableElicitation?: boolean;
   permissionPolicy?: AcpPermissionPolicy;
   onPermissionRequest?: AcpPermissionDecisionHandler;
   onSessionUpdate?: AcpSessionUpdateListener;
@@ -212,6 +221,8 @@ export interface AcpProbeReport {
 export type {
   AgentCapabilities,
   AvailableCommand,
+  CreateElicitationRequest,
+  CreateElicitationResponse,
   Implementation,
   McpServer,
   PermissionOption,

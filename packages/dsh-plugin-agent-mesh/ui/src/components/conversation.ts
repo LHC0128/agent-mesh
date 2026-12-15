@@ -10,12 +10,12 @@ import { cancelAsk, cancelSession, closeAcpSession, describeMerge, loadSessionDi
 import { asPermissionPolicy, extractCaps } from '../config.js';
 import { closeAcpSessionSafe, forkConversation, interjectMessage, openRightPane, persistBinding, resolveSessionCwd, rewindConversationToMessage, sendToExternalAgent, startConversation, steerQueuedItem } from '../actions.js';
 import { appCtx } from '../host.js';
-import { readComposerBar, readComposerDraft } from '../composer-draft.js';
+import { composerBox, readComposerBar, readComposerDraft } from '../composer-draft.js';
 import type { AmChatMessage, AmMessageSegment } from '../ui-composer-types.js';
 import { sessionSupportsNativeFork, sessionSupportsNativeSteering } from '../session-rewind.js';
 import { resolveSwarmSlots } from './editor.js';
 import { skillComposerCommands, useSkillCatalog } from '../skill-catalog-state.js';
-import { AgentFace, AgentMeshNavIcon, BranchIcon, displayAdapterName } from '../marks.js';
+import { AgentFace, AgentMeshNavIcon, BranchIcon, displayAdapterName, SwarmIcon } from '../marks.js';
 import { SWARM_COORDINATOR } from './board.js';
 import { AgentSwitch, ModelConfigSwitch, PermissionSwitch, WorktreeToggle } from './switches.js';
 import { ToastStack, NoticeRows, shorten, StatusPill, UsageMeter } from './common.js';
@@ -629,6 +629,7 @@ export function MeshConversation(props: MeshConversationProps) {
       {
         type: 'button',
         className: 'am-tool-btn am-swarm-toggle',
+        'aria-label': activeSwarm ? tr('chat.swarmOn') : tr('swarm.purposeSwarmLabel'),
         'data-on': String(swarmMode),
         title: activeSwarm
           ? tr('chat.swarmToggleActiveTitle')
@@ -643,7 +644,7 @@ export function MeshConversation(props: MeshConversationProps) {
           if (!nextActive) exitSwarmMode();
         },
       },
-      h('span', { className: 'am-swarm-toggle-icon', 'aria-hidden': true }, '⚡'),
+      h('span', { className: 'am-swarm-toggle-icon', 'aria-hidden': true }, h(SwarmIcon, {})),
       h('span', { className: 'am-swarm-toggle-label' }, activeSwarm ? tr('chat.swarmOn') : tr('swarm.purposeSwarmLabel')),
     ),
     h(ModelConfigSwitch, {
@@ -794,7 +795,7 @@ export function MeshConversation(props: MeshConversationProps) {
       : h(
           'div',
           { className: 'am-empty-state' },
-          h('span', { className: 'am-empty-face' }, h(AgentFace, { adapterId: active, size: 40 })),
+          h('span', { className: 'am-empty-face' }, h(AgentFace, { adapterId: active, size: 64 })),
           h('div', { className: 'am-empty-title' }, tr('chat.chatWith', { agent: displayAdapterName(active, adapter?.title) })),
           h(
             'div',
@@ -926,6 +927,18 @@ export function ComposerAgentSwitch(props: ComposerAgentSwitchProps) {
     ],
   );
   const blank = props.useSession ? props.useSession((snapshot) => snapshot.blank) : true;
+  const [compact, setCompact] = React.useState(false);
+  (React.useLayoutEffect ?? React.useEffect)(() => {
+    // Measure the card, not the buttons whose width changes when labels disappear.
+    const card = composerBox(rootRef.current);
+    if (!card) return;
+    const sync = () => setCompact(card.getBoundingClientRect().width <= 760);
+    sync();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(sync);
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [sessionId]);
   if (!sessionId) return null;
 
   const pickAgent = (adapterId: string, origin?: HTMLElement | null) => {
@@ -979,7 +992,7 @@ export function ComposerAgentSwitch(props: ComposerAgentSwitchProps) {
 
   return h(
     'span',
-    { className: 'am-inline-tools', ref: rootRef },
+    { className: 'am-inline-tools', ref: rootRef, 'data-compact': compact },
     h(AgentSwitch, {
       current: currentTarget,
       onPick: pickAgent,
@@ -991,9 +1004,11 @@ export function ComposerAgentSwitch(props: ComposerAgentSwitchProps) {
         type: 'button',
         className: 'am-tool-btn',
         title: tr('chat.enterSwarmTitle'),
+        'aria-label': tr('swarm.purposeSwarmLabel'),
         onClick: () => void startQuickSwarm(),
       },
-      tr('chat.swarmButton'),
+      h(SwarmIcon, {}),
+      compact ? null : tr('chat.swarmButton'),
     ),
     h(WorktreeToggle, {
       mode: wsMode,

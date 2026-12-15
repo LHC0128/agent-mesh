@@ -327,7 +327,7 @@ export function syncTakeover(): void {
     {
       name: 'conversation.composer',
       select: (owner) =>
-        owner && owner.sessionId && store.isExternal(owner.sessionId)
+        owner && !owner.pendingInteraction && owner.sessionId && store.isExternal(owner.sessionId)
           ? { sessionId: owner.sessionId }
           : null,
     },
@@ -555,13 +555,15 @@ export async function sendToExternalAgent(opts: AmSendOptions): Promise<boolean>
     ...(attachments && attachments.length ? { attachments } : {}),
   });
   // Save the prompt before the turn starts: reopening the session mid-turn must not lose it.
-  void persistBinding(sessionKey, adapterId);
+  const bindingReady = persistBinding(sessionKey, adapterId);
 
   const firstTitle = prompt.replace(/\s+/g, ' ').trim().slice(0, 28) || displayAdapterName(adapterId);
   const startedAt = Date.now();
   let replyChars = 0;
 
   try {
+    // The host verifies the binding before offering native questions, including on turn one.
+    await bindingReady;
     const data = await apiJson<AmAskResponse>('/agent-mesh/api/ask', {
       method: 'POST',
       body: JSON.stringify({
@@ -569,6 +571,7 @@ export async function sendToExternalAgent(opts: AmSendOptions): Promise<boolean>
         prompt,
         ...(content && content.length ? { content } : {}),
         cwd: cwd || undefined,
+        dshSessionId: sessionKey === '__hero__' ? undefined : sessionKey,
         sessionId: boundSessionId || undefined,
         workspaceMode: boundSessionId ? undefined : wsMode,
         modelId: modelId || undefined,

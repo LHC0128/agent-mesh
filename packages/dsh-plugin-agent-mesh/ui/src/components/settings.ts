@@ -39,7 +39,7 @@ export function WorkspaceRowLeading(props: WorkspaceRowLeadingProps) {
   return h(
     'span',
     { className: 'am-row-logo', title: displayAdapterName(adapterId) },
-    h(AgentLogo, { adapterId, size: 14 }),
+    h(AgentLogo, { adapterId, size: 24 }),
   );
 }
 
@@ -680,7 +680,7 @@ export function ActiveSessionsSection() {
           h(
             'div',
             { className: 'am-row-main' },
-            h(AgentLogo, { adapterId: v.session.adapterId, size: 18 }),
+            h(AgentLogo, { adapterId: v.session.adapterId, size: 20 }),
             h(
               'div',
               { className: 'am-row-text' },

@@ -9,6 +9,38 @@ import { AgentMeshService, apply, name } from '../dist/index.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fakeAcpServer = path.resolve(here, '..', '..', 'acp-core', 'tests', 'fixtures', 'fake-acp-server.mjs');
 
+test('native questions follow the tool caller across ACP reuse without intercepting text or permissions', async (t) => {
+  const tools = new Map();
+  const requests = [];
+  const questions = { async ask(request) {
+    requests.push(request);
+    return { answers: [{ id: 'color', selected: [request.agent.color] }] };
+  } };
+  const service = apply({
+    get: key => key === 'userQuestions' ? questions : undefined,
+    tools: { register(tool) { tools.set(tool.name, tool); return () => tools.delete(tool.name); } },
+    on(event, listener) { if (event === 'dispose') t.after(listener); return () => {}; },
+  }, { configFile: null, customSpecs: { fake: {
+    id: 'fake', title: 'Fake', tier: 'native-acp', command: process.execPath, args: [fakeAcpServer],
+  } } });
+  const signal = AbortSignal.timeout(15000);
+  const red = { color: 'red' }, blue = { color: 'blue' };
+  const prompt = 'NEED_ELICITATION';
+  const first = await tools.get('agent_ask').execute({ adapter_id: 'fake', cwd: here, prompt,
+    permission_policy: 'deny_all' }, { signal, agent: red });
+  assert.deepEqual(first.turn._meta.answer, { action: 'accept', content: { color: 'red' } });
+  const send = (prompt, agent) => tools.get('agent_send').execute({ session_id: first.sessionId, prompt }, { signal, agent });
+  assert.deepEqual((await send(prompt, blue))._meta.answer, { action: 'accept', content: { color: 'blue' } });
+  assert.deepEqual((await send(prompt))._meta.answer, { action: 'cancel' });
+  await send('Which color?', red);
+  await send('NEED_PERMISSION_WRITE', red);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].agent, red);
+  assert.equal(requests[1].agent, blue);
+  assert.match(requests[0].questions[0].header, /^fake · /);
+  assert.equal(service.listPendingApprovals().length, 0);
+});
+
 test('Cordis plugin scaffold attaches agentMesh and disposes cleanly', async () => {
   assert.equal(name, 'agent-mesh');
   const disposers = [];

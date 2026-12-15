@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { answerForm } from './question-form.js';
 import {
   AcpSessionManager,
   AcpWarmPool,
@@ -146,7 +147,7 @@ export class AgentMeshService {
   private disposed = false;
   private disposal?: Promise<void>;
 
-  constructor(readonly config: AgentMeshPluginConfig = {}) {
+  constructor(readonly config: AgentMeshPluginConfig = {}, private readonly questions = false) {
     this.warmPool = new AcpWarmPool({
       maxTotal: config.warmPoolLimits?.maxTotal ?? DEFAULT_MESH_WARM_POOL_MAX_TOTAL,
       ...(config.warmPoolLimits?.maxPerAdapter !== undefined
@@ -203,6 +204,7 @@ export class AgentMeshService {
       this.emitEvent(event);
     });
     this.interactiveWarm = new InteractiveWarmCoordinator({
+      enableElicitation: id => this.questions && id !== 'dsh',
       mode: () => this.settings.interactiveWarmMode,
       canPrewarm: (adapter) => this.scheduler.canPrewarm(adapter),
       changed: () => this.scheduler.changed(),
@@ -218,6 +220,7 @@ export class AgentMeshService {
       reportCleanupFailure: (scope, error) => this.reportCleanupFailure(scope, error),
     });
     this.sessions = new SessionLifecycle({
+      enableElicitation: id => this.questions && id !== 'dsh',
       controls: this,
       sessionManager: this.sessionManager, scheduler: this.scheduler, warmPool: this.warmPool,
       interactiveWarm: this.interactiveWarm, sessionMcpProviders: this.sessionMcpProviders,
@@ -245,6 +248,7 @@ export class AgentMeshService {
       reportCleanupFailure: (scope, error) => this.reportCleanupFailure(scope, error),
     });
     this.asks = new QuickAsks({
+      send: (id, prompt, options) => this.send(id, prompt, options),
       controls: this,
       sessions: this.sessions, manager: this.sessionManager, settings: () => this.settings,
       setPolicy: (id, policy) => this.setPermissionPolicy(id, policy),
@@ -496,7 +500,8 @@ export class AgentMeshService {
       if (evictInteractive) {
         this.evictInteractiveForCapacity(spec.id);
       }
-      return this.warmPool.warm({ spec, cwd: request.cwd, mcpServers: request.mcpServers ?? [], onStartupStage });
+      return this.warmPool.warm({ spec, cwd: request.cwd, mcpServers: request.mcpServers ?? [], onStartupStage,
+        enableElicitation: this.questions && spec.id !== 'dsh' });
     });
   }
 
@@ -523,6 +528,7 @@ export class AgentMeshService {
     const spec = this.resolveLaunchSpec(request.adapterId);
     if (!spec) return undefined;
     return this.warmPool.acquire({
+      enableElicitation: this.questions && spec.id !== 'dsh',
       spec,
       cwd: request.cwd,
       mcpServers: request.mcpServers ?? [],
@@ -653,10 +659,15 @@ export class AgentMeshService {
   async send(
     sessionId: string,
     prompt: string,
-    options?: AcpPromptTurnOptions,
+    options: AcpPromptTurnOptions & Pick<QuickAskOptions, 'askUser'> = {},
   ): Promise<AcpPromptTurnResult> {
     this.assertNotDisposed();
-    return this.sessionManager.send(sessionId, prompt, options);
+    const { askUser, ...turn } = options;
+    const adapter = askUser && this.sessionManager.get(sessionId, { includeEvents: false })?.adapterId;
+    if (askUser && adapter && adapter !== 'dsh') {
+      turn.onElicitation = (params, signal) => answerForm(params, askUser, signal, `${adapter} · ${sessionId.slice(0, 8)}`);
+    }
+    return this.sessionManager.send(sessionId, prompt, turn);
   }
 
   /**

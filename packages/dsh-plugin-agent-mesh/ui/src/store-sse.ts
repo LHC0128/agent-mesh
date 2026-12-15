@@ -11,6 +11,24 @@ import { handleQuotaSseEvent } from './quota-state.js';
 import type { SwarmDetailView } from './contracts.js';
 import { releaseSession, transcripts } from './store-transcripts.js';
 import { tr } from './i18n/index.js';
+import { apiJson, ApiError } from './api.js';
+
+// EventSource hides HTTP status. Probe the same API guard once per interruption.
+async function diagnoseLink() {
+  try {
+    const state = await apiJson<AmStateSnapshot>('/agent-mesh/api/state?lite=1', {
+      redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(8000),
+    });
+    return Array.isArray(state?.adapters) ? 'sseStream' : 'sseService';
+  } catch (error) {
+    if (!(error instanceof ApiError)) return 'sseService';
+    if (error.status === 401 || (error.status >= 300 && error.status < 400)) return 'sseLogin';
+    if (error.status !== 403) return 'sseService';
+    if (/untrusted host/i.test(error.message)) return 'sseHost';
+    if (/cross-origin|origin does not match/i.test(error.message)) return 'sseOrigin';
+    return 'sseDenied';
+  }
+}
 
 export const sseSlice = {
   connectSse() {
@@ -18,14 +36,31 @@ export const sseSlice = {
     const es = new EventSource('/agent-mesh/api/events?lite=1');
     this.es = es;
     this.sseState = 'connecting';
+    this.sseIssue = null;
+    let generation = 0;
     es.onopen = () => {
+      if (this.es !== es) return;
+      generation++;
+      this.sseIssue = null;
       this.sseState = 'open';
       this.scheduleNotify();
     };
-    es.onerror = () => {
-      // EventSource reconnects on its own; the indicator shows the gap and hides on reopen.
-      if (this.sseState === 'error') return;
+    es.onerror = async () => {
+      if (this.es !== es) return;
+      const closed = es.readyState === 2; // EventSource.CLOSED
+      if (this.sseState === 'error' && (!closed || this.sseIssue)) return;
+      const attempt = ++generation;
       this.sseState = 'error';
+      this.sseIssue = closed ? 'sseStream' : null;
+      this.notify();
+      await Promise.resolve();
+      if (this.es !== es || attempt !== generation) return;
+      const issue = await diagnoseLink();
+      if (this.es !== es || attempt !== generation) return;
+      if (!closed && (issue === 'sseStream' || issue === 'sseService')) return;
+      es.close();
+      this.es = null;
+      this.sseIssue = issue;
       this.notify();
     };
     es.onmessage = (msg) => {

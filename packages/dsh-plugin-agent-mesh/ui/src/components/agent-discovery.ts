@@ -101,7 +101,7 @@ export function AgentDiscoveryGuide(props: { adapters: AdapterDetailView[] }) {
           ...missing.map((adapter) => h(SupportedAgentRow, { key: adapter.id, adapter })),
         )
       : null,
-    h(ProbeHint),
+    loaded ? h(ProbeHint) : null,
   );
 }
 

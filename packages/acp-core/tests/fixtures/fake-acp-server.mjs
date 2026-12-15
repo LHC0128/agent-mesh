@@ -8,12 +8,14 @@ const rawStream = ndJsonStream(
   Readable.toWeb(process.stdin),
 );
 let clientSupportsCursors = false;
+let elicitationCapabilities;
 const stream = {
   readable: rawStream.readable.pipeThrough(
     new TransformStream({
       transform(message, controller) {
         if (message && message.method === 'initialize') {
           clientSupportsCursors = Boolean(message.params?.clientCapabilities?.session?.cursors);
+          elicitationCapabilities = message.params?.clientCapabilities?.elicitation;
         }
         if (message && message.method === 'session/fork' && message.params?.cursorId) {
           message.params._meta = {
@@ -279,6 +281,23 @@ new AgentSideConnection(
       const promptText = textBlock && 'text' in textBlock ? textBlock.text : '';
       const state = sessions.get(params.sessionId);
       const modePrefix = state ? `[mode:${state.modes.currentModeId}]` : '';
+
+      if (promptText.includes('NEED_ELICITATION')) {
+        const scope = promptText.includes('REQUEST_SCOPE')
+          ? { requestId: 42 }
+          : { sessionId: promptText.includes('OTHER_SESSION') ? 'foreign' : params.sessionId };
+        const answer = await conn.createElicitation({
+          ...scope,
+          mode: 'form',
+          message: 'Choose a color',
+          requestedSchema: {
+            type: 'object',
+            properties: { color: { type: 'string', enum: ['blue', 'red'] } },
+            required: ['color'],
+          },
+        });
+        return { stopReason: 'end_turn', _meta: { answer, elicitationCapabilities } };
+      }
 
       if (promptText.includes('REPORT_BLOCKS')) {
         await conn.sessionUpdate({

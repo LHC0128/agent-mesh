@@ -359,7 +359,7 @@ export const swarm: DictShape<typeof zh> = {
   stepApproveProposal: 'Approve proposal',
   stepRejectProposal: 'Reject proposal',
   stepMergePrecheck: 'Merge preflight',
-  noActiveSwarm: 'No Swarm is in progress. Click "⚡ Swarm" in the chat box on the left, or type /swarm followed by the objective, to start one.',
+  noActiveSwarm: 'No Swarm is in progress. Click "Swarm" in the chat box on the left, or type /swarm followed by the objective, to start one.',
   runningSessions: 'Running agent sessions ({count})',
   backgroundSession: 'Independent background session',
   jumpToLinkedTitle: 'Click to jump to the linked conversation',

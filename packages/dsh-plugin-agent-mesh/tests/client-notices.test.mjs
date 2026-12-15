@@ -200,6 +200,39 @@ test('a dropped realtime link shows a small indicator that is not a dismissible 
 });
 
 
+test('SSE probes distinguish access failures, closed streams and transient outages', async () => {
+  const previous = globalThis.EventSource;
+  globalThis.EventSource = class { close() { this.closed = true; } };
+  try {
+    for (const [readyState, status, error, expected] of [
+      [0, 403, 'Untrusted Host header.', 'sseHost'],
+      [2, 403, 'Cross-origin request rejected', 'sseOrigin'],
+      [0, 403, '', 'sseDenied'],
+      [0, 401, '', 'sseLogin'],
+      [2, 0, '', 'sseLogin'],
+      [2, 503, '', 'sseService'],
+      [2, 200, '', 'sseStream'],
+      [0, 503, '', null],
+    ]) {
+      const { store } = loadClientModule();
+      const fetcher = stubFetch(() => ({
+        type: status ? 'basic' : 'opaqueredirect', status, ok: status === 200,
+        json: async () => ({ error, adapters: [] }),
+      }));
+      try {
+        store.connectSse();
+        const es = store.es;
+        es.readyState = readyState;
+        await Promise.all([es.onerror(), es.onerror()]);
+        assert.equal(fetcher.calls.length, 1);
+        assert.equal(fetcher.calls[0].options.redirect, 'manual');
+        assert.equal(store.sseIssue, expected);
+        assert.equal(Boolean(es.closed), Boolean(expected));
+      } finally { fetcher.restore(); }
+    }
+  } finally { globalThis.EventSource = previous; }
+});
+
 test('with no usable agent the roster lists the supported CLIs, re-detects and points at pnpm probe', async () => {
   const { store, AgentRoster, AgentDiscoveryGuide } = loadClientModule();
   const missing = [
@@ -241,7 +274,8 @@ test('with no usable agent the roster lists the supported CLIs, re-detects and p
 
   // Before the server answered there is no supported list to show, only the re-detect action.
   const empty = renderTree(AgentDiscoveryGuide, { adapters: [] });
-  assert.ok(empty.some((el) => el.type === 'strong' && textOf(el) === '尚未发现任何本机 Agent CLI。'));
+  assert.ok(empty.some((el) => el.type === 'strong' && textOf(el) === '尚未收到 Agent 列表。'));
+  assert.ok(!empty.some((el) => textOf(el) === 'pnpm probe'));
   assert.ok(!empty.some((el) => el.type === 'ul'));
   assert.ok(empty.some((el) => el.props['data-role'] === 'rediscover-agents'));
 });

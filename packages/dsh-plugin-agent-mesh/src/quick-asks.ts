@@ -6,6 +6,7 @@ import { applySessionPreferences, type PreferenceControls } from './session-pref
 import { ConflictError, NotFoundError } from './mesh-errors.js';
 
 interface AskDeps {
+  send: import('./service.js').AgentMeshService['send'];
   sessions: SessionLifecycle;
   manager: AcpSessionManager;
   settings(): AgentMeshSettings;
@@ -131,7 +132,9 @@ export class QuickAsks {
       this.deps.assertNotDisposed();
       const { id, adapterId } = view.session;
       this.emitAskBound(options.requestKey, id, adapterId, reused);
-      const turn = await manager.send(id, options.prompt, { signal: options.signal, content: options.content });
+      const turn = await this.deps.send(id, options.prompt, {
+        signal: options.signal, content: options.content, askUser: options.askUser,
+      });
       return { sessionId: id, adapterId, reused, cwd: view.session.cwd, workspaceMode: view.workspaceMode, turn };
     } finally {
       if (claimed) this.claimed.delete(claimed);

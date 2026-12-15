@@ -388,7 +388,7 @@ function TurnRunning(props: {
     return h(
       'div',
       { className: 'am-msg assistant', 'data-typing': 'true' },
-      h('span', { className: 'am-msg-face' }, h(AgentFace, { adapterId: props.adapterId, size: 22 })),
+      h('span', { className: 'am-msg-face' }, h(AgentFace, { adapterId: props.adapterId, size: 32 })),
       h('div', { className: 'am-msg-body' }, h(TypingDots, { label: phase, liveMs })),
     );
   }
@@ -569,7 +569,7 @@ export function TranscriptView(props: {
                           ? tr('chat.agentSegmentTitle', { label: seg.label, meta: seg.meta ? ` (${seg.meta})` : '' })
                           : tr('chat.memberSegmentTitle', { member: seg.memberName || seg.label }),
                     },
-                    h(AgentLogo, { adapterId: seg.adapterId || 'dsh', size: 13 }),
+                    h(AgentLogo, { adapterId: seg.adapterId || 'dsh', size: 16 }),
                     h('span', null, seg.label),
                     seg.meta ? h('span', { className: 'am-mention-meta' }, `· ${seg.meta}`) : null,
                   )
@@ -622,7 +622,7 @@ export function TranscriptView(props: {
         className: 'am-msg assistant',
         'data-streaming': m.streaming ? 'true' : 'false',
       },
-      h('span', { className: 'am-msg-face' }, h(AgentFace, { adapterId: m.boardSource?.adapterId ?? props.adapterId, size: 22 })),
+      h('span', { className: 'am-msg-face' }, h(AgentFace, { adapterId: m.boardSource?.adapterId ?? props.adapterId, size: 32 })),
       h(
         'div',
         { className: 'am-msg-body' },

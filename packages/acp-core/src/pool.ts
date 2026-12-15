@@ -80,6 +80,7 @@ export interface AcpWarmPoolOptions {
 }
 
 export interface AcpWarmRequest {
+  enableElicitation?: boolean;
   onStartupStage?: (stage: AcpStartupStage) => void;
   spec: AcpLaunchSpec;
   /** Real project or worktree root. Must exist and be a directory. */
@@ -224,12 +225,14 @@ function makeKey(
   spec: AcpLaunchSpec,
   cwd: string,
   mcpServers: readonly McpServer[],
+  enableElicitation: boolean,
 ): string {
   return [
     spec.id,
     normalizeAcpCwd(cwd),
     JSON.stringify([spec.command, spec.args, spec.env ?? null]),
     mcpServersSignature(mcpServers),
+    enableElicitation ? 'form' : 'none',
   ].join('\u0000');
 }
 
@@ -468,7 +471,7 @@ export class AcpWarmPool {
       spec,
       cwd,
       mcpServers,
-      makeKey(spec, cwd, mcpServers),
+      makeKey(spec, cwd, mcpServers, request.enableElicitation === true),
       this.maxBufferedNotifications,
       (handed) => this.handleHandedOff(handed),
     );
@@ -488,6 +491,7 @@ export class AcpWarmPool {
       request.onStartupStage?.('connect');
       conn = AcpConnection.connect(spec, {
         cwd,
+        enableElicitation: request.enableElicitation,
         permissionPolicy: this.permissionPolicy,
         requestTimeoutMs: this.requestTimeoutMs,
         onDiagnostic: this.onDiagnostic,
@@ -578,7 +582,7 @@ export class AcpWarmPool {
     const { spec } = request;
     const cwd = assertRealCwd(request.cwd);
     const mcpServers = request.mcpServers ?? [];
-    const key = makeKey(spec, cwd, mcpServers);
+    const key = makeKey(spec, cwd, mcpServers, request.enableElicitation === true);
 
     let chosen: WarmEntry | undefined;
     for (const id of this.byKey.get(key) ?? []) {

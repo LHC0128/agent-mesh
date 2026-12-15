@@ -48,6 +48,7 @@ export function WorktreeToggle(props: {
         type: 'button',
         className: 'am-tool-btn',
         'data-role': 'ws-toggle',
+        'aria-label': on ? tr('chat.wsIsolatedTitle') : tr('chat.wsInheritTitle'),
         'data-on': String(on),
         title: on
           ? tr('chat.wsIsolatedHint')
@@ -543,10 +544,11 @@ export function AgentSwitch(props: AgentSwitchProps) {
       {
         type: 'button',
         className: 'am-switch',
+        'aria-label': displayAdapterName(current),
         title: tr('chat.switchAgentTitle', { agent: displayAdapterName(current) }),
         onClick: () => setOpen((v) => !v),
       },
-      h(AgentFace, { adapterId: current, size: 16 }),
+      h(AgentFace, { adapterId: current, size: 28 }),
       h('span', { className: 'am-switch-label' }, displayAdapterName(current)),
       h('span', { className: 'am-switch-caret' }, '▾'),
     ),
@@ -568,7 +570,7 @@ export function AgentSwitch(props: AgentSwitchProps) {
                   props.onPick(opt.id, wrapRef.current);
                 },
               },
-              h(AgentFace, { adapterId: opt.id, size: 18 }),
+              h(AgentFace, { adapterId: opt.id, size: 32 }),
               h('span', { className: 'am-menu-label' }, opt.title),
               current === opt.id ? h('span', { className: 'am-menu-check', 'aria-hidden': true }, '✓') : null,
             ),

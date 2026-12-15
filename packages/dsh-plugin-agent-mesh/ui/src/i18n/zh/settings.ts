@@ -18,7 +18,7 @@ export const settings = {
   discoveryCommandTitle: '检测时查找的命令',
   discoveryAria: 'Agent CLI 检测指引',
   discoveryNoneUsable: '本机尚未检测到可用的 Agent CLI。',
-  discoveryNoneFound: '尚未发现任何本机 Agent CLI。',
+  discoveryNoneFound: '尚未收到 Agent 列表。',
   discoveryInstallHint: '安装下列任一 CLI（或提示中的官方 ACP 适配器）后点击「重新检测」。已安装却未被识别时，点击下方卡片的「配置」，在「高级设置与启动路径」里指定可执行文件。',
   discoveryNoList: '本地服务还没有返回支持的 Agent 列表：可能仍在启动，或读取失败（见上方提示）。',
   supportedAgentsAria: '支持的 Agent',

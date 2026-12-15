@@ -6,14 +6,15 @@ import path from 'node:path';
 import test from 'node:test';
 import { apply } from '../dist/index.js';
 
-function createFakeWebHost() {
+function createFakeWebHost(peer, get) {
   const prefixes = new Map();
   const disposers = [];
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     for (const [prefix, route] of prefixes) {
       if (url.pathname.startsWith(prefix)) {
-        await route.handler(req, res);
+        assert.equal(route.auth, 'required');
+        await route.handler(req, res, peer);
         return;
       }
     }
@@ -33,7 +34,7 @@ function createFakeWebHost() {
       return () => {};
     },
     inject(deps, cb) {
-      if (deps.includes('webServer')) cb({ webServer, on: ctx.on });
+      if (deps.includes('webServer')) cb({ webServer, on: ctx.on, get });
       return () => {};
     },
   };
@@ -68,10 +69,10 @@ function request(port, method, pathname, { headers = {}, body } = {}) {
   });
 }
 
-async function withPanel(run) {
+async function withPanel(run, { peer, trustedHosts, get } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-guard-'));
-  const { server, ctx, disposers } = createFakeWebHost();
-  const service = apply(ctx, { configFile: null, swarmDir: path.join(root, 'swarms') });
+  const { server, ctx, disposers } = createFakeWebHost(peer, get);
+  const service = apply(ctx, { trustedHosts, configFile: null, swarmDir: path.join(root, 'swarms') });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = server.address().port;
   try {
@@ -83,6 +84,88 @@ async function withPanel(run) {
     await fs.rm(root, { recursive: true, force: true });
   }
 }
+
+test('native questions require an admitted owner, matching binding and exact live DSH agent', async () => {
+  const controller = new AbortController();
+  const peer = { signal: controller.signal, principal: { kind: 'reader' } };
+  const live = { id: 'host' };
+  let current;
+  const asked = [];
+  const services = {
+    agents: { get: (id) => id === live.id ? current : undefined },
+    userQuestions: { ask: async (request) => {
+      asked.push(request);
+      return { answers: [{ id: 'q', selected: [], custom: 'reply' }] };
+    } },
+  };
+  await withPanel(async ({ port, service }) => {
+    await service.upsertBinding('host', { adapterId: 'external', cwd: process.cwd() });
+    service.getSession = (id) => ({ session: { id, adapterId: 'external' } });
+    const turn = async (opts) => opts.askUser
+      ? await opts.askUser([{ id: 'q', question: 'Which?' }], new AbortController().signal) : [];
+    service.quickAsk = async (opts) => ({ turn: await turn(opts) });
+    service.send = async (id, prompt, opts) => ({ turn: await turn(opts) });
+    const post = async (path, extra = {}) => {
+      const { status, json } = await request(port, 'POST', `/agent-mesh/api/${path}`, {
+        headers: { 'content-type': 'application/json', 'x-owner': 'true' },
+        body: JSON.stringify({ adapterId: 'external', prompt: 'hello', dshSessionId: 'host', ...extra }),
+      });
+      assert.equal(status, 200);
+      return json.turn;
+    };
+    current = live;
+    assert.deepEqual(await post('ask', { principal: { kind: 'owner' } }), []);
+    peer.principal.kind = 'owner';
+    current = undefined;
+    assert.deepEqual(await post('ask'), []);
+    current = { id: 'other' };
+    assert.deepEqual(await post('ask'), []);
+    current = live;
+    assert.deepEqual(await post('ask', { adapterId: 'another' }), []);
+    assert.deepEqual(await post('ask', { dshSessionId: undefined, requestKey: 'host:external' }), []);
+    assert.deepEqual(await post('ask'), [{ id: 'q', selected: [], custom: 'reply' }]);
+    await service.upsertBinding('host', { adapterId: 'external', acpSessionId: 'mesh' });
+    assert.deepEqual(await post('sessions/wrong/send'), []);
+    assert.deepEqual(await post('sessions/mesh/send'), [{ id: 'q', selected: [], custom: 'reply' }]);
+    assert.equal(asked.length, 2);
+    controller.abort();
+    for (const entry of asked) {
+      assert.equal(entry.agent, live);
+      assert.equal(entry.signal.aborted, true);
+    }
+  }, { peer, get: (key) => services[key] });
+});
+
+test('remote hosts follow DSH admission unless pinned; headers never grant access', async () => {
+  const peer = new AbortController();
+  const headers = { host: 'mesh.example:8443', origin: 'https://mesh.example:8443' };
+  const state = (port, extra) => request(port, 'GET', '/agent-mesh/api/state?lite=1', { headers: { ...headers, ...extra } });
+  await withPanel(async ({ port }) => {
+    assert.equal((await state(port, { 'x-forwarded-host': 'localhost', 'sec-fetch-site': 'same-origin' })).status, 403);
+  });
+  await withPanel(async ({ port }) => {
+    assert.equal((await state(port)).status, 403);
+  }, { peer, trustedHosts: [] });
+  await withPanel(async ({ port }) => {
+    assert.equal((await state(port)).status, 200);
+  }, { trustedHosts: ['mesh.example'] });
+  await withPanel(async ({ port }) => {
+    assert.equal((await state(port)).status, 200);
+    assert.equal((await state(port, { origin: 'https://other.example' })).status, 403);
+    assert.equal((await state(port, { 'sec-fetch-site': 'cross-site' })).status, 403);
+    assert.equal((await request(port, 'POST', '/agent-mesh/api/config', { headers })).status, 415);
+    await new Promise((resolve, reject) => {
+      const req = http.get({ host: '127.0.0.1', port, path: '/agent-mesh/api/events?lite=1', headers }, (res) => {
+        assert.equal(res.statusCode, 200);
+        assert.equal(res.headers['x-accel-buffering'], 'no');
+        res.once('data', () => peer.abort());
+        res.on('end', resolve).on('error', reject);
+      });
+      req.on('error', reject).setTimeout(3000, () => req.destroy(new Error('stream did not close')));
+    });
+    assert.equal((await state(port)).status, 401);
+  }, { peer });
+});
 
 const JSON_TYPE = { 'content-type': 'application/json' };
 const configBody = (cwd) => JSON.stringify({ defaultCwd: cwd });

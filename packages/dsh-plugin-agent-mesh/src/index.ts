@@ -41,7 +41,7 @@ function attachDisposers(
 }
 
 export function apply(ctx: CordisLikeContext, config: AgentMeshPluginConfig = {}): AgentMeshService {
-  const service = new AgentMeshService(config);
+  const service = new AgentMeshService(config, Boolean(ctx.get?.('userQuestions')));
   const swarmService = new SwarmService(service, {
     ...(config.swarmDir ? { swarmDir: config.swarmDir } : {}),
   });

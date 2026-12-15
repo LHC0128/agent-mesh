@@ -4,7 +4,7 @@
  */
 import type { AmCaretTrigger, AmMentionPillOptions, AmMentionPillUpdate, AmMentionTrigger, AmMessageSegment, AmSerializedEditor, AmSwarmDraftSlot } from '../ui-composer-types.js';
 import type { AmSwarmSlotPreference } from '../ui-models.js';
-import { displayAdapterName, MARKS } from '../marks.js';
+import { displayAdapterName, pixelMascotUrl } from '../marks.js';
 import { extractCaps, localizeOption } from '../config.js';
 import { EFFORT_LABELS } from '../theme.js';
 import type { AdapterDetailView, SwarmMemberRecord } from '../contracts.js';
@@ -106,47 +106,26 @@ export function buildSlotMetaSummary(
 }
 
 
-function createLogoDomElement(adapterId: string, size = 14): Element | null {
+function createLogoDomElement(adapterId: string, size = 20): Element | null {
   if (typeof document === 'undefined') return null;
-  const id = adapterId === 'dsh-native' ? 'dsh' : adapterId;
-  const mark = MARKS[id];
+  const mark = pixelMascotUrl(adapterId);
   if (!mark) {
     const span = document.createElement('span');
     span.className = 'am-logo-fallback';
     span.style.width = `${size}px`;
     span.style.height = `${size}px`;
     span.style.fontSize = `${Math.max(9, Math.round(size * 0.6))}px`;
-    span.textContent = String(id || '?').slice(0, 1).toUpperCase();
+    span.textContent = String(adapterId || '?').slice(0, 1).toUpperCase();
     return span;
   }
-  const SVG_NS = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('class', 'am-logo');
-  svg.setAttribute('width', String(size));
-  svg.setAttribute('height', String(size));
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('aria-hidden', 'true');
-  if (mark.image) {
-    const img = document.createElementNS(SVG_NS, 'image');
-    img.setAttribute('href', mark.image);
-    img.setAttribute('width', '24');
-    img.setAttribute('height', '24');
-    svg.appendChild(img);
-  } else if (mark.paths) {
-    for (const part of mark.paths) {
-      const p = document.createElementNS(SVG_NS, 'path');
-      p.setAttribute('d', part.d);
-      p.setAttribute('fill', part.fill);
-      svg.appendChild(p);
-    }
-  } else if (mark.d) {
-    const p = document.createElementNS(SVG_NS, 'path');
-    p.setAttribute('d', mark.d);
-    p.setAttribute('fill', mark.fill as string);
-    if (mark.evenodd) p.setAttribute('fill-rule', 'evenodd');
-    svg.appendChild(p);
-  }
-  return svg;
+  const img = document.createElement('img');
+  img.className = 'am-mascot';
+  img.dataset.portrait = adapterId;
+  img.src = mark;
+  img.width = img.height = size;
+  img.alt = '';
+  img.draggable = false;
+  return img;
 }
 
 
@@ -166,7 +145,7 @@ export function createMentionPillElement(opts: AmMentionPillOptions): HTMLElemen
       ? tr('chat.chipMemberTitle', { member: opts.memberName || opts.label })
       : tr('chat.chipAgentTitle', { label: opts.label }));
 
-  const logo = createLogoDomElement(opts.adapterId || 'dsh', 14);
+  const logo = createLogoDomElement(opts.adapterId || 'dsh');
   if (logo) span.appendChild(logo);
 
   const labelEl = document.createElement('span');

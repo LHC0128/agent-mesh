@@ -42,27 +42,20 @@ test('the member skill board invokes each skill with its CLI own sigil', () => {
 });
 
 
-test('Codex and Claude Code carry official marks into the mention pill', () => {
-  const { MARKS, AgentLogo } = loadClientModule().__testables;
-
-  // The pill used to fall back to a letter because only dsh/qoder/antigravity had artwork.
-  assert.ok(MARKS.codex?.d?.startsWith('M9.205 8.658'), 'Codex must use the OpenAI blossom');
-  assert.equal(MARKS.codex.evenodd, true, 'the blossom cutouts need the even-odd rule');
-  assert.equal(MARKS.codex.fill, 'currentColor');
-  assert.ok(MARKS.claude?.d?.startsWith('M4.709 15.955'), 'Claude Code must use the Claude starburst');
-  assert.equal(MARKS.claude.fill, '#D97757');
-
-  const codexSvg = renderTree(AgentLogo, { adapterId: 'codex', size: 14 }).find((el) => el.type === 'svg');
-  assert.ok(codexSvg, 'a known adapter must render its svg mark');
-  const codexPath = codexSvg.children.find((child) => child && child.type === 'path');
-  assert.ok(codexPath, 'the mark must carry its official path');
-  assert.equal(codexPath.props.fillRule, 'evenodd');
-
-  const claudePath = renderTree(AgentLogo, { adapterId: 'claude', size: 14 }).find((el) => el.type === 'path');
-  assert.ok(claudePath, 'Claude Code must render a real path, not the letter fallback');
-  assert.equal(claudePath.props.fill, '#D97757');
+test('every built-in agent uses its original 64px portrait at every display size', () => {
+  const { AgentLogo } = loadClientModule().__testables;
+  const files = { dsh: 'DeepSeek', 'dsh-native': 'DeepSeek', claude: 'Claude', codex: 'Codex', qoder: 'Qoder', antigravity: 'Antigravity', minimax: 'MiniMax' };
+  for (const [adapterId, name] of Object.entries(files)) {
+    const png = readFileSync(path.join(uiDir, 'src', 'portraits', `${name}.png`));
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [64, 64]);
+    for (const size of [14, 16, 18, 20, 24, 28, 32, 40, 48, 64]) {
+      const img = renderTree(AgentLogo, { adapterId, size }).find((el) => el.type === 'img');
+      assert.equal(img.props.src, `data:image/png;base64,${png.toString('base64')}`, `${adapterId}:${size}`);
+      assert.equal(img.props.width, size);
+      assert.equal(img.props.height, size);
+    }
+  }
 });
-
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const uiDir = path.resolve(here, '..', 'ui');
@@ -169,6 +162,14 @@ function renderTree(component, props) {
 
 function textOf(element) {
   return element.children.filter((child) => typeof child === 'string').join('');
+}
+
+function hasSwarmLabelAndIcon(el) {
+  if (textOf(el) !== '协同') return false;
+  const icon = el.children[0];
+  if (typeof icon?.type !== 'function') return false;
+  const svg = icon.type(icon.props);
+  return svg.type === 'svg' && svg.children.filter((child) => child.type === 'circle').length === 3;
 }
 
 function stubFetch(handler) {
@@ -1867,7 +1868,7 @@ test('quick Swarm from native DSH keeps DSH as coordinator instead of forcing An
     });
     const quickBtn = findElement(
       elements,
-      (el) => el.type === 'button' && textOf(el).includes('⚡ 协同'),
+      (el) => el.type === 'button' && hasSwarmLabelAndIcon(el),
     );
     assert.ok(quickBtn, 'ComposerAgentSwitch must render the quick Swarm button');
 
@@ -2088,7 +2089,7 @@ test('DSH-native styling, right sidebar Swarm dock, and unified Model/Permission
     'native composer controls must be wrapped in .am-inline-tools for unified DSH typography',
   );
   assert.ok(
-    nativeBar.some((el) => el.props.className === 'am-tool-btn' && textOf(el).includes('⚡ 协同')),
+    nativeBar.some((el) => el.props.className === 'am-tool-btn' && hasSwarmLabelAndIcon(el)),
     'quick Swarm button in native composer must use DSH ghost .am-tool-btn',
   );
 
@@ -6895,10 +6896,11 @@ test('narrow composer compresses agent switch to logo-only and keeps worker empt
   assert.match(ruleBody(css, '.am-model-label'), /text-overflow:ellipsis/);
   assert.match(ruleBody(css, '.am-focus-empty'), /flex:1 1 auto/);
   assert.match(ruleBody(css, '.am-focus-composer'), /margin-top:auto/);
+  assert.match(css, /\.am-inline-tools\[data-compact="true"\] :is\(.am-switch-label,.am-ws-label,.am-switch-caret\)\{display:none\}/);
+  assert.ok(css.includes('@container am-composer (max-width:760px){.am-bar :is(.am-switch-label,.am-ws-label,.am-swarm-toggle-label,'));
   assert.ok(css.includes('@container am-composer (max-width:560px)'));
-  assert.ok(css.includes('.am-switch-label,.am-ws-label{display:none}'));
   assert.ok(css.includes('@container am-composer (max-width:460px)'));
-  assert.ok(css.includes('.am-cfg-trigger-effort,.am-swarm-toggle-label{display:none}'));
+  assert.ok(css.includes('.am-cfg-trigger-effort{display:none}'));
   assert.ok(css.includes('@container am-composer (max-width:360px)'));
   assert.ok(css.includes('.am-perm-label'));
 });

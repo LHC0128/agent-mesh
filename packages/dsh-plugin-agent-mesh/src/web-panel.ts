@@ -33,6 +33,7 @@ import {
   sendStatic,
 } from './web-http.js';
 import { createApiHandler, type ApiRequest, type ApiRoute } from './web-router.js';
+import { panelQuestions } from './web-questions.js';
 import { buildSwarmRoutes } from './web-swarm-routes.js';
 
 const SSE_HEARTBEAT_MS = 25_000;
@@ -280,7 +281,7 @@ export function registerDshWebPanel(
    * `/ask` streams: the headers go out before the turn runs and a newline keeps the connection
    * alive (see ASK_HEARTBEAT_MS); the result or the failure is the body the client unwraps.
    */
-  const handleAsk = async ({ req, res }: ApiRequest): Promise<void> => {
+  const handleAsk = async ({ req, res, ownerSignal }: ApiRequest): Promise<void> => {
     const body = await readJsonBody(req);
     const adapterId = requiredString(body, 'adapterId');
     const content = parsePromptContent(body);
@@ -349,6 +350,7 @@ export function registerDshWebPanel(
         reuseSession: typeof body.reuseSession === 'boolean' ? body.reuseSession : true,
         requestKey: optionalString(body, 'requestKey'),
         signal: abandon.signal,
+        ...panelQuestions(ctx, service, ownerSignal, body, attentionSessionId, adapterId, abandon.signal),
       });
       // The main composer path (the operator's real input box) reaches /ask, so a message
       // sent into a member conversation must auto-resolve that member's blockers here too.
@@ -369,8 +371,9 @@ export function registerDshWebPanel(
     }
   };
 
-  const handleEvents = ({ req, res, url }: ApiRequest): void => {
+  const handleEvents = ({ req, res, url, peerSignal }: ApiRequest): void => {
     res.writeHead(200, {
+      'x-accel-buffering': 'no',
       'content-type': 'text/event-stream; charset=utf-8',
       'cache-control': 'no-store',
       connection: 'keep-alive',
@@ -406,6 +409,7 @@ export function registerDshWebPanel(
         if (cleaned) return;
         cleaned = true;
         clearInterval(heartbeat);
+        peerSignal?.removeEventListener('abort', entry.cleanup);
         sseClients.delete(entry);
         stopBroadcasterIfIdle();
         if (!res.writableEnded && !res.destroyed) {
@@ -418,6 +422,8 @@ export function registerDshWebPanel(
     ensureBroadcaster();
     req.on('close', entry.cleanup);
     res.on('close', entry.cleanup);
+    peerSignal?.addEventListener('abort', entry.cleanup, { once: true });
+    if (peerSignal?.aborted) entry.cleanup();
   };
 
   /** Pattern for `/agent-mesh/api/sessions/:id<suffix>`; the id is params[0]. */
@@ -670,14 +676,16 @@ export function registerDshWebPanel(
     {
       method: 'POST',
       path: sessionPath('/send'),
-      handler: async ({ req, res, params: [sessionId] }) => {
+      handler: async ({ req, res, params: [sessionId], ownerSignal }) => {
         const body = await readJsonBody(req);
         const content = parsePromptContent(body);
         const prompt = readPromptText(body, content);
         const attentionCutoff = swarmService
           ? swarmService.attentionCutoffForSession(sessionId)
           : 0;
-        const turn = await service.send(sessionId, prompt, { content });
+        const turn = await service.send(sessionId, prompt, {
+          content, ...panelQuestions(ctx, service, ownerSignal, body, sessionId),
+        });
         await resolveSessionAttention(sessionId, attentionCutoff);
         sendJson(res, 200, turn);
       },
@@ -908,9 +916,11 @@ export function registerDshWebPanel(
     ctx.webServer.register({
       kind: 'prefix',
       path: '/agent-mesh/api',
+      auth: 'required',
       handler: createApiHandler({
         routes,
         trustedHosts,
+        followHost: config.trustedHosts === undefined,
         onUntypedError: (message) => ctx.logger?.warn?.('[agent-mesh] web API error:', message),
       }),
     }),

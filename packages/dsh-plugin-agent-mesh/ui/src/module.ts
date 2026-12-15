@@ -47,7 +47,7 @@ import { store } from './store.js';
 import { trimTranscriptMessages } from './turn-tool-events.js';
 import { buildHistoryFeed } from './swarm-history.js';
 import { currentLang, dictionaries, hostDictionaries, normalizeLang, templateFor, tr } from './i18n/index.js';
-import { AgentLogo, MARKS, SendIcon, SendSpinnerIcon, StopIcon } from './marks.js';
+import { AgentLogo, SendIcon, SendSpinnerIcon, StopIcon } from './marks.js';
 import { MODE_LABELS, PERMISSION_POLICY_OPTIONS, STATUS_LABELS, STATUS_TONES } from './theme.js';
 import { turnTimers } from './turn-timer.js';
 import { getMarkdown, parseMarkdownProgress } from './markdown.js';
@@ -119,7 +119,6 @@ function buildTestables(): Record<string, unknown> {
     directedEdges,
     AgentSwitch,
     AgentLogo,
-    MARKS,
     SendIcon,
     StopIcon,
     SendSpinnerIcon,

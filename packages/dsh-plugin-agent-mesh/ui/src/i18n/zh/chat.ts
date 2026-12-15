@@ -193,10 +193,10 @@ export const chat = {
   submittingSwarm: '正在提交协同请求…',
   connectingSession: '正在连接会话，启动进度见「活跃会话」',
   chatWith: '与 {agent} 对话',
-  heroHint: '上下文独立保存，可随时切换 Agent，或用 ⚡ 协同 让多个 Agent 并行处理同一目标。',
+  heroHint: '上下文独立保存，可随时切换 Agent，或用「协同」让多个 Agent 并行处理同一目标。',
   swarmBoardCount: '协同看板 ({count})',
   srcEnterSwarm: '进入协同',
   noAgentCheckSettings: '未检测到可用的 Agent CLI，请先在设置中检查「智能体」配置。',
   enterSwarmTitle: '一键进入 Swarm 多 Agent 协同模式，可 @ 不同 Agent 并指定模型与推理强度',
-  swarmButton: '⚡ 协同',
+  swarmButton: '协同',
 } as const;

@@ -11,12 +11,15 @@
  * browser names its Origin, come from this very host.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { DshWebPeer } from './dsh-bridge.js';
 import { apiErrorResponse } from './web-errors.js';
 import { extractHostName, HttpError, sendJson } from './web-http.js';
 
 export type ApiMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
 export interface ApiRequest {
+  peerSignal?: AbortSignal;
+  ownerSignal?: AbortSignal;
   req: IncomingMessage;
   res: ServerResponse;
   url: URL;
@@ -62,11 +65,11 @@ function assertNotCrossSite(req: IncomingMessage, method: string): void {
   if (headerValue(req, 'sec-fetch-site')?.trim().toLowerCase() === 'cross-site') {
     throw new HttpError(403, 'Cross-site request rejected.');
   }
-  if (!STATE_CHANGING_METHODS.has(method)) return;
   const origin = headerValue(req, 'origin');
   if (origin !== undefined && !originMatchesHost(origin, headerValue(req, 'host'))) {
     throw new HttpError(403, 'Cross-origin request rejected: Origin does not match Host.');
   }
+  if (!STATE_CHANGING_METHODS.has(method)) return;
   const mime = (headerValue(req, 'content-type') ?? '').split(';')[0].trim().toLowerCase();
   if (mime !== 'application/json') {
     throw new HttpError(415, "State-changing requests must send 'content-type: application/json'.");
@@ -112,11 +115,18 @@ function matchRoute(routes: readonly ApiRoute[], method: string, pathname: strin
 export function createApiHandler(options: {
   routes: readonly ApiRoute[];
   trustedHosts: ReadonlySet<string>;
+  followHost?: boolean;
   onUntypedError?: (message: string) => void;
-}): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
-  return async (req, res) => {
+}): (req: IncomingMessage, res: ServerResponse, peer?: DshWebPeer) => Promise<void> {
+  return async (req, res, peer) => {
     try {
-      if (!options.trustedHosts.has(extractHostName(req.headers.host))) {
+      // Only DSH can supply the third argument after required admission. Never infer
+      // it from cookies, forwarded headers or browser-provided fetch metadata.
+      const peerSignal = peer?.signal;
+      if (peerSignal?.aborted) throw new HttpError(401, 'Session expired.');
+      const host = extractHostName(req.headers.host);
+      const admitted = options.followHost && peerSignal instanceof AbortSignal;
+      if (!host || (!options.trustedHosts.has(host) && !admitted)) {
         throw new HttpError(403, 'Untrusted Host header.');
       }
       const method = (req.method ?? 'GET').toUpperCase();
@@ -136,7 +146,9 @@ export function createApiHandler(options: {
         );
         return;
       }
-      await found.route.handler({ req, res, url, params: found.params });
+      const ownerSignal = peer?.principal?.kind === 'owner' && peerSignal instanceof AbortSignal
+        ? peerSignal : undefined;
+      await found.route.handler({ req, res, url, params: found.params, peerSignal, ownerSignal });
     } catch (error) {
       const mapped = apiErrorResponse(error);
       if (mapped.untyped) options.onUntypedError?.(mapped.body.error);

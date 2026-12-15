@@ -121,7 +121,7 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
     h(
       'div',
       { className: 'am-row-main', style: { gap: '8px' } },
-      h(AgentFace, { adapterId: member.adapterId, size: 18 }),
+      h(AgentFace, { adapterId: member.adapterId, size: 48 }),
       h(
         'div',
         { className: 'am-row-text' },

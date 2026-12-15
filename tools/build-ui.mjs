@@ -22,6 +22,7 @@ export async function buildUi(options = {}) {
     outfile: path.join('packages', 'dsh-plugin-agent-mesh', 'ui', 'client.js'),
     absWorkingDir: root,
     bundle: true,
+    loader: { '.png': 'dataurl' },
     format: 'iife',
     target: 'es2022',
     platform: 'neutral',

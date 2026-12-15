@@ -32,6 +32,7 @@ export interface AgentMeshPluginConfig {
   warmPoolLimits?: { maxTotal?: number; maxPerAdapter?: number };
   defaultPermissionPolicy?: AcpPermissionPolicy;
   customSpecs?: Record<string, AcpLaunchSpec>;
+  /** Omit to follow authenticated DSH peers; an explicit list pins additional hosts. */
   trustedHosts?: string[];
   /** Override config file path (pass null to keep settings in-memory only). */
   configFile?: string | null;
@@ -68,6 +69,7 @@ export interface SessionMcpProvider {
 }
 
 export interface QuickAskOptions {
+  askUser?: import('./native-question.js').NativeQuestionHandler;
   adapterId: string;
   prompt: string;
   content?: AcpPromptContent[];

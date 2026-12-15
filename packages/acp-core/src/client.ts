@@ -13,6 +13,7 @@ import {
   type SessionNotification,
 } from '@agentclientprotocol/sdk';
 import { reportDiagnostic } from './diagnostics.js';
+import { TurnElicitations } from './elicitation.js';
 
 /**
  * Product version reported to ACP peers in initialize. Read from this package's manifest so the
@@ -155,6 +156,7 @@ export class AcpConnection {
     policy: AcpPermissionPolicy,
     permissionHandler: AcpPermissionDecisionHandler | undefined,
     onDiagnostic: AcpDiagnosticListener | undefined,
+    private readonly elicitations: TurnElicitations | undefined,
   ) {
     this.spec = spec;
     this.cwd = cwd;
@@ -205,7 +207,9 @@ export class AcpConnection {
     );
     const stream = { readable: interceptedReadable, writable: rawStream.writable };
 
+    const elicitations = options.enableElicitation === true ? new TurnElicitations(options.onDiagnostic) : undefined;
     const clientHandler = (): Client => ({
+      createElicitation: (params) => elicitations?.request(params) ?? { action: 'cancel' },
       async requestPermission(params: RequestPermissionRequest): Promise<RequestPermissionResponse> {
         if (instance?.closing) {
           return { outcome: { outcome: 'cancelled' } };
@@ -256,6 +260,7 @@ export class AcpConnection {
     });
 
     const conn = new ClientSideConnection(clientHandler, stream);
+    if (elicitations) conn.signal.addEventListener('abort', () => elicitations.close(), { once: true });
     instance = new AcpConnection(
       spec,
       options.cwd,
@@ -265,6 +270,7 @@ export class AcpConnection {
       policy,
       options.onPermissionRequest,
       options.onDiagnostic,
+      elicitations,
     );
     return instance;
   }
@@ -314,6 +320,10 @@ export class AcpConnection {
     return (this.initInfo?._meta as Record<string, unknown> | null | undefined) ?? null;
   }
 
+  get elicitationEnabled(): boolean {
+    return this.elicitations !== undefined;
+  }
+
   get supportsNativeSteering(): boolean {
     const steering = this.initMeta?.steering;
     return isRecord(steering) && steering.supported === true;
@@ -357,6 +367,7 @@ export class AcpConnection {
         clientInfo,
         clientCapabilities: {
           session: sessionCaps,
+          ...(this.elicitations ? { elicitation: { form: {} } } : {}),
         },
       }),
       this.requestTimeoutMs,
@@ -545,14 +556,13 @@ export class AcpConnection {
   }
 
   async prompt(sessionId: string, text: string): Promise<AcpPromptResult> {
-    const res = await this.conn.prompt({
-      sessionId,
-      prompt: [{ type: 'text', text }],
-    });
-    return {
-      stopReason: res.stopReason,
-      _meta: res._meta ?? null,
-    };
+    const finish = this.elicitations?.begin(sessionId);
+    try {
+      const res = await this.conn.prompt({ sessionId, prompt: [{ type: 'text', text }] });
+      return { stopReason: res.stopReason, _meta: res._meta ?? null };
+    } finally {
+      finish?.();
+    }
   }
 
   async promptTurn(
@@ -565,6 +575,7 @@ export class AcpConnection {
     const events: AcpTurnEvent[] | undefined = options?.collectEvents ? [] : undefined;
     const toolCallMap = new Map<string, AcpTurnToolCall>();
 
+    const finish = this.elicitations?.begin(sessionId, options?.onElicitation);
     const unsubscribe = this.onTurnEvent((event) => {
       if (event.sessionId !== sessionId) return;
       events?.push(event);
@@ -625,9 +636,8 @@ export class AcpConnection {
       signal.addEventListener('abort', onAbort, { once: true });
     }
 
-    const promptBlocks = buildPromptBlocks(text, options?.content);
-
     try {
+      const promptBlocks = buildPromptBlocks(text, options?.content);
       const promptPromise = this.conn.prompt({
         sessionId,
         prompt: promptBlocks,
@@ -646,16 +656,19 @@ export class AcpConnection {
         _meta: res._meta ?? null,
       };
     } finally {
+      finish?.();
       signal?.removeEventListener('abort', onAbort);
       unsubscribe();
     }
   }
 
   async cancel(sessionId: string): Promise<void> {
+    this.elicitations?.cancel(sessionId);
     await this.conn.cancel({ sessionId });
   }
 
   async closeSessionBestEffort(sessionId: string): Promise<void> {
+    this.elicitations?.cancel(sessionId);
     const canClose = Boolean(this.initInfo?.agentCapabilities?.sessionCapabilities?.close);
     if (!canClose) return;
     try {
@@ -672,6 +685,7 @@ export class AcpConnection {
 
   async close(): Promise<void> {
     this.closing = true;
+    this.elicitations?.close();
     await this.proc.terminate(3000);
   }
 }

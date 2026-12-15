@@ -149,11 +149,13 @@ const clock = (at: number): string => {
  */
 export function ConnectionIndicator() {
   const sseState = useMeshStore((s) => s.sseState);
+  const issue = useMeshStore((s) => s.sseIssue);
   if (sseState !== 'error') return null;
+  const detail = issue ? tr(`common.${issue}`) : null;
   return h(
     'span',
     { className: 'am-conn', role: 'status' },
-    h(StatusPill, { tone: 'warn', label: tr('common.sseDownShort'), title: sseDownText() }),
+    h(StatusPill, { tone: 'warn', label: detail ?? tr('common.sseDownShort'), title: detail ?? sseDownText() }),
   );
 }
 

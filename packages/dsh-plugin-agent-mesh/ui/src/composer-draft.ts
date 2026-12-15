@@ -41,13 +41,18 @@ export function readComposerDraft(start: Element | null | undefined): string {
  * The takeover card cannot know how tall the resident one was, so the switch records it.
  */
 export function readComposerBar(start: Element | null | undefined): { top: number; height: number } | null {
+  const rect = composerBox(start)?.getBoundingClientRect();
+  return rect ? { top: rect.top, height: rect.height } : null;
+}
+
+export function composerBox(start: Element | null | undefined): HTMLElement | null {
   if (!start || typeof start.closest !== 'function') return null;
   const bar = start.closest<HTMLElement>('[data-slot="conversation.composer.bar"]');
   if (!bar) return null;
   // Slot outlets can be `display: contents`; the first descendant with a real box is the card.
   for (let box: HTMLElement | null = bar; box; box = box.firstElementChild as HTMLElement | null) {
     const rect = box.getBoundingClientRect();
-    if (rect.height > 0) return { top: rect.top, height: rect.height };
+    if (rect.height > 0) return box;
   }
   return null;
 }

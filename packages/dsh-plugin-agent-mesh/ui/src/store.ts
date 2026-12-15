@@ -502,6 +502,7 @@ export const store: MeshStore = {
   es: null,
   toasts: [],
   sseState: 'connecting',
+  sseIssue: null,
   notifyTimer: null,
   notifyRaf: null,
 

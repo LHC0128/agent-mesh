@@ -4,11 +4,18 @@ import type { AcpPermissionPolicy } from '@agent-mesh/acp-core';
 import { requireAcpPermissionPolicy } from './permissions.js';
 import type { AgentMeshService } from './service.js';
 import type { SwarmService } from './swarm-service.js';
+import { createNativeQuestionHandler } from './native-question.js';
+
+export interface DshWebPeer {
+  readonly principal?: { readonly kind: string };
+  readonly signal: AbortSignal;
+}
 
 export interface DshWebRoute {
+  auth?: 'required';
   kind: 'exact' | 'prefix';
   path: string;
-  handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
+  handler: (req: IncomingMessage, res: ServerResponse, peer?: DshWebPeer) => void | Promise<void>;
 }
 
 export interface DshCommandContext {
@@ -34,6 +41,7 @@ export interface DshCommandDefinition {
 }
 
 export interface CordisLikeContext {
+  get?(key: 'agents' | 'userQuestions'): unknown;
   on(event: 'dispose', listener: () => void | Promise<void>): () => void;
   inject?: (deps: string[], callback: (ctx: CordisLikeContext) => void) => () => void;
   provide?: (name: string, value: unknown) => void;
@@ -119,7 +127,7 @@ export interface DshToolDefinition {
     readonly schema: Record<string, unknown>;
     render(args: unknown, value: unknown): Array<{ type: 'text'; text: string }>;
   };
-  execute(args: unknown, exec: { signal: AbortSignal }): Promise<unknown>;
+  execute(args: unknown, exec: { signal: AbortSignal; agent?: object }): Promise<unknown>;
   isConcurrencySafe?(args: unknown): boolean;
   presentCall?(args: unknown): {
     card: 'generic';
@@ -409,6 +417,7 @@ export function registerDshMeshTools(
           workspaceMode,
           permissionPolicy,
           reuseSession: typeof obj.reuse_session === 'boolean' ? obj.reuse_session : true,
+          askUser: createNativeQuestionHandler(ctx, exec),
           signal: exec.signal,
         });
       },
@@ -478,6 +487,7 @@ export function registerDshMeshTools(
       async execute(args, exec) {
         const obj = asObj(args);
         return service.send(asStr(obj, 'session_id'), asStr(obj, 'prompt'), {
+          askUser: createNativeQuestionHandler(ctx, exec),
           signal: exec.signal,
         });
       },

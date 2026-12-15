@@ -12,11 +12,11 @@ import { memberSignals } from '../swarm-signals.js';
 import type { SwarmDetailView, SwarmMemberGate, SwarmMemberRecord } from '../contracts.js';
 import { tr } from '../i18n/index.js';
 
-export const TOPO_NODE_W = 244;
+export const TOPO_NODE_W = 264;
 
-export const TOPO_NODE_H = 112;
+export const TOPO_NODE_H = 126;
 
-export const TOPO_AVATAR_R = 16;
+export const TOPO_AVATAR_R = 18;
 
 export const TOPO_GAP_X = 20;
 
@@ -671,10 +671,8 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
           h(
             'div',
             { className: 'am-topo-card-head' },
-            h(
-              'span',
-              { className: 'am-topo-avatar-bg' },
-              h(AgentFace, { adapterId: member.adapterId, size: 18 }),
+            h('span', { className: 'am-topo-avatar-bg' },
+              h(AgentFace, { adapterId: member.adapterId, size: TOPO_AVATAR_R * 2 }),
             ),
             h(
               'div',

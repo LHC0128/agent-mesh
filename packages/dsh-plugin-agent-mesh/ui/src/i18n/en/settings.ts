@@ -20,7 +20,7 @@ export const settings: DictShape<typeof zh> = {
   discoveryCommandTitle: 'Command looked up during detection',
   discoveryAria: 'Agent CLI detection guide',
   discoveryNoneUsable: 'No usable Agent CLI has been detected on this machine.',
-  discoveryNoneFound: 'No local Agent CLI has been found yet.',
+  discoveryNoneFound: 'The agent list has not loaded yet.',
   discoveryInstallHint: 'Install any CLI below (or the official ACP adapter named in its hint), then click "Detect again". If it is installed but not recognized, click "Configure" on its card and set the executable under "Advanced settings & launch path".',
   discoveryNoList: 'The local service has not returned the supported agent list yet: it may still be starting, or loading failed (see the notice above).',
   supportedAgentsAria: 'Supported agents',

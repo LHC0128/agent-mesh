@@ -15,6 +15,7 @@ import type { StartupScheduler } from './startup-scheduler.js';
 import { ConflictError, NotFoundError } from './mesh-errors.js';
 
 interface LifecycleDeps {
+  enableElicitation(adapter: string): boolean;
   sessionManager: AcpSessionManager;
   scheduler: StartupScheduler;
   warmPool: AcpWarmPool;
@@ -138,6 +139,7 @@ export class SessionLifecycle {
           throw new ConflictError(`Adapter '${options.adapterId}' is disabled in Agent Mesh settings.`);
         }
         return this.deps.sessionManager.spawn(spec, {
+          enableElicitation: this.deps.enableElicitation(spec.id),
           onStartupStage,
           cwd: effectiveCwd,
           permissionPolicy: effectivePolicy,

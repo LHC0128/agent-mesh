@@ -195,10 +195,10 @@ export const chat: DictShape<typeof zh> = {
   submittingSwarm: 'Submitting the Swarm request…',
   connectingSession: 'Connecting the session; see "Active sessions" for startup progress',
   chatWith: 'Chat with {agent}',
-  heroHint: 'Context is saved per agent. Switch agents at any time, or use ⚡ Swarm to have several agents work on the same objective in parallel.',
+  heroHint: 'Context is saved per agent. Switch agents at any time, or use Swarm to have several agents work on the same objective in parallel.',
   swarmBoardCount: 'Swarm board ({count})',
   srcEnterSwarm: 'Enter Swarm',
   noAgentCheckSettings: 'No usable Agent CLI detected; check the "Agents" configuration in Settings first.',
   enterSwarmTitle: 'Enter Swarm multi-agent collaboration mode in one click; @ different agents and choose their model and reasoning effort',
-  swarmButton: '⚡ Swarm',
+  swarmButton: 'Swarm',
 };

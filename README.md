@@ -189,6 +189,14 @@ pnpm skills:sync sync --apply # 真正建立软链 / Junction
 
 ---
 
+## 远程访问与反向代理
+
+默认不需要在插件中填写域名。`/agent-mesh/api` 要求 DSH 鉴权；宿主传入有效的已认证会话时，插件跟随宿主准入，不自行信任代理头。会话撤销后关闭实时流。请只向受信任的用户开放 DSH：他们能够调用本机 Agent。
+
+旧宿主未传入会话时，默认只接受回环主机名。要进一步限制访问，可在插件的 `config` 中显式设置 `trustedHosts: [mesh.example.com]`（只填主机名，不含协议和端口），此时仅允许回环及列出的主机名；`trustedHosts: []` 只允许回环主机名。它不代替身份认证，也不限制客户端 IP。
+
+反向代理需保留原始 `Host`（含非默认端口）、`Origin` 和登录凭据，不能把任意访客转换为已登录用户。不要缓存或缓冲 `/agent-mesh/api/events`。登录后检查 `state?lite=1` 返回 JSON、`events?lite=1` 返回 `text/event-stream` 且持续收到心跳。若被重定向到登录页，先检查网关会话。
+
 ## 相关文档
 
 - [AGENTS.md](AGENTS.md) — 工程底线、本机环境事实与统一检查入口
