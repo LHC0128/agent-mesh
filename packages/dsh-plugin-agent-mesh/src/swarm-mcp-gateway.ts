@@ -1,5 +1,8 @@
 import http from 'node:http';
-import { swarmServerName, type SwarmToolView } from './swarm-permissions.js';
+import type { SwarmMemberRecord } from '@agent-mesh/swarm';
+
+import type { SwarmHost } from './swarm-host.js';
+import { permitsSwarmCall, qoderToolView, swarmServerName, type SwarmToolView } from './swarm-permissions.js';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import {
@@ -326,5 +329,57 @@ export function createSwarmMcpServerEntry(options: {
     name: options.serverName ?? swarmServerName(options.token, options.adapterId),
     url: `${options.baseUrl.replace(/\/+$/, '')}/mcp`,
     headers: [{ name: 'Authorization', value: `Bearer ${options.token}` }],
+  };
+}
+
+/**
+ * Serves one bearer token: unknown tokens are unauthorized, tokens without a live member stay
+ * idle, and a member token dispatches in-process. Read-only Qoder members see a reduced tool list
+ * and every call is re-validated against the live turn and session permission.
+ */
+export function routeSwarmToken(
+  host: SwarmHost,
+  dispatch: SwarmMcpDispatcher,
+  token: string,
+): SwarmMcpGatewayRoute {
+  const record = host.tokens.lookup(token);
+  if (!record) return { kind: 'unauthorized' };
+  const rt = record.swarmId ? host.runtimes.get(record.swarmId) : undefined;
+  if (!rt || rt.closing || !record.memberName) {
+    return { kind: 'idle', view: record.initialTools };
+  }
+  let member: SwarmMemberRecord;
+  try {
+    member = rt.store.getMember(record.memberName);
+  } catch {
+    return { kind: 'idle' };
+  }
+  if (member.state === 'killed') return { kind: 'idle' };
+  const ctx: SwarmMcpMemberContext = {
+    swarmId: rt.id,
+    memberName: member.name,
+    role: member.role,
+    depth: member.depth,
+  };
+  return {
+    kind: 'bound',
+    memberName: member.name,
+    dispatch: async (message: SwarmMcpJsonRpcMessage) => {
+      if (member.adapterId === 'qoder' && (message.method === 'tools/call' || message.method === 'tools/list')) {
+        const session = record.sessionId
+          ? host.service.getSession(record.sessionId, { includeEvents: false })?.session : undefined;
+        const policy = session?.metadata?.permissionPolicy;
+        if (message.method === 'tools/list') {
+          const canDelegate = member.role === 'coordinator' && rt.store.readSwarmRecord().permissionCeiling === 'read_only';
+          const view = qoderToolView(member.adapterId, policy ?? member.permission, canDelegate);
+          return { jsonrpc: '2.0', id: message.id, result: { tools: visibleTools(view, ctx) } };
+        }
+        if (!session || policy === 'deny_all' || (policy === 'read_only' &&
+            !permitsSwarmCall(host, token, message.params?.name, message.params?.arguments ?? {}))) {
+          return { jsonrpc: '2.0', id: message.id, error: { code: -32602, message: 'Swarm operation not permitted.' } };
+        }
+      }
+      return dispatch(ctx, message);
+    },
   };
 }

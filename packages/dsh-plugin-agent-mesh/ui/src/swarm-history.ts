@@ -2,6 +2,7 @@
 import type { AmChatMessage } from './ui-composer-types.js';
 import type { AmTurnEvent } from './ui-models.js';
 import { applyToolTurnEvent } from './turn-tool-events.js';
+import { tr } from './i18n/index.js';
 
 /**
  * Replays an archived turn-event stream into the same message shape the live activity feed
@@ -48,5 +49,5 @@ export function buildHistoryFeed(events: AmTurnEvent[], sessionId: string): AmCh
 
 /** Short, stable commit label for the read-only version banner. */
 export function shortCommit(commit: string | null): string {
-  return commit ? commit.slice(0, 12) : '未捕获';
+  return commit ? commit.slice(0, 12) : tr('swarm.commitNotCaptured');
 }

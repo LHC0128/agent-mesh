@@ -9,8 +9,9 @@
 import type { AcpPermissionPolicy, SwarmMemberRecord } from '../contracts.js';
 import { h, React } from '../runtime.js';
 import { useMeshStore } from '../store.js';
-import { AgentFace, BranchIcon, displayAdapterName } from '../marks.js';
+import { AgentFace, BranchIcon, displayAdapterName, SendIcon, SendSpinnerIcon, StopIcon } from '../marks.js';
 import {
+  cancelSession,
   describeError,
   loadSessionDiff,
   setSessionConfigOption,
@@ -30,10 +31,11 @@ import { depthLabel } from '../swarm-shared.js';
 import { buildHistoryFeed, shortCommit } from '../swarm-history.js';
 import { planFocusedSend } from '../swarm-focus-routing.js';
 import type { AmDomEvent } from '../ui-types.js';
-import { ErrorRow, shorten, StatusPill, UsageMeter } from './common.js';
+import { ToastStack, shorten, StatusPill, UsageMeter } from './common.js';
 import { memberPill } from './runtime-phase.js';
 import { ModelConfigSwitch, PermissionSwitch } from './switches.js';
 import { ApprovalQueueRows, PlanBlock, TranscriptView } from './transcript.js';
+import { tr } from '../i18n/index.js';
 
 export interface SwarmMemberFocusViewProps {
   member: SwarmMemberRecord;
@@ -56,15 +58,15 @@ function describeMemberScope(
   const permOption = PERMISSION_POLICY_OPTIONS.find((opt) => opt.id === permissionPolicy);
   return [
     displayAdapterName(member.adapterId),
-    modelLabel ? `模型 ${modelLabel}` : null,
+    modelLabel ? tr('swarm.focusModel', { model: modelLabel }) : null,
     effortId
-      ? `推理 ${localizeOption(EFFORT_LABELS, effortId, effortId)}`
+      ? tr('swarm.focusEffort', { effort: localizeOption(EFFORT_LABELS, effortId, effortId) })
       : null,
     member.branch
-      ? `工作树 ${shorten(member.branch, 28)}`
+      ? tr('swarm.worktreeChip', { branch: shorten(member.branch, 28) })
       : member.workspaceMode === 'inherit'
-        ? '工作区 当前目录'
-        : '工作区 独立工作树',
+        ? tr('swarm.focusWsInherit')
+        : tr('swarm.focusWsIsolated'),
     cwd ? shorten(cwd, 48) : null,
     permissionPolicy !== 'auto_allow' ? permOption?.shortLabel || permissionPolicy : null,
   ]
@@ -83,6 +85,7 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
   const [draft, setDraft] = React.useState('');
   const [feedback, setFeedback] = React.useState('');
   const [sendPending, setSendPending] = React.useState(false);
+  const [cancelling, setCancelling] = React.useState(false);
 
   const versions = member.sessionHistory ?? [];
   const activeVersion = member.activeVersion ?? 1;
@@ -146,9 +149,10 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
         s.mergeSessionView(res.session);
         s.notify();
       }
+      s.clearErrors(tr('swarm.stepSwitchModel'));
       if (s.sseState !== 'open') await s.refreshSwarms();
     } catch (error) {
-      s.reportError(error, '切换模型失败');
+      s.reportError(tr('swarm.stepSwitchModel'), error, { retry: () => handleModelChange(nextModel) });
     }
   };
 
@@ -160,9 +164,10 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
         s.mergeSessionView(res.session);
         s.notify();
       }
+      s.clearErrors(tr('swarm.stepSwitchEffort'));
       if (s.sseState !== 'open') await s.refreshSwarms();
     } catch (error) {
-      s.reportError(error, '切换思考强度失败');
+      s.reportError(tr('swarm.stepSwitchEffort'), error, { retry: () => handleEffortChange(nextEffort) });
     }
   };
 
@@ -174,9 +179,10 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
         s.mergeSessionView(res.session);
         s.notify();
       }
+      s.clearErrors(tr('swarm.stepSwitchMode'));
       if (s.sseState !== 'open') await s.refreshSwarms();
     } catch (error) {
-      s.reportError(error, '切换运行模式失败');
+      s.reportError(tr('swarm.stepSwitchMode'), error, { retry: () => handleModeChange(nextMode) });
     }
   };
 
@@ -188,9 +194,10 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
         s.mergeSessionView(res.session);
         s.notify();
       }
+      s.clearErrors(tr('swarm.stepSwitchPolicy'));
       if (s.sseState !== 'open') await s.refreshSwarms();
     } catch (error) {
-      s.reportError(error, '切换权限策略失败');
+      s.reportError(tr('swarm.stepSwitchPolicy'), error, { retry: () => handlePermissionChange(nextPolicy) });
     }
   };
 
@@ -199,10 +206,28 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
     setDiffPending(true);
     try {
       setDiffText(await loadSessionDiff(memberSessionId));
+      s.clearErrors(tr('swarm.stepReadMemberDiff'));
     } catch (error) {
-      s.reportError(error, '读取成员 Diff 失败');
+      s.reportError(tr('swarm.stepReadMemberDiff'), error, { retry: openDiff });
     } finally {
       setDiffPending(false);
+    }
+  };
+
+  const memberRunning =
+    member.state === 'working' ||
+    member.state === 'spawning' ||
+    liveSession?.status === 'running';
+
+  const cancelMemberTurn = async (): Promise<void> => {
+    if (cancelling || !liveSessionId) return;
+    setCancelling(true);
+    try {
+      await cancelSession(liveSessionId);
+    } catch (error) {
+      s.reportError(tr('swarm.stepInterruptMember'), error, { fallback: tr('swarm.interruptFailed') });
+    } finally {
+      setCancelling(false);
     }
   };
 
@@ -219,7 +244,7 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
       return;
     }
     if (!swarmId) {
-      setFeedback('未找到进行中的协同，无法发送。');
+      setFeedback(tr('swarm.noSwarmToSend'));
       return;
     }
     setSendPending(true);
@@ -228,20 +253,21 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
       await s.swarmAction(swarmId, '/send', { body: text, mentions: routePlan.mentions });
       setDraft('');
       setFeedback(routePlan.confirmation);
+      s.clearErrors(tr('swarm.stepSendSwarmMessage'));
       if (s.sseState !== 'open') await s.refreshSwarms();
     } catch (error) {
-      s.reportServerError(error, '发送协同消息失败');
-      setFeedback(describeError(error, '发送协同消息失败'));
+      s.reportServerError(tr('swarm.stepSendSwarmMessage'), error);
+      setFeedback(describeError(error, tr('swarm.sendSwarmMessageFailed')));
     } finally {
       setSendPending(false);
     }
   };
 
   const emptyText = !memberSessionId
-    ? '该成员尚未建立活动会话，暂无会话轨迹。'
+    ? tr('swarm.noMemberSessionTrace')
     : historyRequested
-      ? `@${member.name} 的会话暂无已保存的输出；开始工作后会在这里实时展示工具调用与回复。`
-      : `正在读取 @${member.name} 的会话轨迹…`;
+      ? tr('swarm.memberNoSavedOutput', { member: member.name })
+      : tr('swarm.loadingMemberTrace', { member: member.name });
 
   const body = history
     ? h(
@@ -250,14 +276,14 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
         h(
           'div',
           { className: 'am-history-banner', style: { padding: '6px 10px' } },
-          `只读回看 v${history.version} · commit ${shortCommit(history.worktreeCommit)}`,
-          history.reason ? ` · 原因：${history.reason}` : '',
+          tr('swarm.readOnlyReplay', { version: history.version, commit: shortCommit(history.worktreeCommit) }),
+          history.reason ? tr('swarm.replayReason', { reason: history.reason }) : '',
           ` · ${history.createdAt}`,
         ),
         history.loading
-          ? h('div', { className: 'am-focus-empty' }, h('div', { className: 'am-empty-card' }, '正在读取历史对话记录…'))
+          ? h('div', { className: 'am-focus-empty' }, h('div', { className: 'am-empty-card' }, tr('swarm.loadingHistory')))
           : history.error
-            ? h('div', { className: 'am-focus-empty' }, h('div', { className: 'am-empty-card' }, `无法读取历史记录：${history.error}`))
+            ? h('div', { className: 'am-focus-empty' }, h('div', { className: 'am-empty-card' }, tr('swarm.historyLoadFailed', { error: history.error })))
             : versionFeed.length > 0
               ? h(TranscriptView, {
                   messages: versionFeed,
@@ -265,7 +291,7 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
                   pair: `history:${history.sessionId}`,
                   className: 'am-mesh-body',
                 })
-              : h('div', { className: 'am-focus-empty' }, h('div', { className: 'am-empty-card' }, '该版本没有已保存的对话记录。')),
+              : h('div', { className: 'am-focus-empty' }, h('div', { className: 'am-empty-card' }, tr('swarm.versionNoTranscript'))),
       )
     : feed.length > 0
       ? h(TranscriptView, {
@@ -283,8 +309,8 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
             ? {
                 phase:
                   memberApprovals.length > 1
-                    ? `等待你的授权（${memberApprovals.length} 项）`
-                    : '等待你的授权',
+                    ? tr('swarm.awaitingApprovalCount', { count: memberApprovals.length })
+                    : tr('chat.awaitingYourApproval'),
               }
             : {}),
           className: 'am-mesh-body',
@@ -324,7 +350,7 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
             h('span', { className: 'am-tag' }, depthLabel(member.depth)),
             h(StatusPill, { status: member.state }),
             memberPill(s, s.swarms.find((item) => item.swarm.id === swarmId), member),
-            history ? h('span', { className: 'am-tag' }, `只读 v${history.version}`) : null,
+            history ? h('span', { className: 'am-tag' }, tr('swarm.readOnlyVersion', { version: history.version })) : null,
             member.branch ? h(BranchIcon, { size: 13 }) : null,
           ),
           h(
@@ -349,7 +375,7 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
               {
                 className: 'am-select am-version-select',
                 style: { maxWidth: '132px', height: '24px' },
-                title: '切换会话版本：历史版本只读回看，不触发任何 ACP 调用',
+                title: tr('swarm.versionSwitchTitle'),
                 value: String(viewedVersion),
                 onChange: (event) =>
                   s.selectMemberVersion(swarmId, member.name, Number(event.target.value)),
@@ -358,7 +384,7 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
                 h(
                   'option',
                   { key: entry.version, value: String(entry.version) },
-                  `v${entry.version}${entry.version === activeVersion ? ' · 当前' : ' · 只读'}`,
+                  `v${entry.version}${entry.version === activeVersion ? tr('swarm.versionCurrentSuffix') : tr('swarm.versionReadOnlySuffix')}`,
                 ),
               ),
             )
@@ -371,10 +397,10 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
                 className: 'am-btn tiny',
                 'data-role': 'member-focus-diff',
                 disabled: diffPending,
-                title: '读取该成员工作树的 Diff（只读，不触发任何 Agent 调用）',
+                title: tr('swarm.memberDiffReadTitle'),
                 onClick: () => void openDiff(),
               },
-              diffPending ? '读取中…' : 'Diff',
+              diffPending ? tr('swarm.loadingEllipsis') : 'Diff',
             )
           : null,
         h(
@@ -383,10 +409,10 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
             type: 'button',
             className: 'am-btn tiny primary',
             'data-role': 'member-focus-back',
-            title: '回到协调者主会话',
+            title: tr('swarm.backToCoordinatorTitle'),
             onClick: () => props.onBack(),
           },
-          '返回协调者',
+          tr('swarm.backToCoordinator'),
         ),
       ),
     ),
@@ -418,7 +444,7 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
                     className: 'am-focus-route-pill',
                     'data-role': 'member-focus-route',
                     'data-gate': routePlan.gate,
-                    title: '消息经留言板定向送达该成员；输入 @其他成员 或 @all 可切换目标',
+                    title: tr('swarm.focusRouteTitle'),
                   },
                   h(AgentFace, { adapterId: member.adapterId, size: 14 }),
                   h('span', null, `→ ${routeTargetLabel}`),
@@ -440,10 +466,10 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
                       type: 'button',
                       className: 'am-btn tiny primary',
                       'data-role': 'member-focus-return',
-                      title: '回到协调者会话继续发送',
+                      title: tr('swarm.backToCoordinatorSendTitle'),
                       onClick: () => props.onBack(),
                     },
-                    '返回协调者',
+                    tr('swarm.backToCoordinator'),
                   )
                 : null,
             ),
@@ -453,8 +479,8 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
               rows: 2,
               value: draft,
               disabled: sendPending,
-              placeholder: `向 @${member.name} 发送消息（Enter 发送，Shift+Enter 换行，可用 @其他成员 改路由）`,
-              'aria-label': `向聚焦成员 @${member.name} 发送消息`,
+              placeholder: tr('swarm.focusPlaceholder', { member: member.name }),
+              'aria-label': tr('swarm.focusInputAria', { member: member.name }),
               onChange: (event) => {
                 setDraft(event.target.value);
                 setFeedback('');
@@ -477,8 +503,8 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
                   isProbing,
                   disabled: controlsDisabled,
                   title: controlsDisabled
-                    ? '该成员当前无活动会话，无法调整模型'
-                    : `调整 @${member.name} 的模型与推理设置`,
+                    ? tr('swarm.noSessionNoModel')
+                    : tr('swarm.adjustMemberModel', { member: member.name }),
                   currentModelId,
                   currentEffortId,
                   currentModeId,
@@ -490,10 +516,10 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
                   value: currentPermissionPolicy,
                   disabled: controlsDisabled,
                   disabledPolicies,
-                  disabledReason: '受本次协同只读上限限制，无法放开写权限',
+                  disabledReason: tr('swarm.readOnlyCeiling'),
                   title: controlsDisabled
-                    ? '该成员当前无活动会话，无法调整权限'
-                    : `调整 @${member.name} 的工具执行权限`,
+                    ? tr('swarm.noSessionNoPolicy')
+                    : tr('swarm.adjustMemberPolicy', { member: member.name }),
                   onChange: (nextPolicy: AcpPermissionPolicy | AmDomEvent) => {
                     if (typeof nextPolicy === 'string') void handlePermissionChange(nextPolicy);
                   },
@@ -502,18 +528,40 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
               h(
                 'div',
                 { className: 'am-ctrl-group' },
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'am-send-circle',
-                    'data-role': 'member-focus-send',
-                    disabled: !canSend,
-                    title: routePlan.gate === 'blocked' ? routePlan.hint : '发送（Enter）',
-                    onClick: () => void submit(),
-                  },
-                  sendPending ? '…' : '↑',
-                ),
+                memberRunning && liveSessionId && !sendPending
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'am-send-circle',
+                        'data-role': 'member-focus-stop',
+                        'data-action': 'stop',
+                        ...(cancelling ? { 'data-sending': 'true', 'aria-busy': 'true' } : {}),
+                        'aria-label': cancelling ? tr('chat.interrupting') : tr('chat.stop'),
+                        title: cancelling ? tr('chat.interrupting') : tr('swarm.stopMemberTurn', { member: member.name }),
+                        disabled: cancelling,
+                        onClick: () => void cancelMemberTurn(),
+                      },
+                      cancelling ? h(SendSpinnerIcon) : h(StopIcon),
+                    )
+                  : null,
+                !memberRunning || !liveSessionId || sendPending || Boolean(draft.trim())
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'am-send-circle',
+                        'data-role': 'member-focus-send',
+                        'data-action': sendPending ? 'sending' : 'send',
+                        ...(sendPending ? { 'data-sending': 'true', 'aria-busy': 'true' } : {}),
+                        'aria-label': sendPending ? tr('chat.sending') : tr('common.send'),
+                        disabled: !canSend,
+                        title: routePlan.gate === 'blocked' ? routePlan.hint : tr('swarm.sendEnter'),
+                        onClick: () => void submit(),
+                      },
+                      sendPending ? h(SendSpinnerIcon) : h(SendIcon),
+                    )
+                  : null,
               ),
             ),
           ),
@@ -521,7 +569,7 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
             'div',
             { className: 'am-status-row' },
             h(UsageMeter, { usage: liveSession?.usage }),
-            h(ErrorRow),
+            h(ToastStack),
           ),
         )
       : null,

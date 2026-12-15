@@ -14,8 +14,7 @@ import { recordStructureChange } from './swarm-board-file.js';
 import { applyMemberPreferences } from './swarm-members.js';
 import { captureWorktreeCommit, writeSessionArchive } from './swarm-history.js';
 import { createSwarmMcpServerEntry } from './swarm-mcp-gateway.js';
-import { issueMemberToken, unbindToken } from './swarm-tokens.js';
-import { clearNativeSubagentTracking, emitMember, scheduleWake } from './swarm-turns.js';
+import { emitMember, scheduleWake } from './swarm-turns.js';
 import type { SwarmRolloverOptions, SwarmRolloverResult, SwarmRuntime } from './swarm-types.js';
 import { errorMessage, requireRuntime } from './swarm-util.js';
 import { collectWorktreeDiffSummary } from './worktree-gate.js';
@@ -97,8 +96,8 @@ export async function rotateForReview(
   host: SwarmHost, rt: SwarmRuntime, memberName: string, taskSeq: number,
 ): Promise<SwarmRolloverResult> {
   const member = rt.store.getMember(memberName);
-  if (!rt.inFlight.has(memberName) || member.state !== 'working' || member.role !== 'worker' ||
-      member.permission !== 'read_only' || !member.sessionId || rt.memberSessions.get(memberName) !== member.sessionId) {
+  if (!rt.members.peek(memberName)?.inTurn || member.state !== 'working' || member.role !== 'worker' ||
+      member.permission !== 'read_only' || !member.sessionId || rt.members.sessionOf(memberName) !== member.sessionId) {
     throw new SwarmError('STATE_CONFLICT', 'Review session is no longer active.');
   }
   return rotateSession(host, rt, memberName, {}, `review #${taskSeq}`, taskSeq);
@@ -113,7 +112,7 @@ async function rotateSession(
     throw new SwarmError('STATE_CONFLICT', `Member "${memberName}" is killed and cannot rollover.`);
   }
 
-  const previousSessionId = member.sessionId ?? rt.memberSessions.get(memberName) ?? null;
+  const previousSessionId = member.sessionId ?? rt.members.sessionOf(memberName) ?? null;
   const previousView = previousSessionId ? host.service.getSession(previousSessionId) : undefined;
   const previousPolicy = previousView?.session.metadata?.permissionPolicy;
   if (taskSeq !== undefined && previousPolicy !== 'read_only' && previousPolicy !== 'deny_all') {
@@ -122,7 +121,7 @@ async function rotateSession(
   const ensureCurrent = () => {
     const current = rt.store.getMember(memberName);
     if (rt.closing || host.isDisposed() || current.state === 'killed' || current.sessionId !== member.sessionId ||
-        rt.pausingMembers.has(memberName) || current.permission !== member.permission ||
+        rt.members.peek(memberName)?.isPausing || current.permission !== member.permission ||
         (taskSeq !== undefined && previousSessionId &&
           host.service.getSession(previousSessionId, { includeEvents: false })?.session.metadata?.permissionPolicy !== previousPolicy)) {
       throw new SwarmError('STATE_CONFLICT', `Session changed while rotating ${memberName}.`);
@@ -170,7 +169,7 @@ async function rotateSession(
 
   const baseUrl = await host.ensureGateway();
   ensureCurrent();
-  const newToken = issueMemberToken(host, rt, member.name);
+  const newToken = host.tokens.issue({ swarmId: rt.id, memberName: member.name });
   let newView: MeshSessionView;
   const started = performance.now();
   try {
@@ -186,15 +185,13 @@ async function rotateSession(
       applySessionPreferences: false,
     });
   } catch (error) {
-    unbindToken(host, newToken);
+    host.tokens.unbindMember(newToken);
     throw error;
   }
 
   rt.metrics.recordStartup(member, performance.now() - started);
   const newSessionId = newView.session.id;
-  host.sessionTokens.set(newSessionId, newToken);
-  const tokenRecord = host.tokens.get(newToken);
-  if (tokenRecord) tokenRecord.sessionId = newSessionId;
+  host.tokens.bindSession(newSessionId, newToken);
 
   let updated: SwarmMemberRecord;
   try {
@@ -209,23 +206,24 @@ async function rotateSession(
       reason,
     });
   } catch (error) {
-    unbindToken(host, newToken);
-    host.sessionTokens.delete(newSessionId);
+    host.tokens.unbindMember(newToken);
+    host.tokens.unbindSession(newSessionId);
     await host.service
       .closeSession(newSessionId)
       .catch((error) => host.service.reportCleanupFailure('close-rollover-session', error));
     throw error;
   }
 
-  rt.memberSessions.set(member.name, newSessionId);
-  clearNativeSubagentTracking(rt, member.name);
+  rt.members.bindSession(member.name, newSessionId);
+  const runtime = rt.members.ensure(member.name);
+  runtime.clearSubagentTracking();
 
   let closePrevious: Promise<void> = Promise.resolve();
   if (previousSessionId && previousSessionId !== newSessionId) {
     rt.protocolSentSessions.delete(previousSessionId);
-    const oldToken = host.sessionTokens.get(previousSessionId);
+    const oldToken = host.tokens.bySession(previousSessionId);
     if (oldToken && oldToken !== newToken) {
-      unbindToken(host, oldToken);
+      host.tokens.unbindMember(oldToken);
     }
     closePrevious = host.service.closeSession(previousSessionId).catch((error) => {
       host.emitWarning(
@@ -241,7 +239,7 @@ async function rotateSession(
       : `<rollover_handoff>Fresh independent review #${taskSeq}. Use current criteria and evidence, not earlier verdicts.</rollover_handoff>`,
     closePrevious,
   ]);
-  rt.pendingHandoffs.set(member.name, handoffBlock);
+  runtime.handoff = handoffBlock;
 
   emitMember(host, rt, updated);
   host.emit({

@@ -134,6 +134,25 @@ async function lstatOrNull(target: string): Promise<Awaited<ReturnType<typeof fs
   }
 }
 
+/**
+ * The board directory ignores itself (`*`), so a member's `git add -A` or the operator's
+ * `git status` never picks up host-generated boards. It lives inside the directory we own: no
+ * user `.gitignore` or `.git/info/exclude` is touched, it works in linked worktrees, and the
+ * user-authored `.agent-mesh/prompts` layer stays trackable. An existing file is left as is.
+ */
+export const SWARM_BOARD_GITIGNORE =
+  '# Agent Mesh live boards: host-generated, rewritten every refresh. Never commit.\n*\n';
+
+async function ensureBoardDirIgnored(boardDir: string): Promise<void> {
+  const ignoreFile = path.join(boardDir, '.gitignore');
+  const existing = await lstatOrNull(ignoreFile);
+  if (existing?.isSymbolicLink()) {
+    throw new SwarmBoardWriteError(`${ignoreFile} is a symbolic link; refusing to write through it`);
+  }
+  if (existing) return;
+  await writeFileAtomically(ignoreFile, SWARM_BOARD_GITIGNORE);
+}
+
 function samePath(left: string, right: string): boolean {
   return isWithinRoots(left, [right]) && isWithinRoots(right, [left]);
 }
@@ -172,6 +191,7 @@ async function writeBoardFile(projectRoot: string, target: string, markdown: str
       `refusing to write the live board outside ${expectedDir} (resolved to ${realBoardDir})`,
     );
   }
+  await ensureBoardDirIgnored(realBoardDir);
   const existing = await lstatOrNull(target);
   if (existing?.isSymbolicLink()) {
     throw new SwarmBoardWriteError(`${target} is a symbolic link; refusing to replace it with the live board`);

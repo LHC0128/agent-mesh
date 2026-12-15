@@ -13,6 +13,7 @@ import type { AmDisplayAttachment, AmRightPanePatch } from './ui-composer-types.
 import { BOARD_PANEL_KEY, RIGHT_TAB_ID } from './theme.js';
 import type { SessionBindingSummary } from './contracts.js';
 import { sessionSupportsNativeSteering, sliceMessagesBefore } from './session-rewind.js';
+import { tr } from './i18n/index.js';
 export let takeoverDispose: (() => void) | null | undefined = null;
 
 export let takeoverSignature = '';
@@ -153,7 +154,9 @@ export async function clearBindingAcpSession(
       store.bindings = { ...store.bindings, [dshSessionId]: next };
     }
   } catch (error) {
-    store.reportError(error, '更新已归档会话绑定失败');
+    store.reportError(tr('chat.srcUpdateArchivedBinding'), error, {
+      retry: () => clearBindingAcpSession(dshSessionId, binding),
+    });
   } finally {
     store.clearingBindingIds.delete(dshSessionId);
   }
@@ -175,15 +178,13 @@ export async function closeAcpSessionSafe(
       if (store.closingSwarmIds.has(swarmId)) continue;
       store.closingSwarmIds.add(swarmId);
       try {
-        await store.swarmAction(swarmId, '/shutdown', {});
+        await store.swarmAction(swarmId, '/hibernate', {});
         store.swarms = store.swarms.filter((item) => item.swarm.id !== swarmId);
-      } catch (error) {
-        console.warn('[agent-mesh] shutdown dependent swarm failed:', error);
       } finally {
         store.closingSwarmIds.delete(swarmId);
       }
     }
-    await closeAcpSession(acpSessionId, options);
+    await closeAcpSession(acpSessionId, dependentSwarms.length ? { worktree: false } : options);
     store.clearBoundSession(acpSessionId);
     store.activityBySession.delete(acpSessionId);
     store.patchSession(acpSessionId, { status: 'closed' });
@@ -213,7 +214,7 @@ export function pruneDeadBindings(): void {
     const binding = store.bindings[id];
     const acpIds = collectAcpSessionsForDsh(id);
 
-    // 1. Archived DSH session: keep binding metadata for unarchive, but shut down live ACP processes & swarms.
+    // 1. Archived DSH session: keep binding metadata and hibernate dependent swarms.
     if (isDshSessionArchived(id, snap, archivedIds)) {
       store.nudgedIds.delete(id);
       const liveIds = acpIds.filter((acpId) => {
@@ -225,9 +226,8 @@ export function pruneDeadBindings(): void {
         clearBoundPairsForDsh(id);
         changed = true;
         for (const acpId of liveIds) {
-          void closeAcpSessionSafe(acpId, { worktree: false }).catch((error) =>
-            store.reportError(error, '清理已归档会话失败'),
-          );
+          const close = () => closeAcpSessionSafe(acpId, { worktree: false });
+          void close().catch((error) => store.reportError(tr('chat.srcCleanArchived'), error, { retry: close }));
         }
         if (binding?.acpSessionId) {
           void clearBindingAcpSession(id, binding);
@@ -257,15 +257,17 @@ export function pruneDeadBindings(): void {
     for (const acpId of acpIds) {
       const view = store.sessions.find((v) => v.session?.id === acpId);
       if (!store.sessionsLoaded || (view && view.session?.status !== 'closed')) {
-        void closeAcpSessionSafe(acpId, {
-          worktree: Boolean(view?.worktree) || binding?.workspaceMode === 'worktree',
-        }).catch((error) => store.reportError(error, '清理已删除会话失败'));
+        const close = () =>
+          closeAcpSessionSafe(acpId, {
+            worktree: Boolean(view?.worktree) || binding?.workspaceMode === 'worktree',
+          });
+        void close().catch((error) => store.reportError(tr('chat.srcCleanDeleted'), error, { retry: close }));
       }
     }
     if (binding && !store.deletingBindingIds.has(id)) {
       store.deletingBindingIds.add(id);
       void deleteBinding(id)
-        .catch((error) => store.reportError(error, '解除绑定失败'))
+        .catch((error) => store.reportError(tr('common.sourceUnbind'), error, { retry: () => deleteBinding(id) }))
         .finally(() => store.deletingBindingIds.delete(id));
     }
   }
@@ -386,7 +388,7 @@ export function openDshSession(
       layout.selectPanel(null);
     }
     if (!opened) {
-      store.setError('无法打开关联对话：未检测到 DSH 工作区导航服务。');
+      store.showError(tr('chat.srcOpenLinked'), tr('chat.openLinkedNoNav'));
       return false;
     }
     if (typeof requestAnimationFrame === 'function' && typeof document !== 'undefined') {
@@ -398,7 +400,7 @@ export function openDshSession(
     return true;
   } catch (error) {
     console.warn('[agent-mesh] open session failed:', error);
-    store.reportError(error, '打开关联对话失败');
+    store.reportError(tr('chat.srcOpenLinked'), error, { retry: () => openDshSession(sessionId, options) });
     return false;
   }
 }
@@ -456,8 +458,12 @@ async function writeBinding(
       }),
     });
   } catch (error) {
-    store.reportError(error, '保存会话绑定失败');
+    store.reportError(tr('chat.srcSaveBinding'), error, {
+      retry: () => persistBinding(dshSessionId, adapterId, extra),
+    });
+    return;
   }
+  store.clearErrors(tr('chat.srcSaveBinding'));
 }
 
 
@@ -518,7 +524,8 @@ export async function sendToExternalAgent(opts: AmSendOptions): Promise<boolean>
   const pair = `${sessionKey}:${adapterId}`;
   if (store.busyPairs.has(pair)) return false;
   if (!store.transcriptReady(sessionKey, adapterId) && !(await store.restoreBeforeSend(sessionKey, adapterId))) {
-    store.setError('历史消息尚未恢复，未发送本次提问。请重试。');
+    // No replay from the notice: the composer keeps the draft, so sending again is the retry.
+    store.showError(tr('chat.srcSendMessage'), tr('chat.historyNotRestored'), { level: 'warning' });
     return false;
   }
   const rawBoundSessionId = store.boundSessionByPair.get(pair);
@@ -577,6 +584,7 @@ export async function sendToExternalAgent(opts: AmSendOptions): Promise<boolean>
     // failure in the body instead of the status line; the fetch itself succeeded.
     if (data.error) throw new Error(data.error);
 
+    store.clearErrors(tr('chat.srcSendMessage'));
     if (data.sessionId) {
       store.clearBoundSession(data.sessionId);
       store.boundSessionByPair.set(pair, data.sessionId);
@@ -615,7 +623,7 @@ export async function sendToExternalAgent(opts: AmSendOptions): Promise<boolean>
   } catch (err) {
     store.appendMessage(pair, {
       role: 'error',
-      text: describeError(err, '发送失败'),
+      text: describeError(err, tr('chat.sendFailed')),
     });
     // A failed turn stays on screen after a reload instead of vanishing with the error.
     void persistBinding(sessionKey, adapterId);
@@ -692,7 +700,7 @@ export async function interjectMessage(opts: {
         return sendToExternalAgent({ sessionKey, adapterId, prompt, content, attachments, cwd });
       }
     } catch (error) {
-      store.reportError(error, '原生插话失败');
+      store.reportError(tr('chat.srcSteer'), error);
       return false;
     }
   }
@@ -706,7 +714,7 @@ export async function interjectMessage(opts: {
     try {
       await cancelSession(boundSessionId);
     } catch (error) {
-      store.reportError(error, '中断当前回合失败');
+      store.reportError(tr('chat.srcInterrupt'), error);
     }
   }
   for (let attempt = 0; attempt < 40 && store.busyPairs.has(pair); attempt += 1) {
@@ -762,12 +770,12 @@ export async function rewindConversationToMessage(opts: {
   const { sessionKey, adapterId, messageId, cursorId } = opts;
   const pair = `${sessionKey}:${adapterId}`;
   if (store.busyPairs.has(pair)) {
-    store.setError('当前回合仍在运行，请先停止后再回退对话。');
+    store.showError(tr('chat.srcRewind'), tr('chat.rewindWhileRunning'), { level: 'warning' });
     return null;
   }
   const boundSessionId = store.boundSessionByPair.get(pair);
   if (!boundSessionId) {
-    store.setError('当前没有活跃的外部会话，无法回退。');
+    store.showError(tr('chat.srcRewind'), tr('chat.rewindNoSession'), { level: 'warning' });
     return null;
   }
   const list = store.messagesByPair.get(pair) || [];
@@ -783,9 +791,10 @@ export async function rewindConversationToMessage(opts: {
     store.noticesByPair.delete(pair);
     store.notify();
     await persistBinding(sessionKey, adapterId, { replaceMessages: true });
+    store.clearErrors(tr('chat.srcRewind'));
     return target.text || '';
   } catch (error) {
-    store.reportError(error, '回退对话失败');
+    store.reportError(tr('chat.srcRewind'), error);
     return null;
   }
 }
@@ -800,24 +809,24 @@ export async function forkConversation(opts: {
   const { sessionKey, adapterId, cwd, cursorId } = opts;
   const pair = `${sessionKey}:${adapterId}`;
   if (store.busyPairs.has(pair)) {
-    store.setError('当前回合仍在运行，请等待结束后再分叉对话。');
+    store.showError(tr('chat.srcFork'), tr('chat.forkWhileRunning'), { level: 'warning' });
     return null;
   }
   const boundSessionId = store.boundSessionByPair.get(pair);
   if (!boundSessionId) {
-    store.setError('当前没有可分叉的外部会话。');
+    store.showError(tr('chat.srcFork'), tr('chat.forkNoSession'), { level: 'warning' });
     return null;
   }
   try {
     const forked = await forkSession(boundSessionId, cursorId ? { cursorId } : {});
     const newSessionView = forked.session;
     if (!newSessionView?.session?.id) {
-      store.setError('分叉会话失败：未返回新会话。');
+      store.showError(tr('chat.srcFork'), tr('chat.forkNoNewSession'));
       return null;
     }
     const newDshId = await createDshSession(cwd);
     if (!newDshId) {
-      store.setError('分叉成功，但创建 DSH 会话窗口失败。');
+      store.showError(tr('chat.srcFork'), tr('chat.forkWindowFailed'));
       return null;
     }
     const newPair = `${newDshId}:${adapterId}`;
@@ -832,7 +841,7 @@ export async function forkConversation(opts: {
     syncTakeover();
     store.notify();
     openDshSession(newDshId, { adapterId, acpSessionId: newSessionView.session.id });
-    const title = `${store.bindings[sessionKey]?.title || displayAdapterName(adapterId)} (分支)`;
+    const title = tr('chat.forkTitle', { title: store.bindings[sessionKey]?.title || displayAdapterName(adapterId) });
     await persistBinding(newDshId, adapterId, {
       acpSessionId: newSessionView.session.id,
       title,
@@ -841,9 +850,10 @@ export async function forkConversation(opts: {
       replaceMessages: true,
     });
     await renameDshSession(newDshId, title);
+    store.clearErrors(tr('chat.srcFork'));
     return newDshId;
   } catch (error) {
-    store.reportError(error, '分叉对话失败');
+    store.reportError(tr('chat.srcFork'), error, { retry: () => forkConversation(opts) });
     return null;
   }
 }
@@ -872,7 +882,7 @@ export function openRightPane(options: AmRightPanePatch = {}): string {
     attempted = true;
     try {
       betterSidebar.openTab(
-        { type: 'agent-mesh', id: 'agent-mesh', title: '协同看板' },
+        { type: 'agent-mesh', id: 'agent-mesh', title: tr('swarm.boardTitle') },
         dshSessionId ? { sessionId: dshSessionId } : undefined,
       );
       return '';
@@ -904,8 +914,8 @@ export function openRightPane(options: AmRightPanePatch = {}): string {
     }
   }
 
-  if (attempted) return describeError(lastError, '打开右侧面板失败');
-  return '当前界面没有可用的右侧面板。';
+  if (attempted) return describeError(lastError, tr('chat.openRightPaneFailed'));
+  return tr('chat.noRightPane');
 }
 
 
@@ -921,7 +931,7 @@ export function openBoardPage(): boolean {
     layout.selectPanel(BOARD_PANEL_KEY);
     return true;
   } catch (error) {
-    store.setError(describeError(error, '打开全屏协同页失败'));
+    store.reportError(tr('chat.srcOpenSwarmPage'), error, { retry: () => openBoardPage() });
     return false;
   }
 }

@@ -24,7 +24,8 @@ import {
 
 export function cloneMessage(message: SwarmBoardMessage): SwarmBoardMessage {
   return { ...message, mentions: message.mentions.slice(),
-    ...(message.review ? { review: { ...message.review } } : {}) };
+    ...(message.review ? { review: { ...message.review } } : {}),
+    ...(message.skippedWakes ? { skippedWakes: message.skippedWakes.map(cloneSkipped) } : {}) };
 }
 
 export function cloneSessionVersion(version: SwarmSessionVersion): SwarmSessionVersion {

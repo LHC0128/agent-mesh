@@ -3,6 +3,7 @@ import type { SwarmGoalUpdate, SwarmRecord } from '../contracts.js';
 import { h, React } from '../runtime.js';
 import { updateObjective } from '../swarm-objective.js';
 import type { SwarmGraphTabProps } from '../swarm-pane-types.js';
+import { intlLocale, tr } from '../i18n/index.js';
 
 type ObjectiveProps = Pick<SwarmGraphTabProps, 's' | 'swarm' | 'goalExpanded' | 'setGoalExpanded'>;
 type Panel = 'history' | 'original' | null;
@@ -14,10 +15,10 @@ interface Draft {
 }
 
 function stamp(item: Pick<SwarmRecord['objective'], 'updatedAt' | 'updatedBy'>) {
-  const date = new Date(item.updatedAt).toLocaleString('zh-CN', {
+  const date = new Date(item.updatedAt).toLocaleString(intlLocale(), {
     month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
   });
-  return `${item.updatedBy === 'user' ? '用户' : '协调者'} · ${date}`;
+  return `${item.updatedBy === 'user' ? tr('swarm.actorUser') : tr('swarm.roleCoordinator')} · ${date}`;
 }
 
 /** Keep the draft pinned to the revision seen when editing began, not the latest SSE frame. */
@@ -52,9 +53,9 @@ export function SwarmObjectiveCard({ swarm, s, goalExpanded, setGoalExpanded }: 
       if (err instanceof ApiError && err.status === 409) {
         setRestore(null);
         await s.refreshSwarms();
-        setError('版本冲突，未覆盖目标。请核对最新内容后再操作。');
+        setError(tr('swarm.objectiveConflict'));
       } else {
-        setError(describeError(err, '未能更新协同目标'));
+        setError(describeError(err, tr('swarm.objectiveUpdateFailed')));
       }
     } finally {
       setPending(false);
@@ -74,19 +75,19 @@ export function SwarmObjectiveCard({ swarm, s, goalExpanded, setGoalExpanded }: 
     return h('div', { key: target, className: 'am-goal-version' },
       h('div', { className: 'am-goal-row' },
         h('span', { className: 'am-goal-meta' }, label),
-        text === goal ? h('span', { className: 'am-topo-label' }, '与当前相同') : null,
+        text === goal ? h('span', { className: 'am-topo-label' }, tr('swarm.sameAsCurrent')) : null,
       ),
       h('div', { className: 'am-goal-copy' }, text),
-      reason ? h('div', { className: 'am-goal-meta' }, `原因：${reason}`) : null,
+      reason ? h('div', { className: 'am-goal-meta' }, tr('swarm.reasonLabel', { reason })) : null,
       editable && text !== goal
         ? h('div', { className: 'am-goal-row' },
             confirming
-              ? h('span', null, stale ? '版本已变更，请重新选择' : '恢复后将创建新版本')
+              ? h('span', null, stale ? tr('swarm.versionChangedPickAgain') : tr('swarm.restoreCreatesVersion'))
               : null,
-            confirming ? button('取消', () => setRestore(null)) : null,
+            confirming ? button(tr('common.cancel'), () => setRestore(null)) : null,
             confirming
-              ? button('确认恢复', () => commit({ expectedRevision: confirming.base, restoreRevision: target }), stale, true)
-              : button(target ? '恢复此版本' : '恢复原始诉求', () => setRestore({ target, base: revision })),
+              ? button(tr('swarm.confirmRestore'), () => commit({ expectedRevision: confirming.base, restoreRevision: target }), stale, true)
+              : button(target ? tr('swarm.restoreThisVersion') : tr('swarm.restoreOriginalRequest'), () => setRestore({ target, base: revision })),
           )
         : null,
     );
@@ -99,15 +100,15 @@ export function SwarmObjectiveCard({ swarm, s, goalExpanded, setGoalExpanded }: 
     const invalid = !value || value === goal || value.length > 300 || !reason || reason.length > 300;
     return h('div', { className: 'am-goal-editor' },
       stale && !error ? h('div', { role: 'alert', className: 'am-goal-warning' },
-        '编辑期间目标已更新，草稿已保留。请先核对上方最新内容。',
+        tr('swarm.objectiveEditedMeanwhile'),
       ) : null,
-      h('label', { className: 'am-field' }, `协同目标 · ${value.length}/300`,
+      h('label', { className: 'am-field' }, tr('swarm.objectiveCounter', { length: value.length }),
         h('textarea', {
           className: 'am-input', rows: 4, value: edit.goal, disabled: pending,
           onChange: (e) => setDraft({ ...edit, goal: e.target.value }),
         }),
       ),
-      h('label', { className: 'am-field' }, '变更原因（必填）',
+      h('label', { className: 'am-field' }, tr('swarm.changeReasonRequired'),
         h('input', {
           className: 'am-input', value: edit.reason, maxLength: 300, disabled: pending,
           onChange: (e) => setDraft({ ...edit, reason: e.target.value }),
@@ -117,16 +118,16 @@ export function SwarmObjectiveCard({ swarm, s, goalExpanded, setGoalExpanded }: 
         h('input', { type: 'checkbox', checked: edit.locked, disabled: pending,
           onChange: (e) => setDraft({ ...edit, locked: e.target.checked }),
         }),
-        '锁定目标，协调者仍可更新工作重点',
+        tr('swarm.lockObjectiveHint'),
       ),
       h('div', { className: 'am-goal-row' },
-        button('取消', () => reset()),
+        button(tr('common.cancel'), () => reset()),
         stale
-          ? button('已核对新版，继续编辑', () => {
+          ? button(tr('swarm.reviewedContinueEditing'), () => {
               setError('');
               setDraft({ ...edit, expectedRevision: revision });
             })
-          : button('保存目标', () => commit({
+          : button(tr('swarm.saveObjective'), () => commit({
               expectedRevision: edit.expectedRevision, goal: value, reason, locked: edit.locked,
             }), invalid, true),
       ),
@@ -135,43 +136,43 @@ export function SwarmObjectiveCard({ swarm, s, goalExpanded, setGoalExpanded }: 
 
   return h('div', { className: 'am-topo-section am-goal', 'data-role': 'swarm-objective' },
     h('div', { className: 'am-goal-row' },
-      h('span', { className: 'am-topo-label' }, '协同目标 · Goal'),
+      h('span', { className: 'am-topo-label' }, tr('swarm.objectiveHeader')),
       h('span', { className: 'am-topo-chip', 'data-tone': locked ? 'warn' : '' },
-        closed ? '已关闭' : locked ? '已锁定' : revision ? '自动维护' : '原始诉求',
+        closed ? tr('common.statusClosed') : locked ? tr('swarm.objectiveLocked') : revision ? tr('swarm.objectiveAutoMaintained') : tr('swarm.originalRequest'),
       ),
-      long ? button(goalExpanded ? '收起' : '展开', () => setGoalExpanded((v) => !v)) : null,
+      long ? button(goalExpanded ? tr('common.collapse') : tr('common.expand'), () => setGoalExpanded((v) => !v)) : null,
     ),
-    h('div', { className: 'am-topo-goal-text', 'data-clamped': String(long && !goalExpanded) }, goal || '未设置目标'),
+    h('div', { className: 'am-topo-goal-text', 'data-clamped': String(long && !goalExpanded) }, goal || tr('swarm.noObjective')),
     focus ? h('div', { className: 'am-goal-focus' },
-      h('strong', null, closed ? '最后重点' : '当前重点'), focus,
+      h('strong', null, closed ? tr('swarm.lastFocus') : tr('swarm.currentFocus')), focus,
     ) : null,
-    result ? h('div', { className: 'am-goal-result' }, h('strong', null, '交付摘要'), result) : null,
+    result ? h('div', { className: 'am-goal-result' }, h('strong', null, tr('swarm.deliverySummary')), result) : null,
     h('div', { className: 'am-goal-row' },
       h('span', { className: 'am-goal-meta', title: objective.updatedAt },
-        revision ? `${stamp(objective)} · v${revision}` : closed ? '目标无更新' : '等待协调者更新',
+        revision ? `${stamp(objective)} · v${revision}` : closed ? tr('swarm.objectiveUnchanged') : tr('swarm.waitingCoordinatorUpdate'),
       ),
       !draft || !editable
         ? h('div', { className: 'am-goal-row' },
-            originalGoal ? button(panel === 'original' ? '收起原文' : '原始诉求',
+            originalGoal ? button(panel === 'original' ? tr('swarm.collapseRaw') : tr('swarm.originalRequest'),
               () => reset(panel === 'original' ? null : 'original')) : null,
-            button(panel === 'history' ? '收起历史' : '历史', () => reset(panel === 'history' ? null : 'history')),
-            editable ? button('编辑', () => {
+            button(panel === 'history' ? tr('swarm.collapseHistory') : tr('swarm.history'), () => reset(panel === 'history' ? null : 'history')),
+            editable ? button(tr('common.edit'), () => {
               reset();
               setDraft({ expectedRevision: revision, goal, reason: '', locked: true });
             }) : null,
-            editable ? button(locked ? '解锁' : '锁定', () => commit({ expectedRevision: revision, locked: !locked })) : null,
+            editable ? button(locked ? tr('swarm.unlock') : tr('swarm.lock'), () => commit({ expectedRevision: revision, locked: !locked })) : null,
           )
         : null,
     ),
-    pending ? h('span', { role: 'status' }, '正在保存…') : null,
+    pending ? h('span', { role: 'status' }, tr('swarm.savingEllipsis')) : null,
     error ? h('div', { role: 'alert', className: 'am-goal-warning' }, error) : null,
     draft && editable ? editor(draft) : null,
     panel ? h('div', { className: 'am-goal-versions' },
-      panel === 'history' && !history.length ? h('div', null, '尚无目标变更') : null,
+      panel === 'history' && !history.length ? h('div', null, tr('swarm.noObjectiveChanges')) : null,
       ...(panel === 'history' ? [...history].reverse().map((item) =>
         version(item.revision, item.goal, `v${item.revision} · ${stamp(item)}`, item.reason),
       ) : []),
-      originalGoal ? version(0, originalGoal, '原始诉求 · 用户') : null,
+      originalGoal ? version(0, originalGoal, tr('swarm.originalRequestByUser')) : null,
     ) : null,
   );
 }

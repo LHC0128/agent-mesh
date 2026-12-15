@@ -3,16 +3,29 @@ import { h, React } from '../runtime.js';
 import { useMeshStore } from '../store.js';
 import { displayAdapterName } from '../marks.js';
 import { StatusPill } from './common.js';
+import { tr } from '../i18n/index.js';
 
 type Trace = StartupSnapshot['running'][number];
 const stageNames: Record<Trace['stage'], string> = {
-  queued: '排队', starting: '准备启动', connect: '建立连接', initialize: '初始化握手',
-  'session/new': '创建会话', 'session/load': '恢复会话',
+  get queued() { return tr('settings.phaseQueued'); },
+  get starting() { return tr('settings.phaseStarting'); },
+  get connect() { return tr('settings.phaseConnect'); },
+  get initialize() { return tr('settings.phaseInitialize'); },
+  get 'session/new'() { return tr('settings.phaseSessionNew'); },
+  get 'session/load'() { return tr('settings.phaseSessionLoad'); },
 };
-const sources = { interactive: '对话', swarm: '协同', warm: '预热' };
-const outcomes = { succeeded: '启动成功', failed: '启动失败', cancelled: '已取消' };
+const sources = {
+  get interactive() { return tr('settings.purposeInteractive'); },
+  get swarm() { return tr('settings.purposeSwarm'); },
+  get warm() { return tr('settings.purposeWarm'); },
+};
+const outcomes = {
+  get succeeded() { return tr('settings.outcomeSucceeded'); },
+  get failed() { return tr('settings.outcomeFailed'); },
+  get cancelled() { return tr('settings.outcomeCancelled'); },
+};
 
-const elapsed = (ms: number) => ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} 秒`;
+const elapsed = (ms: number) => ms < 1000 ? `${ms} ms` : tr('settings.seconds', { value: (ms / 1000).toFixed(1) });
 
 function row(job: Trace, label: string, tone: string, tick: number, hint?: string) {
   return h('div', { key: job.id, className: 'am-row' },
@@ -30,20 +43,20 @@ function row(job: Trace, label: string, tone: string, tick: number, hint?: strin
 }
 
 function warmSummary(warm: StartupSnapshot['interactiveWarm'], tick: number, connected: boolean) {
-  const mode = { economy: '节省资源', balanced: '均衡', responsive: '响应优先' }[warm.mode];
+  const mode = { economy: tr('settings.warmEconomy'), balanced: tr('settings.warmBalanced'), responsive: tr('settings.warmResponsive') }[warm.mode];
   const total = warm.hits + warm.misses;
-  const rate = total ? `${Math.round(100 * warm.hits / total)}%（${warm.hits}/${total}）` : '暂无样本';
+  const rate = total ? tr('settings.hitRate', { percent: Math.round(100 * warm.hits / total), hits: warm.hits, total }) : tr('settings.noSamples');
   return h('details', { style: { marginBottom: '8px' } },
     h('summary', { style: { cursor: 'pointer' } },
-      `对话预热 · ${mode} · 空闲进程 ${warm.idle.length} · 准备中 ${warm.warming} · 命中率 ${rate}`,
-      connected ? null : '（上次状态）'),
+      tr('settings.warmSummary', { mode, idle: warm.idle.length, warming: warm.warming, rate }),
+      connected ? null : tr('settings.lastStateSuffix')),
     h('p', { className: 'am-sub' },
-      `上限 ${warm.limit} 个，可在「全局默认」修改。命中率统计本次运行中成功领取预热的次数占尝试领取次数的比例。`),
+      tr('settings.warmLimitHint', { limit: warm.limit })),
     ...warm.idle.map((entry, i) => h('div', { key: i, className: 'am-row' },
       h('div', { className: 'am-row-text' },
         h('div', { className: 'am-row-title' }, `${displayAdapterName(entry.adapter)} · ${i + 1}`),
         h('div', { className: 'am-row-hint', style: { whiteSpace: 'normal' } },
-          `已空闲 ${elapsed(entry.idleMs + tick)} · 预计再保留 ${elapsed(Math.max(0, entry.retentionMs - entry.idleMs - tick))}`),
+          tr('settings.warmIdleEntry', { idle: elapsed(entry.idleMs + tick), remaining: elapsed(Math.max(0, entry.retentionMs - entry.idleMs - tick)) })),
       ),
     )),
   );
@@ -63,20 +76,20 @@ export function StartupActivity() {
   }, [ticking, connected]);
   if (!stats || (!stats.interactiveWarm && !live && !stats.recent?.length)) return null;
   const tick = connected ? Math.max(0, now - (s.startupReceivedAt ?? now)) : 0;
-  return h('section', { 'aria-label': '启动情况' },
+  return h('section', { 'aria-label': tr('settings.startupAria') },
     stats.interactiveWarm ? warmSummary(stats.interactiveWarm, tick, connected) : null,
     live ? h('div', { className: 'am-list', style: { maxHeight: '40vh', overflowY: 'auto' } },
       h('div', { className: 'am-row-title', role: 'status' },
-        `启动中 ${stats.active} · 排队 ${stats.waiting.length + stats.omitted}`,
-        connected ? null : '（连接中断，显示上次状态）'),
+        tr('settings.startupSummary', { active: stats.active, queued: stats.waiting.length + stats.omitted }),
+        connected ? null : tr('settings.disconnectedLastState')),
       ...stats.running.map((job) => row(job, stageNames[job.stage], 'warn', tick)),
-      ...stats.waiting.map((job) => row(job, '排队中', 'warn', tick, job.blockedBy === 'adapter_limit'
-        ? `同一智能体的启动名额已满（${stats.maxPerAdapter} 个）`
-        : `全局启动名额已满（${stats.maxConcurrent} 个）`)),
-      stats.omitted ? h('div', { className: 'am-sub' }, `还有 ${stats.omitted} 项排队中`) : null,
+      ...stats.waiting.map((job) => row(job, tr('common.statusQueued'), 'warn', tick, job.blockedBy === 'adapter_limit'
+        ? tr('settings.adapterSlotsFull', { max: stats.maxPerAdapter })
+        : tr('settings.globalSlotsFull', { max: stats.maxConcurrent }))),
+      stats.omitted ? h('div', { className: 'am-sub' }, tr('settings.moreQueued', { count: stats.omitted })) : null,
     ) : null,
     stats.recent.length ? h('details', null,
-      h('summary', { style: { cursor: 'pointer' } }, `最近启动 (${stats.recent.length}) · ${displayAdapterName(stats.recent[0].adapter)} ${outcomes[stats.recent[0].outcome]}`),
+      h('summary', { style: { cursor: 'pointer' } }, tr('settings.recentStarts', { count: stats.recent.length, agent: displayAdapterName(stats.recent[0].adapter), outcome: outcomes[stats.recent[0].outcome] })),
       h('div', { className: 'am-list' }, ...stats.recent.map((job) => row(job, outcomes[job.outcome],
         job.outcome === 'failed' ? 'err' : job.outcome === 'succeeded' ? 'ok' : 'muted', 0,
         Object.entries(job.stageMs).map(([stage, ms]) => `${stageNames[stage as Trace['stage']]} ${elapsed(ms)}`).join(' · '),

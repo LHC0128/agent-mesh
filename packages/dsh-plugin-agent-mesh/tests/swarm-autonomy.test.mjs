@@ -241,11 +241,11 @@ async function createHarness(options = {}) {
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
 
   const api = async (method, pathname, body) => {
+    // State-changing requests must carry JSON even without a body (cross-site request defense).
     const res = await fetch(`${baseUrl}${pathname}`, {
       method,
-      ...(body === undefined
-        ? {}
-        : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+      headers: { 'content-type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const text = await res.text();
     return { status: res.status, body: text ? JSON.parse(text) : null };

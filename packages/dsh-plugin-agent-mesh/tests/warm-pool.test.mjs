@@ -53,10 +53,11 @@ async function readLog(logDir) {
   return records;
 }
 
-function createService(logDir) {
+function createService(logDir, options = {}) {
   process.env.FAKE_SWARM_LOG_DIR = logDir;
   return new AgentMeshService({
     configFile: null,
+    ...(options.warmPoolLimits ? { warmPoolLimits: options.warmPoolLimits } : {}),
     customSpecs: {
       worker: {
         id: 'worker',
@@ -65,14 +66,15 @@ function createService(logDir) {
         command: process.execPath,
         args: [fakeAgent],
       },
+      ...options.extraSpecs,
     },
   });
 }
 
-async function createHarness() {
+async function createHarness(options = {}) {
   const { repo, root } = await createTempRepo();
   const logDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-pool-log-'));
-  const service = createService(logDir);
+  const service = createService(logDir, options);
   return {
     repo,
     service,
@@ -391,4 +393,70 @@ test('dispose drains the pool and terminates every warm process', async () => {
   } finally {
     delete process.env.FAKE_SWARM_LOG_DIR;
   }
+});
+
+test('mesh warm pool defaults to maxTotal = 12', async (t) => {
+  const harness = await createHarness();
+  t.after(() => harness.dispose());
+  assert.equal(harness.service.warmPoolStats().limits.maxTotal, 12);
+});
+
+test('prewarmSession evicts idle interactive entries on maxPerAdapter and maxTotal pressure, never non-interactive ones', async (t) => {
+  const makeSpec = (id) => ({
+    id,
+    title: `Fake ${id}`,
+    tier: 'native-acp',
+    command: process.execPath,
+    args: [fakeAgent],
+  });
+  const harness = await createHarness({
+    warmPoolLimits: { maxTotal: 2, maxPerAdapter: 1 },
+    extraSpecs: {
+      worker2: makeSpec('worker2'),
+      worker3: makeSpec('worker3'),
+    },
+  });
+  t.after(() => harness.dispose());
+  const { service, repo } = harness;
+  const events = observeAttachments(service);
+
+  const waitInteractiveIdle = async (expectedCount) => {
+    const deadline = Date.now() + 8000;
+    while (service.startupStats().interactiveWarm.idle.length < expectedCount && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.equal(service.startupStats().interactiveWarm.idle.length, expectedCount);
+  };
+
+  // 1. maxPerAdapter = 1: an interactive idle entry for 'worker' yields to prewarmSession('worker').
+  assert.equal(service.prewarmInteractiveSession('worker', repo).status, 'warming');
+  await waitInteractiveIdle(1);
+  const reserved = await service.prewarmSession({ adapterId: 'worker', cwd: repo, mcpServers: [] });
+  assert.equal(reserved.state, 'idle');
+  assert.equal(service.startupStats().interactiveWarm.idle.length, 0);
+  assert.deepEqual(events, [['discard']]);
+
+  // A second non-interactive prewarmSession('worker') must still hit POOL_FULL rather than evicting `reserved`.
+  await assert.rejects(
+    () => service.prewarmSession({ adapterId: 'worker', cwd: repo, mcpServers: [] }),
+    /maxPerAdapter/,
+  );
+
+  // 2. maxTotal = 2: one non-interactive slot + one interactive slot -> prewarmSession('worker3') evicts the interactive slot.
+  assert.equal(service.prewarmInteractiveSession('worker2', repo).status, 'warming');
+  await waitInteractiveIdle(1);
+  assert.equal(service.warmPoolStats().idle, 2);
+
+  const third = await service.prewarmSession({ adapterId: 'worker3', cwd: repo, mcpServers: [] });
+  assert.equal(third.state, 'idle');
+  assert.equal(service.startupStats().interactiveWarm.idle.length, 0);
+  assert.equal(service.warmPoolStats().idle, 2);
+  assert.equal(reserved.state, 'idle');
+  assert.deepEqual(events, [['discard'], ['discard']]);
+
+  // With both slots held by non-interactive entries, prewarmSession must fail with maxTotal POOL_FULL.
+  await assert.rejects(
+    () => service.prewarmSession({ adapterId: 'worker2', cwd: repo, mcpServers: [] }),
+    /maxTotal/,
+  );
 });

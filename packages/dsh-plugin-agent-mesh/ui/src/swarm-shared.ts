@@ -1,5 +1,6 @@
 /** Values shared by the right-pane swarm subviews without importing the pane itself. */
 import type { SwarmAutonomyMode } from './contracts.js';
+import { tr } from './i18n/index.js';
 
 export const SWARM_COORDINATOR = 'coordinator';
 
@@ -7,18 +8,18 @@ export const AUTONOMY_STORAGE_KEY = 'agent-mesh:swarm-autonomy-mode';
 
 /** Depth label used by every member row and the activity header. */
 export function depthLabel(depth: number): string {
-  return depth === 0 ? '协调者' : depth === 1 ? '成员' : '子 Agent';
+  return depth === 0 ? tr('swarm.roleCoordinator') : depth === 1 ? tr('swarm.roleMember') : tr('swarm.roleSubAgent');
 }
 
 export const AUTONOMY_LABELS: Record<string, string> = {
-  autonomous: '自动派发',
-  supervised: '派发需审批',
-  manual_step: '派发需审批',
+  get autonomous() { return tr('swarm.autonomyAuto'); },
+  get supervised() { return tr('swarm.autonomySupervised'); },
+  get manual_step() { return tr('swarm.autonomySupervised'); },
 };
 
 export const AUTONOMY_SHORT_LABELS: Record<'supervised' | 'autonomous', string> = {
-  supervised: '派发需审批',
-  autonomous: '自动派发',
+  get supervised() { return tr('swarm.autonomySupervised'); },
+  get autonomous() { return tr('swarm.autonomyAuto'); },
 };
 
 export function isSwarmAutonomyMode(value: unknown): value is SwarmAutonomyMode {

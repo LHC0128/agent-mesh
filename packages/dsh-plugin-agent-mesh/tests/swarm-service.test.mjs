@@ -1409,10 +1409,13 @@ test('one @Agent capsule fans out homogeneous workers: warm adoption, parallel c
       'a single capsule must never be described as one worker per entry',
     );
 
-    // Both allowed adapters have one prewarmed slot; the worker capsule is a worktree slot.
-    await waitFor(() => harness.service.warmPoolStats().idle >= 2, {
-      label: 'prewarmed worker and coordinator slots',
+    // Only the requested worker capsule adapter is prewarmed; unmentioned allowed adapters stay cold.
+    await waitFor(() => harness.service.warmPoolStats().idle === 1, {
+      label: 'prewarmed requested worker slot',
     });
+    const warmAfterStart = harness.service.warmPoolStats();
+    assert.equal(warmAfterStart.perAdapter.worker?.idle, 1);
+    assert.equal(warmAfterStart.perAdapter.coord, undefined);
     const preexistingSessionIds = new Set(
       (await harness.logs())
         .filter((record) => record.type === 'session_new')

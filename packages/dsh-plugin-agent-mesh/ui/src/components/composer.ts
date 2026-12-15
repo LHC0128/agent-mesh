@@ -7,15 +7,16 @@ import type { AmAttachment, AmCaretTrigger, AmCaretTriggerMention, AmComposerCom
 import type { AmDomEvent, AmNode } from '../ui-types.js';
 import { store, useMeshStore } from '../store.js';
 import { h, React } from '../runtime.js';
-import { ErrorRow, useDismissPopover } from './common.js';
+import { ToastStack, useDismissPopover } from './common.js';
 import { buildSlotMetaSummary, createMentionPillElement, getCaretTriggerInfo, resolveSwarmSlots, serializeEditorNode, sortMembersTree, updateMentionPillElement } from './editor.js';
 import { focusEditorAtEnd } from '../composer-draft.js';
-import { AgentFace, displayAdapterName } from '../marks.js';
-import { commandInsertText, commandLabel, filterCommandsBySigil, matchCommandItems, RAW_NAME_STYLE, SKILL_CONFIDENCE_LABELS, SKILL_SCOPE_LABELS, SKILL_SCOPE_STYLE, skillCatalogStatusNode, skillTagStyle } from '../skill-catalog-state.js';
+import { AgentFace, displayAdapterName, SendIcon, SendSpinnerIcon, StopIcon } from '../marks.js';
+import { commandInsertText, commandLabel, filterCommandsBySigil, matchCommandItems, SKILL_CONFIDENCE_LABELS, SKILL_SCOPE_LABELS, skillCatalogStatusNode } from '../skill-catalog-state.js';
 import { buildPromptContent, formatMention, hostPathFor, MAX_ATTACHMENT_BYTES, readFileAsBase64, searchProjectFiles, TEXT_LIKE, uid } from '../prompt.js';
 import { STATUS_LABELS } from '../theme.js';
 import { AgentSlotPopover, SwarmComposerBar } from './swarm-composer.js';
 import type { AdapterDetailView, SwarmDetailView } from '../contracts.js';
+import { templateFor, tr } from '../i18n/index.js';
 
 interface MeshComposerProps {
   sessionId: string;
@@ -23,6 +24,10 @@ interface MeshComposerProps {
   adapterTitle?: string;
   pair?: string;
   busy?: boolean;
+  /** Shows the native Stop button (covers active Swarm turns and reconnected running sessions). */
+  canStop?: boolean;
+  /** The initial send/dispatch request is in flight. */
+  sending?: boolean;
   /** A stop request is in flight; the button says so instead of silently repeating the click. */
   stopping?: boolean;
   cwd: string;
@@ -95,6 +100,7 @@ export function MeshComposer(props: MeshComposerProps) {
   };
   const editingSlot = (swarmDraft.slots || []).find((slot) => slot.id === editingSlotId) || null;
   const canMentionAgents = Boolean(swarmMode || props.onSwarmSend);
+  const showStop = Boolean(busy || props.canStop);
 
   const clearEditorDom = (): void => {
     const el = editorRef.current;
@@ -199,7 +205,7 @@ export function MeshComposer(props: MeshComposerProps) {
         label,
         meta,
         open: editingSlotId === sid,
-        title: `已选智能体：${label}${meta ? `（${meta}）` : ''}，点击重命名或配置模型/推理强度`,
+        title: tr('chat.pillTitle', { label, meta: meta ? tr('chat.pillMeta', { meta }) : '' }),
       });
     }
     if (mutated || pills.length > 0) {
@@ -221,7 +227,7 @@ export function MeshComposer(props: MeshComposerProps) {
     const next: AmAttachment[] = [];
     for (const file of Array.from(fileList || [])) {
       if (file.size > MAX_ATTACHMENT_BYTES) {
-        setError(`「${file.name}」超过 8 MB 上限，未附加。`);
+        setError(tr('chat.fileTooLarge', { name: file.name }));
         continue;
       }
       if (file.type.startsWith('image/')) {
@@ -262,7 +268,7 @@ export function MeshComposer(props: MeshComposerProps) {
         });
         continue;
       }
-      setError(`「${file.name}」无法附加：浏览器端没有本机路径，且不是可内嵌的文本文件。`);
+      setError(tr('chat.fileNotAttachable', { name: file.name }));
     }
     if (next.length > 0) setAttachments((prev) => [...prev, ...next]);
   };
@@ -272,13 +278,13 @@ export function MeshComposer(props: MeshComposerProps) {
     const items: AmComposerMenuItem[] = [];
     if (canMentionAgents) {
       if (activeSwarm) {
-        if (!q || 'all'.startsWith(q) || '全体'.includes(q)) {
+        if (!q || 'all'.startsWith(q) || (['zh', 'en'] as const).some((lang) => templateFor(lang, 'chat.mentionAllAlias')?.toLowerCase().includes(q))) {
           items.push({
             entryKind: 'member',
             key: 'member:all',
             name: 'all',
             label: '@all',
-            hint: '唤醒全部成员',
+            hint: tr('chat.wakeAllMembers'),
             adapterId,
           });
         }
@@ -310,7 +316,7 @@ export function MeshComposer(props: MeshComposerProps) {
             key: `adapter:${adapter.id}`,
             adapter,
             label: `@${label}`,
-            hint: swarmMode ? '指派此 Agent（可点击胶囊调模型）' : '选择此 Agent（自动开启协同）',
+            hint: swarmMode ? tr('chat.assignAgentHint') : tr('chat.pickAgentHint'),
           });
         }
       }
@@ -350,7 +356,7 @@ export function MeshComposer(props: MeshComposerProps) {
         key: `file:${file.path}`,
         path: file.path,
         label: file.path,
-        hint: '项目文件',
+        hint: tr('chat.projectFile'),
       }));
       setMenu((prev) => {
         if (!prev || prev.kind !== 'mention' || prev.query !== query) return prev;
@@ -378,8 +384,8 @@ export function MeshComposer(props: MeshComposerProps) {
         kind: 'command',
         source: 'plugin',
         description: activeSwarm
-          ? '向当前协同发送任务（支持 @ 成员与模型配置）'
-          : '启动 Swarm 多 Agent 协同模式',
+          ? tr('chat.sendToSwarmDesc')
+          : tr('chat.startSwarmDesc'),
       },
     ];
     if (props.supportsFork && props.hasBoundSession && !cliNames.has('fork')) {
@@ -388,7 +394,7 @@ export function MeshComposer(props: MeshComposerProps) {
         displayName: 'fork',
         kind: 'command',
         source: 'plugin',
-        description: '从当前对话分叉出独立新会话',
+        description: tr('chat.cmdForkDesc'),
       });
     }
     if (props.hasRewindableCursor && props.hasBoundSession && !cliNames.has('rewind')) {
@@ -397,16 +403,16 @@ export function MeshComposer(props: MeshComposerProps) {
         displayName: 'rewind',
         kind: 'command',
         source: 'plugin',
-        description: '回退到上一条用户消息并重新编辑',
+        description: tr('chat.cmdRewindDesc'),
       });
     }
-    if (busy && !cliNames.has('stop')) {
+    if (showStop && !cliNames.has('stop')) {
       builtIn.push({
         name: 'stop',
         displayName: 'stop',
         kind: 'command',
         source: 'plugin',
-        description: '停止当前正在运行的回合',
+        description: tr('chat.cmdStopDesc'),
       });
     }
     if (props.hasBoundSession && !cliNames.has('new')) {
@@ -415,7 +421,7 @@ export function MeshComposer(props: MeshComposerProps) {
         displayName: 'new',
         kind: 'command',
         source: 'plugin',
-        description: '结束当前外部会话并开始新对话',
+        description: tr('chat.cmdNewDesc'),
       });
     }
     if (props.hasWorktree && !cliNames.has('diff')) {
@@ -424,7 +430,7 @@ export function MeshComposer(props: MeshComposerProps) {
         displayName: 'diff',
         kind: 'command',
         source: 'plugin',
-        description: '查看当前隔离工作树的代码变更',
+        description: tr('chat.cmdDiffDesc'),
       });
     }
     const builtInNames = new Set(builtIn.map((entry) => entry.name.toLowerCase()));
@@ -595,7 +601,7 @@ export function MeshComposer(props: MeshComposerProps) {
       props.onRewindLatest();
       return true;
     }
-    if (name === 'stop' && busy) {
+    if (name === 'stop' && showStop) {
       props.onCancel();
       return true;
     }
@@ -742,7 +748,7 @@ export function MeshComposer(props: MeshComposerProps) {
       if (current.sessionId !== sessionId || current.adapterId !== adapterId || current.attachments !== attachments ||
           editorRef.current !== editor || editor?.textContent !== previous || s.busyPairs.has(`${sessionId}:${adapterId}`)) return;
       if (!ready) {
-        setError('历史消息恢复失败，已保留输入，请重试。');
+        setError(tr('chat.historyRestoreFailed'));
         return;
       }
     }
@@ -803,14 +809,14 @@ export function MeshComposer(props: MeshComposerProps) {
       }
     }
     if (event.key === 'Enter' && !isComposing) {
-      if (busy && (event.ctrlKey || event.metaKey) && props.onInterject) {
+      if (!swarmMode && busy && (event.ctrlKey || event.metaKey) && props.onInterject) {
         event.preventDefault();
         submitAsInterject();
         return;
       }
       if (!event.shiftKey) {
         event.preventDefault();
-        if (busy && props.supportsNativeSteering && props.onInterject) {
+        if (!swarmMode && busy && props.supportsNativeSteering && props.onInterject) {
           submitAsInterject();
         } else {
           submit();
@@ -883,13 +889,20 @@ export function MeshComposer(props: MeshComposerProps) {
     if (menu.kind === 'command') {
       return h(
         'div',
-        { className: 'am-pop', ref: popRef, role: 'listbox', 'aria-label': '可用命令' },
+        { className: 'am-pop', ref: popRef, role: 'listbox', 'aria-label': tr('chat.commandsAria') },
         skillCatalogStatusNode(adapterId, cwd),
         menu.items.length === 0
-          ? h('div', { className: 'am-pop-empty' }, '没有可用命令')
+          ? h('div', { className: 'am-pop-empty' }, tr('chat.noCommands'))
           : menu.items.map((item, index) => {
               const argHint = item.inputHint || item.input?.hint || '';
               const desc = item.description || '';
+              const label = commandLabel(item);
+              // Native skill rows are one line: name, then "scope · description".
+              // Discovery evidence and the raw advertised token live in the tooltip.
+              const scope = item.originScope ? SKILL_SCOPE_LABELS[item.originScope] : '';
+              const confidence = item.confidence ? SKILL_CONFIDENCE_LABELS[item.confidence] : '';
+              const detail = [scope, desc].filter(Boolean).join(' · ');
+              const rawDiff = item.rawName && item.rawName !== label ? tr('chat.insertCommand', { name: item.rawName }) : '';
               return h(
                 'button',
                 {
@@ -897,33 +910,18 @@ export function MeshComposer(props: MeshComposerProps) {
                   type: 'button',
                   role: 'option',
                   className: 'am-pop-item',
+                  title: [label, [confidence, scope].filter(Boolean).join(' · '), rawDiff, desc]
+                    .filter(Boolean).join('\n'),
                   'data-active': String(index === menu.index),
                   'aria-selected': String(index === menu.index),
                   onMouseDown: (e) => e.preventDefault(),
                   onMouseEnter: () => setMenu((prev) => (prev ? { ...prev, index } : prev)),
                   onClick: () => applyCommand(item, menu.rangeInfo || null),
                 },
-                h('span', { className: 'am-pop-cmd-name' }, commandLabel(item)),
+                h('span', { className: 'am-pop-cmd-name' }, label),
                 argHint ? h('span', { className: 'am-pop-cmd-arg' }, argHint) : null,
-                item.rawName && item.rawName !== commandLabel(item)
-                  ? h('span', { className: 'am-cmd-raw', style: RAW_NAME_STYLE }, item.rawName)
-                  : null,
-                item.confidence
-                  ? h(
-                      'span',
-                      { className: 'am-cmd-badge', style: skillTagStyle(item.confidence) },
-                      SKILL_CONFIDENCE_LABELS[item.confidence],
-                    )
-                  : null,
-                item.originScope
-                  ? h(
-                      'span',
-                      { className: 'am-cmd-scope', style: SKILL_SCOPE_STYLE },
-                      SKILL_SCOPE_LABELS[item.originScope],
-                    )
-                  : null,
-                desc
-                  ? h('span', { className: 'am-pop-cmd-hint', title: desc }, desc)
+                detail
+                  ? h('span', { className: 'am-pop-cmd-hint' }, detail)
                   : null,
               );
             }),
@@ -931,11 +929,11 @@ export function MeshComposer(props: MeshComposerProps) {
     }
 
     const sectionLabel: Record<string, string> = {
-      member: '当前协同成员（↑↓ 选择，Enter / Tab 插入）',
+      member: tr('chat.menuMembers'),
       adapter: swarmMode
-        ? '本机智能体（↑↓ 选择，Enter / Tab 插入胶囊，可多次 @ 同类型）'
-        : '本机智能体（↑↓ 选择，自动进入协同模式）',
-      file: '项目文件',
+        ? tr('chat.menuAgentsMulti')
+        : tr('chat.menuAgentsSwarm'),
+      file: tr('chat.projectFile'),
     };
     let lastKind = '';
     const rows: AmNode[] = [];
@@ -973,7 +971,7 @@ export function MeshComposer(props: MeshComposerProps) {
       );
     });
     if (menu.loading) {
-      rows.push(h('div', { key: 'loading', className: 'am-pop-empty' }, '搜索项目文件…'));
+      rows.push(h('div', { key: 'loading', className: 'am-pop-empty' }, tr('chat.searchProjectFiles')));
     } else if (menu.fileError) {
       rows.push(h('div', { key: 'file-error', className: 'am-pop-empty' }, menu.fileError));
     } else if (rows.length === 0) {
@@ -981,22 +979,22 @@ export function MeshComposer(props: MeshComposerProps) {
         h(
           'div',
           { key: 'empty', className: 'am-pop-empty' },
-          cwd ? '没有匹配的智能体、成员或项目文件' : '当前会话没有工作目录',
+          cwd ? tr('chat.noMenuMatches') : tr('chat.noWorkDir'),
         ),
       );
     }
-    return h('div', { className: 'am-pop', ref: popRef, role: 'listbox', 'aria-label': '选择智能体或文件' }, ...rows);
+    return h('div', { className: 'am-pop', ref: popRef, role: 'listbox', 'aria-label': tr('chat.menuAria') }, ...rows);
   };
 
   const placeholderText = swarmMode
     ? activeSwarm
-      ? '输入协同指令，@成员 或 @智能体 派发任务（↑↓ 回车选择）…'
-      : '输入协同目标，@ 选择智能体（↑↓ 回车确认），Enter 启动 Swarm'
+      ? tr('chat.swarmComposerPlaceholder')
+      : tr('chat.swarmStartPlaceholder')
     : busy
       ? props.supportsNativeSteering
-        ? 'Agent 处理中：Enter 原生插话，Shift+Enter 换行'
-        : 'Agent 处理中：Enter 入队，Ctrl+Enter 插话，Shift+Enter 换行'
-      : `向 ${displayAdapterName(adapterId, props.adapterTitle)} 发送消息（@ 智能体或文件，/ 命令，$ Skill）`;
+        ? tr('chat.busyNativeSteerPlaceholder')
+        : tr('chat.busyQueuePlaceholder')
+      : tr('chat.composerPlaceholder', { agent: displayAdapterName(adapterId, props.adapterTitle) });
 
   return h(
     React.Fragment,
@@ -1068,7 +1066,7 @@ export function MeshComposer(props: MeshComposerProps) {
                 {
                   type: 'button',
                   className: 'am-chip-x',
-                  title: '移除',
+                  title: tr('swarm.remove'),
                   onClick: () =>
                     setAttachments((prev) => prev.filter((entry) => entry.id !== item.id)),
                 },
@@ -1086,12 +1084,12 @@ export function MeshComposer(props: MeshComposerProps) {
             h(
               'div',
               { key: item.id, className: 'am-queue-row' },
-              h('span', null, '排队'),
-              h('span', { className: 'am-queue-text', title: item.text }, item.text || '(附件)'),
+              h('span', null, tr('settings.phaseQueued')),
+              h('span', { className: 'am-queue-text', title: item.text }, item.text || tr('chat.attachmentOnly')),
               h(
                 'button',
                 { type: 'button', className: 'am-btn tiny', onClick: () => props.onSteer(item.id) },
-                '插队',
+                tr('chat.steerNow'),
               ),
               h(
                 'button',
@@ -1100,7 +1098,7 @@ export function MeshComposer(props: MeshComposerProps) {
                   className: 'am-btn tiny danger',
                   onClick: () => props.onDequeue(item.id),
                 },
-                '移除',
+                tr('swarm.remove'),
               ),
             ),
           ),
@@ -1143,10 +1141,10 @@ export function MeshComposer(props: MeshComposerProps) {
           {
             type: 'button',
             className: 'am-tool-btn icon-only',
-            title: '附加图片或文件',
+            title: tr('chat.attachTitle'),
             onClick: () => fileInputRef.current?.click(),
           },
-          '＋',
+          tr('chat.attachButton'),
         ),
         h('input', {
           ref: fileInputRef,
@@ -1160,50 +1158,93 @@ export function MeshComposer(props: MeshComposerProps) {
         }),
         props.controls || null,
       ),
-      h(
-        'div',
-        { className: 'am-ctrl-group' },
-        busy && (draft.trim() || attachments.length > 0) && props.onInterject
-          ? h(
-              'button',
-              {
-                type: 'button',
-                className: 'am-interject-btn',
-                title: props.supportsNativeSteering
-                  ? '原生插话：直接注入当前回合，不中断生成'
-                  : '插话：中断当前回合并立即发送',
-                disabled: Boolean(props.stopping),
-                onClick: submitAsInterject,
-              },
-              '插话',
-            )
-          : null,
-        busy
-          ? h(
-              'button',
-              {
-                type: 'button',
-                className: 'am-send-circle',
-                title: props.stopping ? '正在中断…' : '停止当前回合',
-                disabled: Boolean(props.stopping),
-                onClick: () => props.onCancel(),
-              },
-              props.stopping ? '…' : '■',
-            )
-          : h(
-              'button',
-              {
-                type: 'button',
-                className: 'am-send-circle',
-                title: '发送',
-                disabled: !draft.trim() && attachments.length === 0,
-                onClick: submit,
-              },
-              '↑',
-            ),
-      ),
+      (() => {
+        const hasDraft = Boolean(draft.trim() || attachments.length > 0);
+        const isSending = Boolean(props.sending);
+        const isStopping = Boolean(props.stopping);
+        return h(
+          'div',
+          { className: 'am-ctrl-group' },
+          !swarmMode && busy && hasDraft && props.onInterject
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'am-interject-btn',
+                  title: props.supportsNativeSteering
+                    ? tr('chat.nativeSteerTitle')
+                    : tr('chat.steerTitle'),
+                  disabled: isStopping,
+                  onClick: submitAsInterject,
+                },
+                tr('chat.steer'),
+              )
+            : null,
+          isSending
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'am-send-circle',
+                  'data-action': 'sending',
+                  'data-sending': 'true',
+                  'aria-label': tr('chat.sending'),
+                  'aria-busy': 'true',
+                  title: tr('chat.sending'),
+                  disabled: true,
+                },
+                h(SendSpinnerIcon),
+              )
+            : showStop
+              ? h(
+                  React.Fragment,
+                  null,
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'am-send-circle',
+                      'data-action': 'stop',
+                      ...(isStopping ? { 'data-sending': 'true', 'aria-busy': 'true' } : {}),
+                      'aria-label': isStopping ? tr('chat.interrupting') : tr('chat.stop'),
+                      title: isStopping ? tr('chat.interrupting') : tr('chat.stopTurn'),
+                      disabled: isStopping,
+                      onClick: () => props.onCancel(),
+                    },
+                    isStopping ? h(SendSpinnerIcon) : h(StopIcon),
+                  ),
+                  swarmMode && hasDraft
+                    ? h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'am-send-circle',
+                          'data-action': 'send',
+                          'aria-label': tr('common.send'),
+                          title: tr('chat.sendSwarmInstruction'),
+                          onClick: submit,
+                        },
+                        h(SendIcon),
+                      )
+                    : null,
+                )
+              : h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'am-send-circle',
+                    'data-action': 'send',
+                    'aria-label': tr('common.send'),
+                    title: tr('common.send'),
+                    disabled: !hasDraft,
+                    onClick: submit,
+                  },
+                  h(SendIcon),
+                ),
+        );
+      })(),
     ),
     ),
-    h('div', { className: 'am-status-row' }, props.meter || null, h(ErrorRow)),
+    h('div', { className: 'am-status-row' }, props.meter || null, h(ToastStack)),
   );
 }

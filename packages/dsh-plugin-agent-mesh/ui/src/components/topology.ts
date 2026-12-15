@@ -10,6 +10,7 @@ import { shorten } from './common.js';
 import { memberPill, recoveryNode, memberStartup } from './runtime-phase.js';
 import { memberSignals } from '../swarm-signals.js';
 import type { SwarmDetailView, SwarmMemberGate, SwarmMemberRecord } from '../contracts.js';
+import { tr } from '../i18n/index.js';
 
 export const TOPO_NODE_W = 244;
 
@@ -26,14 +27,14 @@ export const TOPO_PAD_X = 12;
 export const TOPO_PAD_Y = 12;
 
 export const TOPO_STATUS_META: Record<string, { label: string; color: string }> = {
-  working: { label: '工作中', color: '#f59e0b' },
-  waiting: { label: '待命中', color: '#22c55e' },
-  queued: { label: '等待中', color: '#6b7280' },
-  spawning: { label: '启动中', color: '#f59e0b' },
-  proposed: { label: '提案待审', color: '#9ca3af' },
-  stopped: { label: '已暂停', color: '#f59e0b' },
-  failed: { label: '失败', color: '#dc2626' },
-  killed: { label: '已终止', color: '#9ca3af' },
+  working: { get label() { return tr('swarm.topoWorking'); }, color: '#f59e0b' },
+  waiting: { get label() { return tr('swarm.topoStandby'); }, color: '#22c55e' },
+  queued: { get label() { return tr('swarm.topoWaiting'); }, color: '#6b7280' },
+  spawning: { get label() { return tr('swarm.topoStarting'); }, color: '#f59e0b' },
+  proposed: { get label() { return tr('common.statusProposed'); }, color: '#9ca3af' },
+  stopped: { get label() { return tr('common.statusPaused'); }, color: '#f59e0b' },
+  failed: { get label() { return tr('common.statusFailed'); }, color: '#dc2626' },
+  killed: { get label() { return tr('common.statusKilled'); }, color: '#9ca3af' },
 };
 
 export interface SwarmTopologyProps {
@@ -58,6 +59,48 @@ export interface SwarmTopologyProps {
   onEditProposal?: (name: string) => void;
   onDeleteProposal?: (name: string) => void;
   onStartParked?: (name: string) => void;
+  idleFoldExpanded?: boolean;
+  onToggleIdleFold?: () => void;
+}
+
+const IDLE_FOLD_THRESHOLD = 3;
+
+interface AmTopoFoldBox {
+  id: string;
+  x: number;
+  y: number;
+  members: SwarmMemberRecord[];
+}
+
+function isFoldableIdleMember(
+  member: SwarmMemberRecord,
+  detail: SwarmDetailView | null | undefined,
+  postedSenders: Set<string>,
+  edgePeers: Set<string>,
+  selectedName: string | undefined,
+): boolean {
+  if (!detail) return false;
+  if (member.role === 'coordinator') return false;
+  if (member.state !== 'waiting' || !member.sessionId) return false;
+  if (member.name === selectedName || Boolean(member.lastError)) return false;
+  if ((Number(member.sessionTurnCount) || 0) > 0) return false;
+  if (postedSenders.has(member.name) || edgePeers.has(member.name)) return false;
+  const gate = detail.gates?.[member.name];
+  if (gate?.passed && gate.unmerged) return false;
+  const health = detail.worktreeHealth?.[member.name];
+  if (health && health.state !== 'ok') return false;
+  return true;
+}
+
+function formatFoldAdapterSummary(members: readonly SwarmMemberRecord[]): string {
+  const counts = new Map<string, number>();
+  for (const member of members) {
+    const label = displayAdapterName(member.adapterId);
+    counts.set(label, (counts.get(label) || 0) + 1);
+  }
+  return Array.from(counts.entries())
+    .map(([label, count]) => `${count} ${label}`)
+    .join(' · ');
 }
 
 function stopClick(event: AmDomEvent | undefined, action: () => void): void {
@@ -71,27 +114,30 @@ function nodeSummary(
   s: MeshStore | null | undefined,
 ): { kind: string; text: string } {
   if (member.state === 'proposed') {
-    return { kind: 'plan', text: member.brief || member.scopeSummary || '待审提案（点击编辑）' };
+    return { kind: 'plan', text: member.brief || member.scopeSummary || tr('swarm.proposalClickToEdit') };
   }
   const health = detail?.worktreeHealth?.[member.name];
   if (health && health.state !== 'ok') {
     return {
       kind: 'blocked',
-      text: `工作树${health.state === 'missing' ? '缺失' : '无效'}：${health.message || '请检查目录'}`,
+      text: tr('swarm.topoWorktreeHealth', {
+        problem: health.state === 'missing' ? tr('swarm.worktreeMissing') : tr('swarm.worktreeInvalid'),
+        detail: health.message || tr('swarm.topoCheckDirectory'),
+      }),
     };
   }
-  if (member.lastError) return { kind: 'blocked', text: `错误：${member.lastError}` };
-  if (member.state === 'stopped') return { kind: 'paused', text: '已暂停 · 唤醒已屏蔽' };
+  if (member.lastError) return { kind: 'blocked', text: tr('swarm.signalError', { error: member.lastError }) };
+  if (member.state === 'stopped') return { kind: 'paused', text: tr('swarm.pausedWakeBlocked') };
   if (detail && s) {
     const signals = memberSignals(member, detail, s);
     if (signals.blocked) return { kind: 'blocked', text: signals.blocked };
     if (signals.doing) return { kind: 'doing', text: signals.doing };
-    if (signals.waitingFor) return { kind: 'waiting', text: `等待 @${signals.waitingFor}` };
+    if (signals.waitingFor) return { kind: 'waiting', text: tr('swarm.waitingForMember', { member: signals.waitingFor }) };
     if (signals.plan) return { kind: 'plan', text: signals.plan };
   }
   if (member.lastSummary) return { kind: 'doing', text: member.lastSummary };
-  if (member.role === 'coordinator') return { kind: 'scope', text: '统筹拆解、派发与合流' };
-  return { kind: 'scope', text: member.scopeSummary || member.brief || '已就绪' };
+  if (member.role === 'coordinator') return { kind: 'scope', text: tr('swarm.coordinatorRole') };
+  return { kind: 'scope', text: member.scopeSummary || member.brief || tr('swarm.ready') };
 }
 
 /** Auto-layered interactive work graph: SVG edges beneath direct-manipulation node cards. */
@@ -99,6 +145,16 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
   const members = props.members || [];
   const edges = props.edges || [];
   if (members.length === 0) return null;
+
+  const postedSenders = new Set<string>();
+  for (const post of props.detail?.board || []) {
+    if (post.sender) postedSenders.add(post.sender);
+  }
+  const edgePeers = new Set<string>();
+  for (const edge of edges) {
+    if (edge.from) edgePeers.add(edge.from);
+    if (edge.to) edgePeers.add(edge.to);
+  }
 
   const rows: SwarmMemberRecord[][] = [];
   for (const member of members) {
@@ -109,27 +165,62 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
   const levels = rows
     .filter(Boolean)
     .map((row) => row.slice().sort((a, b) => a.name.localeCompare(b.name)));
+
+  let totalFoldable = 0;
+  const rowLayouts = levels.map((row, rowIndex) => {
+    const foldable = row.filter((member) =>
+      isFoldableIdleMember(member, props.detail, postedSenders, edgePeers, props.selectedName),
+    );
+    if (foldable.length >= IDLE_FOLD_THRESHOLD) {
+      totalFoldable += foldable.length;
+    }
+    if (!props.idleFoldExpanded && foldable.length >= IDLE_FOLD_THRESHOLD) {
+      const foldedSet = new Set(foldable.map((m) => m.name));
+      const visible = row.filter((m) => !foldedSet.has(m.name));
+      return { visible, folded: foldable, rowIndex };
+    }
+    return { visible: row, folded: [] as SwarmMemberRecord[], rowIndex };
+  });
+
+  const slotCountOf = (layout: { visible: SwarmMemberRecord[]; folded: SwarmMemberRecord[] }) =>
+    layout.visible.length + (layout.folded.length > 0 ? 1 : 0);
+
   const innerWidth = Math.max(
     TOPO_NODE_W,
-    ...levels.map((row) => row.length * TOPO_NODE_W + (row.length - 1) * TOPO_GAP_X),
+    ...rowLayouts.map((layout) => {
+      const count = slotCountOf(layout);
+      return count > 0 ? count * TOPO_NODE_W + (count - 1) * TOPO_GAP_X : TOPO_NODE_W;
+    }),
   );
   const width = innerWidth + TOPO_PAD_X * 2;
   const height =
-    levels.length * TOPO_NODE_H + (levels.length - 1) * TOPO_GAP_Y + TOPO_PAD_Y * 2;
+    rowLayouts.length * TOPO_NODE_H + (rowLayouts.length - 1) * TOPO_GAP_Y + TOPO_PAD_Y * 2;
   const boxes = new Map<string, AmTopoBox>();
-  levels.forEach((row, rowIndex) => {
-    const rowWidth = row.length * TOPO_NODE_W + (row.length - 1) * TOPO_GAP_X;
+  const foldBoxes: AmTopoFoldBox[] = [];
+  rowLayouts.forEach((layout) => {
+    const count = slotCountOf(layout);
+    const rowWidth = count * TOPO_NODE_W + Math.max(0, count - 1) * TOPO_GAP_X;
     const left = TOPO_PAD_X + (innerWidth - rowWidth) / 2;
-    row.forEach((member, index) => {
+    const y = TOPO_PAD_Y + layout.rowIndex * (TOPO_NODE_H + TOPO_GAP_Y);
+    layout.visible.forEach((member, index) => {
       boxes.set(member.name, {
         x: left + index * (TOPO_NODE_W + TOPO_GAP_X),
-        y: TOPO_PAD_Y + rowIndex * (TOPO_NODE_H + TOPO_GAP_Y),
+        y,
         member,
       });
     });
+    if (layout.folded.length > 0) {
+      foldBoxes.push({
+        id: `idle-fold-${layout.rowIndex}`,
+        x: left + layout.visible.length * (TOPO_NODE_W + TOPO_GAP_X),
+        y,
+        members: layout.folded,
+      });
+    }
   });
 
   const markerId = `am-arrow-${props.id || 'swarm'}`;
+  const latestMarkerId = `${markerId}-latest`;
   const lines = edges.filter((edge) => boxes.has(edge.from) && boxes.has(edge.to));
   const existingPairs = new Set(lines.map((edge) => edge.pairKey));
   const spawnLinks: Array<{ from: string; to: string; proposed: boolean }> = members
@@ -146,7 +237,20 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
       proposed: member.state === 'proposed',
     }));
 
-  const buildConnectorPath = (from: AmTopoBox, to: AmTopoBox) => {
+  const foldSpawnLinks: Array<{ from: AmTopoBox; to: AmTopoFoldBox; parentName: string }> = [];
+  for (const foldBox of foldBoxes) {
+    const seenParents = new Set<string>();
+    for (const member of foldBox.members) {
+      const parentName = member.spawnedBy;
+      if (!parentName || seenParents.has(parentName)) continue;
+      const parentBox = boxes.get(parentName);
+      if (!parentBox) continue;
+      seenParents.add(parentName);
+      foldSpawnLinks.push({ from: parentBox, to: foldBox, parentName });
+    }
+  }
+
+  const buildConnectorPath = (from: { x: number; y: number }, to: { x: number; y: number }) => {
     const sameRow = from.y === to.y;
     if (sameRow) {
       const cy = from.y + TOPO_NODE_H / 2;
@@ -172,7 +276,7 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
     {
       className: 'am-topo-viewport',
       role: 'region',
-      'aria-label': '成员信号流拓扑',
+      'aria-label': tr('swarm.topologyAria'),
     },
     h(
       'div',
@@ -205,6 +309,19 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
             },
             h('path', { d: 'M0 0L10 5L0 10z', fill: 'currentColor' }),
           ),
+          h(
+            'marker',
+            {
+              id: latestMarkerId,
+              viewBox: '0 0 10 10',
+              refX: 8,
+              refY: 5,
+              markerWidth: 6,
+              markerHeight: 6,
+              orient: 'auto-start-reverse',
+            },
+            h('path', { d: 'M0 0L10 5L0 10z', fill: 'var(--am-accent, #2563eb)' }),
+          ),
         ),
         ...spawnLinks.map((link) => {
           const from = boxes.get(link.from)!;
@@ -217,28 +334,54 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
               className: `am-topo-spawn${link.proposed ? ' proposed' : ''}`,
               d,
             },
-            h('title', null, `${link.from} 分发了 ${link.to}`),
+            h('title', null, tr('swarm.dispatchedLink', { from: link.from, to: link.to })),
+          );
+        }),
+        ...foldSpawnLinks.map((link) => {
+          const { d } = buildConnectorPath(link.from, link.to);
+          return h(
+            'path',
+            {
+              key: `spawn-fold:${link.parentName}->${link.to.id}`,
+              className: 'am-topo-spawn',
+              d,
+            },
+            h('title', null, tr('swarm.dispatchedStandby', { parent: link.parentName, count: link.to.members.length })),
           );
         }),
         ...lines.map((edge) => {
           const from = boxes.get(edge.from)!;
           const to = boxes.get(edge.to)!;
           const { d, sameRow } = buildConnectorPath(from, to);
+          const isLatest = Boolean(edge.latest && !edge.paused);
+          const strokeWidth = Number(
+            Math.min(4, 1.4 + Math.log2(Math.max(1, edge.hops || 1)) * 0.75).toFixed(2),
+          );
           return h(
             'path',
             {
               key: edge.pairKey,
-              className: `am-topo-edge${sameRow ? ' peer' : ''}${edge.paused ? ' paused' : ''}`,
+              className: `am-topo-edge${sameRow ? ' peer' : ''}${edge.paused ? ' paused' : ''}${isLatest ? ' latest' : ''}`,
               d,
+              strokeWidth,
               'data-pair': edge.pairKey,
-              markerEnd: edge.directed ? `url(#${markerId})` : undefined,
+              markerEnd: edge.directed
+                ? `url(#${isLatest ? latestMarkerId : markerId})`
+                : undefined,
             },
             h(
               'title',
               null,
-              `${edge.from} ${edge.directed ? '→' : '↔'} ${edge.to} · ${edge.hops} 次往返${
-                edge.paused ? ` · 已暂停：${edge.pauseReason || '未知原因'}` : ''
-              }`,
+              tr('swarm.edgeTitle', {
+                from: edge.from,
+                arrow: edge.directed ? '→' : '↔',
+                to: edge.to,
+                hops: edge.hops,
+                latest: isLatest ? tr('swarm.edgeLatestSuffix') : '',
+                paused: edge.paused
+                  ? tr('swarm.edgePausedSuffix', { reason: edge.pauseReason || tr('swarm.edgeUnknownReason') })
+                  : '',
+              }),
             ),
           );
         }),
@@ -272,8 +415,8 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
         const metaParts = [
           displayAdapterName(member.adapterId),
           member.model ? shorten(member.model, 16) : null,
-          turns > 0 && turns < 8 ? `${turns} 轮` : null,
-          member.permission === 'read_only' ? '只读' : null,
+          turns > 0 && turns < 8 ? tr('common.statTurns', { turns }) : null,
+          member.permission === 'read_only' ? tr('common.modeReadOnly') : null,
         ].filter(Boolean);
         const scopeLine =
           member.scopeSummary && member.scopeSummary !== summary.text
@@ -295,7 +438,7 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
                   onClick: (e: AmDomEvent) =>
                     stopClick(e, () => props.onApproveProposal?.(member.name, 'start')),
                 },
-                '批准',
+                tr('swarm.approve'),
               ),
             );
           }
@@ -312,7 +455,7 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
                   onClick: (e: AmDomEvent) =>
                     stopClick(e, () => props.onEditProposal?.(member.name)),
                 },
-                '编辑',
+                tr('common.edit'),
               ),
             );
           }
@@ -329,7 +472,7 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
                   onClick: (e: AmDomEvent) =>
                     stopClick(e, () => props.onDeleteProposal?.(member.name)),
                 },
-                '删',
+                tr('swarm.deleteShort'),
               ),
             );
           }
@@ -346,7 +489,7 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
                   disabled: disabled || Boolean(memberStartup(props.s, props.detail?.swarm.id, member.name)) || props.detail?.memberPhases?.[member.name] === 'starting',
                   onClick: (e: AmDomEvent) => stopClick(e, () => props.onResume?.(member.name)),
                 },
-                '继续',
+                tr('swarm.continue'),
               ),
             );
           } else if (props.onStartParked) {
@@ -362,7 +505,7 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
                   onClick: (e: AmDomEvent) =>
                     stopClick(e, () => props.onStartParked?.(member.name)),
                 },
-                '启动',
+                tr('swarm.start'),
               ),
             );
           }
@@ -377,13 +520,13 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
                   className: isPaused ? 'am-btn tiny primary' : 'am-btn tiny',
                   'data-role': isPaused ? 'resume' : 'pause',
                   disabled,
-                  title: isPaused ? '恢复待命并续推挂起消息' : '暂停该成员并取消当前回合',
+                  title: isPaused ? tr('swarm.resumeShortTitle') : tr('swarm.pauseShortTitle'),
                   onClick: (e: AmDomEvent) =>
                     stopClick(e, () =>
                       isPaused ? props.onResume?.(member.name) : props.onPause?.(member.name),
                     ),
                 },
-                isPaused ? '继续' : '暂停',
+                isPaused ? tr('swarm.continue') : tr('swarm.pause'),
               ),
             );
           }
@@ -397,10 +540,10 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
                   className: 'am-btn tiny',
                   'data-role': 'add-child',
                   disabled,
-                  title: `以 @${member.name} 为上级新增子节点`,
+                  title: tr('swarm.addChildShortTitle', { member: member.name }),
                   onClick: (e: AmDomEvent) => stopClick(e, () => props.onAddChild?.(member.name)),
                 },
-                '+ 子节点',
+                tr('swarm.addChild'),
               ),
             );
           }
@@ -414,10 +557,10 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
                   className: 'am-btn tiny primary',
                   'data-role': 'diff-merge',
                   disabled,
-                  title: '查看 Diff 并执行安全合并预检',
+                  title: tr('swarm.diffMergeShortTitle'),
                   onClick: (e: AmDomEvent) => stopClick(e, () => props.onDiffMerge?.(member)),
                 },
-                'Diff & 合并',
+                tr('swarm.diffMerge'),
               ),
             );
           } else if (
@@ -435,7 +578,7 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
                   className: 'am-btn tiny',
                   'data-role': 'open-diff',
                   disabled,
-                  title: '查看该成员工作树 Diff',
+                  title: tr('swarm.memberDiffTitle'),
                   onClick: (e: AmDomEvent) => stopClick(e, () => props.onOpenDiff?.(member)),
                 },
                 'Diff',
@@ -457,10 +600,10 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
                     className: 'am-btn tiny',
                     'data-role': 'rollover',
                     disabled,
-                    title: '开启新上下文会话（保留工作树与改动，旧会话存档可回看）',
+                    title: tr('swarm.rolloverTitle'),
                     onClick: (e: AmDomEvent) => stopClick(e, () => props.onRollover?.(member.name)),
                   },
-                  '新会话',
+                  tr('swarm.newSession'),
                 ),
               );
             }
@@ -474,10 +617,10 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
                     className: 'am-btn tiny danger',
                     'data-role': 'retire',
                     disabled,
-                    title: '停止该成员及其子 Agent（保留工作树）',
+                    title: tr('swarm.stopMemberShortTitle'),
                     onClick: (e: AmDomEvent) => stopClick(e, () => props.onRetire?.(member.name)),
                   },
-                  '移除',
+                  tr('swarm.remove'),
                 ),
               );
             }
@@ -509,9 +652,9 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
             ...(health && health.state !== 'ok' ? { 'data-health': health.state } : {}),
             title: `@${member.name} · d${member.depth} · ${displayAdapterName(member.adapterId)}${
               member.model ? ` · ${member.model}` : ''
-            } · ${st.label}${turns > 0 ? ` · ${turns} 轮` : ''}${
-              member.scopeSummary ? `\n分工：${member.scopeSummary}` : ''
-            }${member.branch ? `\n分支：${member.branch}` : ''}`,
+            } · ${st.label}${turns > 0 ? tr('swarm.turnsSuffix', { turns }) : ''}${
+              member.scopeSummary ? tr('swarm.scopeLine', { scope: member.scopeSummary }) : ''
+            }${member.branch ? tr('swarm.branchLine', { branch: member.branch }) : ''}`,
             onClick: props.onSelectMember
               ? () => props.onSelectMember?.(member.name)
               : undefined,
@@ -547,7 +690,7 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
                     type: 'button',
                     className: 'am-topo-ver-pill',
                     'data-role': 'open-versions',
-                    title: `共 ${versions.length} 个会话版本，点击查看历史`,
+                    title: tr('swarm.versionsTitle', { count: versions.length }),
                     onClick: (e: AmDomEvent) =>
                       stopClick(e, () => props.onInspectActivity?.(member.name)),
                   },
@@ -570,13 +713,13 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
             },
             memberPill(props.s, props.detail, member),
             showGreenGate
-              ? h('span', { className: 'am-gate-badge', 'data-role': 'gate' }, '门禁通过')
+              ? h('span', { className: 'am-gate-badge', 'data-role': 'gate' }, tr('swarm.gatePassedBadge'))
               : null,
             turns >= 8
               ? h(
                   'span',
                   { className: 'am-topo-chip', 'data-tone': 'warn' },
-                  `${turns} 轮·建议新会话`,
+                  tr('swarm.turnsSuggestRollover', { turns }),
                 )
               : null,
             h('span', { className: 'am-topo-card-summary-text' }, summary.text),
@@ -591,7 +734,73 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
           actions.length > 0 ? h('div', { className: 'am-topo-actions' }, ...actions) : null,
         );
       }),
+      ...foldBoxes.map((foldBox) => {
+        const namesPreview = foldBox.members.map((m) => `@${m.name}`).join(', ');
+        return h(
+          'div',
+          {
+            key: foldBox.id,
+            className: 'am-topo-node am-topo-fold',
+            'data-role': 'idle-fold',
+            style: {
+              left: `${foldBox.x}px`,
+              top: `${foldBox.y}px`,
+              width: `${TOPO_NODE_W}px`,
+              height: `${TOPO_NODE_H}px`,
+            },
+            title: tr('swarm.foldedTitle', { count: foldBox.members.length, names: namesPreview }),
+          },
+          h('span', { className: 'am-topo-spine', style: { background: '#22c55e' } }),
+          h(
+            'div',
+            { className: 'am-topo-card-head' },
+            h(
+              'div',
+              { className: 'am-topo-card-id' },
+              h('span', { className: 'am-topo-name' }, tr('swarm.foldedLabel', { count: foldBox.members.length })),
+              h('span', { className: 'am-topo-meta' }, formatFoldAdapterSummary(foldBox.members)),
+            ),
+          ),
+          h(
+            'div',
+            { className: 'am-topo-card-scope', title: namesPreview },
+            shorten(namesPreview, 36),
+          ),
+          props.onToggleIdleFold
+            ? h(
+                'div',
+                { className: 'am-topo-actions' },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'am-btn tiny',
+                    'data-action': 'expand-idle-fold',
+                    onClick: (e: AmDomEvent) => stopClick(e, () => props.onToggleIdleFold?.()),
+                  },
+                  tr('swarm.expandCount', { count: foldBox.members.length }),
+                ),
+              )
+            : null,
+        );
+      }),
     ),
+    props.idleFoldExpanded && totalFoldable >= IDLE_FOLD_THRESHOLD && props.onToggleIdleFold
+      ? h(
+          'div',
+          { className: 'am-topo-fold-bar' },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'am-btn tiny',
+              'data-action': 'collapse-idle-fold',
+              onClick: () => props.onToggleIdleFold?.(),
+            },
+            tr('swarm.foldMembers', { count: totalFoldable }),
+          ),
+        )
+      : null,
   );
 };
 

@@ -234,8 +234,10 @@ test('web-panel serves UI, rejects untrusted Host, streams SSE, resolves ask_use
     assert.equal(bindList.bindings['dsh-sess-1']?.adapterId, 'perm-worker');
     assert.equal(bindList.bindings['dsh-sess-1']?.title, 'Test Binding');
 
+    // Every state-changing method must carry JSON (the panel's apiJson always sends it).
     const bindDel = await fetch(`${baseUrl}/agent-mesh/api/bindings/dsh-sess-1`, {
       method: 'DELETE',
+      headers: { 'content-type': 'application/json' },
     });
     assert.equal(bindDel.status, 200);
     assert.equal((await bindDel.json()).deleted, true);
@@ -1050,5 +1052,36 @@ test('worker session model and permission routes sync to swarm member and enforc
     await new Promise((resolve) => server.close(resolve));
     await fs.rm(cfgDir, { recursive: true, force: true }).catch(() => {});
     await fs.rm(repo, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test('re-detect drops the discovery cache and answers with the adapter list behind the same request guard', async () => {
+  const { server, ctx, disposers } = createFakeWebHost();
+  const service = apply(ctx, { configFile: null });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    const res = await fetch(`${baseUrl}/agent-mesh/api/adapters/rediscover`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.ok(Array.isArray(body.adapters));
+    const ids = body.adapters.map((adapter) => adapter.id);
+    const state = await (await fetch(`${baseUrl}/agent-mesh/api/state?lite=1`)).json();
+    assert.deepEqual(ids, state.adapters.map((adapter) => adapter.id));
+
+    // A state change: a forged form post or a cross-site page never reaches discovery.
+    const forged = await fetch(`${baseUrl}/agent-mesh/api/adapters/rediscover`, {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain' },
+    });
+    assert.equal(forged.status, 415);
+  } finally {
+    for (const fn of disposers) await fn();
+    await service.dispose().catch(() => {});
+    await new Promise((resolve) => server.close(resolve));
   }
 });

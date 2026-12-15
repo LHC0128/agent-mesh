@@ -61,6 +61,7 @@ import {
 } from './board-archive.js';
 import {
   loadBoardLogFile,
+  readArchiveLog,
   serializeEntry,
   type SwarmBoardLogTail,
 } from './board-log.js';
@@ -245,10 +246,7 @@ export class SwarmStore {
     return (await SwarmStore.load(options, 'inspect')).readBoard(query);
   }
 
-  private static async load(
-    options: SwarmStoreOptions,
-    mode: 'open' | 'scan' | 'inspect',
-  ): Promise<SwarmStore> {
+  private static async readCheckpoint(options: SwarmStoreOptions) {
     const raw = await fs.readFile(options.filePath, 'utf8');
     const parsed = parseStateFileJson(raw, options.filePath);
     const version = parsed && typeof parsed === 'object' && 'version' in parsed ? parsed.version : undefined;
@@ -257,7 +255,51 @@ export class SwarmStore {
     }
 
     assertStateFileV3(parsed, options.filePath);
-    const state = parsed;
+    return parsed;
+  }
+
+  /** Checkpoint only: indexing never opens a board, archive, or member transcript. */
+  static async inspectSummary(options: SwarmStoreOptions) {
+    const { swarm, members } = await SwarmStore.readCheckpoint(options);
+    const { id, projectId, title, goal, status, attentionReason, boardHeadSeq, createdAt, updatedAt } = swarm;
+    return { id, projectId, title, goal, status, attentionReason, boardHeadSeq, createdAt, updatedAt,
+      memberCount: members.length };
+  }
+
+  /** Read a single consistent snapshot and the newest messages strictly before the cursor. */
+  static async inspectHistory(
+    options: SwarmStoreOptions,
+    query: { beforeSeq?: number; limit?: number } = {},
+  ) {
+    const store = await SwarmStore.load(options, 'inspect');
+    const limit = Math.min(200, Math.max(1, Math.floor(query.limit ?? 50)));
+    const before = query.beforeSeq ?? Infinity;
+    const messages: SwarmBoardMessage[] = [];
+    // Collect one extra row rather than relying on contiguous sequences after an interruption.
+    const take = (rows: SwarmBoardMessage[], through: number): void => {
+      for (let i = rows.length - 1; i >= 0 && messages.length <= limit; i--) {
+        const row = rows[i];
+        if (row.seq < before && row.seq <= through) messages.push(row);
+      }
+    };
+    take(store.board, store.swarm.boardHeadSeq);
+    if (before > 1 && messages.length <= limit && store.archivedThroughSeq > 0) {
+      const archive = readArchiveLog(store.archivePath, null, (message) => store.warn(message));
+      if (archive) take(archive.messages, store.archivedThroughSeq);
+    }
+    return {
+      snapshot: store.snapshot(),
+      messages: messages.slice(0, limit).reverse(),
+      hasMore: messages.length > limit,
+      warnings: store.readOpenWarnings(),
+    };
+  }
+
+  private static async load(
+    options: SwarmStoreOptions,
+    mode: 'open' | 'scan' | 'inspect',
+  ): Promise<SwarmStore> {
+    const state = await SwarmStore.readCheckpoint(options);
     const store = new SwarmStore(options.filePath, options.now ?? (() => new Date()), options);
     store.swarm = state.swarm;
     if (mode === 'scan' && store.swarm.status === 'closed') return store;
@@ -456,6 +498,10 @@ export class SwarmStore {
         message.mentions = [];
         routed.warnings.push(`Review not advanced (${blocked.reason}); retry with a fresh key or escalate.`);
       }
+    }
+    const notableSkipped = routed.skipped.filter((item) => item.reason !== 'non_waking_kind');
+    if (notableSkipped.length > 0) {
+      message.skippedWakes = notableSkipped.map(cloneSkipped);
     }
     const entry = this.appendMessage(message);
     if (joinGroup && caller !== null && routed.planned.length > 0) {

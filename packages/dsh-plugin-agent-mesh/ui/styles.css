@@ -14,10 +14,12 @@
   --am-radius-sm: 8px;
   --am-radius-md: 12px;
   --am-radius-pill: 999px;
-  --am-text-xs: 11px;
-  --am-text-sm: 12px;
-  --am-text-md: 13px;
-  --am-text-lg: 14px;
+  --am-font-base: var(--dsh-content-font-size, 14px);
+  --am-font-delta: calc(var(--am-font-base) - 14px);
+  --am-text-xs: clamp(10px, calc(11px + var(--am-font-delta) * 0.75), 17px);
+  --am-text-sm: clamp(10px, calc(12px + var(--am-font-delta)), 20px);
+  --am-text-md: var(--dsh-content-font-size-secondary, clamp(10px, calc(13px + var(--am-font-delta)), 20px));
+  --am-text-lg: var(--am-font-base);
   --am-space-1: 4px;
   --am-space-2: 6px;
   --am-space-3: 8px;
@@ -30,11 +32,21 @@
   box-sizing: border-box;
 }
 
+:root,
+body {
+  --am-font-base: var(--dsh-content-font-size, 14px);
+  --am-font-delta: calc(var(--am-font-base) - 14px);
+  --am-text-xs: clamp(10px, calc(11px + var(--am-font-delta) * 0.75), 17px);
+  --am-text-sm: clamp(10px, calc(12px + var(--am-font-delta)), 20px);
+  --am-text-md: var(--dsh-content-font-size-secondary, clamp(10px, calc(13px + var(--am-font-delta)), 20px));
+  --am-text-lg: var(--am-font-base);
+}
+
 body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: var(--dsw-font-family, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
   font-size: var(--am-text-md);
   line-height: 1.5;
 }

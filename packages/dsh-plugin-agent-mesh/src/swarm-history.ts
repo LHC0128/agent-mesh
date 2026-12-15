@@ -133,7 +133,7 @@ export function resolveSwarmHistoryDir(swarmDir: string, stateFilePath: string):
   return dir;
 }
 
-function sessionArchivePath(options: {
+export function sessionArchivePath(options: {
   swarmDir: string;
   stateFilePath: string;
   memberName: string;
@@ -142,7 +142,7 @@ function sessionArchivePath(options: {
   // The member name reaches the state file from HTTP/MCP input; re-assert the documented shape
   // before it becomes a file name, and require an integer version (no `../` can survive either).
   assertMemberName(options.memberName);
-  if (!Number.isInteger(options.version) || options.version < 1) {
+  if (!Number.isSafeInteger(options.version) || options.version < 1) {
     throw new SwarmError(
       'INVALID_REQUEST',
       `Session version must be a positive integer (got ${String(options.version)}).`,
@@ -225,6 +225,52 @@ export async function readSessionArchive(options: {
   return parseArchive(parsed, filePath);
 }
 
+/** Never persist auth headers, known credential shapes or the 24-byte Swarm bearer token. */
+export function cleanHistoryText(text: string): string {
+  return text
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/gi, '[redacted]')
+    .replace(/(?:authorization|cookie)\s*[:=]\s*[^\r\n]+/gi, '[redacted]')
+    .replace(/\b(?:bearer|basic)\s+[^\s,;]+/gi, '[redacted]')
+    .replace(/(?:api[-_ ]?key|token|password|passwd|secret|密钥|密码)["']?\s*[:=：]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;&]+)/gi, '[redacted]')
+    .replace(/\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-)[\w-]{6,}|[0-9a-f]{48,}|eyJ[\w-]+\.[\w-]+\.[\w-]+/gi, '[redacted]');
+}
+
+const kinds = new Set(['read', 'edit', 'delete', 'move', 'search', 'execute', 'fetch', 'switch_mode', 'other']);
+const statuses = new Set(['pending', 'in_progress', 'completed', 'failed']);
+
+export function toolSummary(kind?: string, status?: string): string {
+  return `${kind && kinds.has(kind) ? kind : 'tool'} · ${status && statuses.has(status) ? status : 'unknown'}`;
+}
+
+/** Old ACP titles can include entire commands. Only keep allowlisted fields, also on rollover. */
+export function publicArchiveEvents(events: AcpTurnEvent[], sessionId: string): AcpTurnEvent[] {
+  const visible: AcpTurnEvent[] = [];
+  const tools = new Map<string, Extract<AcpTurnEvent, { type: 'tool_call' }>>();
+  let text = '';
+  const flush = () => {
+    if (text) visible.push({ type: 'text_delta', sessionId, text: cleanHistoryText(text) });
+    text = '';
+  };
+  for (const event of events) {
+    if (event.type === 'text_delta') text += event.text;
+    if (event.type !== 'tool_call' && event.type !== 'tool_update') continue;
+    flush();
+    const previous = tools.get(event.toolCallId);
+    const kind = event.type === 'tool_call' && event.kind && kinds.has(event.kind) ? event.kind : previous?.kind;
+    const status = event.status && statuses.has(event.status) ? event.status : previous?.status;
+    const title = toolSummary(kind, status);
+    if (previous) {
+      Object.assign(previous, { title, kind, status });
+    } else {
+      const tool = { type: 'tool_call' as const, sessionId, toolCallId: `tool-${tools.size}`, title, kind, status };
+      visible.push(tool);
+      tools.set(event.toolCallId, tool);
+    }
+  }
+  flush();
+  return visible;
+}
+
 /** Atomic sidecar write: temp file + rename, so a crash leaves the previous archive intact. */
 export async function writeSessionArchive(options: {
   swarmDir: string;
@@ -243,13 +289,13 @@ export async function writeSessionArchive(options: {
     version: options.record.version,
     sessionId: options.record.sessionId,
     worktreeCommit: assertCommitAnchor(options.record.worktreeCommit),
-    reason: assertSessionReason(options.record.reason),
+    reason: assertSessionReason(options.record.reason ? cleanHistoryText(options.record.reason) : null),
     createdAt: options.record.createdAt,
-    events: options.events,
+    events: publicArchiveEvents(options.events, options.record.sessionId),
   };
   await fs.mkdir(path.dirname(filePath), { recursive: true });
   const tempPath = `${filePath}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`;
-  await fs.writeFile(tempPath, JSON.stringify(archive), 'utf8');
+  await fs.writeFile(tempPath, JSON.stringify(archive), { encoding: 'utf8', mode: 0o600 });
   try {
     await renameArchiveWithRetry(tempPath, filePath);
   } catch (error) {

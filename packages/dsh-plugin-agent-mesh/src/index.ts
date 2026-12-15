@@ -4,6 +4,7 @@ import {
   registerDshSystemPrompt,
   type CordisLikeContext,
 } from './dsh-bridge.js';
+import { registerDshSwarmCommand } from './dsh-commands.js';
 import { AgentMeshService, type AgentMeshPluginConfig } from './service.js';
 import { SwarmService } from './swarm-service.js';
 import { registerDshWebPanel } from './web-panel.js';
@@ -15,6 +16,7 @@ export const provide: string[] = ['agentMesh'];
 export * from './config-store.js';
 export * from './service.js';
 export * from './dsh-bridge.js';
+export * from './dsh-commands.js';
 export * from './prompt-overlay.js';
 export * from './web-panel.js';
 export * from './swarm-mcp-gateway.js';
@@ -75,6 +77,13 @@ export function apply(ctx: CordisLikeContext, config: AgentMeshPluginConfig = {}
           service.reportCleanupFailure(scope, error),
         );
       }),
+      ctx.inject(['commands'], (cmdCtx) => {
+        attachDisposers(
+          cmdCtx,
+          registerDshSwarmCommand(cmdCtx, service, swarmService),
+          (scope, error) => service.reportCleanupFailure(scope, error),
+        );
+      }),
       ctx.inject(['webServer'], (webCtx) => {
         attachDisposers(
           webCtx,
@@ -90,6 +99,7 @@ export function apply(ctx: CordisLikeContext, config: AgentMeshPluginConfig = {}
       }),
       ...registerDshMeshTools(ctx, service),
       ...registerDshSystemPrompt(ctx, service),
+      ...registerDshSwarmCommand(ctx, service, swarmService),
       ...registerDshWebPanel(ctx, service, config, swarmService),
     );
   }

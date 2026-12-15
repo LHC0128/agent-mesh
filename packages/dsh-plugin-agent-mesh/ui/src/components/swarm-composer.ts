@@ -13,6 +13,7 @@ import { useDismissPopover } from './common.js';
 import { buildSlotMetaSummary, resolveSwarmSlots } from './editor.js';
 import { AUTONOMY_SHORT_LABELS, uiAutonomyMode } from '../swarm-shared.js';
 import type { AdapterDetailView, SwarmDetailView } from '../contracts.js';
+import { tr } from '../i18n/index.js';
 
 interface AgentSlotPopoverProps {
   slot: AmSwarmDraftSlot;
@@ -35,7 +36,7 @@ export function AgentSlotPopover(props: AgentSlotPopoverProps) {
   // workspace-wide setting. Shown inline so an empty field never looks like "unknown".
   const globalWorkspaceMode =
     adapter?.workspaceMode || s.settings?.defaultWorkspaceMode || 'inherit';
-  const workspaceModeLabel = globalWorkspaceMode === 'worktree' ? '独立工作树' : '当前目录';
+  const workspaceModeLabel = globalWorkspaceMode === 'worktree' ? tr('chat.wsIsolatedTitle') : tr('chat.wsInheritTitle');
   const globalEffortId = adapter?.defaultReasoningEffort || caps.efforts?.currentId || '';
   const globalEffortOption = (caps.efforts?.options || []).find((o) => o.id === globalEffortId);
   const globalEffortLabel = globalEffortId
@@ -54,7 +55,7 @@ export function AgentSlotPopover(props: AgentSlotPopoverProps) {
 
   return h(
     'div',
-    { className: 'am-slot-pop', role: 'dialog', 'aria-label': '配置协同 Agent 参数' },
+    { className: 'am-slot-pop', role: 'dialog', 'aria-label': tr('swarm.slotConfigAria') },
     h(
       'div',
       { className: 'am-slot-pop-head' },
@@ -63,11 +64,11 @@ export function AgentSlotPopover(props: AgentSlotPopoverProps) {
         { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
         h(AgentFace, { adapterId: slot.adapterId, size: 18 }),
         headerLabel,
-        isProbing ? h('span', { className: 'am-notice' }, '读取模型中…') : null,
+        isProbing ? h('span', { className: 'am-notice' }, tr('chat.loadingModels')) : null,
       ),
       h(
         'button',
-        { type: 'button', className: 'am-chip-x', title: '关闭', onClick: onClose },
+        { type: 'button', className: 'am-chip-x', title: tr('common.close'), onClick: onClose },
         '×',
       ),
     ),
@@ -77,7 +78,7 @@ export function AgentSlotPopover(props: AgentSlotPopoverProps) {
       h(
         'label',
         { className: 'am-field' },
-        '模型',
+        tr('chat.model'),
         caps.models && caps.models.options.length > 0
           ? h(
               'select',
@@ -89,25 +90,25 @@ export function AgentSlotPopover(props: AgentSlotPopoverProps) {
               h(
                 'option',
                 { value: '' },
-                globalModelLabel ? `跟随全局模型（${globalModelLabel}）` : '跟随全局模型',
+                globalModelLabel ? tr('swarm.followGlobalModelWith', { label: globalModelLabel }) : tr('swarm.followGlobalModel'),
               ),
               ...renderSelectOptions(caps.models.options),
             )
           : h('input', {
               className: 'am-input',
               value: slot.model || '',
-              placeholder: isProbing ? '探测中…' : '模型 ID（留空用默认）',
+              placeholder: isProbing ? tr('swarm.probing') : tr('swarm.modelIdPlaceholder'),
               onChange: (e) => onUpdate({ model: e.target.value }),
             }),
       ),
       h(
         'label',
         { className: 'am-field' },
-        '成员名称（同步到胶囊与协作图）',
+        tr('swarm.memberNameLabel'),
         h('input', {
           className: 'am-input',
           value: slot.name || '',
-          placeholder: `如 ${suggestedName || `${slot.adapterId}-1`}（留空自动命名，回车完成）`,
+          placeholder: tr('swarm.memberNameInputPlaceholder', { example: suggestedName || `${slot.adapterId}-1` }),
           onChange: (e) => onUpdate({ name: e.target.value }),
           onKeyDown: (e) => {
             if (e.key === 'Enter' && !e.nativeEvent?.isComposing) {
@@ -123,12 +124,12 @@ export function AgentSlotPopover(props: AgentSlotPopoverProps) {
       h(
         'label',
         { className: 'am-field' },
-        '权限',
+        tr('swarm.permission'),
         h(
           'select',
           {
             className: 'am-select',
-            title: '默认继承本次协同的权限上限',
+            title: tr('swarm.slotPermissionTitle'),
             value: slot.permission || 'workspace_full',
             onChange: (e) => {
               const nextPermission = e.target.value as AmSwarmPermission;
@@ -139,14 +140,14 @@ export function AgentSlotPopover(props: AgentSlotPopoverProps) {
               );
             },
           },
-          h('option', { value: 'workspace_full' }, '完全访问权限（可读写）'),
-          h('option', { value: 'read_only' }, '仅只读（适合审查/调研）'),
+          h('option', { value: 'workspace_full' }, tr('swarm.fullAccessReadWrite')),
+          h('option', { value: 'read_only' }, tr('swarm.readOnlyReview')),
         ),
       ),
       h(
         'label',
         { className: 'am-field' },
-        '工作区',
+        tr('swarm.workspace'),
         h(
           'select',
           {
@@ -154,9 +155,9 @@ export function AgentSlotPopover(props: AgentSlotPopoverProps) {
             value: slot.workspaceMode || '',
             onChange: (e) => onUpdate({ workspaceMode: e.target.value }),
           },
-          h('option', { value: '' }, `跟随全局（${workspaceModeLabel}）`),
-          h('option', { value: 'worktree' }, '独立工作树（推荐）'),
-          h('option', { value: 'inherit' }, '共享当前目录'),
+          h('option', { value: '' }, tr('swarm.followGlobalWith', { label: workspaceModeLabel })),
+          h('option', { value: 'worktree' }, tr('swarm.isolatedRecommended')),
+          h('option', { value: 'inherit' }, tr('swarm.sharedCurrentDir')),
         ),
       ),
     ),
@@ -164,7 +165,7 @@ export function AgentSlotPopover(props: AgentSlotPopoverProps) {
       ? h(
           'div',
           { className: 'am-field' },
-          '推理 / 思考强度',
+          tr('swarm.reasoningThinkingEffort'),
           h(
             'div',
             { className: 'am-effort-pills' },
@@ -174,10 +175,10 @@ export function AgentSlotPopover(props: AgentSlotPopoverProps) {
                 type: 'button',
                 className: 'am-chip-toggle',
                 'data-on': String(!slot.reasoningEffort),
-                title: '跟随适配器全局默认（设置 → 该智能体 → 默认思考强度）',
+                title: tr('swarm.effortFollowAdapterTitle'),
                 onClick: () => onUpdate({ reasoningEffort: '' }),
               },
-              globalEffortLabel ? `跟随全局（${globalEffortLabel}）` : '跟随全局',
+              globalEffortLabel ? tr('swarm.followGlobalWith', { label: globalEffortLabel }) : tr('swarm.followGlobal'),
             ),
             ...caps.efforts.options.map((opt) =>
               h(
@@ -198,7 +199,7 @@ export function AgentSlotPopover(props: AgentSlotPopoverProps) {
     h(
       'div',
       { className: 'am-row-hint' },
-      '只作用于这个 Swarm 成员；当前会话自己的模型 / 权限 / 工作区由下方输入框的选择器控制，两者互不覆盖。',
+      tr('swarm.slotScopeHint'),
     ),
     h(
       'div',
@@ -206,12 +207,12 @@ export function AgentSlotPopover(props: AgentSlotPopoverProps) {
       h(
         'button',
         { type: 'button', className: 'am-btn tiny danger', onClick: onRemove },
-        '移除成员',
+        tr('swarm.removeMember'),
       ),
       h(
         'button',
         { type: 'button', className: 'am-btn tiny primary', onClick: onClose },
-        '完成',
+        tr('chat.runDone'),
       ),
     ),
   );
@@ -299,7 +300,7 @@ export function SwarmComposerBar(props: SwarmComposerBarProps) {
             {
               type: 'button',
               className: 'am-slot-btn',
-              title: '点击调整该 Agent 的模型、推理强度与工作区',
+              title: tr('swarm.slotChipTitle'),
               onClick: () => onEditSlot(editingSlotId === slot.id ? null : slot.id),
             },
             h(AgentLogo, { adapterId: slot.adapterId, size: 14 }),
@@ -312,7 +313,7 @@ export function SwarmComposerBar(props: SwarmComposerBarProps) {
             {
               type: 'button',
               className: 'am-chip-x',
-              title: '移除',
+              title: tr('swarm.remove'),
               onClick: () => {
                 if (editingSlotId === slot.id) onEditSlot(null);
                 s.removeSwarmSlot(sessionId, slot.id);
@@ -332,10 +333,10 @@ export function SwarmComposerBar(props: SwarmComposerBarProps) {
             className: 'am-btn tiny',
             'aria-haspopup': 'menu',
             'aria-expanded': String(pickerOpen),
-            title: '添加指定 Agent 并配置模型与推理强度（支持输入 @ 或 ↑↓ 回车选择）',
+            title: tr('swarm.addAgentTitle'),
             onClick: () => setPickerOpen((v) => !v),
           },
-          '＋ @Agent',
+          tr('swarm.addAgentButton'),
         ),
         pickerOpen
           ? h(
@@ -378,8 +379,8 @@ export function SwarmComposerBar(props: SwarmComposerBarProps) {
               'data-on': String(currentMode === 'supervised'),
               title:
                 currentMode === 'supervised'
-                  ? '当前：协调者派发新 Agent 前先在工作图出灰卡等你批准；点击切换为「自动派发」'
-                  : '当前：协调者派发新 Agent 时直接创建工作树并启动；点击切换为「派发需审批」',
+                  ? tr('swarm.autonomySupervisedToggleTitle')
+                  : tr('swarm.autonomyAutoToggleTitle'),
               onClick: () => s.setSwarmDraft(sessionId, { autonomyMode: nextMode }),
             },
             h('span', { className: 'am-autonomy-dot', 'data-mode': currentMode }),
@@ -391,12 +392,12 @@ export function SwarmComposerBar(props: SwarmComposerBarProps) {
             h(
               'span',
               { className: 'am-dim am-swarm-bar-count', style: { fontSize: 'var(--am-text-xs)' } },
-              `${(activeSwarm.members || []).length} 成员 · ${activeSwarm.budget?.used ?? 0}/${activeSwarm.budget?.limit ?? 0}`,
+              tr('swarm.swarmChipMeta', { count: (activeSwarm.members || []).length, used: activeSwarm.budget?.used ?? 0, limit: activeSwarm.budget?.limit ?? 0 }),
             ),
             h(
               'button',
               { type: 'button', className: 'am-btn tiny', onClick: onOpenDock },
-              '右侧工作图',
+              tr('swarm.rightWorkGraph'),
             ),
           ),
     ),

@@ -17,6 +17,7 @@ import type {
   SwarmWorkspaceMode,
 } from '../contracts.js';
 import type { AmCapOption } from '../ui-models.js';
+import { tr } from '../i18n/index.js';
 
 export interface SwarmProposalCardProps {
   member: SwarmMemberRecord;
@@ -120,7 +121,7 @@ export function SwarmProposalCard(props: SwarmProposalCardProps) {
         role: 'button',
         tabIndex: 0,
         'data-role': 'proposal-edit-toggle',
-        title: editing ? '收起内联编辑' : '点击灰卡展开内联编辑',
+        title: editing ? tr('swarm.collapseInlineEdit') : tr('swarm.clickToInlineEdit'),
         onClick: openEditor,
         onKeyDown: (event) => {
           if (event.key === 'Enter' || event.key === ' ') {
@@ -141,9 +142,9 @@ export function SwarmProposalCard(props: SwarmProposalCardProps) {
           [
             displayAdapterName(member.adapterId),
             member.model,
-            member.reasoningEffort ? `推理:${localizeOption(EFFORT_LABELS, member.reasoningEffort, member.reasoningEffort)}` : null,
-            member.permission === 'read_only' ? '只读' : null,
-            member.workspaceMode === 'worktree' ? '独立工作树' : null,
+            member.reasoningEffort ? tr('swarm.effortChip', { effort: localizeOption(EFFORT_LABELS, member.reasoningEffort, member.reasoningEffort) }) : null,
+            member.permission === 'read_only' ? tr('common.modeReadOnly') : null,
+            member.workspaceMode === 'worktree' ? tr('chat.wsIsolatedTitle') : null,
           ]
             .filter(Boolean)
             .join(' · '),
@@ -152,12 +153,12 @@ export function SwarmProposalCard(props: SwarmProposalCardProps) {
       h(
         'div',
         { className: 'am-proposal-brief' },
-        member.brief || member.scopeSummary || '（无任务说明）',
+        member.brief || member.scopeSummary || tr('swarm.noTaskBrief'),
       ),
       h(
         'div',
         { className: 'am-dim', 'data-role': 'proposal-edit-hint' },
-        editing ? '▲ 收起内联编辑' : '▾ 点击展开内联编辑（适配器 / 模型 / 思考档位 / 权限 / 工作区 / 任务简报）',
+        editing ? tr('swarm.collapseInlineEditArrow') : tr('swarm.expandInlineEditArrow'),
       ),
     ),
     h(
@@ -172,7 +173,7 @@ export function SwarmProposalCard(props: SwarmProposalCardProps) {
           disabled,
           onClick: () => props.onApprove(member.name, 'start'),
         },
-        '批准启动',
+        tr('swarm.approveStart'),
       ),
       h(
         'button',
@@ -183,7 +184,7 @@ export function SwarmProposalCard(props: SwarmProposalCardProps) {
           disabled,
           onClick: () => props.onApprove(member.name, 'waiting'),
         },
-        '停驻',
+        tr('swarm.park'),
       ),
       h(
         'button',
@@ -194,7 +195,7 @@ export function SwarmProposalCard(props: SwarmProposalCardProps) {
           disabled,
           onClick: openEditor,
         },
-        editing ? '收起' : '就地编辑',
+        editing ? tr('common.collapse') : tr('swarm.editInPlace'),
       ),
       h(
         'button',
@@ -203,10 +204,10 @@ export function SwarmProposalCard(props: SwarmProposalCardProps) {
           className: 'am-btn tiny danger',
           'data-action': 'delete-proposal',
           disabled,
-          title: '只删除这一张待审灰卡，不影响同批其他提案',
+          title: tr('swarm.deleteProposalTitle'),
           onClick: () => props.onDelete(member.name),
         },
-        '删除',
+        tr('common.delete'),
       ),
     ),
     editing
@@ -219,7 +220,7 @@ export function SwarmProposalCard(props: SwarmProposalCardProps) {
             h(
               'label',
               { className: 'am-field' },
-              '适配器',
+              tr('swarm.adapter'),
               h(
                 'select',
                 {
@@ -236,7 +237,7 @@ export function SwarmProposalCard(props: SwarmProposalCardProps) {
             h(
               'label',
               { className: 'am-field' },
-              '模型',
+              tr('chat.model'),
               modelOptions.length > 0
                 ? h(
                     'select',
@@ -246,21 +247,21 @@ export function SwarmProposalCard(props: SwarmProposalCardProps) {
                       value: draft.model,
                       onChange: (event) => update({ model: event.target.value }),
                     },
-                    h('option', { value: '' }, '跟随默认模型'),
+                    h('option', { value: '' }, tr('swarm.followDefaultModel')),
                     ...renderSelectOptions(modelOptions),
                   )
                 : h('input', {
                     className: 'am-input',
                     'data-field': 'model',
                     value: draft.model,
-                    placeholder: '留空跟随默认模型',
+                    placeholder: tr('swarm.followDefaultModelPlaceholder'),
                     onChange: (event) => update({ model: event.target.value }),
                   }),
             ),
             h(
               'label',
               { className: 'am-field' },
-              '思考档位',
+              tr('swarm.reasoningTier'),
               effortOptions.length > 0
                 ? h(
                     'select',
@@ -270,7 +271,7 @@ export function SwarmProposalCard(props: SwarmProposalCardProps) {
                       value: draft.reasoningEffort,
                       onChange: (event) => update({ reasoningEffort: event.target.value }),
                     },
-                    h('option', { value: '' }, '跟随默认'),
+                    h('option', { value: '' }, tr('swarm.followDefault')),
                     ...effortOptions.map((option) =>
                       h(
                         'option',
@@ -283,14 +284,14 @@ export function SwarmProposalCard(props: SwarmProposalCardProps) {
                     className: 'am-input',
                     'data-field': 'reasoningEffort',
                     value: draft.reasoningEffort,
-                    placeholder: '如 high（留空跟随默认）',
+                    placeholder: tr('swarm.effortPlaceholder'),
                     onChange: (event) => update({ reasoningEffort: event.target.value }),
                   }),
             ),
             h(
               'label',
               { className: 'am-field' },
-              '权限',
+              tr('swarm.permission'),
               h(
                 'select',
                 {
@@ -299,14 +300,14 @@ export function SwarmProposalCard(props: SwarmProposalCardProps) {
                   value: draft.permission,
                   onChange: (event) => update({ permission: event.target.value as SwarmPermission }),
                 },
-                h('option', { value: 'workspace_full' }, '完全访问权限'),
-                h('option', { value: 'read_only' }, '仅只读'),
+                h('option', { value: 'workspace_full' }, tr('common.modeFullAccess')),
+                h('option', { value: 'read_only' }, tr('common.policyReadOnlyShort')),
               ),
             ),
             h(
               'label',
               { className: 'am-field' },
-              '工作区',
+              tr('swarm.workspace'),
               h(
                 'select',
                 {
@@ -315,21 +316,21 @@ export function SwarmProposalCard(props: SwarmProposalCardProps) {
                   value: draft.workspaceMode,
                   onChange: (event) => update({ workspaceMode: event.target.value as SwarmWorkspaceMode }),
                 },
-                h('option', { value: 'worktree' }, '独立工作树'),
-                h('option', { value: 'inherit' }, '当前目录'),
+                h('option', { value: 'worktree' }, tr('chat.wsIsolatedTitle')),
+                h('option', { value: 'inherit' }, tr('chat.wsInheritTitle')),
               ),
             ),
           ),
           h(
             'label',
             { className: 'am-field' },
-            '任务简报',
+            tr('swarm.taskBrief'),
             h('textarea', {
               className: 'am-input am-swarm-goal',
               'data-field': 'brief',
               rows: 3,
               value: draft.brief,
-              placeholder: '该成员负责的具体任务与完成标准…',
+              placeholder: tr('swarm.taskBriefPlaceholder'),
               onChange: (event) => update({ brief: event.target.value }),
             }),
           ),
@@ -339,7 +340,7 @@ export function SwarmProposalCard(props: SwarmProposalCardProps) {
             h(
               'span',
               { className: 'am-dim' },
-              '保存后立即持久化；批准启动时按这里的配置创建会话与工作树。',
+              tr('swarm.proposalSaveHint'),
             ),
             h(
               'div',
@@ -352,7 +353,7 @@ export function SwarmProposalCard(props: SwarmProposalCardProps) {
                   'data-action': 'collapse-proposal',
                   onClick: () => setEditing(false),
                 },
-                '取消',
+                tr('common.cancel'),
               ),
               h(
                 'button',
@@ -363,7 +364,7 @@ export function SwarmProposalCard(props: SwarmProposalCardProps) {
                   disabled: disabled || !draft.brief.trim(),
                   onClick: save,
                 },
-                pending === '保存草案修改' ? '保存中…' : '保存修改',
+                pending === tr('swarm.saveDraftTitle') ? tr('swarm.saving') : tr('swarm.saveChanges'),
               ),
             ),
           ),

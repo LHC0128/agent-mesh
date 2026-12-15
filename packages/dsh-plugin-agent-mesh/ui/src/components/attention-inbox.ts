@@ -15,6 +15,7 @@ import type {
   SwarmInboxKind,
   SwarmInboxView,
 } from '../contracts.js';
+import { tr } from '../i18n/index.js';
 
 const KIND_ORDER: readonly SwarmInboxKind[] = [
   'permission',
@@ -24,10 +25,10 @@ const KIND_ORDER: readonly SwarmInboxKind[] = [
 ];
 
 export const INBOX_KIND_LABELS: Readonly<Record<SwarmInboxKind, string>> = {
-  permission: '权限审批',
-  blocker: '阻塞提问',
-  proposal: '待批提案',
-  deliverable: '待合并交付',
+  get permission() { return tr('swarm.inboxKindPermission'); },
+  get blocker() { return tr('swarm.inboxKindBlocker'); },
+  get proposal() { return tr('swarm.inboxKindProposal'); },
+  get deliverable() { return tr('swarm.inboxKindDeliverable'); },
 };
 
 const KIND_TONES: Readonly<Record<SwarmInboxKind, string>> = {
@@ -67,7 +68,7 @@ function itemTime(createdAt: string): string {
 }
 
 function renderInboxItem(item: SwarmInboxItem, props: AttentionInboxProps): unknown {
-  const vendor = item.adapterId ? displayAdapterName(item.adapterId) : '宿主';
+  const vendor = item.adapterId ? displayAdapterName(item.adapterId) : tr('swarm.inboxHost');
   const requestedBy = item.requestedBy || item.memberName;
   return h(
     'div',
@@ -81,7 +82,7 @@ function renderInboxItem(item: SwarmInboxItem, props: AttentionInboxProps): unkn
       h(
         'span',
         { className: 'am-inbox-subject' },
-        item.memberName ? '@' + item.memberName : '宿主',
+        item.memberName ? '@' + item.memberName : tr('swarm.inboxHost'),
       ),
       h('span', { className: 'am-inbox-vendor' }, vendor),
       h(
@@ -90,7 +91,7 @@ function renderInboxItem(item: SwarmInboxItem, props: AttentionInboxProps): unkn
         INBOX_KIND_LABELS[item.kind],
       ),
       requestedBy && requestedBy !== item.memberName
-        ? h('span', { className: 'am-inbox-requester' }, '发起 @' + requestedBy)
+        ? h('span', { className: 'am-inbox-requester' }, tr('swarm.inboxRequestedBy') + requestedBy)
         : null,
       h('span', { className: 'am-inbox-time' }, itemTime(item.createdAt)),
     ),
@@ -148,7 +149,7 @@ export function AttentionInbox(props: AttentionInboxProps) {
           className: 'am-inbox-toggle',
           'data-role': 'inbox-toggle',
           'aria-expanded': String(open),
-          title: open ? '收起分诊抽屉' : '展开分诊抽屉',
+          title: open ? tr('swarm.inboxCollapseDrawer') : tr('swarm.inboxExpandDrawer'),
           onClick: () => setManualOpen(!open),
         },
         h(
@@ -156,7 +157,7 @@ export function AttentionInbox(props: AttentionInboxProps) {
           { className: 'am-inbox-badge', 'data-empty': String(total === 0) },
           String(total),
         ),
-        h('span', { className: 'am-inbox-title' }, total > 0 ? '待你拍板' : '注意力收件箱'),
+        h('span', { className: 'am-inbox-title' }, total > 0 ? tr('swarm.inboxNeedsYou') : tr('swarm.inboxTitle')),
         ...KIND_ORDER.map((kind) =>
           h(
             'span',
@@ -171,7 +172,7 @@ export function AttentionInbox(props: AttentionInboxProps) {
           ),
         ),
       ),
-      h('span', { className: 'am-inbox-hint' }, open ? '收起' : total > 0 ? '展开分诊' : '空闲'),
+      h('span', { className: 'am-inbox-hint' }, open ? tr('common.collapse') : total > 0 ? tr('swarm.inboxExpand') : tr('common.statusIdle')),
     ),
     h(
       'div',
@@ -180,7 +181,7 @@ export function AttentionInbox(props: AttentionInboxProps) {
         ? h(
             'div',
             { className: 'am-inbox-empty' },
-            '暂无待你拍板的事项：权限、提案、阻塞与交付都会收拢到这里。',
+            tr('swarm.inboxEmpty'),
           )
         : null,
       ...(inbox ? inbox.items.map((item) => renderInboxItem(item, props)) : []),

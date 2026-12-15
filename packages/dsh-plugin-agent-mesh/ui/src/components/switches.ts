@@ -11,6 +11,7 @@ import { EFFORT_LABELS, MODE_LABELS, PERMISSION_POLICY_OPTIONS } from '../theme.
 import type { AmNode } from '../ui-types.js';
 import { useMeshStore } from '../store.js';
 import type { AcpPermissionPolicy } from '../contracts.js';
+import { tr } from '../i18n/index.js';
 
 /** DSH-style workspace selector: inherit current directory vs isolated Git worktree. */
 export function WorktreeToggle(props: {
@@ -26,14 +27,14 @@ export function WorktreeToggle(props: {
   const options = [
     {
       id: 'inherit',
-      title: '当前目录',
-      desc: '直接在当前工作区读写文件，不新建分支',
+      title: tr('chat.wsInheritTitle'),
+      desc: tr('chat.wsInheritDesc'),
       icon: h(FolderIcon, { size: 14 }),
     },
     {
       id: 'worktree',
-      title: '独立工作树',
-      desc: '创建隔离 Git 分支与工作树，完成后可 Diff / 合并',
+      title: tr('chat.wsIsolatedTitle'),
+      desc: tr('chat.wsIsolatedDesc'),
       icon: h(BranchIcon, { size: 14 }),
     },
   ];
@@ -49,12 +50,12 @@ export function WorktreeToggle(props: {
         'data-role': 'ws-toggle',
         'data-on': String(on),
         title: on
-          ? '新会话使用独立 Git 工作树（仅作用于当前会话，不改变 Swarm 成员）'
-          : '新会话直接使用当前目录（仅作用于当前会话，不改变 Swarm 成员）',
+          ? tr('chat.wsIsolatedHint')
+          : tr('chat.wsInheritHint'),
         onClick: () => setOpen((v) => !v),
       },
       on ? h(BranchIcon, { size: 14 }) : h(FolderIcon, { size: 14 }),
-      h('span', { className: 'am-ws-label' }, on ? '独立工作树' : '当前目录'),
+      h('span', { className: 'am-ws-label' }, on ? tr('chat.wsIsolatedTitle') : tr('chat.wsInheritTitle')),
       h('span', { className: 'am-switch-caret' }, open ? '▴' : '▾'),
     ),
     open
@@ -132,7 +133,7 @@ export function ModelConfigSwitch(props: ModelConfigSwitchProps) {
   const hasModes = Boolean(caps?.modes && caps.modes.options.length > 0);
 
   if (!hasModels && !hasEfforts && !hasModes) {
-    return isProbing ? h('span', { className: 'am-notice' }, '读取模型中…') : null;
+    return isProbing ? h('span', { className: 'am-notice' }, tr('chat.loadingModels')) : null;
   }
 
   const activeModelOpt = hasModels
@@ -145,7 +146,7 @@ export function ModelConfigSwitch(props: ModelConfigSwitchProps) {
     ? caps.modes!.options.find((o) => o.id === currentModeId) || caps.modes!.options[0]
     : null;
 
-  const modelLabel = activeModelOpt ? activeModelOpt.label || activeModelOpt.id : '默认模型';
+  const modelLabel = activeModelOpt ? activeModelOpt.label || activeModelOpt.id : tr('chat.defaultModel');
   const effortLabel = activeEffortOpt
     ? localizeOption(EFFORT_LABELS, activeEffortOpt.id, activeEffortOpt.label)
     : '';
@@ -216,13 +217,13 @@ export function ModelConfigSwitch(props: ModelConfigSwitchProps) {
         className: 'am-tool-btn',
         'data-role': 'model-trigger',
         disabled: Boolean(disabled),
-        title: title || '模型与推理设置（仅作用于当前会话，不改变 Swarm 成员）',
+        title: title || tr('chat.modelSettingsTitle'),
         onClick: toggleOpen,
       },
       h(
         'span',
         { className: 'am-model-label' },
-        hasModels ? shorten(modelLabel, 24) : hasModes ? modeLabel : '配置',
+        hasModels ? shorten(modelLabel, 24) : hasModes ? modeLabel : tr('chat.configure'),
       ),
       hasEfforts && effortLabel
         ? h('span', { className: 'am-cfg-trigger-effort' }, effortLabel)
@@ -232,7 +233,7 @@ export function ModelConfigSwitch(props: ModelConfigSwitchProps) {
     open && !disabled
       ? h(
           'div',
-          { className: 'am-cfg-card', role: 'menu', 'aria-label': '模型与推理设置' },
+          { className: 'am-cfg-card', role: 'menu', 'aria-label': tr('chat.modelSettingsAria') },
           view === 'root'
             ? h(
                 React.Fragment,
@@ -245,7 +246,7 @@ export function ModelConfigSwitch(props: ModelConfigSwitchProps) {
                         className: 'am-cfg-row',
                         onClick: () => setView('model'),
                       },
-                      h('span', null, '模型'),
+                      h('span', null, tr('chat.model')),
                       h(
                         'span',
                         { className: 'am-cfg-val' },
@@ -262,7 +263,7 @@ export function ModelConfigSwitch(props: ModelConfigSwitchProps) {
                         className: 'am-cfg-row',
                         onClick: () => setView('effort'),
                       },
-                      h('span', null, '推理等级'),
+                      h('span', null, tr('chat.reasoningLevel')),
                       h(
                         'span',
                         { className: 'am-cfg-val' },
@@ -279,7 +280,7 @@ export function ModelConfigSwitch(props: ModelConfigSwitchProps) {
                         className: 'am-cfg-row',
                         onClick: () => setView('mode'),
                       },
-                      h('span', null, '运行模式'),
+                      h('span', null, tr('chat.runMode')),
                       h(
                         'span',
                         { className: 'am-cfg-val' },
@@ -302,7 +303,7 @@ export function ModelConfigSwitch(props: ModelConfigSwitchProps) {
                     { type: 'button', className: 'am-cfg-back', onClick: () => setView('root') },
                     '‹',
                   ),
-                  h('span', null, '选择模型'),
+                  h('span', null, tr('chat.selectModel')),
                 ),
                 h('div', { className: 'am-cfg-list' }, ...renderModelOptions()),
               )
@@ -319,7 +320,7 @@ export function ModelConfigSwitch(props: ModelConfigSwitchProps) {
                     { type: 'button', className: 'am-cfg-back', onClick: () => setView('root') },
                     '‹',
                   ),
-                  h('span', null, '推理等级'),
+                  h('span', null, tr('chat.reasoningLevel')),
                 ),
                 h(
                   'div',
@@ -372,7 +373,7 @@ export function ModelConfigSwitch(props: ModelConfigSwitchProps) {
                     { type: 'button', className: 'am-cfg-back', onClick: () => setView('root') },
                     '‹',
                   ),
-                  h('span', null, '运行模式'),
+                  h('span', null, tr('chat.runMode')),
                 ),
                 h(
                   'div',
@@ -445,7 +446,7 @@ export function PermissionSwitch(props: {
         className: 'am-tool-btn',
         'data-permission': current.id,
         disabled: Boolean(props.disabled),
-        title: props.title || `工具执行权限：${current.label}（仅作用于当前会话，不改变 Swarm 成员）`,
+        title: props.title || tr('chat.toolPermissionTitle', { label: current.label }),
         onClick: () => {
           if (!props.disabled) setOpen((v) => !v);
         },
@@ -457,7 +458,7 @@ export function PermissionSwitch(props: {
     open && !props.disabled
       ? h(
           'div',
-          { className: 'am-cfg-card', role: 'menu', 'aria-label': '工具执行权限' },
+          { className: 'am-cfg-card', role: 'menu', 'aria-label': tr('chat.toolPermissionAria') },
           ...PERMISSION_POLICY_OPTIONS.map((p) => {
             const optDisabled = Boolean(props.disabledPolicies?.includes(p.id));
             return h(
@@ -468,7 +469,7 @@ export function PermissionSwitch(props: {
                 role: 'menuitem',
                 className: 'am-cfg-opt',
                 disabled: optDisabled,
-                title: optDisabled ? props.disabledReason || '受当前协同权限上限限制' : undefined,
+                title: optDisabled ? props.disabledReason || tr('chat.cappedBySwarm') : undefined,
                 'data-active': String(p.id === current.id),
                 'data-value': p.id,
                 onClick: () => {
@@ -542,7 +543,7 @@ export function AgentSwitch(props: AgentSwitchProps) {
       {
         type: 'button',
         className: 'am-switch',
-        title: `切换对话的 Agent（当前：${displayAdapterName(current)}）`,
+        title: tr('chat.switchAgentTitle', { agent: displayAdapterName(current) }),
         onClick: () => setOpen((v) => !v),
       },
       h(AgentFace, { adapterId: current, size: 16 }),
@@ -583,13 +584,13 @@ export function AgentSwitch(props: AgentSwitchProps) {
                     type: 'button',
                     role: 'menuitem',
                     className: 'am-menu-item am-menu-danger',
-                    title: '关闭外部进程并清理工作树',
+                    title: tr('chat.endExternalTitle'),
                     onClick: () => {
                       setOpen(false);
                       props.onEnd!();
                     },
                   },
-                  h('span', { className: 'am-menu-label' }, '结束外部会话'),
+                  h('span', { className: 'am-menu-label' }, tr('chat.endExternalSession')),
                 ),
               )
             : null,

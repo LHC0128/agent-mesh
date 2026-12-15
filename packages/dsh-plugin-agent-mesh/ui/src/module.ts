@@ -5,7 +5,9 @@ import { forkConversation, interjectMessage, isDshSessionArchived, isDshSessionO
 import { apiJson, closeAcpSession, decideApproval, describeError, describeMerge, loadSessionDiff, mergeSession, runSkillSync, saveSettings, setSessionPermissionPolicy } from './api.js';
 import { searchProjectFiles } from './prompt.js';
 import { SwarmStartForm } from './components/board.js';
-import { StatusPill } from './components/common.js';
+import { ConnectionIndicator, StatusPill, ToastStack } from './components/common.js';
+import { AgentDiscoveryGuide } from './components/agent-discovery.js';
+import { MAX_TOASTS } from './store-notices.js';
 import { MeshComposer } from './components/composer.js';
 import { ComposerAgentSwitch, MeshConversation, RightPaneConversation, WorktreeActions } from './components/conversation.js';
 import { getCaretTriggerInfo, matchDollarTrigger, matchMentionTrigger, parseMentionedMembers, resolveSwarmSlots, sortMembersTree } from './components/editor.js';
@@ -26,6 +28,7 @@ import { planFocusedSend } from './swarm-focus-routing.js';
 import { SYSTEM_WRAPPER_LABELS, SystemWrapperCard, splitSystemWrappers, summarizeSystemWrapper } from './components/swarm-wrappers.js';
 import { SwarmSection, SwarmWorkbench, buildSpawnPayload } from './components/swarm-workbench.js';
 import { AttentionInbox } from './components/attention-inbox.js';
+import { SwarmBoardTab } from './components/swarm-board-tab.js';
 import { SwarmGraphTab } from './components/swarm-graph-tab.js';
 import { SwarmObjectiveCard } from './components/swarm-objective-card.js';
 import { SwarmMembersTab } from './components/swarm-members-tab.js';
@@ -43,6 +46,8 @@ import { ProjectSkillCatalogSection, SkillBoardTab, classifySkillCategory, group
 import { store } from './store.js';
 import { trimTranscriptMessages } from './turn-tool-events.js';
 import { buildHistoryFeed } from './swarm-history.js';
+import { currentLang, dictionaries, hostDictionaries, normalizeLang, templateFor, tr } from './i18n/index.js';
+import { AgentLogo, MARKS, SendIcon, SendSpinnerIcon, StopIcon } from './marks.js';
 import { MODE_LABELS, PERMISSION_POLICY_OPTIONS, STATUS_LABELS, STATUS_TONES } from './theme.js';
 import { turnTimers } from './turn-timer.js';
 import { getMarkdown, parseMarkdownProgress } from './markdown.js';
@@ -59,6 +64,7 @@ import type { AmPluginExports } from './ui-types.js';
 function buildTestables(): Record<string, unknown> {
   return {
     store,
+    i18n: { currentLang, dictionaries, hostDictionaries, normalizeLang, templateFor, tr },
     trimTranscriptMessages,
     buildHistoryFeed,
     commandInsertText,
@@ -112,6 +118,11 @@ function buildTestables(): Record<string, unknown> {
     memberSignals,
     directedEdges,
     AgentSwitch,
+    AgentLogo,
+    MARKS,
+    SendIcon,
+    StopIcon,
+    SendSpinnerIcon,
     ComposerAgentSwitch,
     WorktreeToggle,
     ModelConfigSwitch,
@@ -134,6 +145,7 @@ function buildTestables(): Record<string, unknown> {
     splitSystemWrappers,
     summarizeSystemWrapper,
     SwarmGraphTab,
+    SwarmBoardTab,
     SwarmObjectiveCard,
     SwarmMembersTab,
     SwarmRecoveredList,
@@ -164,6 +176,10 @@ function buildTestables(): Record<string, unknown> {
     searchProjectFiles,
     ActiveSessionsSection,
     StartupActivity,
+    ToastStack,
+    ConnectionIndicator,
+    AgentDiscoveryGuide,
+    MAX_TOASTS,
   };
 }
 

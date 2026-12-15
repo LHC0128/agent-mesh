@@ -13,12 +13,13 @@ import {
 import { h } from '../runtime.js';
 import { useMeshStore } from '../store.js';
 import { StatusPill } from './common.js';
+import { tr } from '../i18n/index.js';
 
 const QUOTA_STATUS_BADGES: Partial<Record<AdapterQuotaStatus, { tone: string; label: string }>> = {
-  limited: { tone: 'err', label: '已触顶' },
-  unauthenticated: { tone: 'warn', label: '未登录' },
-  unavailable: { tone: 'warn', label: '不可用' },
-  error: { tone: 'err', label: '查询失败' },
+  limited: { tone: 'err', get label() { return tr('quota.stateExhausted'); } },
+  unauthenticated: { tone: 'warn', get label() { return tr('quota.stateNotLoggedIn'); } },
+  unavailable: { tone: 'warn', get label() { return tr('quota.stateUnavailable'); } },
+  error: { tone: 'err', get label() { return tr('quota.stateQueryFailed'); } },
 };
 
 function formatLocalTimestamp(iso?: string): string {
@@ -34,11 +35,11 @@ function formatLocalTimestamp(iso?: string): string {
 
 function formatCreditsLine(credits?: AdapterQuotaCredits): string {
   if (!credits) return '';
-  if (credits.unlimited) return 'Credits 不限量';
+  if (credits.unlimited) return tr('quota.creditsUnlimited');
   if (credits.hasCredits) {
-    return credits.balance ? `Credits 余额 ${credits.balance}` : 'Credits 可用';
+    return credits.balance ? tr('quota.creditsBalance', { balance: credits.balance }) : tr('quota.creditsAvailable');
   }
-  return credits.balance ? `无额外 Credits（余额 ${credits.balance}）` : '无额外 Credits';
+  return credits.balance ? tr('quota.creditsNoneWithBalance', { balance: credits.balance }) : tr('quota.creditsNone');
 }
 
 export function AdapterQuotaSummary(props: { adapter: AdapterDetailView }) {
@@ -52,7 +53,7 @@ export function AdapterQuotaSummary(props: { adapter: AdapterDetailView }) {
     return h(
       'div',
       { className: 'am-quota-card', 'data-state': 'unsupported' },
-      h('span', { className: 'am-quota-note' }, '订阅额度：官方 CLI 暂不支持只读查询'),
+      h('span', { className: 'am-quota-note' }, tr('quota.cliNoReadOnlyQuery')),
     );
   }
 
@@ -71,7 +72,7 @@ export function AdapterQuotaSummary(props: { adapter: AdapterDetailView }) {
       h(
         'span',
         { className: 'am-quota-note' },
-        refreshing ? '正在刷新订阅额度…' : '未刷新订阅额度，点击下方刷新',
+        refreshing ? tr('quota.refreshingQuota') : tr('quota.quotaNotRefreshed'),
       ),
     );
   }
@@ -109,9 +110,9 @@ export function AdapterQuotaSummary(props: { adapter: AdapterDetailView }) {
                 'span',
                 {
                   className: 'am-quota-time',
-                  title: `上次刷新：${formatLocalTimestamp(quota.fetchedAt)}`,
+                  title: tr('quota.lastRefreshed', { time: formatLocalTimestamp(quota.fetchedAt) }),
                 },
-                refreshing ? '刷新中…' : fetchedAgo,
+                refreshing ? tr('quota.refreshing') : fetchedAgo,
               )
             : null,
         )
@@ -123,7 +124,7 @@ export function AdapterQuotaSummary(props: { adapter: AdapterDetailView }) {
           ...rows.map(({ group, bucket }) => {
             const tone = quotaTone(bucket.remainingPercent);
             const resetCountdown = formatQuotaResetCountdown(bucket.resetAt);
-            const tipParts = [`${group.name} · ${bucket.label}`, `剩余 ${bucket.remainingPercent}%`];
+            const tipParts = [`${group.name} · ${bucket.label}`, tr('quota.remainingPercent', { percent: bucket.remainingPercent })];
             if (resetCountdown) tipParts.push(resetCountdown);
             return h(
               'div',
@@ -157,7 +158,7 @@ export function AdapterQuotaSummary(props: { adapter: AdapterDetailView }) {
       : h(
           'div',
           { className: 'am-quota-note', 'data-tone': noteTone, title: quota.note || undefined },
-          quota.note || '暂无额度明细',
+          quota.note || tr('quota.noBreakdown'),
         ),
     rows.length > 0 && quota.credits && (quota.credits.hasCredits || quota.credits.unlimited)
       ? h('div', { className: 'am-quota-credits' }, formatCreditsLine(quota.credits))
@@ -187,7 +188,7 @@ export function AdapterQuotaDetails(props: { adapter: AdapterDetailView }) {
       h(
         'div',
         { className: 'am-quota-detail-title' },
-        h('span', { className: 'am-group-title', style: { margin: 0 } }, '订阅额度与套餐'),
+        h('span', { className: 'am-group-title', style: { margin: 0 } }, tr('quota.quotaAndPlan')),
         plan ? h('span', { className: 'am-quota-plan' }, plan) : null,
         badge ? h(StatusPill, { tone: badge.tone, label: badge.label }) : null,
       ),
@@ -200,7 +201,7 @@ export function AdapterQuotaDetails(props: { adapter: AdapterDetailView }) {
               disabled: !canRefresh || refreshing,
               onClick: () => void refreshAdapterQuota(adapter.id),
             },
-            refreshing ? '刷新中…' : '刷新额度',
+            refreshing ? tr('quota.refreshing') : tr('quota.refreshQuota'),
           )
         : null,
     ),
@@ -208,11 +209,11 @@ export function AdapterQuotaDetails(props: { adapter: AdapterDetailView }) {
       ? h(
           'div',
           { className: 'am-quota-detail-meta' },
-          quota.source ? h('span', null, `来源：${quota.source}`) : null,
+          quota.source ? h('span', null, tr('quota.source', { source: quota.source })) : null,
           h(
             'span',
             null,
-            `刷新时间：${formatLocalTimestamp(quota.fetchedAt)}（${formatQuotaFetchedAgo(quota.fetchedAt)}）`,
+            tr('quota.refreshedAt', { time: formatLocalTimestamp(quota.fetchedAt), ago: formatQuotaFetchedAgo(quota.fetchedAt) }),
           ),
         )
       : null,
@@ -249,7 +250,7 @@ export function AdapterQuotaDetails(props: { adapter: AdapterDetailView }) {
                       h(
                         'span',
                         { className: 'am-quota-pct', 'data-tone': tone },
-                        `剩余 ${bucket.remainingPercent}%（已用 ${bucket.usedPercent}%）`,
+                        tr('quota.remainingUsed', { remaining: bucket.remainingPercent, used: bucket.usedPercent }),
                       ),
                     ),
                     h(
@@ -275,24 +276,24 @@ export function AdapterQuotaDetails(props: { adapter: AdapterDetailView }) {
           ),
         )
       : null,
-    creditsText ? h('div', { className: 'am-quota-credits' }, `附加额度：${creditsText}`) : null,
+    creditsText ? h('div', { className: 'am-quota-credits' }, tr('quota.extraCredits', { credits: creditsText })) : null,
     unsupported
       ? h(
           'div',
           { className: 'am-quota-note' },
           adapter.id === 'minimax'
-            ? 'MiniMax Code CLI 暂未提供独立只读订阅额度命令（ACP /usage 仅显示单会话用量）。'
+            ? tr('quota.minimaxNoQuota')
             : adapter.id === 'dsh'
-              ? 'DeepSeek Harness 宿主暂未暴露公开的订阅额度查询接口。'
-              : '该智能体暂未接入官方只读订阅额度查询。',
+              ? tr('quota.dshNoQuota')
+              : tr('quota.agentNoQuota'),
         )
       : !quota
         ? h(
             'div',
             { className: 'am-quota-note' },
             adapter.found
-              ? '尚未刷新订阅额度，点击右上角「刷新额度」即可调用官方只读命令查询（不触发模型推理）。'
-              : '未在本机检测到该 CLI，无法查询订阅额度。',
+              ? tr('quota.quotaHintRefresh')
+              : tr('quota.cliMissingNoQuota'),
           )
         : quota.note
           ? h(

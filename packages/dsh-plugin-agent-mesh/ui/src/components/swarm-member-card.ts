@@ -10,6 +10,7 @@ import { shortCommit } from '../swarm-history.js';
 import { memberSignals } from '../swarm-signals.js';
 import type { SwarmMemberGate } from '../contracts.js';
 import type { SwarmMemberCardProps } from '../swarm-pane-types.js';
+import { tr } from '../i18n/index.js';
 
 /** Who this node can be paused/resumed by the operator: never the coordinator, never a ghost. */
 function pausable(props: SwarmMemberCardProps): boolean {
@@ -27,8 +28,8 @@ function canSpawnChild(props: SwarmMemberCardProps): boolean {
 }
 
 const GATE_LABELS: Record<string, string> = {
-  review_request: '评审',
-  result: '结果',
+  get review_request() { return tr('swarm.gateKindReview'); },
+  get result() { return tr('swarm.gateKindResult'); },
 };
 
 export function SwarmMemberCard(props: SwarmMemberCardProps) {
@@ -68,34 +69,41 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
   const recovering = coldResumeEnabled && recoveryNode(detail, member);
   const canControl = !recovering && pausable(props);
   const lines: Array<[string, string]> = [];
-  if (signals.doing) lines.push(['doing', `在做：${signals.doing}`]);
-  if (signals.plan) lines.push(['plan', `计划：${signals.plan}`]);
+  if (signals.doing) lines.push(['doing', tr('swarm.signalDoing', { doing: signals.doing })]);
+  if (signals.plan) lines.push(['plan', tr('swarm.signalPlan', { plan: signals.plan })]);
   if (signals.blocked) lines.push(['blocked', signals.blocked]);
-  if (signals.waitingFor) lines.push(['waiting', `等 @${signals.waitingFor}`]);
-  if (member.lastError) lines.push(['blocked', `错误：${member.lastError}`]);
+  if (signals.waitingFor) lines.push(['waiting', tr('swarm.signalWaitingFor', { member: signals.waitingFor })]);
+  if (member.lastError) lines.push(['blocked', tr('swarm.signalError', { error: member.lastError })]);
   if (health && health.state !== 'ok') {
     lines.push([
       'worktree',
-      `工作树${health.state === 'missing' ? '缺失' : '无效'}：${health.message || '未提供诊断'}（不会静默改用主目录）`,
+      tr('swarm.worktreeHealthShort', {
+        problem: health.state === 'missing' ? tr('swarm.worktreeMissing') : tr('swarm.worktreeInvalid'),
+        detail: health.message || tr('swarm.worktreeNoDiagnosis'),
+      }),
     ]);
   }
-  if (member.state === 'proposed') lines.push(['plan', `提案：${member.brief || member.scopeSummary || '待审'}`]);
+  if (member.state === 'proposed') {
+    lines.push(['plan', tr('swarm.proposalLine', { brief: member.brief || member.scopeSummary || tr('swarm.pendingReview') })]);
+  }
   if (paused) {
     lines.push([
       'paused',
-      '已暂停：唤醒已屏蔽，点击「继续」按挂起游标续推未送达的消息',
+      tr('swarm.pausedLine'),
     ]);
   }
   if (gate && !showGreenGate) {
     lines.push([
       'gate',
-      gate.passed ? '门禁已通过（工作树暂无未合并改动）' : `门禁未通过：${gate.failedCommand || 'verify 命令失败'}`,
+      gate.passed
+        ? tr('swarm.gatePassedClean')
+        : tr('swarm.gateFailed', { command: gate.failedCommand || tr('swarm.gateVerifyFailed') }),
     ]);
   }
   if (viewed && viewed.version !== activeVersion) {
     lines.push([
       'history',
-      `只读回看 v${viewed.version} · commit ${shortCommit(viewed.worktreeCommit)}`,
+      tr('swarm.readOnlyReplay', { version: viewed.version, commit: shortCommit(viewed.worktreeCommit) }),
     ]);
   }
 
@@ -130,9 +138,13 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
                 {
                   className: 'am-gate-badge',
                   'data-role': 'gate',
-                  title: `WorktreeGate 通过 · ${GATE_LABELS[gate?.kind ?? ''] || gate?.kind} · ${gate?.durationMs ?? 0}ms${gate?.changedFiles ? ` · ${gate.changedFiles} 个文件待合并` : ''}`,
+                  title: tr('swarm.gateBadgeTitle', {
+                    kind: GATE_LABELS[gate?.kind ?? ''] || gate?.kind,
+                    ms: gate?.durationMs ?? 0,
+                    pending: gate?.changedFiles ? tr('swarm.gatePendingFiles', { count: gate.changedFiles }) : '',
+                  }),
                 },
-                '门禁通过',
+                tr('swarm.gatePassedBadge'),
               )
             : null,
         ),
@@ -143,10 +155,10 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
             displayAdapterName(member.adapterId),
             member.model || null,
             member.reasoningEffort
-              ? `推理:${localizeOption(EFFORT_LABELS, member.reasoningEffort, member.reasoningEffort)}`
+              ? tr('swarm.effortChip', { effort: localizeOption(EFFORT_LABELS, member.reasoningEffort, member.reasoningEffort) })
               : null,
-            member.spawnedBy ? `由 @${member.spawnedBy} 分发` : null,
-            member.branch ? `工作树 ${member.branch}` : null,
+            member.spawnedBy ? tr('swarm.dispatchedBy', { member: member.spawnedBy }) : null,
+            member.branch ? tr('swarm.worktreeChip', { branch: member.branch }) : null,
           ]
             .filter(Boolean)
             .join(' · '),
@@ -155,7 +167,7 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
           ? h(
               'div',
               { className: 'am-row-hint', title: member.worktreePath },
-              `Worktree 状态：${member.branch || '(detached)'} · ${member.worktreePath}`,
+              tr('swarm.worktreeStatusTitle', { branch: member.branch || '(detached)', path: member.worktreePath }),
             )
           : null,
       ),
@@ -172,7 +184,7 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
             {
               className: 'am-select am-version-select',
               style: { maxWidth: '132px', height: '24px' },
-              title: '切换会话版本（历史版本只读回看）',
+              title: tr('swarm.versionSwitchTitleShort'),
               value: String(viewedVersion),
               onChange: (e) => onSelectVersion(member.name, Number(e.target.value)),
             },
@@ -180,7 +192,7 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
               h(
                 'option',
                 { key: entry.version, value: String(entry.version) },
-                `v${entry.version}${entry.version === activeVersion ? ' · 当前' : ' · 只读'}`,
+                `v${entry.version}${entry.version === activeVersion ? tr('swarm.versionCurrentSuffix') : tr('swarm.versionReadOnlySuffix')}`,
               ),
             ),
           )
@@ -194,12 +206,12 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
               'data-role': paused ? 'resume' : 'pause',
               disabled: Boolean(pending),
               title: paused
-                ? '恢复为待命，并按挂起游标续推未送达的留言'
-                : '取消该成员正在运行的 ACP 回合并暂停，暂停期间不再被唤醒',
+                ? tr('swarm.resumeTitle')
+                : tr('swarm.pauseTitle'),
               onClick: () =>
                 paused ? onResume?.(member.name) : onPause?.(member.name),
             },
-            paused ? '继续' : '暂停',
+            paused ? tr('swarm.continue') : tr('swarm.pause'),
           )
         : null,
       canSpawnChild(props)
@@ -210,10 +222,10 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
               className: 'am-btn tiny',
               'data-role': 'add-child',
               disabled: Boolean(pending),
-              title: `以 @${member.name} 为上级新增一个子节点（depth ${Number(member.depth) + 1}）`,
+              title: tr('swarm.addChildTitle', { member: member.name, depth: Number(member.depth) + 1 }),
               onClick: () => onAddChild?.(member.name),
             },
-            '+ 子节点',
+            tr('swarm.addChild'),
           )
         : null,
       h(
@@ -223,7 +235,7 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
           className: 'am-btn tiny',
           onClick: () => onInspect(member.name, 'activity'),
         },
-        '实时过程',
+        tr('swarm.liveActivity'),
       ),
       h(
         'button',
@@ -232,7 +244,7 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
           className: 'am-btn tiny',
           onClick: () => onOpenBoard(member.name),
         },
-        '看板',
+        tr('swarm.board'),
       ),
       recovering
         ? h(
@@ -244,11 +256,11 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
               disabled: Boolean(pending || memberStartup(s, swarmId, member.name) || detail.memberPhases?.[member.name] === 'starting'),
               title:
                 health && health.state !== 'ok'
-                  ? health.message || '工作树异常，继续会被拒绝并给出诊断'
-                  : '为该成员创建新 ACP 会话并衔接留言板游标',
+                  ? health.message || tr('swarm.worktreeBrokenContinueTitle')
+                  : tr('swarm.continueTitle'),
               onClick: () => onResume?.(member.name),
             },
-            '继续',
+            tr('swarm.continue'),
           )
         : null,
       showGreenGate
@@ -259,10 +271,10 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
               className: 'am-btn tiny primary',
               'data-role': 'diff-merge',
               disabled: Boolean(pending),
-              title: '查看工作树 Diff 并做一次保守的合并预检（dry-run，不真正合并）',
+              title: tr('swarm.diffMergeTitle'),
               onClick: () => onDiffMerge?.(member),
             },
-            'Diff & 合并',
+            tr('swarm.diffMerge'),
           )
         : null,
       member.branch && member.sessionId
@@ -287,9 +299,9 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
               type: 'button',
               className: 'am-btn tiny',
               disabled: Boolean(pending),
-              title: '开启新上下文会话（保留工作树与改动，旧会话存档可回看）',
+              title: tr('swarm.rolloverTitle'),
               onClick: () =>
-                void run('切换新会话', async () => {
+                void run(tr('swarm.rolloverSession'), async () => {
                   await s?.swarmAction(
                     swarmId,
                     `/members/${encodeURIComponent(member.name)}/rollover`,
@@ -298,7 +310,7 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
                   await s?.refreshSwarms();
                 }),
             },
-            '新会话',
+            tr('swarm.newSession'),
           )
         : null,
       !compact &&
@@ -311,9 +323,9 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
               type: 'button',
               className: 'am-btn tiny danger',
               disabled: Boolean(pending),
-              title: '停止该成员及其分发的子 Agent（保留工作树）',
+              title: tr('swarm.stopMemberTitle'),
               onClick: () =>
-                void run('移除成员', async () => {
+                void run(tr('swarm.removeMember'), async () => {
                   await s?.swarmAction(
                     swarmId,
                     `/members/${encodeURIComponent(member.name)}/retire`,
@@ -322,7 +334,7 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
                   await s?.refreshSwarms();
                 }),
             },
-            '移除',
+            tr('swarm.remove'),
           )
         : null,
     ),

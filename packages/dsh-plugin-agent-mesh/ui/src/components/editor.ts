@@ -8,6 +8,7 @@ import { displayAdapterName, MARKS } from '../marks.js';
 import { extractCaps, localizeOption } from '../config.js';
 import { EFFORT_LABELS } from '../theme.js';
 import type { AdapterDetailView, SwarmMemberRecord } from '../contracts.js';
+import { tr } from '../i18n/index.js';
 
 /** Detects an active `@query` immediately before the caret, including after CJK text or punctuation. */
 export function matchMentionTrigger(beforeText: string): AmMentionTrigger | null {
@@ -100,7 +101,7 @@ export function buildSlotMetaSummary(
   if (slot.reasoningEffort) {
     parts.push(localizeOption(EFFORT_LABELS, slot.reasoningEffort, slot.reasoningEffort));
   }
-  if (slot.permission === 'read_only') parts.push('只读');
+  if (slot.permission === 'read_only') parts.push(tr('common.modeReadOnly'));
   return parts.join(' · ');
 }
 
@@ -142,6 +143,7 @@ function createLogoDomElement(adapterId: string, size = 14): Element | null {
     const p = document.createElementNS(SVG_NS, 'path');
     p.setAttribute('d', mark.d);
     p.setAttribute('fill', mark.fill as string);
+    if (mark.evenodd) p.setAttribute('fill-rule', 'evenodd');
     svg.appendChild(p);
   }
   return svg;
@@ -161,8 +163,8 @@ export function createMentionPillElement(opts: AmMentionPillOptions): HTMLElemen
   span.title =
     opts.title ||
     (opts.kind === 'member'
-      ? `已选协同成员：@${opts.memberName || opts.label}`
-      : `已选智能体：${opts.label}（点击配置模型、推理强度与权限）`);
+      ? tr('chat.chipMemberTitle', { member: opts.memberName || opts.label })
+      : tr('chat.chipAgentTitle', { label: opts.label }));
 
   const logo = createLogoDomElement(opts.adapterId || 'dsh', 14);
   if (logo) span.appendChild(logo);

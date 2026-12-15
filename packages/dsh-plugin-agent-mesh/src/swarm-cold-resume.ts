@@ -13,13 +13,13 @@ import { inspectRepo, type ManagedWorktree } from '@agent-mesh/worktree-manager'
 
 import { toAcpPermission } from './permissions.js';
 import type { MeshSessionView } from './service.js';
-import { flushBoardRefresh, scheduleBoardRefresh, swarmBoardRelativePath } from './swarm-board-file.js';
+import { flushBoardRefresh, scheduleBoardRefresh } from './swarm-board-file.js';
 import { captureWorktreeCommit } from './swarm-history.js';
 import type { SwarmHost } from './swarm-host.js';
 import { bindMemberSession } from './swarm-members.js';
 import { createSwarmMcpServerEntry } from './swarm-mcp-gateway.js';
 import { assertRecoveredSwarmId } from './swarm-recovery.js';
-import { issueMemberToken, unbindToken } from './swarm-tokens.js';
+import { createSwarmRuntime } from './swarm-runtime.js';
 import { afterPost, emitBudgetIfChanged, emitMember, scheduleWake } from './swarm-turns.js';
 import type {
   SwarmColdMemberResumeResult,
@@ -150,6 +150,7 @@ export async function mountRecoveredSwarm(
   const id = assertRecoveredSwarmId(swarmId);
   const live = host.runtimes.get(id);
   if (live) {
+    if (live.closing) throw new SwarmError('STATE_CONFLICT', `Swarm ${id} is closing.`);
     if (live.coldResumedAt) return host.detail(id);
     throw new SwarmError(
       'STATE_CONFLICT',
@@ -178,7 +179,7 @@ export async function mountRecoveredSwarm(
   if (record.status === 'closed') {
     throw new SwarmError(
       'STATE_CONFLICT',
-      `Swarm ${id} was closed on disk; only an interrupted (never closed) swarm can be resumed.`,
+      `Swarm ${id} was closed on disk; only an interrupted or hibernated swarm can be resumed.`,
     );
   }
   const projectRoot = record.projectId?.trim() ?? '';
@@ -201,7 +202,7 @@ export async function mountRecoveredSwarm(
     );
   }
 
-  const rt: SwarmRuntime = {
+  const rt = createSwarmRuntime({
     metrics: new SwarmMetrics(),
     id,
     filePath,
@@ -212,41 +213,17 @@ export async function mountRecoveredSwarm(
     coordinatorSessionId: '',
     verifyCommands: [],
     verifyTimeoutMs: DEFAULT_GATE_TIMEOUT_MS,
-    gateIntents: new Map(),
-    boardRelativePath: swarmBoardRelativePath(id),
-    protocolSentSessions: new Set(),
-    pendingHandoffs: new Map(),
     slotPreferences: [],
-    tokens: new Set(),
-    memberSessions: new Map(),
-    warmSlots: new Map(),
-    timers: new Map(),
-    spawningMembers: new Set(),
-    inFlight: new Set(),
-    waitingToolCalls: new Map(),
-    nativeSubagentSpawns: new Map(),
-    nativeSubagentBalance: new Map(),
-    turnNativeSubagentSpawns: new Map(),
-    unblockingWait: new Set(),
-    turns: new Set(),
-    restores: [],
-    lastBudgetKey: '',
-    closing: false,
-    pausingMembers: new Set(),
-    gates: new Map(),
-    coldResumedMembers: new Set(),
-    coldStarts: new Map(),
-    coldAbort: new AbortController(),
-    coldResumePendingBriefs: new Set(),
-    worktreeHealth: new Map(),
-  };
+  });
 
   let archivedSessions = 0;
   for (const member of store.listMembers()) {
     const previousState = member.state;
+    // One record per roster entry, in roster order: health and parked views iterate it.
+    const runtime = rt.members.ensure(member.name);
     const health = await inspectWorktreeHealth(member, projectRoot);
     if (health) {
-      rt.worktreeHealth?.set(member.name, health);
+      runtime.worktreeHealth = health;
       if (health.state !== 'ok') host.emitWarning(id, worktreeWarning(member.name, health));
     }
     if (member.sessionId) {
@@ -264,24 +241,35 @@ export async function mountRecoveredSwarm(
       // pending proposal. Nothing is started here; a restart does not preserve the pause, so
       // the operator pauses again if needed.
       await store.setMemberState(member.name, 'waiting');
-      rt.coldResumedMembers?.add(member.name);
+      runtime.recovered = true;
       // A proposal's brief never reached the board before the crash: the explicit resume
       // publishes it first, exactly like #3 approve-and-start.
-      if (previousState === 'proposed') rt.coldResumePendingBriefs?.add(member.name);
+      if (previousState === 'proposed') runtime.pendingBrief = true;
     }
   }
 
   if (host.isDisposed()) throw new SwarmError('STATE_CONFLICT', 'SwarmService has been disposed.');
+  if (record.status === 'paused' &&
+      (record.attentionReason === 'hibernated' || record.attentionReason === 'hibernating')) {
+    // Restore admission, not execution. Never rewind delivery cursors or replay a pending turn.
+    if (record.epochWakeCount >= record.epochWakeLimit) {
+      await store.setStatus('needs_attention', 'EPOCH_WAKE_BUDGET_EXHAUSTED');
+    } else {
+      await store.setStatus('active');
+    }
+  }
+  if (host.isDisposed()) throw new SwarmError('STATE_CONFLICT', 'SwarmService has been disposed.');
+  const mounted = store.readSwarmRecord();
   rt.coldResumedAt = host.timestamp();
   rt.coldResumeArchivedSessions = archivedSessions;
-  host.runtimes.set(id, rt);
+  host.mountRuntime(rt);
 
-  const worktreeHealth = Object.fromEntries(rt.worktreeHealth ?? []);
+  const worktreeHealth = rt.members.worktreeHealthView();
   host.emit({
     type: 'swarm_started',
     swarmId: id,
-    memberPhases: Object.fromEntries([...rt.coldResumedMembers ?? []].map((name) => [name, 'parked' as const])),
-    swarm: store.readSwarmRecord(),
+    memberPhases: Object.fromEntries(rt.members.recoveredNames().map((name) => [name, 'parked' as const])),
+    swarm: mounted,
     members: store.listMembers(),
     budget: store.readBudget(),
     coordinatorSessionId: '',
@@ -292,10 +280,10 @@ export async function mountRecoveredSwarm(
   scheduleBoardRefresh(host, rt);
   // Flush now so the operator sees the parked roster on disk immediately, not after the debounce.
   await flushBoardRefresh(host, rt);
-  if (record.status !== 'active') {
+  if (mounted.status !== 'active') {
     host.emitWarning(
       id,
-      `Swarm ${id} was ${record.status} on disk; its roster is mounted but new work stays blocked until it is reactivated.`,
+      `Swarm ${id} is ${mounted.status}; its roster is mounted but new work stays blocked until it is reactivated.`,
     );
   }
   return host.detail(id);
@@ -315,12 +303,12 @@ async function releaseFailedResume(
     rt.id,
     `Resume of member "${memberName}" failed; it stays parked and no session stays bound: ${message}`,
   );
-  unbindToken(host, token);
-  const sessionId = view?.session.id ?? rt.memberSessions.get(memberName) ?? null;
-  rt.memberSessions.delete(memberName);
+  host.tokens.unbindMember(token);
+  const bound = rt.members.unbindSession(memberName);
+  const sessionId = view?.session.id ?? bound ?? null;
   if (memberName === SWARM_COORDINATOR_NAME) rt.coordinatorSessionId = '';
   if (sessionId) {
-    host.sessionTokens.delete(sessionId);
+    host.tokens.unbindSession(sessionId);
     await host.service
       .closeSession(sessionId)
       .catch((cleanupError) =>
@@ -350,11 +338,11 @@ async function publishPendingBrief(
   rt: SwarmRuntime,
   member: SwarmMemberRecord,
 ): Promise<void> {
-  const pending = rt.coldResumePendingBriefs;
-  if (!pending?.has(member.name)) return;
+  const pending = rt.members.peek(member.name);
+  if (!pending?.pendingBrief) return;
   const body = member.brief?.trim();
   if (!body) {
-    pending.delete(member.name);
+    pending.pendingBrief = false;
     return;
   }
   const senderName = member.spawnedBy ?? SWARM_COORDINATOR_NAME;
@@ -374,7 +362,7 @@ async function publishPendingBrief(
     mentions: [member.name],
     ...(sender && member.joinGroup ? { joinGroup: member.joinGroup } : {}),
   });
-  pending.delete(member.name);
+  pending.pendingBrief = false;
   await rt.store.recordStructureEvent({
     kind: 'approved',
     memberName: member.name,
@@ -404,7 +392,7 @@ async function resumeColdMember(
       `Swarm ${rt.id} was not mounted by cold resume; nothing was parked to resume.`,
     );
   }
-  if (!rt.coldResumedMembers?.has(memberName)) {
+  if (!rt.members.isRecovered(memberName)) {
     const known = rt.store.readRoster().find((entry) => entry.name === memberName);
     if (!known) {
       throw new SwarmError('NOT_FOUND', `Unknown member "${memberName}" in swarm ${rt.id}.`);
@@ -415,7 +403,7 @@ async function resumeColdMember(
     );
   }
   const member = rt.store.getMember(memberName);
-  if (member.sessionId || rt.memberSessions.has(memberName)) {
+  if (member.sessionId || rt.members.sessionOf(memberName)) {
     throw new SwarmError('STATE_CONFLICT', `Member "${memberName}" already has a live session.`);
   }
   if (member.state !== 'waiting') {
@@ -432,7 +420,7 @@ async function resumeColdMember(
   const health = await inspectWorktreeHealth(member, rt.projectRoot);
   checkOwnership();
   if (health) {
-    rt.worktreeHealth?.set(memberName, health);
+    rt.members.ensure(memberName).worktreeHealth = health;
     if (health.state !== 'ok') {
       host.emitWarning(rt.id, worktreeWarning(memberName, health));
       throw new SwarmError(
@@ -465,7 +453,7 @@ async function resumeColdMember(
     );
   }
   checkOwnership();
-  const token = issueMemberToken(host, rt, memberName);
+  const token = host.tokens.issue({ swarmId: rt.id, memberName });
   let view: MeshSessionView | null = null;
   try {
     const started = performance.now();
@@ -510,17 +498,17 @@ async function resumeColdMember(
 export async function resumeRecoveredMember(
   host: SwarmHost, rt: SwarmRuntime, memberName: string, explicit = false,
 ): Promise<SwarmColdMemberResumeResult> {
-  const starts = rt.coldStarts;
-  if (!starts || rt.closing || host.isDisposed() || rt.pausingMembers.has(memberName)) {
+  const known = rt.members.peek(memberName);
+  if (!rt.coldResumedAt || rt.closing || host.isDisposed() || known?.isPausing) {
     throw new SwarmError('STATE_CONFLICT', `Cannot resume ${memberName} now.`);
   }
-  const pending = starts.get(memberName);
-  if (pending) return pending;
-  if (rt.spawningMembers.has(memberName)) {
+  if (known?.coldStart) return known.coldStart;
+  if (known?.phase === 'starting') {
     throw new SwarmError('STATE_CONFLICT', `Member ${memberName} is already starting.`);
   }
   const unpause = explicit && rt.store.getMember(memberName).state === 'stopped';
-  rt.spawningMembers.add(memberName);
+  const record = rt.members.ensure(memberName);
+  record.beginStart();
   const attempt = Promise.resolve().then(async () => {
     if (unpause) emitMember(host, rt, await rt.store.resumeMember(memberName));
     try {
@@ -536,8 +524,8 @@ export async function resumeRecoveredMember(
       throw error;
     }
   }).finally(() => {
-    starts.delete(memberName);
-    rt.spawningMembers.delete(memberName);
+    record.coldStart = null;
+    record.endStart();
     const current = rt.store.getMember(memberName);
     if (current.sessionId && current.pendingWakeSeq > current.deliveredSeq) {
       scheduleWake(host, rt, memberName, 0);
@@ -545,7 +533,7 @@ export async function resumeRecoveredMember(
     scheduleBoardRefresh(host, rt);
     host.notifyIdleChanged();
   });
-  starts.set(memberName, attempt);
+  record.coldStart = attempt;
   return attempt;
 }
 
@@ -559,20 +547,19 @@ export async function resumeRecoveredTargets(
   rt: SwarmRuntime,
   wakes: SwarmPlannedWake[],
 ): Promise<SwarmPlannedWake[]> {
-  const eligible = rt.coldResumedMembers;
-  if (!eligible || eligible.size === 0) return wakes;
+  if (!rt.members.anyRecovered()) return wakes;
   const kept: SwarmPlannedWake[] = [];
   const attempted = new Set<string>();
   const failed = new Set<string>();
   for (const wake of wakes) {
     const name = wake.memberName;
-    if (!eligible.has(name)) {
+    if (!rt.members.isRecovered(name)) {
       kept.push(wake);
       continue;
     }
     if (failed.has(name)) continue;
     const member = rt.store.readRoster().find((entry) => entry.name === name);
-    if (!member || member.sessionId || rt.memberSessions.has(name)) {
+    if (!member || member.sessionId || rt.members.sessionOf(name)) {
       kept.push(wake);
       continue;
     }

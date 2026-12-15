@@ -40,19 +40,24 @@ export function assertRecoveredSwarmId(swarmId: string): string {
 
 export class SwarmRecoveryIndex {
   private readonly swarmDir: string;
-  private readonly runtimes: Map<string, SwarmRuntime>;
+  private readonly runtimes: ReadonlyMap<string, SwarmRuntime>;
   private readonly reportCleanupFailure: (scope: string, error: unknown) => void;
   private recoveredCache: { at: number; views: RecoveredSwarmView[] } | null = null;
   private recoveredScanPromise: Promise<RecoveredSwarmView[]> | null = null;
 
   constructor(options: {
     swarmDir: string;
-    runtimes: Map<string, SwarmRuntime>;
+    runtimes: ReadonlyMap<string, SwarmRuntime>;
     reportCleanupFailure: (scope: string, error: unknown) => void;
   }) {
     this.swarmDir = options.swarmDir;
     this.runtimes = options.runtimes;
     this.reportCleanupFailure = options.reportCleanupFailure;
+  }
+
+  invalidate(): void {
+    this.recoveredCache = null;
+    this.recoveredScanPromise = null;
   }
 
   /**
@@ -72,7 +77,7 @@ export class SwarmRecoveryIndex {
     this.recoveredScanPromise = scan;
     try {
       const views = await scan;
-      this.recoveredCache = { at: Date.now(), views };
+      if (this.recoveredScanPromise === scan) this.recoveredCache = { at: Date.now(), views };
       return this.visibleRecoveredSwarms(views);
     } finally {
       if (this.recoveredScanPromise === scan) this.recoveredScanPromise = null;
@@ -109,6 +114,7 @@ export class SwarmRecoveryIndex {
       try {
         const snapshot = await SwarmStore.inspectInterrupted({ filePath });
         if (!snapshot) return;
+        if (snapshot.swarm.status === 'paused' && snapshot.swarm.attentionReason === 'hibernated') return;
         views.push({
           swarmId,
           projectId: snapshot.swarm.projectId,

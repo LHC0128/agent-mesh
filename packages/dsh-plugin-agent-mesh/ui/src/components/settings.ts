@@ -15,6 +15,7 @@ import { getSessionsService } from '../host.js';
 import { clearBindingAcpSession, getArchivedDshSessionIds, isDshSessionOpenable, openDshSession } from '../actions.js';
 import { WorktreeActions } from './conversation.js';
 import { AdapterQuotaDetails, AdapterQuotaSummary } from './quota.js';
+import { AgentDiscoveryGuide, MissingAgentsHint, RediscoverButton } from './agent-discovery.js';
 import {
   isAnyQuotaRefreshing,
   isQuotaRefreshing,
@@ -23,6 +24,7 @@ import {
 } from '../quota-state.js';
 import type { AcpPermissionPolicy, AdapterDetailView, AgentMeshSettings } from '../contracts.js';
 import type { AmSkillSyncTargetReport } from '../ui-models.js';
+import { tr } from '../i18n/index.js';
 
 interface WorkspaceRowLeadingProps {
   sessionId?: string;
@@ -53,7 +55,7 @@ function summarizeAdapterDefaults(
     const hit = caps.models?.options?.find((m) => m.id === cfg.defaultModelId);
     parts.push(hit?.label || cfg.defaultModelId);
   } else {
-    parts.push('默认模型');
+    parts.push(tr('chat.defaultModel'));
   }
   if (cfg.defaultReasoningEffort) {
     parts.push(localizeOption(EFFORT_LABELS, cfg.defaultReasoningEffort, cfg.defaultReasoningEffort));
@@ -62,8 +64,8 @@ function summarizeAdapterDefaults(
     const perm = PERMISSION_POLICY_OPTIONS.find((p) => p.id === cfg.permissionPolicy);
     parts.push(perm?.label || cfg.permissionPolicy);
   }
-  if (cfg.workspaceMode === 'worktree') parts.push('独立工作树');
-  else if (cfg.workspaceMode === 'inherit') parts.push('当前目录');
+  if (cfg.workspaceMode === 'worktree') parts.push(tr('chat.wsIsolatedTitle'));
+  else if (cfg.workspaceMode === 'inherit') parts.push(tr('chat.wsInheritTitle'));
   return parts.join(' · ');
 }
 
@@ -88,7 +90,7 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
 
   const persistPatch = async (patchObj: AmAdapterOverridePatch) => {
     setLocalOverride((prev) => ({ ...prev, ...patchObj }));
-    setSaveMsg('保存中…');
+    setSaveMsg(tr('swarm.saving'));
     try {
       const data = await saveSettings({
         adapters: {
@@ -101,7 +103,7 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
         },
       });
       setLocalOverride({});
-      setSaveMsg('已自动保存');
+      setSaveMsg(tr('settings.autoSaved'));
       if (data?.settings || data?.adapters) {
         s.applySnapshot({
           ...(data.settings ? { settings: data.settings } : {}),
@@ -112,7 +114,7 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
       }
       setTimeout(() => setSaveMsg(''), 1800);
     } catch (error) {
-      setSaveMsg(describeError(error, '保存失败'));
+      setSaveMsg(describeError(error, tr('settings.saveFailed')));
     }
   };
 
@@ -126,9 +128,9 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
   const effectiveCommand = commandDraft !== null ? commandDraft : current.command || '';
 
   const capBadges = [];
-  if (caps.models) capBadges.push(`${caps.models.options.length} 模型`);
-  if (caps.efforts) capBadges.push('支持思考强度');
-  if (caps.modes) capBadges.push(`${caps.modes.options.length} 运行模式`);
+  if (caps.models) capBadges.push(tr('settings.modelCount', { count: caps.models.options.length }));
+  if (caps.efforts) capBadges.push(tr('settings.supportsEffort'));
+  if (caps.modes) capBadges.push(tr('settings.modeCount', { count: caps.modes.options.length }));
 
   return h(
     'div',
@@ -154,7 +156,7 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
             h(StatusPill, {
               status,
               ...(status === 'missing' && adapter.tier === 'official-acp-adapter'
-                ? { label: '未安装 ACP 适配器' }
+                ? { label: tr('settings.noAcpAdapter') }
                 : {}),
             }),
             ...capBadges.map((tag) => h('span', { key: tag, className: 'am-tag' }, tag)),
@@ -173,18 +175,30 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
             disabled: !adapter.found || !isEnabled || isProbing,
             onClick: () => void s.probeAdapter(adapter.id),
           },
-          isProbing ? '探测中…' : '重新探测',
+          isProbing ? tr('swarm.probing') : tr('settings.reprobe'),
         ),
         props.onClose
           ? h(
               'button',
               { type: 'button', className: 'am-btn tiny', onClick: props.onClose },
-              '收起',
+              tr('common.collapse'),
             )
           : null,
       ),
     ),
     h(AdapterQuotaDetails, { adapter }),
+    adapter.found
+      ? null
+      : h(
+          'div',
+          { className: 'am-agent-toolbar', 'data-role': 'missing-agent-next-step' },
+          h(
+            'span',
+            { className: 'am-notice' },
+            tr('settings.cliMissingNotice', { notes: adapter.notes || tr('settings.cliNotFoundOnPathDot') }),
+          ),
+          h(RediscoverButton, {}),
+        ),
     h(
       'div',
       { className: 'am-profile-section' },
@@ -194,7 +208,7 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
         h(
           'label',
           { className: 'am-field' },
-          '默认模型',
+          tr('chat.defaultModel'),
           caps.models
             ? h(
                 'select',
@@ -203,14 +217,14 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
                   value: current.defaultModelId || '',
                   onChange: (e) => void persistPatch({ defaultModelId: e.target.value }),
                 },
-                h('option', { value: '' }, '跟随 CLI 默认'),
+                h('option', { value: '' }, tr('settings.followCliDefault')),
                 ...renderSelectOptions(caps.models.options),
               )
             : h('input', {
                 className: 'am-input',
                 value: current.defaultModelId || '',
                 disabled: probed && !current.defaultModelId,
-                placeholder: probed ? '该 CLI 未提供模型列表' : '探测后可选',
+                placeholder: probed ? tr('settings.cliNoModelList') : tr('settings.pickAfterProbe'),
                 onChange: (e) => setLocalOverride((prev) => ({ ...prev, defaultModelId: e.target.value })),
                 onBlur: (e) => void persistPatch({ defaultModelId: e.target.value }),
               }),
@@ -219,9 +233,9 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
           'label',
           {
             className: 'am-field',
-            title: '各 CLI 原生声明的运行模式；如需自动放行工具调用请配置下方「权限策略」',
+            title: tr('settings.runModeTitle'),
           },
-          '运行模式',
+          tr('chat.runMode'),
           caps.modes
             ? h(
                 'select',
@@ -230,7 +244,7 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
                   value: current.defaultModeId || '',
                   onChange: (e) => void persistPatch({ defaultModeId: e.target.value }),
                 },
-                h('option', { value: '' }, '跟随 CLI 默认'),
+                h('option', { value: '' }, tr('settings.followCliDefault')),
                 ...caps.modes.options.map((m) =>
                   h(
                     'option',
@@ -243,7 +257,7 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
                 className: 'am-input',
                 value: current.defaultModeId || '',
                 disabled: probed && !current.defaultModeId,
-                placeholder: probed ? '该 CLI 未提供模式切换' : '探测后可选',
+                placeholder: probed ? tr('settings.cliNoModeSwitch') : tr('settings.pickAfterProbe'),
                 onChange: (e) => setLocalOverride((prev) => ({ ...prev, defaultModeId: e.target.value })),
                 onBlur: (e) => void persistPatch({ defaultModeId: e.target.value }),
               }),
@@ -253,7 +267,7 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
         ? h(
             'div',
             { className: 'am-field' },
-            '默认思考 / 推理强度',
+            tr('settings.defaultEffort'),
             h(
               'div',
               { className: 'am-effort-pills' },
@@ -265,7 +279,7 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
                   'data-on': String(!current.defaultReasoningEffort),
                   onClick: () => void persistPatch({ defaultReasoningEffort: '' }),
                 },
-                '跟随默认',
+                tr('swarm.followDefault'),
               ),
               ...caps.efforts.options.map((o) =>
                 h(
@@ -286,7 +300,7 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
       h(
         'div',
         { className: 'am-field' },
-        '权限策略',
+        tr('settings.permissionPolicy'),
         h(
           'div',
           { className: 'am-effort-pills' },
@@ -298,7 +312,7 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
               'data-on': String(!current.permissionPolicy),
               onClick: () => void persistPatch({ permissionPolicy: '' }),
             },
-            '跟随全局',
+            tr('swarm.followGlobal'),
           ),
           ...PERMISSION_POLICY_OPTIONS.map((p) =>
             h(
@@ -318,14 +332,14 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
       h(
         'div',
         { className: 'am-field' },
-        '工作区模式',
+        tr('settings.workspaceMode'),
         h(
           'div',
           { className: 'am-effort-pills' },
           ...([
-            { id: '', label: '跟随全局' },
-            { id: 'worktree', label: '独立工作树' },
-            { id: 'inherit', label: '当前目录' },
+            { id: '', label: tr('swarm.followGlobal') },
+            { id: 'worktree', label: tr('chat.wsIsolatedTitle') },
+            { id: 'inherit', label: tr('chat.wsInheritTitle') },
           ] as const).map((opt) =>
             h(
               'button',
@@ -353,7 +367,7 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
           'aria-expanded': String(advancedOpen),
           onClick: () => setAdvancedOpen((v) => !v),
         },
-        advancedOpen ? '▾ 高级设置与启动路径' : '▸ 高级设置与启动路径',
+        advancedOpen ? tr('settings.advancedOpen') : tr('settings.advancedClosed'),
       ),
       advancedOpen
         ? h(
@@ -362,26 +376,26 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
             h(
               'div',
               { className: 'am-field' },
-              '自动发现的 CLI 启动命令',
+              tr('settings.discoveredCommand'),
               h(
                 'div',
                 { className: 'am-mono' },
                 adapter.found
                   ? `${adapter.command} ${(adapter.args || []).join(' ')}`.trim()
-                  : adapter.notes || '未在系统 PATH 或标准安装目录检测到该 CLI',
+                  : adapter.notes || tr('settings.cliNotFoundOnPath'),
               ),
             ),
             h(
               'div',
               { className: 'am-field' },
-              '可执行文件覆盖路径（留空自动发现）',
+              tr('settings.executableOverride'),
               h(
                 'div',
                 { className: 'am-adv-row' },
                 h('input', {
                   className: 'am-input',
                   value: effectiveCommand,
-                  placeholder: '留空自动发现',
+                  placeholder: tr('settings.autoDiscoverPlaceholder'),
                   onChange: (e) => setCommandDraft(e.target.value),
                   onKeyDown: (e) => {
                     if (e.key === 'Enter' && !e.nativeEvent?.isComposing) {
@@ -402,7 +416,7 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
                       setCommandDraft(null);
                     },
                   },
-                  '应用路径',
+                  tr('settings.applyPath'),
                 ),
               ),
             ),
@@ -426,7 +440,7 @@ export function AgentRoster() {
       : adapters.find((a) => a.id === expandedId) || (expandedId === null ? adapters[0] : null);
 
   if (adapters.length === 0) {
-    return h('div', { className: 'am-empty-card' }, '尚未发现任何本机 Agent CLI。');
+    return h(AgentDiscoveryGuide, { adapters });
   }
 
   const installedAdapters = adapters.filter((a) => a.found);
@@ -434,6 +448,7 @@ export function AgentRoster() {
   const visiblePrimary = installedAdapters.length > 0 ? installedAdapters : adapters;
 
   const toggleAdapterEnabled = async (adapter: AdapterDetailView, nextEnabled: boolean) => {
+    const source = tr('settings.toggleEnabledAria', { agent: displayAdapterName(adapter.id, adapter.title) });
     try {
       const data = await saveSettings({
         adapters: {
@@ -452,8 +467,9 @@ export function AgentRoster() {
       } else {
         await s.refreshState();
       }
+      s.clearErrors(source);
     } catch (error) {
-      s.reportError(error, '切换智能体启用状态失败');
+      s.reportError(source, error, { retry: () => toggleAdapterEnabled(adapter, nextEnabled) });
     }
   };
 
@@ -464,9 +480,9 @@ export function AgentRoster() {
     const isSelected = selected?.id === a.id;
     const caps = extractCaps(a, null);
     const capTags: string[] = [];
-    if (caps.models) capTags.push(`${caps.models.options.length} 模型`);
-    if (caps.efforts) capTags.push('思考强度');
-    if (caps.modes) capTags.push(`${caps.modes.options.length} 模式`);
+    if (caps.models) capTags.push(tr('settings.modelCount', { count: caps.models.options.length }));
+    if (caps.efforts) capTags.push(tr('chat.effortConfigFallback'));
+    if (caps.modes) capTags.push(tr('settings.modeCountShort', { count: caps.modes.options.length }));
 
     return h(
       'div',
@@ -498,7 +514,7 @@ export function AgentRoster() {
               h(StatusPill, {
                 status,
                 ...(status === 'missing' && a.tier === 'official-acp-adapter'
-                  ? { label: '未安装 ACP 适配器' }
+                  ? { label: tr('settings.noAcpAdapter') }
                   : {}),
               }),
             ),
@@ -510,7 +526,7 @@ export function AgentRoster() {
             type: 'button',
             className: 'am-switch-toggle',
             'data-on': String(isEnabled),
-            title: isEnabled ? '已启用（点击停用）' : '已停用（点击启用）',
+            title: isEnabled ? tr('settings.enabledClickToDisable') : tr('settings.disabledClickToEnable'),
             onClick: (e) => {
               e.stopPropagation();
               void toggleAdapterEnabled(a, !isEnabled);
@@ -524,7 +540,7 @@ export function AgentRoster() {
         { className: 'am-agent-summary', title: summarizeAdapterDefaults(a, s.settings) },
         a.found
           ? summarizeAdapterDefaults(a, s.settings)
-          : a.notes || '尚未在本机检测到该 CLI',
+          : a.notes || tr('settings.cliNotDetectedYet'),
       ),
       capTags.length > 0
         ? h(
@@ -548,7 +564,7 @@ export function AgentRoster() {
               setExpandedId((prev) => (prev === a.id ? '' : a.id));
             },
           },
-          isSelected ? '收起配置' : '配置',
+          isSelected ? tr('settings.collapseConfig') : tr('chat.configure'),
         ),
         a.found && isEnabled && a.quotaSupport !== 'unsupported'
           ? h(
@@ -562,7 +578,7 @@ export function AgentRoster() {
                   void refreshAdapterQuota(a.id);
                 },
               },
-              isQuotaRefreshing(a.id) ? '刷新中…' : '刷新额度',
+              isQuotaRefreshing(a.id) ? tr('quota.refreshing') : tr('quota.refreshQuota'),
             )
           : null,
       ),
@@ -585,7 +601,7 @@ export function AgentRoster() {
       h(
         'span',
         { className: 'am-notice' },
-        `本机已就绪 ${installedAdapters.length} 个智能体 · 点击卡片调整默认模型与权限（自动保存）`,
+        tr('settings.rosterSummary', { count: installedAdapters.length }),
       ),
       canRefreshAny
         ? h(
@@ -596,10 +612,11 @@ export function AgentRoster() {
               disabled: refreshingAll,
               onClick: () => void refreshAllAdapterQuotas(),
             },
-            refreshingAll ? '刷新额度中…' : '刷新全部额度',
+            refreshingAll ? tr('settings.refreshingQuotas') : tr('settings.refreshAllQuotas'),
           )
         : null,
     ),
+    installedAdapters.length === 0 ? h(AgentDiscoveryGuide, { adapters }) : null,
     h('div', { className: 'am-agent-grid' }, ...visiblePrimary.map(renderCard)),
     selected
       ? h(AgentProfileCard, {
@@ -621,9 +638,10 @@ export function AgentRoster() {
               onClick: () => setShowMissing((v) => !v),
             },
             showMissing
-              ? `▾ 收起未安装的扩展 CLI（${missingAdapters.length}）`
-              : `▸ 更多可扩展 CLI（${missingAdapters.length} 个未安装）`,
+              ? tr('settings.collapseMissing', { count: missingAdapters.length })
+              : tr('settings.showMissing', { count: missingAdapters.length }),
           ),
+          showMissing ? h(MissingAgentsHint) : null,
           showMissing
             ? h('div', { className: 'am-agent-grid' }, ...missingAdapters.map(renderCard))
             : null,
@@ -642,7 +660,7 @@ export function ActiveSessionsSection() {
 
   if (activeSessions.length === 0) {
     if (s.startup?.active || s.startup?.waiting?.length) return null;
-    return h('div', { className: 'am-empty-card' }, '当前没有运行中的外部 Agent 会话。');
+    return h('div', { className: 'am-empty-card' }, tr('settings.noRunningSessions'));
   }
 
   return h(
@@ -675,7 +693,7 @@ export function ActiveSessionsSection() {
               h(
                 'div',
                 { className: 'am-row-hint' },
-                v.worktree ? `工作树 ${v.worktree.branch}` : v.session.cwd,
+                v.worktree ? tr('swarm.worktreeChip', { branch: v.worktree.branch }) : v.session.cwd,
               ),
             ),
           ),
@@ -694,7 +712,7 @@ export function ActiveSessionsSection() {
                         acpSessionId: v.session.id,
                       }),
                   },
-                  '打开',
+                  tr('swarm.open'),
                 )
               : null,
             h(WorktreeActions, {
@@ -762,14 +780,14 @@ function targetHealthTone(t: AmSkillSyncTargetReport): 'ok' | 'warn' | 'err' {
 function targetShortSummary(t: AmSkillSyncTargetReport): string {
   const parts: string[] = [];
   if (t.target.native) {
-    parts.push(`原生 ${Number(t.counts.native ?? 0)}`);
-    if (Number(t.counts.redundant ?? 0) > 0) parts.push(`重复 ${Number(t.counts.redundant ?? 0)}`);
-    if (t.counts.conflict > 0) parts.push(`冲突 ${t.counts.conflict}`);
+    parts.push(tr('settings.syncNative', { count: Number(t.counts.native ?? 0) }));
+    if (Number(t.counts.redundant ?? 0) > 0) parts.push(tr('settings.syncRedundant', { count: Number(t.counts.redundant ?? 0) }));
+    if (t.counts.conflict > 0) parts.push(tr('settings.syncConflict', { count: t.counts.conflict }));
   } else {
-    parts.push(`已链 ${t.counts.linked}`);
-    if (t.counts.missing > 0) parts.push(`缺失 ${t.counts.missing}`);
-    if (t.counts.conflict > 0) parts.push(`冲突 ${t.counts.conflict}`);
-    if (Number(t.counts.dangling ?? 0) > 0) parts.push(`悬空 ${Number(t.counts.dangling ?? 0)}`);
+    parts.push(tr('settings.syncLinked', { count: t.counts.linked }));
+    if (t.counts.missing > 0) parts.push(tr('settings.syncMissing', { count: t.counts.missing }));
+    if (t.counts.conflict > 0) parts.push(tr('settings.syncConflict', { count: t.counts.conflict }));
+    if (Number(t.counts.dangling ?? 0) > 0) parts.push(tr('settings.syncDangling', { count: Number(t.counts.dangling ?? 0) }));
   }
   return `${t.target.label} · ${parts.join(' / ')}`;
 }
@@ -793,7 +811,7 @@ export function SkillSyncSection() {
   }, []);
 
   const runSync = async (dryRun: boolean) => {
-    setStatusMsg(dryRun ? '预演中…' : '同步中…');
+    setStatusMsg(dryRun ? tr('settings.previewing') : tr('settings.syncing'));
     try {
       const data = await runSkillSync({
         scope,
@@ -805,10 +823,10 @@ export function SkillSyncSection() {
       const count = (data.actions || []).filter(
         (a) => a.action === 'linked' || a.action === 'would_link',
       ).length;
-      setStatusMsg(dryRun ? `预演完成：待同步 ${count} 项` : `同步完成：新建 ${count} 项链接`);
+      setStatusMsg(dryRun ? tr('settings.previewDone', { count }) : tr('settings.syncDone', { count }));
       s.notify();
     } catch (error) {
-      setStatusMsg(describeError(error, '同步失败'));
+      setStatusMsg(describeError(error, tr('settings.syncFailed')));
     }
   };
 
@@ -819,7 +837,7 @@ export function SkillSyncSection() {
       if (isAbnormalSkillState(entry.state)) {
         abnormalAlerts.push({
           targetLabel: t.target.label,
-          name: entry.name || '未知',
+          name: entry.name || tr('settings.unknown'),
           state: entry.state || '',
           reason: entry.reason || '',
         });
@@ -836,13 +854,13 @@ export function SkillSyncSection() {
       h(
         'div',
         null,
-        h('div', { className: 'am-row-title' }, 'Skill 可见性'),
+        h('div', { className: 'am-row-title' }, tr('settings.skillVisibility')),
         h(
           'div',
           { className: 'am-row-hint' },
           report
-            ? `源目录：${report.sourceDir} · ${report.skills.length} 个 Skill · 每家只走「原生读取」或「软链」其中一条，避免重复注入`
-            : '每家 CLI 要么自己读 ~/.agents/skills，要么靠软链；扫描后逐家标注',
+            ? tr('settings.skillSourceSummary', { dir: report.sourceDir, count: report.skills.length })
+            : tr('settings.skillSourceHint'),
         ),
       ),
       h(
@@ -853,18 +871,18 @@ export function SkillSyncSection() {
           {
             className: 'am-select',
             value: scope,
-            title: '同步范围',
+            title: tr('settings.syncScope'),
             onChange: (event) => setScope(event.target.value as 'global' | 'project'),
           },
-          h('option', { value: 'global' }, '全局'),
-          h('option', { value: 'project' }, '项目'),
+          h('option', { value: 'global' }, tr('skills.scopeGlobal')),
+          h('option', { value: 'project' }, tr('skills.scopeProject')),
         ),
         scope === 'project'
           ? h('input', {
               className: 'am-input',
               style: { width: '180px' },
               value: projectDir,
-              placeholder: '项目目录',
+              placeholder: tr('settings.projectDirPlaceholder'),
               onChange: (event) => setProjectDir(event.target.value),
             })
           : null,
@@ -876,14 +894,14 @@ export function SkillSyncSection() {
             checked: prune,
             onChange: (event) => setPrune(event.target.checked),
           }),
-          '清理悬空链接',
+          tr('settings.cleanDangling'),
         ),
-        h('button', { type: 'button', className: 'am-btn', onClick: scan }, '扫描'),
-        h('button', { type: 'button', className: 'am-btn', onClick: () => void runSync(true) }, '预演'),
+        h('button', { type: 'button', className: 'am-btn', onClick: scan }, tr('settings.scan')),
+        h('button', { type: 'button', className: 'am-btn', onClick: () => void runSync(true) }, tr('settings.preview')),
         h(
           'button',
           { type: 'button', className: 'am-btn primary', onClick: () => void runSync(false) },
-          '同步软链',
+          tr('settings.syncLinks'),
         ),
       ),
     ),
@@ -892,9 +910,9 @@ export function SkillSyncSection() {
       ? h(
           'div',
           { className: 'am-notice', style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
-          h('strong', null, 'frontmatter 兼容性诊断（会让某些 CLI 直接看不见）'),
+          h('strong', null, tr('settings.frontmatterDiagnostics')),
           ...(report.issues || []).map((issue, index) =>
-            h('div', { key: `${issue.name}-${index}` }, `! ${issue.name}：${issue.detail || issue.code || ''}`),
+            h('div', { key: `${issue.name}-${index}` }, tr('settings.frontmatterIssue', { name: issue.name, detail: issue.detail || issue.code || '' })),
           ),
         )
       : null,
@@ -925,10 +943,10 @@ export function SkillSyncSection() {
               onClick: () => setDetailsOpen((v) => !v),
             },
             detailsOpen
-              ? '收起明细'
+              ? tr('settings.collapseDetails')
               : abnormalAlerts.length > 0
-                ? `展开明细（${abnormalAlerts.length} 项异常）`
-                : '展开明细',
+                ? tr('settings.expandDetailsCount', { count: abnormalAlerts.length })
+                : tr('settings.expandDetails'),
           ),
         )
       : null,
@@ -940,7 +958,7 @@ export function SkillSyncSection() {
             h(
               'div',
               { key: `${alert.targetLabel}-${alert.name}-${index}` },
-              `${skillStateGlyph(alert.state)} ${alert.targetLabel} / ${alert.name}${alert.reason ? `：${alert.reason}` : ''}`,
+              `${skillStateGlyph(alert.state)} ${alert.targetLabel} / ${alert.name}${alert.reason ? tr('settings.alertReason', { reason: alert.reason }) : ''}`,
             ),
           ),
         )
@@ -990,8 +1008,8 @@ export function SkillSyncSection() {
                 'span',
                 { className: 'am-notice', style: { whiteSpace: 'nowrap', flex: 'none' } },
                 t.target.native
-                  ? `原生可见 ${Number(t.counts.native ?? 0)} · 重复 ${Number(t.counts.redundant ?? 0)} · 冲突 ${t.counts.conflict}`
-                  : `已链 ${t.counts.linked} · 缺失 ${t.counts.missing} · 冲突 ${t.counts.conflict}`,
+                  ? tr('settings.nativeSummary', { native: Number(t.counts.native ?? 0), redundant: Number(t.counts.redundant ?? 0), conflict: t.counts.conflict })
+                  : tr('settings.linkSummary', { linked: t.counts.linked, missing: t.counts.missing, conflict: t.counts.conflict }),
               ),
             );
           }),
@@ -1014,11 +1032,11 @@ export function GlobalDefaultsSection() {
   if (!settings) return null;
 
   const save = async () => {
-    setSaveMsg('保存中…');
+    setSaveMsg(tr('swarm.saving'));
     try {
       const data = await saveSettings(settings);
       setDraft(structuredClone(data.settings));
-      setSaveMsg('已保存');
+      setSaveMsg(tr('settings.saved'));
       if (data?.settings || data?.adapters) {
         s.applySnapshot({
           ...(data.settings ? { settings: data.settings } : {}),
@@ -1029,14 +1047,14 @@ export function GlobalDefaultsSection() {
       }
       setTimeout(() => setSaveMsg(''), 2000);
     } catch (error) {
-      setSaveMsg(describeError(error, '保存失败'));
+      setSaveMsg(describeError(error, tr('settings.saveFailed')));
     }
   };
 
   return h(
     'div',
     null,
-    h('p', { className: 'am-group-title' }, '全局默认'),
+    h('p', { className: 'am-group-title' }, tr('settings.tabDefaults')),
     h(
       'div',
       { className: 'am-list' },
@@ -1046,8 +1064,8 @@ export function GlobalDefaultsSection() {
         h(
           'div',
           { className: 'am-row-text' },
-          h('div', { className: 'am-row-title' }, '工具执行审批策略'),
-          h('div', { className: 'am-row-hint' }, '外部 Agent 请求改文件或执行命令时的默认权限处理方式'),
+          h('div', { className: 'am-row-title' }, tr('settings.approvalPolicy')),
+          h('div', { className: 'am-row-hint' }, tr('settings.approvalPolicyDesc')),
         ),
         h(
           'select',
@@ -1071,8 +1089,8 @@ export function GlobalDefaultsSection() {
         h(
           'div',
           { className: 'am-row-text' },
-          h('div', { className: 'am-row-title' }, '默认工作区模式'),
-          h('div', { className: 'am-row-hint' }, '单任务可直接在当前目录执行，并行开发推荐独立工作树'),
+          h('div', { className: 'am-row-title' }, tr('settings.defaultWorkspaceMode')),
+          h('div', { className: 'am-row-hint' }, tr('settings.defaultWorkspaceModeDesc')),
         ),
         h(
           'select',
@@ -1082,17 +1100,17 @@ export function GlobalDefaultsSection() {
             onChange: (e) =>
               setDraft({ ...settings, defaultWorkspaceMode: e.target.value as AmWorkspaceMode }),
           },
-          h('option', { value: 'worktree' }, '独立工作树'),
-          h('option', { value: 'inherit' }, '当前目录'),
+          h('option', { value: 'worktree' }, tr('chat.wsIsolatedTitle')),
+          h('option', { value: 'inherit' }, tr('chat.wsInheritTitle')),
         ),
       ),
       h('div', { className: 'am-row' },
         h('div', { className: 'am-row-text' },
-          h('div', { className: 'am-row-title' }, '对话预热'),
+          h('div', { className: 'am-row-title' }, tr('settings.chatPrewarm')),
           h('div', { className: 'am-row-hint', style: { whiteSpace: 'normal' } },
-            '仅为当前目录模式提前建会话，不发送提问。保存后按额度回收空闲进程，不关闭已用会话。在「活跃会话」查看命中率。'),
+            tr('settings.chatPrewarmDesc')),
         ),
-        h('select', { className: 'am-select', 'aria-label': '对话预热',
+        h('select', { className: 'am-select', 'aria-label': tr('settings.chatPrewarm'),
           value: settings.interactiveWarmMode ?? 'balanced',
           onChange: (e) => {
             const mode = e.target.value;
@@ -1100,9 +1118,9 @@ export function GlobalDefaultsSection() {
               setDraft({ ...settings, interactiveWarmMode: mode });
             }
           },
-        }, h('option', { value: 'economy' }, '节省资源 · 不预热'),
-        h('option', { value: 'balanced' }, '均衡 · 最多 2 个'),
-        h('option', { value: 'responsive' }, '响应优先 · 最多 4 个')),
+        }, h('option', { value: 'economy' }, tr('settings.prewarmEconomyOption')),
+        h('option', { value: 'balanced' }, tr('settings.prewarmBalancedOption')),
+        h('option', { value: 'responsive' }, tr('settings.prewarmResponsiveOption'))),
       ),
       h(
         'div',
@@ -1110,12 +1128,12 @@ export function GlobalDefaultsSection() {
         h(
           'div',
           { className: 'am-row-text' },
-          h('div', { className: 'am-row-title' }, '默认工作目录'),
-          h('div', { className: 'am-row-hint' }, '留空则自动跟随当前会话所在项目目录'),
+          h('div', { className: 'am-row-title' }, tr('skills.defaultWorkDir')),
+          h('div', { className: 'am-row-hint' }, tr('settings.defaultWorkDirDesc')),
         ),
         h('input', {
           className: 'am-input',
-          placeholder: '自动跟随当前项目',
+          placeholder: tr('settings.followProjectPlaceholder'),
           value: settings.defaultCwd,
           onChange: (e) => setDraft({ ...settings, defaultCwd: e.target.value }),
         }),
@@ -1125,7 +1143,7 @@ export function GlobalDefaultsSection() {
       'div',
       { className: 'am-footer-bar', style: { marginTop: '10px' } },
       saveMsg ? h('span', { className: 'am-notice' }, saveMsg) : null,
-      h('button', { type: 'button', className: 'am-btn primary', onClick: () => void save() }, '保存更改'),
+      h('button', { type: 'button', className: 'am-btn primary', onClick: () => void save() }, tr('settings.saveSettings')),
     ),
   );
 }

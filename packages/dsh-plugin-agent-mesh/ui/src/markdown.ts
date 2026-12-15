@@ -10,6 +10,7 @@
 import type { AmInlineToken, AmMarkdownBlock } from './ui-composer-types.js';
 import type { AmNode } from './ui-types.js';
 import { getHostMarkdownText, h, memoComponent, React } from './runtime.js';
+import { tr } from './i18n/index.js';
 
 /** Small markdown subset with an LRU parse cache and one-click code copy. */
 const MARKDOWN_CACHE_MAX = 512;
@@ -18,12 +19,12 @@ const markdownBlocksCache = new Map<string, AmMarkdownBlock[]>();
 
 const HOST_MARKDOWN_LABELS = {
   code: {
-    copyLabel: '复制',
-    copiedLabel: '已复制',
+    get copyLabel() { return tr('chat.copy'); },
+    get copiedLabel() { return tr('chat.copied'); },
     toolbarLabels: {
-      codeLabel: '代码',
-      wrapLabel: '自动换行',
-      unwrapLabel: '取消换行',
+      get codeLabel() { return tr('chat.code'); },
+      get wrapLabel() { return tr('chat.wrapLines'); },
+      get unwrapLabel() { return tr('chat.unwrapLines'); },
     },
   },
   footnotes: '',
@@ -275,8 +276,8 @@ export function CopyCodeButton(props: { code: string }) {
   };
   return h(
     'button',
-    { type: 'button', className: 'am-code-copy', title: '复制代码', onClick: copy },
-    copied ? '已复制' : '复制',
+    { type: 'button', className: 'am-code-copy', title: tr('chat.copyCode'), onClick: copy },
+    copied ? tr('chat.copied') : tr('chat.copy'),
   );
 }
 
@@ -424,11 +425,11 @@ const ThoughtBlockInner = function ThoughtBlock(props: {
   const [open, setOpen] = React.useState(Boolean(props.defaultOpen));
   const label = props.streaming
     ? open
-      ? '▾ 正在思考…'
-      : '▸ 正在思考…'
+      ? tr('chat.thinkingOpen')
+      : tr('chat.thinkingClosed')
     : open
-      ? '▾ 收起思考过程'
-      : '▸ 已思考';
+      ? tr('chat.thinkingCollapse')
+      : tr('chat.thinkingDone');
   return h(
     'div',
     { className: 'am-think' },

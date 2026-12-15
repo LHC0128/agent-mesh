@@ -7,9 +7,10 @@ import { h, React } from './runtime.js';
 import { ActiveSessionsSection, AgentRoster, GlobalDefaultsSection, SkillSyncSection } from './components/settings.js';
 import { ProjectSkillCatalogSection } from './components/skill-board.js';
 import { SwarmSection } from './components/swarm-workbench.js';
-import { ErrorRow } from './components/common.js';
+import { ToastStack } from './components/common.js';
 import { ApprovalQueueRows } from './components/transcript.js';
 import { StartupActivity } from './components/startup-activity.js';
+import { tr } from './i18n/index.js';
 
 export function AgentMeshSettingsPage() {
   useMeshStore();
@@ -22,26 +23,26 @@ export function AgentMeshSettingsPage() {
       'div',
       null,
       h('h2', { className: 'am-h1' }, 'Agent Mesh'),
-      h('p', { className: 'am-sub' }, '管理本机已安装的官方 Agent CLI、默认配置与 Skill 同步。'),
+      h('p', { className: 'am-sub' }, tr('settings.pageSubtitle')),
     ),
-    h(ErrorRow),
+    h(ToastStack),
     h(
       'div',
       { className: 'am-tabs' },
       h(
         'button',
         { type: 'button', className: 'am-tab', 'data-active': String(tab === 'config'), onClick: () => setTab('config') },
-        '智能体',
+        tr('settings.tabAgents'),
       ),
       h(
         'button',
         { type: 'button', className: 'am-tab', 'data-active': String(tab === 'defaults'), onClick: () => setTab('defaults') },
-        '全局默认',
+        tr('settings.tabDefaults'),
       ),
       h(
         'button',
         { type: 'button', className: 'am-tab', 'data-active': String(tab === 'skills'), onClick: () => setTab('skills') },
-        '技能与同步',
+        tr('settings.tabSkills'),
       ),
     ),
     tab === 'config' ? h(AgentRoster, {}) : null,
@@ -68,11 +69,11 @@ export function AgentMeshBoardPage() {
         h(
           'div',
           null,
-          h('h2', { className: 'am-h1' }, 'Agent 协同'),
-          h('p', { className: 'am-sub' }, '连接档案、默认模型与运行中的会话。'),
+          h('h2', { className: 'am-h1' }, tr('host.panel')),
+          h('p', { className: 'am-sub' }, tr('settings.boardSubtitle')),
         ),
       ),
-      h(ErrorRow),
+      h(ToastStack),
       s.pendingApprovals.length > 0 ? h(ApprovalQueueRows, { approvals: s.pendingApprovals }) : null,
       h(
         'div',
@@ -80,29 +81,29 @@ export function AgentMeshBoardPage() {
         h(
           'button',
           { type: 'button', className: 'am-tab', 'data-active': String(tab === 'agents'), onClick: () => setTab('agents') },
-          '智能体',
+          tr('settings.tabAgents'),
         ),
         h(
           'button',
           { type: 'button', className: 'am-tab', 'data-active': String(tab === 'sessions'), onClick: () => setTab('sessions') },
-          `活跃会话 (${activeSessions.length})`,
-          s.startup?.active ? ` · 启动 ${s.startup.active}` : null,
-          s.startup?.waiting?.length ? ` · 排队 ${s.startup.waiting.length + s.startup.omitted}` : null,
+          tr('settings.tabActiveSessions', { count: activeSessions.length }),
+          s.startup?.active ? tr('settings.tabStartingSuffix', { count: s.startup.active }) : null,
+          s.startup?.waiting?.length ? tr('settings.tabQueuedSuffix', { count: s.startup.waiting.length + s.startup.omitted }) : null,
         ),
         h(
           'button',
           { type: 'button', className: 'am-tab', 'data-active': String(tab === 'swarm'), onClick: () => setTab('swarm') },
-          `协同${s.swarms.length > 0 ? ` (${s.swarms.length})` : ''}`,
+          tr('settings.tabSwarm', { suffix: s.swarms.length > 0 ? ` (${s.swarms.length})` : '' }),
         ),
         h(
           'button',
           { type: 'button', className: 'am-tab', 'data-active': String(tab === 'defaults'), onClick: () => setTab('defaults') },
-          '全局默认',
+          tr('settings.tabDefaults'),
         ),
         h(
           'button',
           { type: 'button', className: 'am-tab', 'data-active': String(tab === 'skills'), onClick: () => setTab('skills') },
-          '技能与同步',
+          tr('settings.tabSkills'),
         ),
       ),
       tab === 'agents' ? h(AgentRoster, {}) : null,

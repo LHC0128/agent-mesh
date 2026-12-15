@@ -70,6 +70,7 @@ export type {
   SwarmProposalUpdateInput,
   SwarmRecord,
   SwarmSessionVersion,
+  SwarmSkippedWake,
   SwarmStatus,
   SwarmWorkspaceMode,
 } from '@agent-mesh/swarm';

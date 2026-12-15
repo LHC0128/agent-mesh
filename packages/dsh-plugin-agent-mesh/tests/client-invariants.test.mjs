@@ -42,6 +42,28 @@ test('the member skill board invokes each skill with its CLI own sigil', () => {
 });
 
 
+test('Codex and Claude Code carry official marks into the mention pill', () => {
+  const { MARKS, AgentLogo } = loadClientModule().__testables;
+
+  // The pill used to fall back to a letter because only dsh/qoder/antigravity had artwork.
+  assert.ok(MARKS.codex?.d?.startsWith('M9.205 8.658'), 'Codex must use the OpenAI blossom');
+  assert.equal(MARKS.codex.evenodd, true, 'the blossom cutouts need the even-odd rule');
+  assert.equal(MARKS.codex.fill, 'currentColor');
+  assert.ok(MARKS.claude?.d?.startsWith('M4.709 15.955'), 'Claude Code must use the Claude starburst');
+  assert.equal(MARKS.claude.fill, '#D97757');
+
+  const codexSvg = renderTree(AgentLogo, { adapterId: 'codex', size: 14 }).find((el) => el.type === 'svg');
+  assert.ok(codexSvg, 'a known adapter must render its svg mark');
+  const codexPath = codexSvg.children.find((child) => child && child.type === 'path');
+  assert.ok(codexPath, 'the mark must carry its official path');
+  assert.equal(codexPath.props.fillRule, 'evenodd');
+
+  const claudePath = renderTree(AgentLogo, { adapterId: 'claude', size: 14 }).find((el) => el.type === 'path');
+  assert.ok(claudePath, 'Claude Code must render a real path, not the letter fallback');
+  assert.equal(claudePath.props.fill, '#D97757');
+});
+
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const uiDir = path.resolve(here, '..', 'ui');
 
@@ -657,9 +679,11 @@ test('every client request goes through the single apiJson wrapper', async () =>
   );
   try {
     await assert.rejects(() => apiJson('/agent-mesh/api/ask', { method: 'POST', body: '{}' }));
-    store.reportError(new Error("Missing required string field 'prompt'."), '发送失败');
-    assert.equal(store.lastError, '发送失败：请求缺少必填内容');
-    assert.ok(!store.lastError.includes('prompt'), 'the UI must not leak protocol field names');
+    store.reportError('发送', new Error("Missing required string field 'prompt'."));
+    const toast = store.toasts.at(-1);
+    assert.equal(toast.source, '发送');
+    assert.equal(toast.message, '发送失败：请求缺少必填内容');
+    assert.ok(!toast.message.includes('prompt'), 'the UI must not leak protocol field names');
   } finally {
     failing.restore();
   }
@@ -706,7 +730,7 @@ test('merge keeps the strategy and commitMessage the console already sends', asy
 });
 
 test('the SSE stream reports disconnects and merges session_status without refetching', () => {
-  const { store } = loadClientModule().__testables;
+  const { store, ConnectionIndicator, StatusPill } = loadClientModule().__testables;
   const fetcher = stubFetch(() => jsonResponse({}));
   const instances = [];
   const previousEventSource = globalThis.EventSource;
@@ -726,12 +750,16 @@ test('the SSE stream reports disconnects and merges session_status without refet
     assert.equal(typeof es.onerror, 'function', 'a disconnect without onerror is invisible to the user');
 
     es.onerror();
+    es.onerror();
     assert.equal(store.sseState, 'error');
-    assert.match(store.lastError, /重连/);
+    assert.deepEqual(store.toasts, [], 'a disconnect is link state, never an entry of the notice queue');
+    const down = renderComponent(ConnectionIndicator, {});
+    assert.equal(findElement(down, (el) => el.props.className === 'am-conn')?.props.role, 'status');
+    assert.match(findElement(down, (el) => el.type === StatusPill).props.label, /重连/);
 
     es.onopen();
     assert.equal(store.sseState, 'open');
-    assert.equal(store.lastError, '', 'reconnecting must clear the disconnect notice');
+    assert.deepEqual(renderComponent(ConnectionIndicator, {}), [], 'reconnecting must hide the indicator');
 
     es.onmessage({
       data: JSON.stringify({ type: 'session_status', sessionId: 's1', status: 'running' }),
@@ -2193,8 +2221,8 @@ test('archiving or deleting a DSH session automatically closes its ACP session a
     await new Promise((resolve) => setTimeout(resolve, 10));
 
     assert.ok(
-      fetcher.calls.some((c) => c.url === '/agent-mesh/api/swarms/swarm_1/shutdown'),
-      'archiving a DSH session must shut down any swarm coordinated by its ACP session',
+      fetcher.calls.some((c) => c.url === '/agent-mesh/api/swarms/swarm_1/hibernate'),
+      'archiving a DSH session must preserve its swarm for explicit cold resume',
     );
     const archiveCloseCall = fetcher.calls.find(
       (c) => c.url === '/agent-mesh/api/sessions/acp-1/close',
@@ -4080,7 +4108,7 @@ test('the workflow PATCHes and single-DELETEs a ghost card and surfaces a struct
   });
   store.rightSwarmId = detail.swarm.id;
   store.rightSwarmTab = 'graph';
-  store.setError('');
+  store.toasts = [];
 
   const patchUrl = `/agent-mesh/api/swarms/${detail.swarm.id}/members/ghost/proposal`;
   const fetcher = stubFetch((url, options) => {
@@ -4121,12 +4149,16 @@ test('the workflow PATCHes and single-DELETEs a ghost card and surfaces a struct
       workspaceMode: 'inherit',
       brief: '修订后的迁移简报',
     });
-    assert.match(store.lastError, /保存草案修改失败/);
-    assert.match(store.lastError, /not a pending proposal/);
+    const rejected = store.toasts.at(-1);
+    assert.equal(rejected.source, '保存草案修改');
+    assert.match(rejected.message, /保存草案修改失败/);
+    assert.match(rejected.message, /not a pending proposal/);
+    assert.equal(rejected.retry, undefined, 'a swarm mutation is never replayed from its notice');
     const paneTree = renderTree(RightPaneConversation, { sessionId: 'dsh-1' });
-    const errorRow = findElement(paneTree, (el) => el.props.className === 'am-error-inline');
-    assert.ok(errorRow, 'the shared error row must make the rejected edit visible');
-    assert.match(textOf(errorRow), /not a pending proposal/);
+    const errorRow = findElement(paneTree, (el) => el.props.className === 'am-toast am-error-inline');
+    assert.ok(errorRow, 'the shared notice stack must make the rejected edit visible');
+    const errorText = findElement(paneTree, (el) => el.props.className === 'am-toast-msg');
+    assert.match(textOf(errorText), /not a pending proposal/);
 
     fetcher.restore();
     const deleteFetcher = stubFetch((url, options) => {
@@ -5788,6 +5820,109 @@ test('mixed-initiative UX polish: composer autonomy toggle, ghost-card click-to-
   );
 });
 
+test('swarm history remains available without live sessions; explicit hibernate releases the live row', async () => {
+  const { store, SwarmWorkbench } = loadClientModule().__testables;
+  seedStore(store);
+  const calls = [];
+  store.swarmAction = async (id, route) => { calls.push([id, route]); return {}; };
+  store.swarms[0].swarm.projectId = 'D:/协同 A';
+  const props = { variant: 'full' };
+  const root = renderComponent(SwarmWorkbench, props);
+  root.find(e => e.props['data-action'] === 'hibernate-swarm').props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, [['swarm_1', '/hibernate']]);
+  assert.equal(store.swarms.length, 0);
+  assert.ok(rerenderComponent(SwarmWorkbench, props).some(e => e.props.projectId === 'D:/协同 A'));
+  store.sessions = [];
+  for (const variant of ['full', 'dock']) {
+    const empty = renderComponent(SwarmWorkbench, { variant });
+    assert.ok(empty.some(e => e.props['data-action'] === 'swarm-history'));
+    assert.ok(!empty.some(e => e.props['data-action'] === 'hibernate-swarm'));
+  }
+});
+
+test('history pages are project scoped, read only and fetch a version only after member selection', async (t) => {
+  let capture = false;
+  let lastUrl;
+  let cleanup;
+  const { store, SwarmWorkbench } = loadClientModule({
+    useEffect: (effect, deps) => {
+      if (!capture || lastUrl === deps[0]) return;
+      cleanup?.();
+      lastUrl = deps[0];
+      cleanup = effect();
+    },
+  }).__testables;
+  seedStore(store);
+  const projectId = 'D:/协同 & A';
+  store.swarms[0].swarm.projectId = projectId;
+  const props = { variant: 'dock' };
+  const root = renderComponent(SwarmWorkbench, props);
+  root.find(e => e.props['data-action'] === 'swarm-history').props.onClick();
+  const list = rerenderComponent(SwarmWorkbench, props).find(e => e.props.projectId === projectId);
+  assert.ok(list);
+  const calls = [];
+  const resumes = [];
+  const row = { swarmId: 'swarm_old', projectId, title: '旧任务', displayStatus: 'closed' };
+  const snapshot = { swarm: { id: row.swarmId, ...row }, members: [
+    { name: 'worker', adapterId: 'cli', sessionHistory: [{ version: 1 }], activeVersion: 2 },
+  ] };
+  const detail = { snapshot, displayStatus: 'closed', hasMore: true, messages: [{ seq: 42, body: '旧留言' }] };
+  const transcript = { items: [{ role: 'user', text: '旧对话' }], nextBefore: 'opaque+/=', partial: true };
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const request = new URL(url, 'http://localhost');
+    calls.push({ request, method: options.method || 'GET', signal: options.signal });
+    const data = request.pathname.endsWith('/transcript') ? transcript
+      : request.pathname.endsWith('/swarms/history') ? { items: [row], total: 11 } : detail;
+    return { ok: true, json: async () => data };
+  });
+  capture = true;
+  t.after(() => cleanup?.());
+  const page = async (node, render = renderComponent) => {
+    render(node.type, node.props);
+    await new Promise(resolve => setImmediate(resolve));
+    return rerenderComponent(node.type, node.props);
+  };
+  const param = key => calls.at(-1).request.searchParams.get(key);
+  const click = (els, text) => els.find(e => textOf(e) === text).props.onClick();
+  let els = await page(list);
+  assert.equal(param('projectId'), projectId);
+  assert.equal(calls.length, 1);
+  click(els, '下一页');
+  els = await page(list, rerenderComponent);
+  assert.equal(param('offset'), '10');
+  assert.equal(calls[0].signal.aborted, true);
+  click(els, '查看记录');
+  const board = rerenderComponent(list.type, list.props).find(e => e.props.swarmId === row.swarmId);
+  board.props.onResume = id => resumes.push(id);
+  els = await page(board);
+  assert.ok(els.some(e => textOf(e) === '旧留言'));
+  assert.ok(!els.some(e => e.props['data-action'] === 'resume-history' || e.type === 'textarea'));
+  assert.equal(calls.length, 3);
+  click(els, '更早留言');
+  els = await page(board, rerenderComponent);
+  assert.equal(param('beforeSeq'), '42');
+  els.find(e => e.type === 'select').props.onChange({ target: { value: 'worker' } });
+  els = rerenderComponent(board.type, board.props);
+  assert.equal(els.find(e => e.props.name === 'worker').props.version, 2);
+  els.find(e => e.props['aria-label'] === '对话版本').props.onChange({ target: { value: '1' } });
+  const chat = rerenderComponent(board.type, board.props).find(e => e.props.name === 'worker');
+  els = await page(chat);
+  assert.equal(param('member'), 'worker');
+  assert.equal(param('version'), '1');
+  assert.ok(els.some(e => textOf(e) === '旧对话'));
+  assert.ok(els.some(e => textOf(e).includes('归档不完整')));
+  click(els, '更早对话');
+  await page(chat, rerenderComponent);
+  assert.equal(param('before'), transcript.nextBefore);
+  detail.displayStatus = 'sleeping';
+  els = await page(board);
+  assert.ok(calls.every(c => c.method === 'GET' && c.request.pathname.includes('/history')));
+  assert.deepEqual(resumes, []);
+  els.find(e => e.props['data-action'] === 'resume-history').props.onClick();
+  assert.deepEqual(resumes, [row.swarmId]);
+});
+
 test('swarm efficiency panel stays collapsed in both workbenches and follows the selected swarm', () => {
   const { SwarmWorkbench, store } = loadClientModule().__testables;
   seedStore(store);
@@ -6006,12 +6141,12 @@ test('openRightPane falls back across betterSidebar, sidebarRight.openTab and op
   assert.equal(err3, '打开右侧面板失败');
 });
 
-test('searchProjectFiles returns local error without polluting global store.lastError', async () => {
+test('searchProjectFiles returns local error without polluting the global notice queue', async () => {
   const moduleExports = loadClientModule();
   moduleExports.apply(createFakeCtx(SESSION_SERVICES));
   const { searchProjectFiles, store } = moduleExports.__testables;
   seedStore(store);
-  store.setError('');
+  store.toasts = [];
 
   const stub = stubFetch(() =>
     jsonResponse({ error: 'Project file root is outside the allowed roots' }, false),
@@ -6020,10 +6155,10 @@ test('searchProjectFiles returns local error without polluting global store.last
     const result = await searchProjectFiles('D:\\Code\\other', 'app');
     assert.deepEqual(result.files, []);
     assert.match(result.error || '', /搜索项目文件失败/);
-    assert.equal(
-      store.lastError,
-      '',
-      '@ file search error must stay local to the mention menu and never leak into composer/dock ErrorRow',
+    assert.deepEqual(
+      store.toasts,
+      [],
+      '@ file search error must stay local to the mention menu and never leak into the notice queue',
     );
   } finally {
     stub.restore();
@@ -6272,6 +6407,16 @@ test('command popup CSS keeps command names unwrapped and truncates long descrip
   const css = extractCssTemplate(clientSource);
   assert.match(ruleBody(css, '.am-pop'), /overflow-x:hidden/, '.am-pop must prevent horizontal overflow');
   assert.match(ruleBody(css, '.am-pop-item'), /min-width:0/, '.am-pop-item must allow shrinking');
+  // Native DSH slash-menu metrics: 13px name over a 12px description, 34px rows, 12px inner radius.
+  const row = ruleBody(css, '.am-pop-item');
+  assert.match(row, /padding:6px 8px/, 'menu rows must use the native slash-menu padding');
+  assert.match(row, /min-height:34px/, 'menu rows must match the native 34px height');
+  assert.match(row, /font-size:var\(--am-text-md\)/, 'menu names must use the native 13px size');
+  assert.match(row, /border-radius:var\(--am-radius-md\)/, 'menu rows must use the native 12px radius');
+  assert.match(ruleBody(css, '.am-pop-cmd-hint'), /font-size:var\(--am-text-sm\)/, 'menu details must use the native 12px size');
+  // One pill must not out-rank the other: every @agent capsule shares the text middle line.
+  assert.match(ruleBody(css, '.am-mention-pill'), /vertical-align:middle/, 'mention pills must share one vertical anchor');
+  assert.match(ruleBody(css, '.am-mention-pill.in-msg'), /vertical-align:middle/, 'in-message pills must share the same anchor');
   const cmdName = ruleBody(css, '.am-pop-cmd-name');
   assert.match(cmdName, /white-space:nowrap/, 'command names must stay single-line');
   assert.match(cmdName, /flex:0 0 auto/, 'command names must not collapse to 1-char columns');
@@ -7115,4 +7260,350 @@ test('TranscriptView resets sticky scroll, jump pill, and busy tracking on pair 
     'switching from busy pairA to idle pairB must not record a fake completion duration on pairB',
   );
   turnTimers.reset();
+});
+
+test('SwarmTopology scales edge width by hops, highlights latest pair, and folds >=3 silent waiting members', () => {
+  const { SwarmTopology, directedEdges } = loadClientModule().__testables;
+  const members = [
+    { name: 'coordinator', role: 'coordinator', depth: 0, adapterId: 'antigravity', state: 'waiting', sessionId: 's-coord' },
+    { name: 'w1', role: 'worker', depth: 1, spawnedBy: 'coordinator', adapterId: 'qoder', state: 'waiting', sessionId: 's-1', sessionTurnCount: 0 },
+    { name: 'w2', role: 'worker', depth: 1, spawnedBy: 'coordinator', adapterId: 'qoder', state: 'waiting', sessionId: 's-2', sessionTurnCount: 0 },
+    { name: 'w3', role: 'worker', depth: 1, spawnedBy: 'coordinator', adapterId: 'dsh', state: 'waiting', sessionId: 's-3', sessionTurnCount: 0 },
+    { name: 'active', role: 'worker', depth: 1, spawnedBy: 'coordinator', adapterId: 'dsh', state: 'working', sessionId: 's-4', sessionTurnCount: 2 },
+  ];
+  const detail = {
+    swarm: { id: 'swarm_1', status: 'active', boardHeadSeq: 2 },
+    members,
+    edges: [
+      { pairKey: 'active|coordinator', totalHops: 8, paused: false },
+    ],
+    board: [
+      { seq: 1, sender: 'coordinator', kind: 'directive', priority: 'normal', mentions: ['active'], body: 'start' },
+      { seq: 2, sender: 'active', kind: 'result', priority: 'normal', mentions: ['coordinator'], body: 'done' },
+    ],
+  };
+
+  const edges = directedEdges(detail);
+  assert.equal(edges.length, 1);
+  assert.equal(edges[0].latest, true);
+
+  let toggled = 0;
+  const foldedEls = renderTree(SwarmTopology, {
+    id: 'swarm_1',
+    members,
+    edges,
+    detail,
+    idleFoldExpanded: false,
+    onToggleIdleFold: () => { toggled += 1; },
+  });
+
+  const latestEdge = foldedEls.find(
+    (el) => String(el.props.className || '').includes('am-topo-edge') && String(el.props.className || '').includes('latest'),
+  );
+  assert.ok(latestEdge, 'latest communicative edge must carry .latest class');
+  assert.ok(Number(latestEdge.props.strokeWidth) > 2, 'higher hop edge must scale strokeWidth up');
+
+  const foldCard = foldedEls.find((el) => el.props['data-role'] === 'idle-fold');
+  assert.ok(foldCard, '>=3 silent waiting members must fold into one [data-role="idle-fold"] card');
+  assert.equal(
+    foldedEls.filter((el) => el.props.className === 'am-topo-avatar-bg').length,
+    2,
+    'only coordinator and active worker must render normal member cards while 3 idle members are folded',
+  );
+  const expandBtn = foldedEls.find((el) => el.props['data-action'] === 'expand-idle-fold');
+  assert.ok(expandBtn, 'fold card must render an expand button');
+  expandBtn.props.onClick({ stopPropagation() {} });
+  assert.equal(toggled, 1);
+
+  const expandedEls = renderTree(SwarmTopology, {
+    id: 'swarm_1',
+    members,
+    edges,
+    detail,
+    idleFoldExpanded: true,
+    onToggleIdleFold: () => { toggled += 1; },
+  });
+  assert.equal(
+    expandedEls.filter((el) => el.props.className === 'am-topo-avatar-bg').length,
+    5,
+    'expanding idle fold must render all 5 member cards',
+  );
+  assert.ok(
+    expandedEls.some((el) => el.props['data-action'] === 'collapse-idle-fold'),
+    'expanded topology must expose collapse-idle-fold button',
+  );
+});
+
+test('SwarmBoardTab renders delivery failure badges, includes them in attention filter, and drives timeline scrubber', () => {
+  const { SwarmBoardTab } = loadClientModule().__testables;
+  const members = [
+    { name: 'coordinator', role: 'coordinator', depth: 0, adapterId: 'antigravity', state: 'waiting' },
+    { name: 'w1', role: 'worker', depth: 1, adapterId: 'qoder', state: 'killed' },
+    { name: 'w2', role: 'worker', depth: 1, adapterId: 'dsh', state: 'waiting' },
+  ];
+  const memberByName = new Map(members.map((m) => [m.name, m]));
+  const allPosts = [
+    {
+      seq: 1,
+      sender: 'coordinator',
+      kind: 'directive',
+      priority: 'normal',
+      mentions: ['w1'],
+      body: 'normal update',
+      skippedWakes: [{ memberName: 'w1', reason: 'killed' }],
+    },
+    {
+      seq: 2,
+      sender: 'w2',
+      kind: 'review_request',
+      priority: 'normal',
+      mentions: ['coordinator'],
+      body: 'submit patch',
+      reviewUndelivered: true,
+    },
+    {
+      seq: 3,
+      sender: 'coordinator',
+      kind: 'ack',
+      priority: 'normal',
+      mentions: ['w2'],
+      body: 'plain ack',
+    },
+  ];
+  const detail = {
+    swarm: { id: 'swarm_1', status: 'active', boardHeadSeq: 3 },
+    members,
+    board: allPosts,
+  };
+
+  let nextReplay = 'unset';
+  const els = renderTree(SwarmBoardTab, {
+    detail,
+    orderedMembers: members,
+    memberByName,
+    boardFilter: 'attention',
+    setBoardFilter: () => {},
+    boardMember: '',
+    setBoardMember: () => {},
+    boardQuery: '',
+    setBoardQuery: () => {},
+    postText: '',
+    setPostText: () => {},
+    postTarget: 'coordinator',
+    setPostTarget: () => {},
+    pending: '',
+    sendPost: () => {},
+    replaySeq: 2,
+    setReplaySeq: (v) => { nextReplay = v; },
+    allBoardPosts: allPosts,
+  });
+
+  const undeliveredPosts = els.filter(
+    (el) => el.props.className === 'am-post' && el.props['data-undelivered'] === 'true',
+  );
+  assert.equal(
+    undeliveredPosts.length,
+    2,
+    'attention filter must surface both skipped-wake failure (#1) and reviewUndelivered (#2)',
+  );
+  const pillTexts = els
+    .filter((el) => el.props.className === 'am-delivery-pill')
+    .map((el) => textOf(el));
+  assert.ok(pillTexts.some((t) => t.includes('未送达 @w1') && t.includes('已终止')));
+  assert.ok(pillTexts.some((t) => t.includes('送审未生效')));
+
+  const scrubber = els.find((el) => el.props['data-role'] === 'timeline-scrubber');
+  assert.ok(scrubber, 'timeline scrubber must render when >=2 posts exist');
+  const range = els.find((el) => el.type === 'input' && el.props.type === 'range');
+  assert.ok(range);
+  range.props.onChange({ target: { value: '1' } });
+  assert.equal(nextReplay, 1);
+  range.props.onChange({ target: { value: '3' } });
+  assert.equal(nextReplay, null, 'sliding to maxSeq must return to live (null)');
+  const exitBtn = els.find((el) => el.props['data-action'] === 'exit-replay');
+  assert.ok(exitBtn);
+  nextReplay = 2;
+  exitBtn.props.onClick();
+  assert.equal(nextReplay, null);
+});
+
+
+test('composer switches to native DSH Stop button when Swarm or session is running, even when busyPairs is empty', async () => {
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const { store, MeshConversation, MeshComposer } = moduleExports.__testables;
+  seedStore(store);
+
+  const swarmDetail = {
+    swarm: {
+      id: 'swarm_running_1',
+      status: 'active',
+      goal: '迁移个人网页项目',
+      coordinatorSessionId: 'acp-coord',
+      permissionCeiling: 'workspace_full',
+      autonomyMode: 'supervised',
+    },
+    coordinatorSessionId: 'acp-coord',
+    members: [
+      {
+        name: 'coordinator',
+        role: 'coordinator',
+        adapterId: 'dsh',
+        state: 'working',
+        depth: 0,
+        sessionId: 'acp-coord',
+      },
+    ],
+    board: [],
+    budget: { used: 0, limit: 30 },
+  };
+  store.swarms = [swarmDetail];
+  store.targetBySession.set('dsh-1', 'dsh');
+  store.bindings = {
+    'dsh-1': { dshSessionId: 'dsh-1', adapterId: 'dsh', acpSessionId: 'acp-coord', cwd: 'D:/repo', messages: [{ id: 'm1', role: 'user', text: 'start' }] },
+  };
+  store.boundSessionByPair.set('dsh-1:dsh', 'acp-coord');
+  store.sessions = [
+    { session: { id: 'acp-coord', adapterId: 'dsh', status: 'running', cwd: 'D:/repo', updatedAt: '2026-12-14T00:00:00.000Z' } },
+    { session: { id: 'acp-2', adapterId: 'qoder', status: 'running', cwd: 'D:/repo', updatedAt: '2026-12-14T00:00:00.000Z' } },
+  ];
+  store.busyPairs.clear();
+
+  const fetcher = stubFetch((url) => jsonResponse({ cancelled: false, ok: true }));
+  try {
+    // 1. Active Swarm with working coordinator (and empty busyPairs) must render Stop button with native square SVG.
+    const swarmEls = renderTree(MeshConversation, { sessionId: 'dsh-1' });
+    const stopBtn = findElement(
+      swarmEls,
+      (el) => el.type === 'button' && el.props.className === 'am-send-circle' && el.props['data-action'] === 'stop',
+    );
+    assert.ok(stopBtn, 'working Swarm must replace Send with Stop button even when busyPairs is empty');
+    const stopSvg = stopBtn.children.find((child) => typeof child?.type === 'function');
+    const stopTree = renderTree(stopSvg.type, stopSvg.props);
+    assert.ok(
+      stopTree.some((el) => el.type === 'rect' && el.props.rx === 3),
+      'Stop button must render the native DSH rounded-square SVG',
+    );
+
+    await stopBtn.props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(
+      fetcher.calls.some((call) => call.url === '/agent-mesh/api/sessions/acp-coord/cancel'),
+      'clicking Stop during Swarm must cancel the running coordinator session',
+    );
+
+    // 2. Single-agent running session (even with empty busyPairs) must also show Stop button.
+    store.swarms = [];
+    store.targetBySession.set('dsh-1', 'qoder');
+    store.boundSessionByPair.set('dsh-1:qoder', 'acp-2');
+    const singleRunningEls = renderTree(MeshConversation, { sessionId: 'dsh-1' });
+    assert.ok(
+      findElement(
+        singleRunningEls,
+        (el) => el.type === 'button' && el.props.className === 'am-send-circle' && el.props['data-action'] === 'stop',
+      ),
+      'running single-agent session must render Stop button',
+    );
+
+    // 3. Idle composer with empty draft renders disabled native Send arrow SVG.
+    const idleEls = renderTree(MeshComposer, {
+      sessionId: 'dsh-1',
+      adapterId: 'dsh',
+      pair: 'dsh-1:dsh',
+      busy: false,
+      cwd: 'D:/repo',
+      queue: [],
+      onSend() {},
+      onQueue() {},
+      onCancel() {},
+      onSteer() {},
+      onDequeue() {},
+    });
+    const sendBtn = findElement(
+      idleEls,
+      (el) => el.type === 'button' && el.props.className === 'am-send-circle' && el.props['data-action'] === 'send',
+    );
+    assert.ok(sendBtn, 'idle composer must render Send button');
+    assert.equal(sendBtn.props.disabled, true);
+    const sendSvg = sendBtn.children.find((child) => typeof child?.type === 'function');
+    const sendTree = renderTree(sendSvg.type, sendSvg.props);
+    assert.ok(
+      sendTree.some((el) => el.type === 'path' && String(el.props.d).startsWith('M8.3125 0.980183')),
+      'Send button must render the native DSH arrow SVG',
+    );
+  } finally {
+    fetcher.restore();
+  }
+});
+
+
+test('SwarmMemberFocusView exposes native Stop button while worker is running and keeps Send when typing', async () => {
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const { store, SwarmMemberFocusView } = moduleExports.__testables;
+  seedStore(store);
+  store.swarms = [focusedSwarmDetail()];
+  const detail = store.swarms[0];
+  const worker = detail.members.find((member) => member.name === 'worker-a');
+  worker.state = 'working';
+  worker.sessionId = 'acp-2';
+  const fetcher = stubFetch(() => jsonResponse({ ok: true }));
+  try {
+    let view = renderComponent(SwarmMemberFocusView, {
+      member: worker,
+      members: detail.members,
+      swarmId: 'swarm_1',
+      onBack() {},
+    });
+    const stopBtn = view.find((el) => el.props['data-role'] === 'member-focus-stop');
+    assert.ok(stopBtn, 'running focused worker with empty draft must show Stop button');
+    assert.equal(
+      view.some((el) => el.props['data-role'] === 'member-focus-send'),
+      false,
+      'empty draft while running hides disabled Send so Stop owns the circle slot',
+    );
+    await stopBtn.props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(
+      fetcher.calls.some((call) => call.url === '/agent-mesh/api/sessions/acp-2/cancel'),
+      'clicking member-focus-stop must cancel the worker session',
+    );
+
+    const input = view.find((el) => el.props['data-role'] === 'member-focus-input');
+    input.props.onChange({ target: { value: '补充检查' } });
+    view = rerenderComponent(SwarmMemberFocusView, {
+      member: worker,
+      members: detail.members,
+      swarmId: 'swarm_1',
+      onBack() {},
+    });
+    assert.ok(
+      view.find((el) => el.props['data-role'] === 'member-focus-send'),
+      'typing a draft in running focus view keeps Send available alongside Stop',
+    );
+  } finally {
+    fetcher.restore();
+  }
+});
+
+
+test('native DSH button styling and reactive font-size tokens follow DSH settings', async () => {
+  const clientSource = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
+  const css = extractCssTemplate(clientSource);
+  const stylesCss = await fs.readFile(path.join(uiDir, 'styles.css'), 'utf8');
+
+  const circle = ruleBody(css, '.am-send-circle');
+  assert.match(circle, /width:32px/);
+  assert.match(circle, /height:32px/);
+  assert.match(circle, /var\(--dsw-alias-button-info-fill/);
+  assert.match(circle, /var\(--dsw-alias-label-on-color/);
+
+  const bodyTokens = ruleBody(css, 'body,.am-root');
+  assert.match(bodyTokens, /--am-font-base:var\(--dsh-content-font-size,14px\)/);
+  assert.match(bodyTokens, /--am-code-base:var\(--dsh-code-font-size,11px\)/);
+  assert.match(bodyTokens, /--am-text-md:var\(--dsh-content-font-size-secondary/);
+  assert.match(bodyTokens, /--am-text-lg:var\(--am-font-base\)/);
+
+  assert.match(ruleBody(css, '.am-msg'), /font-size:var\(--am-text-lg\)/);
+  assert.match(stylesCss, /--dsh-content-font-size/);
 });

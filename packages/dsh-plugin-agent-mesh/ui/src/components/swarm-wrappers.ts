@@ -9,6 +9,7 @@
  */
 import { h, React } from '../runtime.js';
 import type { AmNode } from '../ui-types.js';
+import { tr } from '../i18n/index.js';
 
 /** Every wrapper the swarm prompt builders emit; unknown tags stay plain text. */
 export const SYSTEM_WRAPPER_TAGS = [
@@ -83,15 +84,15 @@ export function splitSystemWrappers(text: string): AmSystemSegment[] {
 }
 
 export const SYSTEM_WRAPPER_LABELS: Record<AmSystemWrapperTag, string> = {
-  swarm_protocol: '协作协议',
-  swarm_charter: '共享契约',
-  swarm_objective: '协同目标',
-  swarm_board_delta: '看板增量',
-  swarm_board_pointer: '看板指针',
-  protocol_supplement: '协议补充',
-  role_instructions: '角色说明',
-  review_contract: '评审契约',
-  rollover_handoff: '会话交接',
+  get swarm_protocol() { return tr('swarm.wrapperProtocol'); },
+  get swarm_charter() { return tr('swarm.wrapperCharter'); },
+  get swarm_objective() { return tr('swarm.wrapperObjective'); },
+  get swarm_board_delta() { return tr('swarm.wrapperBoardDelta'); },
+  get swarm_board_pointer() { return tr('swarm.wrapperBoardPointer'); },
+  get protocol_supplement() { return tr('swarm.wrapperProtocolSupplement'); },
+  get role_instructions() { return tr('swarm.wrapperRoleInstructions'); },
+  get review_contract() { return tr('swarm.wrapperReviewContract'); },
+  get rollover_handoff() { return tr('swarm.wrapperRolloverHandoff'); },
 };
 
 export function systemWrapperLabel(tag: string): string {
@@ -115,7 +116,7 @@ export function summarizeSystemWrapper(tag: string, attrs: string, body: string)
       ? ` #${attributeValue(attrs, 'from_seq')}-#${attributeValue(attrs, 'to_seq')}`
       : '';
   const lines = body.split('\n').filter((line) => line.trim().length > 0).length;
-  return `${label}${subject ? ` · ${subject}` : ''}${range} · ${lines} 行`;
+  return tr('swarm.wrapperSummary', { label, subject: subject ? ` · ${subject}` : '', range, lines });
 }
 
 export interface SystemWrapperCardProps {
@@ -150,18 +151,18 @@ export function SystemWrapperCard(props: SystemWrapperCardProps) {
           className: 'am-sys-wrap-toggle',
           'aria-expanded': String(open),
           title: open
-            ? '收起系统包装原文'
-            : '展开系统包装原文（只读展示，不改动原始数据）',
+            ? tr('swarm.wrapperCollapseRaw')
+            : tr('swarm.wrapperExpandRaw'),
           onClick: () => setOpen((value) => !value),
         },
         h('span', { className: 'am-sys-wrap-caret' }, open ? '▾' : '▸'),
-        h('span', { className: 'am-sys-wrap-title' }, `系统注入 · ${label}`),
+        h('span', { className: 'am-sys-wrap-title' }, tr('swarm.wrapperInjected', { label })),
         h(
           'span',
           { className: 'am-sys-wrap-meta' },
           summarizeSystemWrapper(props.tag, props.attrs || '', props.body),
         ),
-        h('span', { className: 'am-sys-wrap-action' }, open ? '收起原文' : '展开原文'),
+        h('span', { className: 'am-sys-wrap-action' }, open ? tr('swarm.collapseRaw') : tr('swarm.expandRaw')),
       ),
     ),
     open ? h('pre', { className: 'am-sys-wrap-raw' }, props.raw) : null,

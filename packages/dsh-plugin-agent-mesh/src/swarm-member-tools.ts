@@ -21,6 +21,7 @@ import { matchSlotPreference, resolveMemberDefaults } from './swarm-slots.js';
 import type { SwarmHost } from './swarm-host.js';
 import { afterPost, emitBoardPost, emitBudgetIfChanged, emitMember, scheduleWake, scheduleWakes } from './swarm-turns.js';
 import type { SwarmGateIntentCache, SwarmRuntime, SwarmWarmSlot } from './swarm-types.js';
+import { NotFoundError } from './mesh-errors.js';
 import { errorMessage, trimToUndefined } from './swarm-util.js';
 import {
   formatGateEvidenceBlock,
@@ -38,7 +39,7 @@ import {
 export function resolveMemberToken(
   host: SwarmHost,
   token: string): SwarmMcpMemberContext | null {
-  const record = host.tokens.get(token);
+  const record = host.tokens.lookup(token);
   if (!record?.swarmId || !record.memberName) return null;
   const rt = host.runtimes.get(record.swarmId);
   if (!rt || rt.closing) return null;
@@ -61,7 +62,7 @@ function requireMemberContext(
   host: SwarmHost,
   ctx: SwarmMcpMemberContext): SwarmRuntime {
   const rt = host.runtimes.get(ctx.swarmId);
-  if (!rt) throw new Error(`Unknown swarm: ${ctx.swarmId}`);
+  if (!rt) throw new NotFoundError(`Unknown swarm: ${ctx.swarmId}`);
   return rt;
 }
 
@@ -452,14 +453,16 @@ export async function memberSpawn(
   // earlier attempt created it. That attempt may still sit between the kernel write and
   // bindMemberSession (state 'spawning', sessionId null) or may already have failed (state
   // 'failed', sessionId null); retrying must never pull a second ACP session, worktree or wake.
-  // The in-flight set is the second guard for that concurrent window.
-  if (existedBeforeSpawn || rt.spawningMembers.has(spawned.member.name)) {
+  // The member's `starting` phase is the second guard for that concurrent window.
+  if (existedBeforeSpawn || rt.members.phaseOf(spawned.member.name) === 'starting') {
     const liveMember = rt.store.getMember(spawned.member.name);
     scheduleBoardRefresh(host, rt);
     return memberSpawnView(rt, ctx, liveMember, spawned.briefMessage.seq, input.join_group, true);
   }
 
-  rt.spawningMembers.add(spawned.member.name);
+  const runtime = rt.members.ensure(spawned.member.name);
+  runtime.beginStart();
+  let starting = true;
   emitMember(host, rt, spawned.member);
   // Publish the persisted brief exactly once. Wakes must still wait for session binding.
   emitBoardPost(host, rt, {
@@ -478,7 +481,8 @@ export async function memberSpawn(
     const member = await bindMemberSession(host, rt, spawned.member.name, created, {
       effortSource: requestedEffort ? 'explicit' : 'default',
     });
-    rt.spawningMembers.delete(spawned.member.name);
+    starting = false;
+    runtime.endStart();
     emitMember(host, rt, member);
     scheduleWakes(host, rt, spawned.plannedWakes);
     // Also drain any wake that arrived while the member was still spawning.
@@ -488,7 +492,7 @@ export async function memberSpawn(
     emitBudgetIfChanged(host, rt);
     return memberSpawnView(rt, ctx, member, spawned.briefMessage.seq, input.join_group);
   } catch (error) {
-    rt.spawningMembers.delete(spawned.member.name);
+    if (starting) runtime.endStart();
     // The warm entry goes back to the pool and the token is unbound, so the slot stays usable.
     if (slot) {
       slot.reserved = false;

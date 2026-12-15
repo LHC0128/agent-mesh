@@ -18,7 +18,7 @@ import { skillComposerCommands, useSkillCatalog } from '../skill-catalog-state.j
 import { AgentFace, AgentMeshNavIcon, BranchIcon, displayAdapterName } from '../marks.js';
 import { SWARM_COORDINATOR } from './board.js';
 import { AgentSwitch, ModelConfigSwitch, PermissionSwitch, WorktreeToggle } from './switches.js';
-import { ErrorRow, NoticeRows, shorten, StatusPill, UsageMeter } from './common.js';
+import { ToastStack, NoticeRows, shorten, StatusPill, UsageMeter } from './common.js';
 import { sessionPill } from './runtime-phase.js';
 import { ApprovalQueueRows, filterSessionApprovals } from './approval-card.js';
 import { PlanBlock, TranscriptView } from './transcript.js';
@@ -28,6 +28,7 @@ import { SwarmMemberFocusView } from './swarm-focus.js';
 import { planFocusedSend } from '../swarm-focus-routing.js';
 import { withBoardResults } from '../swarm-results.js';
 import type { AcpPermissionPolicy, AdapterDetailView, SwarmDetailView } from '../contracts.js';
+import { tr } from '../i18n/index.js';
 
 const MERGE_STRATEGIES = [
   { id: 'merge', label: 'merge' },
@@ -45,6 +46,11 @@ interface WorktreeActionsProps {
 }
 
 
+function isReadOnlyWorktreeStep(label: string): boolean {
+  return label === tr('swarm.stepReadDiff') || label === tr('swarm.stepMergePrecheck');
+}
+
+
 /** The single Diff / Merge / Close control set, shared by the takeover header and the board. */
 export function WorktreeActions(props: WorktreeActionsProps) {
   const [strategy, setStrategy] = React.useState('merge');
@@ -56,8 +62,10 @@ export function WorktreeActions(props: WorktreeActionsProps) {
     setPending(label);
     try {
       await action();
+      store.clearErrors(label);
     } catch (error) {
-      store.reportError(error, `${label}失败`);
+      // Only read-only steps replay from the notice; a merge or close is never re-run from there.
+      store.reportError(label, error, isReadOnlyWorktreeStep(label) ? { retry: () => run(label, action) } : {});
     } finally {
       setPending('');
     }
@@ -73,7 +81,7 @@ export function WorktreeActions(props: WorktreeActionsProps) {
           className: 'am-btn tiny',
           disabled: Boolean(pending),
           onClick: () =>
-            void run('读取 Diff', async () => props.onDiff(await loadSessionDiff(props.sessionId))),
+            void run(tr('swarm.stepReadDiff'), async () => props.onDiff(await loadSessionDiff(props.sessionId))),
         },
         'Diff',
       ),
@@ -82,7 +90,7 @@ export function WorktreeActions(props: WorktreeActionsProps) {
         {
           className: 'am-ghost-select',
           value: strategy,
-          title: '合并策略',
+          title: tr('chat.mergeStrategy'),
           onChange: (event) => setStrategy(event.target.value),
         },
         ...MERGE_STRATEGIES.map((item) =>
@@ -92,8 +100,8 @@ export function WorktreeActions(props: WorktreeActionsProps) {
       h('input', {
         className: 'am-ghost-input',
         value: commitMessage,
-        placeholder: '提交信息（可选）',
-        title: '合并提交信息',
+        placeholder: tr('chat.commitMessagePlaceholder'),
+        title: tr('chat.commitMessageTitle'),
         onChange: (event) => setCommitMessage(event.target.value),
       }),
       h(
@@ -103,7 +111,7 @@ export function WorktreeActions(props: WorktreeActionsProps) {
           className: 'am-btn tiny',
           disabled: Boolean(pending),
           onClick: () =>
-            void run('合并预检', () =>
+            void run(tr('swarm.stepMergePrecheck'), () =>
               mergeSession(props.sessionId, {
                 dryRun: true,
                 strategy,
@@ -111,7 +119,7 @@ export function WorktreeActions(props: WorktreeActionsProps) {
               }).then((result) => props.onMerge?.(result, true)),
             ),
         },
-        '预检',
+        tr('chat.precheck'),
       ),
       h(
         'button',
@@ -120,7 +128,7 @@ export function WorktreeActions(props: WorktreeActionsProps) {
           className: 'am-btn tiny primary',
           disabled: Boolean(pending),
           onClick: () =>
-            void run('合并', () =>
+            void run(tr('chat.merge'), () =>
               mergeSession(props.sessionId, {
                 dryRun: false,
                 strategy,
@@ -128,7 +136,7 @@ export function WorktreeActions(props: WorktreeActionsProps) {
               }).then((result) => props.onMerge?.(result, false)),
             ),
         },
-        '合并',
+        tr('chat.merge'),
       ),
     );
   }
@@ -141,12 +149,12 @@ export function WorktreeActions(props: WorktreeActionsProps) {
           className: 'am-btn tiny danger',
           disabled: Boolean(pending),
           onClick: () =>
-            void run('关闭会话', async () => {
+            void run(tr('common.sourceCloseSession'), async () => {
               await closeAcpSession(props.sessionId, { worktree: props.worktree });
               props.onClosed?.();
             }),
         },
-        '关闭',
+        tr('common.close'),
       ),
     );
   }
@@ -164,26 +172,26 @@ interface MeshConversationProps {
 // An open swarm can sit idle between requests. Only member activity owns the live clock.
 function swarmProgress(detail: SwarmDetailView) {
   const { members, swarm, board } = detail;
-  if (swarm.status === 'paused') return { running: false, label: '协同已暂停' };
-  if (swarm.status === 'closed') return { running: false, label: '协同已关闭' };
-  if (swarm.status === 'needs_attention') return { running: false, label: '协同需要处理，请查看看板' };
+  if (swarm.status === 'paused') return { running: false, label: tr('chat.swarmPaused') };
+  if (swarm.status === 'closed') return { running: false, label: tr('chat.swarmClosed') };
+  if (swarm.status === 'needs_attention') return { running: false, label: tr('chat.swarmNeedsAttention') };
   const active = members.filter((m) => ['working', 'spawning', 'queued'].includes(m.state));
-  if (active.length > 1) return { running: true, label: `${active.length} 名成员处理中` };
+  if (active.length > 1) return { running: true, label: tr('chat.membersBusy', { count: active.length }) };
   const member = active[0];
   if (member) {
-    const action = member.state === 'spawning' ? '启动中' : member.state === 'queued' ? '排队中' : '工作中';
+    const action = member.state === 'spawning' ? tr('common.statusSpawning') : member.state === 'queued' ? tr('common.statusQueued') : tr('common.statusWorking');
     return { running: true, label: `@${member.name} ${action}` };
   }
   const failed = members.find((m) => m.state === 'failed');
-  if (failed) return { running: false, label: `@${failed.name} 执行失败，请查看看板` };
-  if (members.some((m) => m.state === 'proposed')) return { running: false, label: '等待审批' };
+  if (failed) return { running: false, label: tr('chat.memberFailed', { member: failed.name }) };
+  if (members.some((m) => m.state === 'proposed')) return { running: false, label: tr('chat.phaseAwaitingApproval') };
   const coordinator = members.find((m) => m.role === 'coordinator');
   const result = board?.[board.length - 1];
   if (coordinator && result?.kind === 'result' && result.sender !== coordinator.name &&
       result.seq > coordinator.deliveredSeq) {
-    return { running: false, label: `看板结果 #${result.seq} 尚未送达协调者，可发送“请汇总看板结果”` };
+    return { running: false, label: tr('chat.resultNotDelivered', { seq: result.seq }) };
   }
-  return { running: false, label: '当前无成员在执行' };
+  return { running: false, label: tr('chat.noMemberRunning') };
 }
 
 export function MeshConversation(props: MeshConversationProps) {
@@ -215,6 +223,10 @@ export function MeshConversation(props: MeshConversationProps) {
   const isProbing = s.probingIds.has(active);
   const wsMode = s.getWorkspaceMode(sessionId);
   const busy = s.busyPairs.has(pair);
+  const sessionRunning = liveView?.session?.status === 'running';
+  const swarmRunning = Boolean(progress?.running);
+  const activeRunning = activeSwarm && progress ? swarmRunning : sessionRunning;
+  const composerBusy = busy || swarmBusy || activeRunning;
   const diffText = s.diffByPair.get(pair);
   const history = s.messagesByPair.get(pair) || [];
   const messages = activeSwarm && progress
@@ -284,8 +296,9 @@ export function MeshConversation(props: MeshConversationProps) {
         s.mergeSessionView(res.session);
         s.notify();
       }
+      s.clearErrors(tr('swarm.stepSwitchModel'));
     } catch (error) {
-      s.reportError(error, '切换模型失败');
+      s.reportError(tr('swarm.stepSwitchModel'), error, { retry: () => handleModelChange(nextModel) });
     }
     if (s.sseState !== 'open') await s.refreshState();
   };
@@ -300,8 +313,9 @@ export function MeshConversation(props: MeshConversationProps) {
         s.mergeSessionView(res.session);
         s.notify();
       }
+      s.clearErrors(tr('swarm.stepSwitchEffort'));
     } catch (error) {
-      s.reportError(error, '切换思考强度失败');
+      s.reportError(tr('swarm.stepSwitchEffort'), error, { retry: () => handleEffortChange(nextEffort) });
     }
     if (s.sseState !== 'open') await s.refreshState();
   };
@@ -316,8 +330,9 @@ export function MeshConversation(props: MeshConversationProps) {
         s.mergeSessionView(res.session);
         s.notify();
       }
+      s.clearErrors(tr('swarm.stepSwitchMode'));
     } catch (error) {
-      s.reportError(error, '切换运行模式失败');
+      s.reportError(tr('swarm.stepSwitchMode'), error, { retry: () => handleModeChange(nextMode) });
     }
     if (s.sseState !== 'open') await s.refreshState();
   };
@@ -332,8 +347,9 @@ export function MeshConversation(props: MeshConversationProps) {
           s.mergeSessionView(res.session);
           s.notify();
         }
+        s.clearErrors(tr('swarm.stepSwitchPolicy'));
       } catch (error) {
-        s.reportError(error, '切换权限策略失败');
+        s.reportError(tr('swarm.stepSwitchPolicy'), error, { retry: () => handlePermissionChange(nextPolicy) });
       }
     }
     await persistBinding(sessionId, active, { permissionPolicy: nextPolicy, metadataOnly: Boolean(activeSwarm) });
@@ -348,13 +364,38 @@ export function MeshConversation(props: MeshConversationProps) {
       // (a conversation's first turn), so it is asked first and the session is the fallback.
       const stopped = await cancelAsk(pair);
       if (stopped?.cancelled) return;
-      if (!liveBoundSessionId) {
-        s.setError('没有正在运行的回合可中断（可能刚结束）。');
+      const sessionIds = new Set<string>();
+      if (activeSwarm) {
+        for (const member of activeSwarm.members || []) {
+          if (
+            member.sessionId &&
+            (member.state === 'working' ||
+              s.sessions.some(
+                (v) => v.session?.id === member.sessionId && v.session.status === 'running',
+              ))
+          ) {
+            sessionIds.add(member.sessionId);
+          }
+        }
+      }
+      if (liveBoundSessionId && (sessionIds.size === 0 || sessionRunning)) {
+        sessionIds.add(liveBoundSessionId);
+      }
+      if (sessionIds.size === 0) {
+        s.showError(tr('chat.srcInterruptTurn'), tr('chat.noTurnToInterrupt'), { level: 'info' });
         return;
       }
-      await cancelSession(liveBoundSessionId);
+      const results = await Promise.allSettled(
+        Array.from(sessionIds, (id) => cancelSession(id)),
+      );
+      const firstRejected = results.find(
+        (r): r is PromiseRejectedResult => r.status === 'rejected',
+      );
+      if (firstRejected && results.every((r) => r.status === 'rejected')) {
+        throw firstRejected.reason;
+      }
     } catch (error) {
-      s.reportError(error, '中断失败');
+      s.reportError(tr('chat.srcInterruptTurn'), error, { fallback: tr('swarm.interruptFailed') });
     } finally {
       setCancelling(false);
     }
@@ -365,7 +406,7 @@ export function MeshConversation(props: MeshConversationProps) {
       try {
         await closeAcpSessionSafe(liveBoundSessionId, { worktree: Boolean(liveView?.worktree) });
       } catch (error) {
-        s.reportError(error, '关闭会话失败');
+        s.reportError(tr('common.sourceCloseSession'), error);
       }
     }
     await s.setTarget(sessionId, 'dsh');
@@ -388,7 +429,7 @@ export function MeshConversation(props: MeshConversationProps) {
     s.pendingApprovals,
     liveBoundSessionId,
     active,
-    busy,
+    composerBusy,
   );
 
   /** A conversation with nothing in it keeps the composer alone in the resident composer's spot. */
@@ -522,12 +563,13 @@ export function MeshConversation(props: MeshConversationProps) {
           permissionPolicy: currentPermissionPolicy,
         });
         const detail = await s.startSwarm(payload);
+        s.clearErrors(tr('chat.srcStartSwarm'));
         if (detail?.coordinatorSessionId) {
           s.boundSessionByPair.set(pair, detail.coordinatorSessionId);
         }
         s.appendMessage(pair, {
           role: 'tool',
-          text: `已启动 Swarm 协同（${(detail.members || []).length} 成员），可在右侧看板实时查看协作图、留言板与子 Agent 过程。`,
+          text: tr('chat.swarmStarted', { count: (detail.members || []).length }),
           kind: 'swarm_receipt',
         });
         s.setSwarmDraft(sessionId, { active: false, slots: [] });
@@ -552,7 +594,7 @@ export function MeshConversation(props: MeshConversationProps) {
         focusMember.name === SWARM_COORDINATOR;
       const plan = planFocusedSend(cleanText, activeSwarm.members || [], focusMember);
       if (plan.gate === 'blocked') {
-        s.setError(plan.hint);
+        s.showError(tr('chat.sendSwarmInstruction'), plan.hint, { level: 'warning' });
         return;
       }
       s.appendMessage(pair, userMessagePayload);
@@ -562,11 +604,12 @@ export function MeshConversation(props: MeshConversationProps) {
         mentions: plan.mentions,
         ...(focusIsCoordinator && slotsPayload.length > 0 ? { slots: slotsPayload } : {}),
       });
+      s.clearErrors(tr('chat.sendSwarmInstruction'));
       s.appendMessage(pair, { role: 'tool', text: plan.confirmation, kind: 'swarm_receipt' });
       s.setSwarmDraft(sessionId, { slots: [] });
       if (s.sseState !== 'open') await s.refreshSwarms();
     } catch (error) {
-      s.reportServerError(error, activeSwarm ? '发送协同指令失败' : '启动 Swarm 失败');
+      s.reportServerError(activeSwarm ? tr('chat.sendSwarmInstruction') : tr('chat.srcStartSwarm'), error);
     } finally {
       setSwarmBusy(false);
     }
@@ -588,8 +631,8 @@ export function MeshConversation(props: MeshConversationProps) {
         className: 'am-tool-btn am-swarm-toggle',
         'data-on': String(swarmMode),
         title: activeSwarm
-          ? '当前会话正在进行 Swarm 协同，点击打开右侧协同看板'
-          : '开启 / 关闭 Swarm 多 Agent 协同模式',
+          ? tr('chat.swarmToggleActiveTitle')
+          : tr('chat.swarmToggleTitle'),
         onClick: () => {
           if (activeSwarm) {
             openSwarmDock('graph');
@@ -601,7 +644,7 @@ export function MeshConversation(props: MeshConversationProps) {
         },
       },
       h('span', { className: 'am-swarm-toggle-icon', 'aria-hidden': true }, '⚡'),
-      h('span', { className: 'am-swarm-toggle-label' }, activeSwarm ? '协同中' : '协同'),
+      h('span', { className: 'am-swarm-toggle-label' }, activeSwarm ? tr('chat.swarmOn') : tr('swarm.purposeSwarmLabel')),
     ),
     h(ModelConfigSwitch, {
       caps,
@@ -677,15 +720,18 @@ export function MeshConversation(props: MeshConversationProps) {
               status: activeSwarm.swarm.status === 'active' && progress && !progress.running
                 ? 'waiting' : activeSwarm.swarm.status,
             }),
-            h('strong', null, shorten(activeSwarm.swarm.title || activeSwarm.swarm.goal || 'Swarm 协同', 36)),
+            h('strong', null, shorten(activeSwarm.swarm.title || activeSwarm.swarm.goal || tr('chat.swarmFallbackTitle'), 36)),
             h(
               'span',
               { className: 'am-dim' },
-              `${(activeSwarm.members || []).length} 成员${
-                (activeSwarm.members || []).some((m) => m.depth >= 2)
-                  ? `（含 ${(activeSwarm.members || []).filter((m) => m.depth >= 2).length} 子 Agent）`
-                  : ''
-              } · 预算 ${activeSwarm.budget?.used ?? 0}/${activeSwarm.budget?.limit ?? 0}`,
+              tr('swarm.swarmBarMeta', {
+                count: (activeSwarm.members || []).length,
+                subAgents: (activeSwarm.members || []).some((m) => m.depth >= 2)
+                  ? tr('swarm.subAgentsSuffix', { count: (activeSwarm.members || []).filter((m) => m.depth >= 2).length })
+                  : '',
+                used: activeSwarm.budget?.used ?? 0,
+                limit: activeSwarm.budget?.limit ?? 0,
+              }),
             ),
           ),
           h(
@@ -694,17 +740,17 @@ export function MeshConversation(props: MeshConversationProps) {
             h(
               'button',
               { type: 'button', className: 'am-btn tiny', onClick: () => openSwarmDock('graph') },
-              '协作图',
+              tr('chat.collaborationGraph'),
             ),
             h(
               'button',
               { type: 'button', className: 'am-btn tiny', onClick: () => openSwarmDock('board') },
-              `看板 (${(activeSwarm.board || []).length})`,
+              tr('chat.boardCount', { count: (activeSwarm.board || []).length }),
             ),
             h(
               'button',
               { type: 'button', className: 'am-btn tiny', onClick: () => openSwarmDock('activity') },
-              '子 Agent 过程',
+              tr('chat.subAgentActivity'),
             ),
           ),
         )
@@ -717,7 +763,7 @@ export function MeshConversation(props: MeshConversationProps) {
           splitError,
           h(
             'button',
-            { type: 'button', className: 'am-chip-x', title: '关闭', onClick: () => setSplitError('') },
+            { type: 'button', className: 'am-chip-x', title: tr('common.close'), onClick: () => setSplitError('') },
             '×',
           ),
         )
@@ -730,18 +776,18 @@ export function MeshConversation(props: MeshConversationProps) {
           pair,
           streamScope: `chat:${pair}`,
           lastTurnMs: progress ? undefined : pairStats?.lastMs,
-          busy: busy || swarmBusy || progress?.running || relatedApprovals.length > 0,
+          busy: composerBusy || relatedApprovals.length > 0,
           waitingApproval: relatedApprovals.length > 0,
           phase:
             relatedApprovals.length > 0
               ? relatedApprovals.length > 1
-                ? `等待你的授权（${relatedApprovals.length} 项）`
-                : '等待你的授权'
+                ? tr('swarm.awaitingApprovalCount', { count: relatedApprovals.length })
+                : tr('chat.awaitingYourApproval')
               : swarmBusy
-                ? '正在提交协同请求…'
+                ? tr('chat.submittingSwarm')
                 : progress?.running
                   ? progress.label
-                  : busy && !liveBoundSessionId ? '正在连接会话，启动进度见「活跃会话」' : undefined,
+                  : busy && !liveBoundSessionId ? tr('chat.connectingSession') : undefined,
           idleLabel: progress?.running ? undefined : progress?.label,
           onRewind: (m) => void handleRewindMessage(m),
         })
@@ -749,11 +795,11 @@ export function MeshConversation(props: MeshConversationProps) {
           'div',
           { className: 'am-empty-state' },
           h('span', { className: 'am-empty-face' }, h(AgentFace, { adapterId: active, size: 40 })),
-          h('div', { className: 'am-empty-title' }, `与 ${displayAdapterName(active, adapter?.title)} 对话`),
+          h('div', { className: 'am-empty-title' }, tr('chat.chatWith', { agent: displayAdapterName(active, adapter?.title) })),
           h(
             'div',
             { className: 'am-empty-hint' },
-            '上下文独立保存，可随时切换 Agent，或用 ⚡ 协同 让多个 Agent 并行处理同一目标。',
+            tr('chat.heroHint'),
           ),
         ),
     diffOpen && diffText ? h('pre', { className: 'am-diff-box' }, diffText) : null,
@@ -763,7 +809,9 @@ export function MeshConversation(props: MeshConversationProps) {
       adapterId: active,
       adapterTitle: adapter?.title,
       pair,
-      busy: busy || swarmBusy,
+      busy: busy || swarmBusy || (!activeSwarm && sessionRunning),
+      canStop: composerBusy,
+      sending: swarmBusy,
       stopping: cancelling,
       cwd,
       promptCaps,
@@ -816,10 +864,11 @@ export function MeshConversation(props: MeshConversationProps) {
         void loadSessionDiff(liveBoundSessionId)
           .then((text) => {
             s.diffByPair.set(pair, text);
+            s.clearErrors(tr('swarm.stepReadDiff'));
             setDiffOpen(true);
             s.notify();
           })
-          .catch((error) => s.reportError(error, '读取 Diff 失败'));
+          .catch((error) => s.reportError(tr('swarm.stepReadDiff'), error));
       },
       onQueue: (item) => s.enqueue(pair, item),
       onDequeue: (id) => s.dequeue(pair, id),
@@ -837,7 +886,7 @@ export function RightPaneTabTitle() {
     'span',
     { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
     h(AgentMeshNavIcon, { size: 15 }),
-    h('span', null, swarmCount > 0 ? `协同看板 (${swarmCount})` : '协同看板'),
+    h('span', null, swarmCount > 0 ? tr('chat.swarmBoardCount', { count: swarmCount }) : tr('swarm.boardTitle')),
   );
 }
 
@@ -853,7 +902,7 @@ export function RightPaneConversation(props: RightPaneConversationProps) {
   return h(
     'div',
     { className: 'am-dock am-root' },
-    h(ErrorRow),
+    h(ToastStack),
     h(RightPaneSwarm, { sessionId }),
   );
 }
@@ -908,7 +957,7 @@ export function ComposerAgentSwitch(props: ComposerAgentSwitchProps) {
       ready.find((a) => a.id === 'dsh') ||
       ready[0];
     if (!preferred) {
-      store.setError('未检测到可用的 Agent CLI，请先在设置中检查「智能体」配置。');
+      store.showError(tr('chat.srcEnterSwarm'), tr('chat.noAgentCheckSettings'), { level: 'warning' });
       return;
     }
     if (blank && store.messageCount(sessionId) === 0) {
@@ -941,10 +990,10 @@ export function ComposerAgentSwitch(props: ComposerAgentSwitchProps) {
       {
         type: 'button',
         className: 'am-tool-btn',
-        title: '一键进入 Swarm 多 Agent 协同模式，可 @ 不同 Agent 并指定模型与推理强度',
+        title: tr('chat.enterSwarmTitle'),
         onClick: () => void startQuickSwarm(),
       },
-      '⚡ 协同',
+      tr('chat.swarmButton'),
     ),
     h(WorktreeToggle, {
       mode: wsMode,

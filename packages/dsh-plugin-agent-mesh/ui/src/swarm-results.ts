@@ -1,5 +1,6 @@
 import type { SwarmDetailView, SwarmBoardMessage } from './contracts.js';
 import type { AmChatMessage } from './ui-composer-types.js';
+import { tr } from './i18n/index.js';
 
 /** A reconnect can miss the end of a background turn. Keep the live tool rows and
  * never rewind an answer that has advanced beyond the saved version. */
@@ -79,7 +80,7 @@ export function withBoardResults(history: AmChatMessage[], detail: SwarmDetailVi
         role: 'assistant',
         text: result.body,
         boardSource: {
-          label: `@${result.sender} · 看板结果 #${result.seq}`,
+          label: tr('swarm.boardResultLabel', { sender: result.sender, seq: result.seq }),
           adapterId: detail.members.find((member) => member.name === result.sender)?.adapterId,
         },
       })));

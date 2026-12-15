@@ -5,8 +5,8 @@
  */
 import type { AmChatMessage } from './ui-composer-types.js';
 import type { AmTurnEvent } from './ui-models.js';
+import { templateFor, tr } from './i18n/index.js';
 
-const PERMISSION_PENDING_PREFIX = '等待授权：';
 const SYNTHETIC_PERMISSION_PREFIX = 'perm:';
 const TERMINAL_TOOL_STATUSES: ReadonlySet<string> = new Set(['completed', 'failed', 'error']);
 
@@ -18,11 +18,26 @@ export interface ApplyToolTurnEventOptions {
   maxItems?: number;
 }
 
-/** Removes the transient "等待授权：" prefix once a tool call leaves the pending-approval state. */
+const PENDING_PREFIX_KEY = 'chat.permissionPendingPrefix';
+
+/** Prefix written in front of a tool title while it waits for approval (current language). */
+function permissionPendingPrefix(): string {
+  return tr(PENDING_PREFIX_KEY);
+}
+
+/** The pending prefix the row carries in any shipped language (a switch must not strand a row). */
+function pendingPrefixOf(text: string): string | null {
+  for (const lang of ['zh', 'en'] as const) {
+    const prefix = templateFor(lang, PENDING_PREFIX_KEY);
+    if (prefix && text.startsWith(prefix)) return prefix;
+  }
+  return null;
+}
+
+/** Removes the transient "waiting for approval" prefix once a tool call leaves the pending-approval state. */
 export function stripPermissionPrefix(text: string): string {
-  return text.startsWith(PERMISSION_PENDING_PREFIX)
-    ? text.slice(PERMISSION_PENDING_PREFIX.length)
-    : text;
+  const prefix = pendingPrefixOf(text);
+  return prefix ? text.slice(prefix.length) : text;
 }
 
 /** Classifies an ACP `permission_decided` outcome token into one of four display states. */
@@ -50,7 +65,7 @@ function findLastToolIndex(list: readonly AmChatMessage[], toolCallId?: string):
 function findLastPendingPermissionIndex(list: readonly AmChatMessage[]): number {
   for (let i = list.length - 1; i >= 0; i -= 1) {
     const row = list[i];
-    if (row.role === 'tool' && row.status === 'pending' && row.text.startsWith(PERMISSION_PENDING_PREFIX)) {
+    if (row.role === 'tool' && row.status === 'pending' && pendingPrefixOf(row.text) !== null) {
       return i;
     }
   }
@@ -118,10 +133,10 @@ export function applyToolTurnEvent(
       const nextStatus = event.status ?? prev.status;
       const keepPendingPrefix =
         prev.status === 'pending' &&
-        prev.text.startsWith(PERMISSION_PENDING_PREFIX) &&
+        pendingPrefixOf(prev.text) !== null &&
         (!nextStatus || nextStatus === 'pending');
-      const rawTitle = event.title || stripPermissionPrefix(prev.text) || event.kind || '工具调用';
-      const nextText = keepPendingPrefix ? `${PERMISSION_PENDING_PREFIX}${rawTitle}` : rawTitle;
+      const rawTitle = event.title || stripPermissionPrefix(prev.text) || event.kind || tr('chat.toolCall');
+      const nextText = keepPendingPrefix ? `${permissionPendingPrefix()}${rawTitle}` : rawTitle;
       const next = [...list];
       next[idx] = {
         ...prev,
@@ -138,7 +153,7 @@ export function applyToolTurnEvent(
       {
         id,
         role: 'tool',
-        text: event.title || event.kind || '工具调用',
+        text: event.title || event.kind || tr('chat.toolCall'),
         toolCallId: event.toolCallId || `tool:${id}`,
         ...(event.status ? { status: event.status } : {}),
         ...(event.kind ? { kind: event.kind } : {}),
@@ -174,7 +189,7 @@ export function applyToolTurnEvent(
       {
         id,
         role: 'tool',
-        text: event.title || event.toolCallId || '工具调用',
+        text: event.title || event.toolCallId || tr('chat.toolCall'),
         toolCallId: event.toolCallId || `tool:${id}`,
         ...(event.status ? { status: event.status } : {}),
         ...(event.content ? { content: event.content } : {}),
@@ -189,14 +204,14 @@ export function applyToolTurnEvent(
       const prev = list[idx];
       const prevBase = stripPermissionPrefix(prev.text);
       const baseTitle =
-        prevBase && prevBase !== '工具调用'
+        prevBase && prevBase !== tr('chat.toolCall')
           ? prevBase
-          : event.title || prevBase || event.kind || '工具调用';
+          : event.title || prevBase || event.kind || tr('chat.toolCall');
       const nextKind = prev.kind || event.kind;
       const next = [...list];
       next[idx] = {
         ...prev,
-        text: `${PERMISSION_PENDING_PREFIX}${baseTitle}`,
+        text: `${permissionPendingPrefix()}${baseTitle}`,
         status: 'pending',
         ...(nextKind ? { kind: nextKind } : {}),
       };
@@ -204,14 +219,14 @@ export function applyToolTurnEvent(
     }
     const id = options.createId();
     const toolCallId = event.toolCallId || `${SYNTHETIC_PERMISSION_PREFIX}${id}`;
-    const baseTitle = event.title || event.kind || '工具调用';
+    const baseTitle = event.title || event.kind || tr('chat.toolCall');
     return appendRow(
       list,
       {
         id,
         role: 'tool',
         toolCallId,
-        text: `${PERMISSION_PENDING_PREFIX}${baseTitle}`,
+        text: `${permissionPendingPrefix()}${baseTitle}`,
         status: 'pending',
         kind: event.kind || 'permission',
       },
@@ -226,7 +241,7 @@ export function applyToolTurnEvent(
     }
     if (idx < 0) return null;
     const prev = list[idx];
-    const baseTitle = stripPermissionPrefix(prev.text) || '工具调用';
+    const baseTitle = stripPermissionPrefix(prev.text) || tr('chat.toolCall');
     const decision = classifyPermissionOutcome(event.outcome);
     const next = [...list];
     if (decision === 'allowed') {
@@ -241,10 +256,10 @@ export function applyToolTurnEvent(
     }
     const prefix =
       decision === 'rejected'
-        ? '已拒绝授权：'
+        ? tr('chat.permissionRejectedPrefix')
         : decision === 'cancelled'
-          ? '已取消授权：'
-          : '授权异常：';
+          ? tr('chat.permissionCancelledPrefix')
+          : tr('chat.permissionErrorPrefix');
     next[idx] = { ...prev, text: `${prefix}${baseTitle}`, status: 'failed' };
     return next;
   }

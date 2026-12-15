@@ -11,8 +11,9 @@ import {
 } from '@agent-mesh/swarm';
 
 import type { SwarmHost } from './swarm-host.js';
+import { turnJournal } from './swarm-journal.js';
 import { rotateForReview } from './swarm-rollover.js';
-import { qoderToolView, type SwarmToolView } from './swarm-permissions.js';
+import { qoderToolView } from './swarm-permissions.js';
 import {
   PromptOverlayResolver,
   builtinPromptOverlay,
@@ -25,6 +26,7 @@ import {
   hadExternalEvidence,
 } from './swarm-prompt.js';
 import { scheduleBoardRefresh } from './swarm-board-file.js';
+import type { MemberRuntime } from './swarm-member-phase.js';
 import {
   HOST_SUBAGENT_SPAWN_RE,
   HOST_WAIT_TOOL_RE,
@@ -37,7 +39,8 @@ import { getWorktreeStatusFingerprint } from './worktree-gate.js';
 /**
  * Turn and wake state machine: claims members, runs ACP turns, schedules/debounces wakes,
  * tracks host-native wait/subagent tool calls, and emits the turn/budget/member events.
- * All state lives on `SwarmRuntime`; the service instance is only reached through `SwarmHost`.
+ * Per-member state lives in `rt.members` (see swarm-member-phase.ts); the service instance is only
+ * reached through `SwarmHost`.
  */
 
 export function scheduleWakes(
@@ -104,98 +107,21 @@ async function markStructureDeltaSeen(
   }
 }
 
-export function clearNativeSubagentTracking(rt: SwarmRuntime, memberName: string): void {
-  rt.nativeSubagentSpawns.delete(memberName);
-  rt.nativeSubagentBalance.delete(memberName);
-  rt.turnNativeSubagentSpawns.delete(memberName);
-}
-
-function hasActiveNativeSubagent(rt: SwarmRuntime, memberName: string): boolean {
-  const turnSpawns = rt.turnNativeSubagentSpawns.get(memberName);
-  if (turnSpawns && turnSpawns.size > 0) return true;
-  return (rt.nativeSubagentBalance.get(memberName) ?? 0) > 0;
-}
-
-function recordNativeSubagentSpawn(
-  rt: SwarmRuntime,
-  memberName: string,
-  toolCallId: string,
-  status: string | undefined,
-): void {
-  if (status === 'failed') {
-    revertNativeSubagentSpawn(rt, memberName, toolCallId);
-    return;
-  }
-  let seen = rt.nativeSubagentSpawns.get(memberName);
-  if (!seen) {
-    seen = new Set();
-    rt.nativeSubagentSpawns.set(memberName, seen);
-  }
-  if (!seen.has(toolCallId)) {
-    seen.add(toolCallId);
-    rt.nativeSubagentBalance.set(
-      memberName,
-      (rt.nativeSubagentBalance.get(memberName) ?? 0) + 1,
-    );
-  }
-  let turnSpawns = rt.turnNativeSubagentSpawns.get(memberName);
-  if (!turnSpawns) {
-    turnSpawns = new Set();
-    rt.turnNativeSubagentSpawns.set(memberName, turnSpawns);
-  }
-  turnSpawns.add(toolCallId);
-}
-
-function revertNativeSubagentSpawn(
-  rt: SwarmRuntime,
-  memberName: string,
-  toolCallId: string,
-): void {
-  const seen = rt.nativeSubagentSpawns.get(memberName);
-  if (seen?.delete(toolCallId)) {
-    if (seen.size === 0) rt.nativeSubagentSpawns.delete(memberName);
-    const next = Math.max(0, (rt.nativeSubagentBalance.get(memberName) ?? 0) - 1);
-    if (next === 0) {
-      rt.nativeSubagentBalance.delete(memberName);
-    } else {
-      rt.nativeSubagentBalance.set(memberName, next);
-    }
-  }
-  const turnSpawns = rt.turnNativeSubagentSpawns.get(memberName);
-  if (turnSpawns?.delete(toolCallId) && turnSpawns.size === 0) {
-    rt.turnNativeSubagentSpawns.delete(memberName);
-  }
-}
-
-function consumeNativeSubagentWait(rt: SwarmRuntime, memberName: string): void {
-  const current = rt.nativeSubagentBalance.get(memberName) ?? 0;
-  if (current <= 1) {
-    rt.nativeSubagentBalance.delete(memberName);
-  } else {
-    rt.nativeSubagentBalance.set(memberName, current - 1);
-  }
-}
-
 function isNativeSubagentSpawnTitle(title: string | undefined): boolean {
   if (!title) return false;
   return !SWARM_TOOL_TITLE_RE.test(title) && HOST_SUBAGENT_SPAWN_RE.test(title);
-}
-
-function isBlockedInHostWait(rt: SwarmRuntime, memberName: string): boolean {
-  const active = rt.waitingToolCalls.get(memberName);
-  if (!active || active.size === 0) return false;
-  return !hasActiveNativeSubagent(rt, memberName);
 }
 
 function unblockWaitingMember(
   host: SwarmHost,
   rt: SwarmRuntime, memberName: string): void {
   if (rt.closing || host.isDisposed()) return;
-  if (!isBlockedInHostWait(rt, memberName)) return;
-  if (rt.unblockingWait.has(memberName)) return;
-  const sessionId = rt.memberSessions.get(memberName);
+  const member = rt.members.peek(memberName);
+  if (!member?.isBlockedInHostWait()) return;
+  if (member.unblockingWait) return;
+  const sessionId = rt.members.sessionOf(memberName);
   if (!sessionId) return;
-  rt.unblockingWait.add(memberName);
+  member.unblockingWait = true;
   host.emitWarning(
     rt.id,
     `Member "${memberName}" was waiting in host wait_agent while a swarm wake arrived; cancelling the idle wait to deliver the board delta immediately.`,
@@ -242,163 +168,159 @@ async function promptOverlayFor(
   return resolution;
 }
 
+function trackHostWait(
+  host: SwarmHost,
+  rt: SwarmRuntime, memberName: string, member: MemberRuntime, toolCallId: string): void {
+  member.addHostWait(toolCallId);
+  if (!member.isBlockedInHostWait()) return;
+  try {
+    const state = rt.store.readMemberState(memberName);
+    if (state.pendingWakeSeq > state.deliveredSeq) {
+      unblockWaitingMember(host, rt, memberName);
+    }
+  } catch (error) {
+    // The member may have disappeared (killed / swarm closed); the missed unblock has
+    // to stay observable instead of vanishing.
+    host.emitWarning(
+      rt.id,
+      `Could not read state for member "${memberName}" while unblocking a host wait; leaving the wake schedule to the next board event: ${errorMessage(error)}`,
+    );
+  }
+}
+
 function trackTurnEvent(
   host: SwarmHost,
-  rt: SwarmRuntime, memberName: string, event: AcpTurnEvent): void {
+  rt: SwarmRuntime, memberName: string, member: MemberRuntime, event: AcpTurnEvent): void {
   if (event.type === 'tool_call') {
     if (isNativeSubagentSpawnTitle(event.title)) {
-      recordNativeSubagentSpawn(rt, memberName, event.toolCallId, event.status);
+      member.recordSubagentSpawn(event.toolCallId, event.status);
       return;
     }
     if (HOST_WAIT_TOOL_RE.test(event.title ?? '')) {
       if (event.status === 'completed') {
-        consumeNativeSubagentWait(rt, memberName);
+        member.consumeSubagentWait();
         return;
       }
       if (event.status === 'failed') return;
-      let active = rt.waitingToolCalls.get(memberName);
-      if (!active) {
-        active = new Set();
-        rt.waitingToolCalls.set(memberName, active);
-      }
-      active.add(event.toolCallId);
-      if (isBlockedInHostWait(rt, memberName)) {
-        try {
-          const state = rt.store.readMemberState(memberName);
-          if (state.pendingWakeSeq > state.deliveredSeq) {
-            unblockWaitingMember(host, rt, memberName);
-          }
-        } catch (error) {
-          // The member may have disappeared (killed / swarm closed); the missed unblock has
-          // to stay observable instead of vanishing.
-          host.emitWarning(
-            rt.id,
-            `Could not read state for member "${memberName}" while unblocking a host wait; leaving the wake schedule to the next board event: ${errorMessage(error)}`,
-          );
-        }
-      }
+      trackHostWait(host, rt, memberName, member, event.toolCallId);
     }
     return;
   }
 
   if (event.type === 'tool_update') {
     if (event.status === 'failed') {
-      revertNativeSubagentSpawn(rt, memberName, event.toolCallId);
+      member.revertSubagentSpawn(event.toolCallId);
     } else if (isNativeSubagentSpawnTitle(event.title)) {
-      recordNativeSubagentSpawn(rt, memberName, event.toolCallId, event.status);
+      member.recordSubagentSpawn(event.toolCallId, event.status);
     }
     if (event.status === 'completed' || event.status === 'failed') {
-      const active = rt.waitingToolCalls.get(memberName);
-      const wasWaiting = Boolean(active?.delete(event.toolCallId));
-      if (active && active.size === 0) rt.waitingToolCalls.delete(memberName);
+      const wasWaiting = member.deleteHostWait(event.toolCallId);
       if (
         event.status === 'completed' &&
         (wasWaiting || (event.title !== undefined && HOST_WAIT_TOOL_RE.test(event.title)))
       ) {
-        consumeNativeSubagentWait(rt, memberName);
+        member.consumeSubagentWait();
       }
       return;
     }
     if (event.title && HOST_WAIT_TOOL_RE.test(event.title)) {
-      let active = rt.waitingToolCalls.get(memberName);
-      if (!active) {
-        active = new Set();
-        rt.waitingToolCalls.set(memberName, active);
-      }
-      active.add(event.toolCallId);
-      if (isBlockedInHostWait(rt, memberName)) {
-        try {
-          const state = rt.store.readMemberState(memberName);
-          if (state.pendingWakeSeq > state.deliveredSeq) {
-            unblockWaitingMember(host, rt, memberName);
-          }
-        } catch (error) {
-          // The member may have disappeared (killed / swarm closed); the missed unblock has
-          // to stay observable instead of vanishing.
-          host.emitWarning(
-            rt.id,
-            `Could not read state for member "${memberName}" while unblocking a host wait; leaving the wake schedule to the next board event: ${errorMessage(error)}`,
-          );
-        }
-      }
+      trackHostWait(host, rt, memberName, member, event.toolCallId);
     }
   }
+}
+
+/** Why a member cannot get a wake timer (`schedule`) or claim a turn (`claim`) right now. */
+export type WakeBlocker =
+  | 'closing'
+  | 'missing'
+  | 'terminal'
+  | 'pausing'
+  | 'parked'
+  | 'starting'
+  | 'scheduled'
+  | 'working';
+
+/**
+ * The one admission check shared by `scheduleWake` and `runTurn`. `claim` only consults the
+ * host-side phase (the kernel's `beginTurn` validates the persisted state); `schedule` also reads
+ * the persisted member, because a wake must never be armed for a member that cannot run:
+ * - terminal (`killed`/`stopped`) members never wake;
+ * - a pause in flight freezes wakes, or a cancelled turn's requeue would resurrect the member;
+ * - a cold-resumed (parked) member has no session until the operator explicitly starts it, so a
+ *   model-origin mention keeps the message on the retained board cursor instead of forcing a turn;
+ * - a member still creating its ACP session gets its wake from the spawn path once bound;
+ * - a working member is never interrupted: the kernel cursor delivers the backlog next turn.
+ */
+export function wakeBlocker(
+  host: SwarmHost,
+  rt: SwarmRuntime,
+  memberName: string,
+  intent: 'schedule' | 'claim',
+): WakeBlocker | null {
+  if (rt.closing || host.isDisposed()) return 'closing';
+  const phase = rt.members.phaseOf(memberName);
+  if (intent === 'claim') {
+    if (phase === 'pausing' || phase === 'draining') return 'pausing';
+    return phase === 'idle' ? null : phase;
+  }
+  let member: SwarmMemberRecord;
+  try {
+    member = rt.store.getMember(memberName);
+  } catch {
+    return 'missing';
+  }
+  if (member.state === 'killed' || member.state === 'stopped') return 'terminal';
+  if (phase === 'pausing' || phase === 'draining') return 'pausing';
+  const unbound = !member.sessionId && !rt.members.sessionOf(memberName);
+  if (rt.members.isRecovered(memberName) && unbound) return 'parked';
+  if (phase === 'starting' || (member.state === 'spawning' && unbound)) return 'starting';
+  if (phase === 'working' || member.state === 'working') return 'working';
+  return null;
 }
 
 export function scheduleWake(
   host: SwarmHost,
   rt: SwarmRuntime, memberName: string, delayMs: number): void {
-  if (rt.closing || host.isDisposed()) return;
-  let member: SwarmMemberRecord;
-  try {
-    member = rt.store.getMember(memberName);
-  } catch {
+  const blocker = wakeBlocker(host, rt, memberName, 'schedule');
+  if (blocker === 'working') {
+    // A member deadlocked inside a host-side `wait_agent` (which cannot observe Agent Mesh board
+    // posts) gets its idle wait cancelled right away, so the wake lands immediately.
+    if (rt.members.peek(memberName)?.isBlockedInHostWait()) unblockWaitingMember(host, rt, memberName);
     return;
   }
-  if (member.state === 'killed' || member.state === 'stopped') return;
-  // A pause is in flight (cancel + state write): arming a timer now would resurrect the member.
-  if (rt.pausingMembers.has(memberName)) return;
-  // Cold resume: a parked node has no session until the operator explicitly starts it. A
-  // model-origin mention must not force a turn (that would fail with "no ACP session"); the
-  // retained board cursor keeps the message for the explicit resume instead.
-  if (
-    rt.coldResumedMembers?.has(memberName) &&
-    !member.sessionId &&
-    !rt.memberSessions.has(memberName)
-  ) {
-    return;
-  }
-  // Defer wakes while a newly spawned worker is still creating its ACP session / applying
-  // preferences; memberSpawn schedules the wake as soon as the session is bound and ready.
-  if (
-    rt.spawningMembers.has(memberName) ||
-    (member.state === 'spawning' && !member.sessionId && !rt.memberSessions.has(memberName))
-) {
-    return;
-  }
-  // Never interrupt a working member: the kernel cursor delivers the backlog on its next turn.
-  // Exception: if the member is deadlocked inside a host-side `wait_agent` tool (which cannot
-  // observe Agent Mesh board posts), cancel the idle wait right away so the wake lands immediately.
-  if (rt.inFlight.has(memberName) || member.state === 'working') {
-    if (isBlockedInHostWait(rt, memberName)) {
-      unblockWaitingMember(host, rt, memberName);
-    }
-    return;
-  }
+  if (blocker) return;
 
+  const member = rt.members.ensure(memberName);
   const due = Date.now() + Math.max(0, delayMs);
-  const existing = rt.timers.get(memberName);
-  if (existing) {
-    if (existing.due <= due) return;
-    clearTimeout(existing.timer);
-  }
+  const existing = member.wake;
+  if (existing && existing.due <= due) return;
   const scheduledAt = existing?.scheduledAt ?? performance.now();
   const timer = setTimeout(() => {
-    rt.timers.delete(memberName);
+    if (member.wake?.timer !== timer) return;
+    member.fire();
     host.notifyIdleChanged();
     void runTurn(host, rt, memberName, scheduledAt);
   }, Math.max(0, delayMs));
   timer.unref();
-  rt.timers.set(memberName, { timer, due, scheduledAt });
+  member.arm({ timer, due, scheduledAt });
   host.notifyIdleChanged();
 }
 
 async function runTurn(
   host: SwarmHost,
   rt: SwarmRuntime, memberName: string, scheduledAt: number): Promise<void> {
-  if (rt.closing || host.isDisposed()) return;
-  if (rt.pausingMembers.has(memberName)) return;
-  if (rt.inFlight.has(memberName) || rt.spawningMembers.has(memberName)) return;
+  if (wakeBlocker(host, rt, memberName, 'claim')) return;
   // Claim the member synchronously so a wake that lands while `beginTurn` is still
   // awaited can never start a second concurrent turn (and `idle()` never misses it).
-  rt.inFlight.add(memberName);
+  const member = rt.members.ensure(memberName);
+  member.claim();
   host.notifyIdleChanged();
 
   let envelope: SwarmTurnEnvelope | null;
   try {
     envelope = await rt.store.beginTurn(memberName, 'inbox', true);
   } catch (error) {
-    rt.inFlight.delete(memberName);
+    member.release();
     if (!(error instanceof SwarmError)) {
       host.emit({
         type: 'swarm_turn',
@@ -413,7 +335,7 @@ async function runTurn(
     return;
   }
   if (!envelope) {
-    rt.inFlight.delete(memberName);
+    member.release();
     host.notifyIdleChanged();
     return;
   }
@@ -422,7 +344,7 @@ async function runTurn(
     let requeue = false;
     let releasedWakes: SwarmPlannedWake[] = [];
     try {
-      const result = await executeTurn(host, rt, memberName, envelope, scheduledAt);
+      const result = await executeTurn(host, rt, memberName, member, envelope, scheduledAt);
       requeue = result.requeue;
       releasedWakes = result.releasedWakes;
     } catch (error) {
@@ -432,7 +354,7 @@ async function runTurn(
         `Member "${memberName}" turn failed after the kernel settled it: ${errorMessage(error)}`,
       );
     } finally {
-      rt.inFlight.delete(memberName);
+      member.release();
       // A finished turn always changes the roster view (state + latest progress): refresh the
       // read-only board once, coalesced with the other triggers. 0 model calls.
       scheduleBoardRefresh(host, rt);
@@ -449,52 +371,40 @@ async function runTurn(
   });
 }
 
-// Runtime-scoped cursors; a new session (including rollover/cold resume) always gets a snapshot.
-// Keep only the most recent successful delivery per member, never one entry per retired session.
-interface PromptCursor {
-  sessionId: string;
-  toolView: SwarmToolView;
-  revision: number;
-  reviewTask: number | undefined;
-}
-const promptCursors = new WeakMap<SwarmRuntime, Map<string, PromptCursor>>();
-// Distinct from the successful prompt cursor: an interrupted review may already have
-// reached the model. The native context stays scoped even across unrelated follow-ups.
-const reviewContexts = new WeakMap<SwarmRuntime, Map<string, { sessionId: string; task: number }>>();
-
 async function executeTurn(
   host: SwarmHost,
   rt: SwarmRuntime,
   memberName: string,
+  runtime: MemberRuntime,
   envelope: SwarmTurnEnvelope,
   scheduledAt: number,
 ): Promise<{ requeue: boolean; releasedWakes: SwarmPlannedWake[] }> {
   let member = rt.store.getMember(memberName);
-  let sessionId = member.sessionId ?? rt.memberSessions.get(memberName) ?? null;
+  let sessionId = member.sessionId ?? rt.members.sessionOf(memberName) ?? null;
   const submission = envelope.messages.find(m => m.review?.action === 'submit' && m.review.reviewer === memberName);
   const task = submission?.review?.taskSeq;
   if (sessionId && task !== undefined && member.role === 'worker' && member.permission === 'read_only') {
-    const contexts = reviewContexts.get(rt) ?? new Map<string, { sessionId: string; task: number }>();
-    reviewContexts.set(rt, contexts);
-    const prior = contexts.get(memberName);
+    // Distinct from the successful prompt cursor: an interrupted review may already have
+    // reached the model. The native context stays scoped even across unrelated follow-ups.
+    const prior = runtime.reviewContext;
     // A manual rollover may already have opened a fresh session. Never forward the
     // previous assignment’s generic handoff to the next independent review.
     if (prior && prior.sessionId !== sessionId && prior.task !== task) {
-      rt.pendingHandoffs.delete(memberName);
+      runtime.handoff = null;
     }
     if (prior?.sessionId === sessionId && prior.task !== task) {
       try {
         const rotated = await rotateForReview(host, rt, memberName, task);
         sessionId = rotated.sessionId;
         member = rotated.member;
-        if (rt.closing || host.isDisposed() || rt.pausingMembers.has(memberName)) throw new Error('Review interrupted.');
+        if (rt.closing || host.isDisposed() || runtime.isPausing) throw new Error('Review interrupted.');
       } catch (error) {
         const reason = `Review #${task} not dispatched: ${errorMessage(error)}`;
         const releasedWakes = await settleFailed(host, rt, memberName, reason, envelope);
         return { requeue: false, releasedWakes };
       }
     }
-    contexts.set(memberName, { sessionId, task });
+    runtime.reviewContext = { sessionId, task };
   }
   emitMember(host, rt, member);
   host.emit({
@@ -515,6 +425,8 @@ async function executeTurn(
 
   // Rewind only if preparation failed. Once send starts, the agent may have acted.
   let dispatched = false;
+  const journal = turnJournal(host, rt, member);
+  let journalResult: AcpPromptTurnResult | undefined;
   try {
     const checkWorktreeDelta =
       member.role === 'worker' &&
@@ -527,15 +439,11 @@ async function executeTurn(
     const policy = member.adapterId === 'qoder'
       ? host.service.getSession(sessionId, { includeEvents: false })?.session.metadata?.permissionPolicy
       : undefined;
-    const handoffBlock = rt.pendingHandoffs.get(memberName) ?? null;
+    const handoffBlock = runtime.handoff;
     const promptOverlay = await promptOverlayFor(host, rt);
     const snapshot = rt.store.readSwarmRecord();
-    let cursors = promptCursors.get(rt);
-    if (!cursors) {
-      cursors = new Map();
-      promptCursors.set(rt, cursors);
-    }
-    const last = cursors.get(memberName);
+    // Keep only the most recent successful delivery per member, never one per retired session.
+    const last = runtime.promptCursor;
     const toolView = qoderToolView(member.adapterId, policy ?? member.permission,
       member.role === 'coordinator' && snapshot.permissionCeiling === 'read_only');
     const includeProtocol = !rt.protocolSentSessions.has(sessionId) || last?.toolView !== toolView;
@@ -566,16 +474,18 @@ async function executeTurn(
         return host.service.send(sessionId, prompt, {
           onEvent: (event) => {
             observe(event);
-            trackTurnEvent(host, rt, memberName, event);
+            trackTurnEvent(host, rt, memberName, runtime, event);
+            journal.observe(event);
           },
         });
       },
-      () => rt.unblockingWait.has(memberName) && !rt.closing && !host.isDisposed(),
+      () => runtime.unblockingWait && !rt.closing && !host.isDisposed(),
       scheduledAt,
     );
+    journalResult = turn;
     rt.protocolSentSessions.add(sessionId);
     if (handoffBlock !== null) {
-      rt.pendingHandoffs.delete(memberName);
+      runtime.handoff = null;
     }
     await markStructureDeltaSeen(host, rt, memberName, envelope.structureEvents ?? []);
     const afterFp =
@@ -598,7 +508,7 @@ async function executeTurn(
     }
     if (turn.stopReason === 'end_turn') {
       // A write during send belongs to the next turn. Cancellation or failure never acknowledges it.
-      cursors.set(memberName, { sessionId, revision: snapshot.objective.revision, reviewTask, toolView });
+      runtime.promptCursor = { sessionId, revision: snapshot.objective.revision, reviewTask, toolView };
     }
     emitMember(host, rt, settled.member);
     host.emit({
@@ -614,7 +524,7 @@ async function executeTurn(
     emitBudgetIfChanged(host, rt);
     return { requeue: settled.requeue, releasedWakes: settled.releasedWakes };
   } catch (error) {
-    if (rt.unblockingWait.has(memberName) && !rt.closing && !host.isDisposed()) {
+    if (runtime.unblockingWait && !rt.closing && !host.isDisposed()) {
       rt.protocolSentSessions.add(sessionId);
       const settled = await rt.store.endTurn(memberName, {
         outcome: 'cancelled',
@@ -638,9 +548,8 @@ async function executeTurn(
     const releasedWakes = await settleFailed(host, rt, memberName, errorMessage(error), dispatched ? undefined : envelope);
     return { requeue: false, releasedWakes };
   } finally {
-    rt.waitingToolCalls.delete(memberName);
-    rt.turnNativeSubagentSpawns.delete(memberName);
-    rt.unblockingWait.delete(memberName);
+    runtime.endTurnTracking();
+    if (dispatched) await journal.finish(journalResult);
   }
 }
 

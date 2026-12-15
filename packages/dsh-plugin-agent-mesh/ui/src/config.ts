@@ -6,6 +6,7 @@ import type { AmNode, AmSwarmPermission } from './ui-types.js';
 import type { AmCapOption, AmCaps, AmConfigOptionEntry, AmEffortCaps, AmModeCaps, AmModelCaps } from './ui-models.js';
 import { h } from './runtime.js';
 import type { AcpPermissionPolicy, AdapterDetailView, ManagedAcpSession } from './contracts.js';
+import { tr } from './i18n/index.js';
 
 export function localizeOption(map: Record<string, string>, id: unknown, fallback?: string | null): string {
   const key = String(id || '');
@@ -170,7 +171,7 @@ export function extractCaps(
   if (effortCfg && effortCfgOptions.length > 0) {
     efforts = {
       configId: effortCfg.id,
-      label: effortCfg.name || '思考强度',
+      label: effortCfg.name || tr('chat.effortConfigFallback'),
       currentId: String(effortCfg.currentValue || ''),
       options: effortCfgOptions,
     };

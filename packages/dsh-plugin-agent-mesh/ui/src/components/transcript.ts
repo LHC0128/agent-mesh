@@ -17,6 +17,7 @@ import { AgentFace, AgentLogo } from '../marks.js';
 import { describeToolContent } from '../prompt.js';
 import type { AmNode } from '../ui-types.js';
 import { renderSystemAwareMarkdown, renderSystemAwareText } from './swarm-wrappers.js';
+import { tr } from '../i18n/index.js';
 
 export function PlanBlock(props: { entries?: AmPlanEntry[] }) {
   const entries = props.entries || [];
@@ -29,7 +30,7 @@ export function PlanBlock(props: { entries?: AmPlanEntry[] }) {
     h(
       'button',
       { type: 'button', className: 'am-plan-head', onClick: () => setOpen((value) => !value) },
-      h('span', null, `计划 ${done}/${entries.length}`),
+      h('span', null, tr('chat.planProgress', { done, total: entries.length })),
       h('span', null, open ? '▾' : '▸'),
     ),
     open
@@ -231,18 +232,18 @@ function describeLivePhase(turn: AmTurnView): string {
       : last?.kind === 'message'
         ? last.message
         : null;
-  if (!record) return '正在思考…';
+  if (!record) return tr('chat.thinking');
   if (record.role === 'assistant') {
-    return record.streaming ? '正在输出回复…' : '正在整理结果…';
+    return record.streaming ? tr('chat.streamingReply') : tr('chat.wrappingUp');
   }
   if (record.role === 'tool') {
     if (record.status === 'pending' || record.status === 'in_progress') {
-      return `正在执行 · ${clip(record.text, 40)}`;
+      return tr('chat.executing', { text: clip(record.text, 40) });
     }
-    return '正在处理结果…';
+    return tr('chat.processingResult');
   }
-  if (record.role === 'thought') return '正在思考…';
-  return '正在生成回复…';
+  if (record.role === 'thought') return tr('chat.thinking');
+  return tr('chat.generatingReply');
 }
 
 
@@ -324,16 +325,16 @@ function TurnCompletion(props: { summary: AmTurnSummary; durationMs?: number }) 
   const failed = props.summary.errored || props.summary.failed > 0;
   const parts: AmNode[] = [
     h('span', { className: 'am-turn-done-mark', 'aria-hidden': 'true' }, failed ? '!' : '✓'),
-    h('span', { className: 'am-turn-done-title' }, failed ? '执行失败' : '完成'),
+    h('span', { className: 'am-turn-done-title' }, failed ? tr('chat.runFailed') : tr('chat.runDone')),
   ];
   const append = (text: string): void => {
     parts.push(h('span', { className: 'am-turn-done-sep', 'aria-hidden': 'true' }, '·'));
     parts.push(h('span', null, text));
   };
-  if (props.durationMs && props.durationMs > 0) append(`用时 ${formatDuration(props.durationMs)}`);
-  if (props.summary.tools > 0) append(`工具 ${props.summary.tools} 次`);
-  if (props.summary.failed > 0) append(`${props.summary.failed} 项失败`);
-  if (props.summary.chars > 0) append(`回复 ${formatChars(props.summary.chars)} 字`);
+  if (props.durationMs && props.durationMs > 0) append(tr('chat.elapsed', { duration: formatDuration(props.durationMs) }));
+  if (props.summary.tools > 0) append(tr('chat.toolCount', { count: props.summary.tools }));
+  if (props.summary.failed > 0) append(tr('chat.failedCount', { count: props.summary.failed }));
+  if (props.summary.chars > 0) append(tr('chat.replyChars', { chars: formatChars(props.summary.chars) }));
   return h(
     'div',
     {
@@ -366,7 +367,7 @@ function TurnRunning(props: {
   }, [props.startedAt]);
   const liveMs = props.startedAt === undefined ? 0 : Math.max(0, Date.now() - props.startedAt);
   const waitingApproval = Boolean(props.waitingApproval);
-  const phase = props.phase || (waitingApproval ? '等待你的授权' : describeLivePhase(props.turn));
+  const phase = props.phase || (waitingApproval ? tr('chat.awaitingYourApproval') : describeLivePhase(props.turn));
   if (waitingApproval) {
     return h(
       'div',
@@ -565,8 +566,8 @@ export function TranscriptView(props: {
                       'data-adapter': seg.adapterId || '',
                       title:
                         seg.type === 'agent'
-                          ? `智能体：${seg.label}${seg.meta ? ` (${seg.meta})` : ''}`
-                          : `协同成员：@${seg.memberName || seg.label}`,
+                          ? tr('chat.agentSegmentTitle', { label: seg.label, meta: seg.meta ? ` (${seg.meta})` : '' })
+                          : tr('chat.memberSegmentTitle', { member: seg.memberName || seg.label }),
                     },
                     h(AgentLogo, { adapterId: seg.adapterId || 'dsh', size: 13 }),
                     h('span', null, seg.label),
@@ -598,10 +599,10 @@ export function TranscriptView(props: {
                 {
                   type: 'button',
                   className: 'am-msg-action-btn',
-                  title: '回退到此消息前并重新编辑',
+                  title: tr('chat.rewindTitle'),
                   onClick: () => props.onRewind?.(m),
                 },
-                '↺ 回退到此',
+                tr('chat.rewindHere'),
               ),
             )
           : null,
@@ -707,7 +708,7 @@ export function TranscriptView(props: {
               }
             },
           },
-          '↓ 回到底部',
+          tr('chat.backToBottom'),
         )
       : null,
   );
@@ -737,10 +738,10 @@ const ToolRowInner = function ToolRow(props: { message: AmChatMessage; detailed?
             {
               type: 'button',
               className: 'am-tool-toggle',
-              title: open ? '收起工具返回结果' : `展开工具返回结果：${detail.summary}`,
+              title: open ? tr('chat.collapseToolResult') : tr('chat.expandToolResult', { summary: detail.summary }),
               onClick: () => setOpen((value) => !value),
             },
-            open ? '收起结果' : detail.summary,
+            open ? tr('chat.collapseResult') : detail.summary,
           )
         : null,
     ),
@@ -809,22 +810,22 @@ export function ExecutionLog(props: AmExecutionLogProps) {
         className: 'am-exec-log-head',
         'aria-expanded': String(open),
         title: open
-          ? '收起执行日志'
-          : '展开执行日志，查看完整工具调用与思考记录（不影响 Agent 执行）',
+          ? tr('chat.collapseExecLog')
+          : tr('chat.expandExecLog'),
         onClick: () => setOpen((prev) => !prev),
       },
       h('span', { className: 'am-exec-log-caret' }, open ? '▾' : '▸'),
-      h('span', { className: 'am-exec-log-title' }, '执行日志'),
-      h('span', { className: 'am-exec-log-meta' }, `· ${count} 条`),
+      h('span', { className: 'am-exec-log-title' }, tr('chat.execLog')),
+      h('span', { className: 'am-exec-log-meta' }, tr('chat.execLogCount', { count })),
       failed > 0
         ? h(
             'span',
             {
               className: 'am-exec-log-alert',
               role: 'alert',
-              title: `${failed} 条工具调用失败，展开可查看错误详情`,
+              title: tr('chat.execLogFailedTitle', { failed }),
             },
-            `⚠ ${failed} 项失败`,
+            tr('chat.execLogFailed', { failed }),
           )
         : null,
       running
@@ -832,7 +833,7 @@ export function ExecutionLog(props: AmExecutionLogProps) {
             'span',
             { className: 'am-exec-log-running' },
             h('span', { className: 'am-typing-pulse' }),
-            '运行中',
+            tr('common.statusRunning'),
           )
         : null,
     ),

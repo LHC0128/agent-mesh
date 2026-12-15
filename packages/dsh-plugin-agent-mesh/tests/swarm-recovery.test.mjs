@@ -402,6 +402,53 @@ test('web API exposes read-only recovered swarms and their board with 200/400 st
   }
 });
 
+test('history HTTP: closed board stays read-only, hibernate and remount never start an agent', async () => {
+  const swarmDir = await createTempDir('mesh-history-');
+  const { server, ctx, disposers } = createFakeWebHost();
+  const service = apply(ctx, { configFile: null, swarmDir });
+  try {
+    const file = await writeSwarmFile(swarmDir, CLOSED_ID, {
+      title: 'finished', posts: ['first', 'second'], closed: true,
+    });
+    const saved = await fs.readFile(file, 'utf8');
+    await writeSwarmFile(swarmDir, INTERRUPTED_ID, { projectId: swarmDir, posts: ['resume me'] });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${server.address().port}/agent-mesh/api/swarms`;
+    const get = async (suffix, method = 'GET') => {
+      // State-changing requests must carry JSON even without a body (cross-site request defense).
+      const response = await fetch(`${base}/${suffix}`, { method, headers: { 'content-type': 'application/json' } });
+      const value = await response.json();
+      assert.equal(response.status, 200, JSON.stringify(value));
+      return value;
+    };
+    assert.equal((await get('history?limit=1')).total, 2);
+    assert.equal((await get('history?q=finished')).items[0].displayStatus, 'closed');
+    assert.equal((await get('history?projectId=other')).total, 0);
+    const page = await get(`${CLOSED_ID}/history?limit=1`);
+    assert.equal(page.hasMore, true);
+    assert.equal(page.messages[0].body, 'second');
+    assert.equal((await get(`${CLOSED_ID}/history?beforeSeq=2`)).messages[0].body, 'first');
+    assert.equal((await fetch(`${base}/history?offset=-1`)).status, 400);
+    assert.equal((await fetch(`${base}/not-an-id/history`)).status, 400);
+    assert.equal((await fetch(`${base}/${CLOSED_ID}/history/transcript?member=x&version=0`)).status, 400);
+    assert.equal(await fs.readFile(file, 'utf8'), saved);
+    const resume = `recovered/${INTERRUPTED_ID}/resume`;
+    await get(resume, 'POST');
+    assert.equal((await get('history')).total, 1);
+    assert.equal((await get(`${INTERRUPTED_ID}/hibernate`, 'POST')).hibernated, true);
+    assert.equal((await get(`${INTERRUPTED_ID}/history`)).displayStatus, 'sleeping');
+    assert.equal((await get('history')).total, 2);
+    await Promise.all([get(resume, 'POST'), get(resume, 'POST')]);
+    assert.equal((await (await fetch(base)).json()).swarms.length, 1);
+    assert.equal(service.listSessions().length, 0);
+  } finally {
+    for (const dispose of disposers) await dispose();
+    await service.dispose();
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(swarmDir, { recursive: true, force: true });
+  }
+});
+
 async function recoveryRace(t) {
   const swarmDir = await createTempDir('mesh-resume-race-');
   const service = new AgentMeshService({ configFile: null, customSpecs: {

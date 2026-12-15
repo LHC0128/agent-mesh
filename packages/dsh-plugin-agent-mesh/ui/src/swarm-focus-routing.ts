@@ -10,6 +10,7 @@
 import type { SwarmMemberRecord } from './contracts.js';
 import { parseMentionedMembers } from './components/editor.js';
 import { SWARM_COORDINATOR } from './swarm-shared.js';
+import { tr } from './i18n/index.js';
 
 export type SwarmFocusSendGate = 'ready' | 'queued' | 'blocked';
 export type SwarmFocusBlockReason = 'killed' | 'stopped' | 'proposed';
@@ -92,42 +93,43 @@ export function planFocusedSend(
   const primary = wakeable[0] || addressedMembers[0] || null;
   const targetText =
     mentions.includes('all')
-      ? '全部活跃成员'
+      ? tr('swarm.allActiveMembers')
       : mentions
           .map((name) => (name === SWARM_COORDINATOR ? '@coordinator' : `@${name}`))
-          .join('、');
+          .join(tr('common.listSeparator'));
 
   if (addressedMembers.length > 0 && wakeable.length === 0) {
     const blockedMember = addressedMembers.find((member) => blockReasonOf(member)) || primary;
     const reason = blockedMember ? blockReasonOf(blockedMember) : null;
     const label =
       reason === 'killed'
-        ? '已被终止'
+        ? tr('swarm.blockedKilled')
         : reason === 'stopped'
-          ? '已暂停（stopped）'
+          ? tr('swarm.blockedStopped')
           : reason === 'proposed'
-            ? '仍是待审批提案'
-            : '当前不可唤醒';
+            ? tr('swarm.blockedProposed')
+            : tr('swarm.blockedUnwakeable');
+    const subject = blockedMember ? addressed(blockedMember) : tr('swarm.blockedTargetFallback');
     return {
       mentions,
       gate: 'blocked',
       blockReason: reason,
       target: blockedMember,
-      hint: `${blockedMember ? addressed(blockedMember) : '该目标'} ${label}，消息无法送达。请点击「返回协调者」回到协调者会话，或显式 @ 其他活跃成员。`,
+      hint: tr('swarm.routeBlockedHint', { subject, label }),
       confirmation: '',
     };
   }
 
   const failed = addressedMembers.find((member) => member.state === 'failed') || null;
   if (failed) {
-    const reason = oneLine(failed.lastError, '原因未记录');
+    const reason = oneLine(failed.lastError, tr('swarm.reasonUnrecorded'));
     return {
       mentions,
       gate: 'ready',
       blockReason: null,
       target: failed,
-      hint: `${addressed(failed)} 上次回合失败：${reason}。继续发送将尝试唤醒该成员。`,
-      confirmation: `已发送至 ${targetText}，正在尝试唤醒 ${addressed(failed)}（上次失败：${reason}）。`,
+      hint: tr('swarm.routeFailedHint', { member: addressed(failed), reason }),
+      confirmation: tr('swarm.routeFailedConfirm', { target: targetText, member: addressed(failed), reason }),
     };
   }
 
@@ -141,8 +143,8 @@ export function planFocusedSend(
       gate: 'queued',
       blockReason: null,
       target: primary,
-      hint: `${addressed(primary)} 正在执行本轮任务：消息已入队，将在本轮结束后自动送达。`,
-      confirmation: `已发送至 ${addressed(primary)}；消息已入队，将在本轮结束后自动送达。`,
+      hint: tr('swarm.routeBusyHint', { member: addressed(primary) }),
+      confirmation: tr('swarm.routeBusyConfirm', { member: addressed(primary) }),
     };
   }
 
@@ -151,7 +153,7 @@ export function planFocusedSend(
     gate: 'ready',
     blockReason: null,
     target: primary,
-    hint: `发送后将经留言板定向唤醒 ${targetText}。`,
-    confirmation: `已发送至 ${targetText}。`,
+    hint: tr('swarm.routeWakeHint', { target: targetText }),
+    confirmation: tr('swarm.routeSentConfirm', { target: targetText }),
   };
 }

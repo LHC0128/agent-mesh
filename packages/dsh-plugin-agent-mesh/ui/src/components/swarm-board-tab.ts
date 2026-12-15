@@ -5,6 +5,34 @@ import { StatusPill } from './common.js';
 import { getMarkdown } from '../markdown.js';
 import { BoardAgentCapsule, POST_KIND_LABELS, SWARM_COORDINATOR } from './board.js';
 import type { SwarmBoardTabProps } from '../swarm-pane-types.js';
+import type { SwarmBoardMessage, SwarmSkippedWake } from '../contracts.js';
+import { tr } from '../i18n/index.js';
+
+const SKIP_WAKE_LABELS: Record<string, string> = {
+  get killed() { return tr('swarm.skipKilled'); },
+  get edge_paused() { return tr('swarm.skipEdgePaused'); },
+  get rate_limited() { return tr('swarm.skipRateLimited'); },
+  get epoch_budget() { return tr('swarm.skipEpochBudget'); },
+  get pair_hard_cap() { return tr('swarm.skipPairHardCap'); },
+  get text_only_hard_pause() { return tr('swarm.skipTextOnlyPause'); },
+  get review_round_cap() { return tr('swarm.skipReviewRoundCap'); },
+  get join_barrier() { return tr('swarm.skipJoinBarrier'); },
+  get proposed() { return tr('swarm.skipProposed'); },
+};
+
+function isDeliveryFailureReason(reason: SwarmSkippedWake['reason']): boolean {
+  return reason !== 'join_barrier' && reason !== 'proposed' && reason !== 'non_waking_kind';
+}
+
+function deliveryIssues(post: SwarmBoardMessage): {
+  skipped: SwarmSkippedWake[];
+  hasDeliveryFailure: boolean;
+} {
+  const skipped = (post.skippedWakes || []).filter((item) => item.reason !== 'non_waking_kind');
+  const hasDeliveryFailure =
+    Boolean(post.reviewUndelivered) || skipped.some((item) => isDeliveryFailureReason(item.reason));
+  return { skipped, hasDeliveryFailure };
+}
 
 export function SwarmBoardTab(props: SwarmBoardTabProps) {
   const {
@@ -23,30 +51,41 @@ export function SwarmBoardTab(props: SwarmBoardTabProps) {
     setPostTarget,
     pending,
     sendPost,
+    replaySeq = null,
+    setReplaySeq,
+    allBoardPosts,
   } = props;
-const filteredPosts = (detail.board || []).filter((post) => {
-  if (boardFilter === 'attention') {
-    const important =
-      post.priority === 'urgent' ||
-      post.kind === 'blocker' ||
-      post.kind === 'question' ||
-      post.kind === 'review_request';
-    if (!important) return false;
-  }
-  if (boardMember) {
-    const hit =
-      post.sender === boardMember ||
-      (post.mentions || []).includes(boardMember) ||
-      (post.mentions || []).includes('all');
-    if (!hit) return false;
-  }
-  if (boardQuery.trim()) {
-    const q = boardQuery.trim().toLowerCase();
-    const hay = `#${post.seq} ${post.sender || ''} ${(post.mentions || []).join(' ')} ${post.kind} ${post.body}`.toLowerCase();
-    if (!hay.includes(q)) return false;
-  }
-  return true;
-});
+
+  const timelinePosts = allBoardPosts ?? detail.board ?? [];
+  const minSeq = timelinePosts[0]?.seq ?? 0;
+  const maxSeq = timelinePosts[timelinePosts.length - 1]?.seq ?? 0;
+  const showTimeline = Boolean(setReplaySeq && timelinePosts.length >= 2 && maxSeq > minSeq);
+
+  const filteredPosts = (detail.board || []).filter((post) => {
+    if (boardFilter === 'attention') {
+      const { hasDeliveryFailure } = deliveryIssues(post);
+      const important =
+        post.priority === 'urgent' ||
+        post.kind === 'blocker' ||
+        post.kind === 'question' ||
+        post.kind === 'review_request' ||
+        hasDeliveryFailure;
+      if (!important) return false;
+    }
+    if (boardMember) {
+      const hit =
+        post.sender === boardMember ||
+        (post.mentions || []).includes(boardMember) ||
+        (post.mentions || []).includes('all');
+      if (!hit) return false;
+    }
+    if (boardQuery.trim()) {
+      const q = boardQuery.trim().toLowerCase();
+      const hay = `#${post.seq} ${post.sender || ''} ${(post.mentions || []).join(' ')} ${post.kind} ${post.body}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
 
   return h(
     'div',
@@ -62,7 +101,7 @@ const filteredPosts = (detail.board || []).filter((post) => {
           'data-on': String(boardFilter === 'all'),
           onClick: () => setBoardFilter('all'),
         },
-        '全部',
+        tr('swarm.filterAll'),
       ),
       h(
         'button',
@@ -72,7 +111,7 @@ const filteredPosts = (detail.board || []).filter((post) => {
           'data-on': String(boardFilter === 'attention'),
           onClick: () => setBoardFilter('attention'),
         },
-        '需关注',
+        tr('swarm.filterAttention'),
       ),
       boardMember
         ? (() => {
@@ -99,17 +138,55 @@ const filteredPosts = (detail.board || []).filter((post) => {
         className: 'am-input',
         style: { flex: '1', minWidth: '110px', height: '24px' },
         value: boardQuery,
-        placeholder: '搜索留言…',
+        placeholder: tr('swarm.searchPostsPlaceholder'),
         onChange: (e) => setBoardQuery(e.target.value),
       }),
     ),
+    showTimeline
+      ? h(
+          'div',
+          { className: 'am-timeline-bar', 'data-role': 'timeline-scrubber' },
+          h(
+            'span',
+            { className: 'am-timeline-label' },
+            replaySeq === null ? tr('swarm.replayLive') : tr('swarm.replayPosition', { seq: replaySeq, max: maxSeq }),
+          ),
+          h('input', {
+            type: 'range',
+            className: 'am-timeline-range',
+            min: minSeq,
+            max: maxSeq,
+            step: 1,
+            value: replaySeq ?? maxSeq,
+            'aria-label': tr('swarm.replayAria'),
+            onChange: (e) => {
+              const next = Number(e.target.value);
+              if (!Number.isFinite(next)) return;
+              setReplaySeq?.(next >= maxSeq ? null : next);
+            },
+          }),
+          replaySeq !== null
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'am-btn tiny',
+                  'data-action': 'exit-replay',
+                  onClick: () => setReplaySeq?.(null),
+                },
+                tr('swarm.backToLive'),
+              )
+            : null,
+        )
+      : null,
     filteredPosts.length === 0
-      ? h('div', { className: 'am-empty-card' }, '没有匹配的留言。')
+      ? h('div', { className: 'am-empty-card' }, tr('swarm.noMatchingPosts'))
       : h(
           'div',
           { className: 'am-swarm-board' },
           ...filteredPosts.map((post) => {
             const senderMember = post.sender ? memberByName.get(post.sender) : null;
+            const { skipped, hasDeliveryFailure } = deliveryIssues(post);
             return h(
               'div',
               {
@@ -117,6 +194,7 @@ const filteredPosts = (detail.board || []).filter((post) => {
                 className: 'am-post',
                 'data-kind': post.kind || '',
                 'data-urgent': String(post.priority === 'urgent'),
+                'data-undelivered': String(hasDeliveryFailure),
               },
               h(
                 'div',
@@ -145,9 +223,35 @@ const filteredPosts = (detail.board || []).filter((post) => {
                     { className: 'am-post-kind', 'data-kind': post.kind || '' },
                     POST_KIND_LABELS[post.kind] || post.kind,
                   ),
-                  post.priority === 'urgent' ? h(StatusPill, { tone: 'err', label: '紧急' }) : null,
+                  post.priority === 'urgent' ? h(StatusPill, { tone: 'err', label: tr('swarm.urgent') }) : null,
                 ),
               ),
+              post.reviewUndelivered || skipped.length > 0
+                ? h(
+                    'div',
+                    { className: 'am-post-delivery' },
+                    post.reviewUndelivered
+                      ? h(
+                          'span',
+                          { className: 'am-delivery-pill', 'data-tone': 'err' },
+                          tr('swarm.reviewUndelivered'),
+                        )
+                      : null,
+                    ...skipped.map((item) => {
+                      const failed = isDeliveryFailureReason(item.reason);
+                      const reasonLabel = SKIP_WAKE_LABELS[item.reason] || item.reason;
+                      return h(
+                        'span',
+                        {
+                          key: `${item.memberName}:${item.reason}`,
+                          className: 'am-delivery-pill',
+                          'data-tone': failed ? 'err' : 'warn',
+                        },
+                        `${failed ? tr('swarm.undelivered') : tr('swarm.deferred')} @${item.memberName} · ${reasonLabel}`,
+                      );
+                    }),
+                  )
+                : null,
               h('div', { className: 'am-post-body' }, h(getMarkdown(), { text: post.body })),
             );
           }),
@@ -173,7 +277,7 @@ const filteredPosts = (detail.board || []).filter((post) => {
         className: 'am-input',
         style: { flex: '1', minWidth: '80px', height: '28px' },
         value: postText,
-        placeholder: '发消息到看板（支持 @成员名）…',
+        placeholder: tr('swarm.boardComposerPlaceholder'),
         onChange: (e) => setPostText(e.target.value),
         onKeyDown: (e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent?.isComposing) {
@@ -190,7 +294,7 @@ const filteredPosts = (detail.board || []).filter((post) => {
           disabled: Boolean(pending) || !postText.trim(),
           onClick: () => void sendPost(),
         },
-        '发送',
+        tr('common.send'),
       ),
     ),
   );

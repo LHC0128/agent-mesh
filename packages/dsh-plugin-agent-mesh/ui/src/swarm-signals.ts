@@ -5,6 +5,7 @@
 import { SWARM_COORDINATOR } from './swarm-shared.js';
 import type { AmMemberSignals, AmTopoEdge, MeshStore } from './ui-types.js';
 import type { SwarmDetailView, SwarmMemberRecord } from './contracts.js';
+import { tr } from './i18n/index.js';
 
 export function memberSignals(
   member: SwarmMemberRecord,
@@ -34,8 +35,8 @@ export function memberSignals(
   return {
     doing: activity?.lastTool?.title || '',
     plan: planEntry?.content || '',
-    blocked: approval ? `等待审批：${approval.title}` : asksCoordinator ? '等协调者回复' : '',
-    waitingFor: lastUndelivered ? lastUndelivered.sender || '你' : '',
+    blocked: approval ? tr('swarm.signalAwaitingApproval', { title: approval.title }) : asksCoordinator ? tr('swarm.signalAwaitingCoordinator') : '',
+    waitingFor: lastUndelivered ? lastUndelivered.sender || tr('swarm.senderYou') : '',
   };
 }
 
@@ -44,6 +45,19 @@ export function directedEdges(detail: SwarmDetailView): AmTopoEdge[] {
   const members = new Map<string, SwarmMemberRecord>(
     (detail.members || []).map((member) => [member.name, member] as const),
   );
+  const latestPairs = new Set<string>();
+  for (let index = board.length - 1; index >= 0; index -= 1) {
+    const post = board[index];
+    if (!post.sender) continue;
+    const targets = (post.mentions || []).filter(
+      (name) => name && name !== 'all' && name !== post.sender && members.has(name),
+    );
+    if (targets.length === 0) continue;
+    for (const target of targets) {
+      latestPairs.add([post.sender, target].sort().join('|'));
+    }
+    break;
+  }
   const result: AmTopoEdge[] = [];
   for (const edge of detail.edges || []) {
     const [a, b] = String(edge.pairKey || '').split('|');
@@ -72,6 +86,7 @@ export function directedEdges(detail: SwarmDetailView): AmTopoEdge[] {
       hops: edge.totalHops || 0,
       paused: Boolean(edge.paused),
       pauseReason: edge.pauseReason || '',
+      latest: latestPairs.has(edge.pairKey),
     });
   }
   return result;

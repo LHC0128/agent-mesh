@@ -8,6 +8,7 @@ import { SwarmProposalCard } from './swarm-proposal-card.js';
 import { StatusPill } from './common.js';
 import { depthLabel } from '../swarm-shared.js';
 import type { SwarmMembersTabProps } from '../swarm-pane-types.js';
+import { tr } from '../i18n/index.js';
 
 export function SwarmMembersTab(props: SwarmMembersTabProps) {
   const {
@@ -71,7 +72,7 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
     h(
       'div',
       { className: 'am-head-row' },
-      h('span', { className: 'am-notice' }, `共 ${orderedMembers.length} 个成员（含分发的子 Agent）`),
+      h('span', { className: 'am-notice' }, tr('swarm.memberTotal', { count: orderedMembers.length })),
       h(
         'button',
         {
@@ -79,7 +80,7 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
           className: 'am-btn tiny primary',
           onClick: () => setAddOpen((v) => !v),
         },
-        addOpen ? '收起表单' : '＋ 派发新成员',
+        addOpen ? tr('swarm.collapseForm') : tr('swarm.dispatchNewMember'),
       ),
     ),
     proposedMembers.length + parkedMembers.length > 0
@@ -92,7 +93,7 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
             h(
               'span',
               { className: 'am-topo-label' },
-              `待审提案 ${proposedMembers.length} · 已停驻 ${parkedMembers.length}`,
+              tr('swarm.proposedParkedSummary', { proposed: proposedMembers.length, parked: parkedMembers.length }),
             ),
             h(
               'div',
@@ -106,7 +107,7 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
                       disabled: Boolean(pending),
                       onClick: () => proposals.approve(undefined, 'start'),
                     },
-                    '批准并启动',
+                    tr('swarm.approveAndStart'),
                   )
                 : null,
               proposedMembers.length > 0
@@ -118,7 +119,7 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
                       disabled: Boolean(pending),
                       onClick: () => proposals.approve(undefined, 'waiting'),
                     },
-                    '仅创建停驻',
+                    tr('swarm.createParkedOnly'),
                   )
                 : null,
               proposedMembers.length > 0
@@ -130,7 +131,7 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
                       disabled: Boolean(pending),
                       onClick: () => proposals.discard(undefined),
                     },
-                    '驳回并反馈',
+                    tr('swarm.rejectWithFeedback'),
                   )
                 : null,
             ),
@@ -155,7 +156,7 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
                 { className: 'am-row-title' },
                 `@${member.name}`,
                 h(StatusPill, { status: 'waiting' }),
-                h('span', { className: 'am-dim' }, '已批准 · 停驻中（无会话）'),
+                h('span', { className: 'am-dim' }, tr('swarm.approvedParked')),
               ),
               h('div', { className: 'am-proposal-brief' }, member.brief || ''),
               h(
@@ -169,7 +170,7 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
                     disabled: Boolean(pending),
                     onClick: () => proposals.startParked(member.name),
                   },
-                  '启动',
+                  tr('swarm.start'),
                 ),
                 h(
                   'button',
@@ -179,7 +180,7 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
                     disabled: Boolean(pending),
                     onClick: () => proposals.discard([member.name]),
                   },
-                  '驳回',
+                  tr('swarm.reject'),
                 ),
               ),
             ),
@@ -216,18 +217,18 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
             h(
               'label',
               { className: 'am-field' },
-              '成员名（可选）',
+              tr('swarm.memberNameOptional'),
               h('input', {
                 className: 'am-input',
                 value: newName,
-                placeholder: '如 frontend / reviewer',
+                placeholder: tr('swarm.memberNamePlaceholder'),
                 onChange: (e) => setNewName(e.target.value),
               }),
             ),
             h(
               'label',
               { className: 'am-field' },
-              '模型',
+              tr('chat.model'),
               addCaps.models && addCaps.models.options.length > 0
                 ? h(
                     'select',
@@ -236,20 +237,20 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
                       value: newModel,
                       onChange: (e) => setNewModel(e.target.value),
                     },
-                    h('option', { value: '' }, '跟随默认模型'),
+                    h('option', { value: '' }, tr('swarm.followDefaultModel')),
                     ...renderSelectOptions(addCaps.models.options),
                   )
                 : h('input', {
                     className: 'am-input',
                     value: newModel,
-                    placeholder: '留空用默认',
+                    placeholder: tr('swarm.leaveEmptyDefault'),
                     onChange: (e) => setNewModel(e.target.value),
                   }),
             ),
             h(
               'label',
               { className: 'am-field' },
-              '推理强度',
+              tr('swarm.reasoningEffort'),
               addCaps.efforts && addCaps.efforts.options.length > 0
                 ? h(
                     'select',
@@ -258,7 +259,7 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
                       value: newEffort,
                       onChange: (e) => setNewEffort(e.target.value),
                     },
-                    h('option', { value: '' }, '跟随默认'),
+                    h('option', { value: '' }, tr('swarm.followDefault')),
                     ...addCaps.efforts.options.map((o) =>
                       h('option', { key: o.id, value: o.id }, localizeOption(EFFORT_LABELS, o.id, o.label)),
                     ),
@@ -267,13 +268,13 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
                     className: 'am-input',
                     value: newEffort,
                     disabled: true,
-                    placeholder: '该 CLI 未提供',
+                    placeholder: tr('swarm.cliNotProvided'),
                   }),
             ),
             h(
               'label',
               { className: 'am-field' },
-              '权限',
+              tr('swarm.permission'),
               h(
                 'select',
                 {
@@ -281,14 +282,14 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
                   value: newPerm,
                   onChange: (e) => setNewPerm(e.target.value),
                 },
-                h('option', { value: 'workspace_full' }, '完全访问权限'),
-                h('option', { value: 'read_only' }, '仅只读'),
+                h('option', { value: 'workspace_full' }, tr('common.modeFullAccess')),
+                h('option', { value: 'read_only' }, tr('common.policyReadOnlyShort')),
               ),
             ),
             h(
               'label',
               { className: 'am-field' },
-              '工作区',
+              tr('swarm.workspace'),
               h(
                 'select',
                 {
@@ -296,21 +297,21 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
                   value: newWs,
                   onChange: (e) => setNewWs(e.target.value),
                 },
-                h('option', { value: 'worktree' }, '独立工作树'),
-                h('option', { value: 'inherit' }, '当前目录'),
+                h('option', { value: 'worktree' }, tr('chat.wsIsolatedTitle')),
+                h('option', { value: 'inherit' }, tr('chat.wsInheritTitle')),
               ),
             ),
             h(
               'label',
               { className: 'am-field' },
-              '上级节点',
+              tr('swarm.parentNode'),
               h(
                 'select',
                 {
                   className: 'am-select',
                   'data-role': 'spawn-parent',
                   value: effectiveParent,
-                  title: '新成员挂在该节点下（depth < 2 才能继续分发子节点）',
+                  title: tr('swarm.parentNodeTitle'),
                   onChange: (e) => setNewParent?.(e.target.value),
                 },
                 ...(parentCandidates.some((member) => member.name === 'coordinator')
@@ -318,7 +319,7 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
                       h(
                         'option',
                         { key: 'coordinator', value: 'coordinator' },
-                        '@coordinator · 协调者',
+                        tr('swarm.coordinatorOption'),
                       ),
                     ]
                   : []),
@@ -337,12 +338,12 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
           h(
             'label',
             { className: 'am-field' },
-            '任务说明',
+            tr('swarm.taskDescription'),
             h('textarea', {
               className: 'am-input am-swarm-goal',
               rows: 2,
               value: newBrief,
-              placeholder: '交代该成员负责的具体任务与完成标准…',
+              placeholder: tr('swarm.taskDescriptionPlaceholder'),
               onChange: (e) => setNewBrief(e.target.value),
             }),
           ),
@@ -357,15 +358,15 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
                 disabled: Boolean(pending) || !effectiveAddAdapterId || !newBrief.trim(),
                 title:
                   proposals.autonomyMode === 'autonomous'
-                    ? '立即创建会话并开工'
-                    : '受控自主度下只落成待审灰卡，不创建会话或工作树',
+                    ? tr('swarm.dispatchNowHint')
+                    : tr('swarm.dispatchSupervisedHint'),
                 onClick: () => void spawnNewMember(),
               },
-              pending === '派发成员'
-                ? '派发中…'
+              pending === tr('swarm.dispatchMember')
+                ? tr('swarm.dispatching')
                 : proposals.autonomyMode === 'autonomous'
-                  ? '立即派发'
-                  : '提交草案',
+                  ? tr('swarm.dispatchNow')
+                  : tr('swarm.submitDraft'),
             ),
           ),
         )
@@ -403,11 +404,11 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
           h(
             'div',
             { className: 'am-head-row' },
-            h('span', { className: 'am-notice' }, `@${diffState.member} 工作树 Diff`),
+            h('span', { className: 'am-notice' }, tr('swarm.worktreeDiffTitle', { member: diffState.member })),
             h(
               'button',
               { type: 'button', className: 'am-btn tiny', onClick: () => setDiffState({ member: '', text: '' }) },
-              '收起',
+              tr('common.collapse'),
             ),
           ),
           h('pre', { className: 'am-diff-box' }, diffState.text),

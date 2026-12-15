@@ -689,4 +689,38 @@ describe('swarm store file versions', () => {
 
     await assert.rejects(() => SwarmStore.open({ filePath }), /Unsupported swarm file version: 99/);
   });
+
+  it('persists notable skippedWakes on board messages while omitting non_waking_kind', async () => {
+    const { store, filePath } = await makeStore();
+    await store.spawnMember({
+      caller: SWARM_COORDINATOR_NAME, name: 'w1', brief: 'work', adapterId: 'qoder', permission: 'read_only',
+    });
+    await store.spawnMember({
+      caller: SWARM_COORDINATOR_NAME, name: 'w2', brief: 'work2', adapterId: 'qoder', permission: 'read_only',
+    });
+    await store.killMember('w1');
+
+    const failedPost = await store.post({
+      caller: SWARM_COORDINATOR_NAME,
+      kind: 'directive',
+      body: 'ping @w1',
+      mentions: ['w1'],
+    });
+    assert.deepEqual(failedPost.message.skippedWakes, [{ memberName: 'w1', reason: 'killed' }]);
+
+    const ackPost = await store.post({
+      caller: SWARM_COORDINATOR_NAME,
+      kind: 'ack',
+      body: 'noted',
+      mentions: ['w2'],
+    });
+    assert.equal(ackPost.message.skippedWakes, undefined);
+
+    const reopened = await SwarmStore.open({ filePath });
+    const messages = reopened.readBoard();
+    const persisted = messages.find((m) => m.seq === failedPost.message.seq);
+    assert.deepEqual(persisted?.skippedWakes, [{ memberName: 'w1', reason: 'killed' }]);
+    const persistedAck = messages.find((m) => m.seq === ackPost.message.seq);
+    assert.equal(persistedAck?.skippedWakes, undefined);
+  });
 });

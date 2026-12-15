@@ -142,7 +142,7 @@ export function toInboxSwarmSource(rt: SwarmRuntime): SwarmInboxSwarmSource {
     members: rt.store.listMembers(),
     board: readInboxBoard(rt),
     gates: rt.gates,
-    memberSessions: rt.memberSessions,
+    memberSessions: rt.members.sessions,
   };
 }
 

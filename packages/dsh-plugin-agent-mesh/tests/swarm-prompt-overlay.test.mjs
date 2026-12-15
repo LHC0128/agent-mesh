@@ -456,7 +456,9 @@ test('initialization never copies built-in templates into user or project direct
   const harness = await createHarness();
   try {
     assert.equal(await pathExists(path.join(harness.configDir, 'prompts')), false);
-    assert.equal(await pathExists(path.join(harness.repo, '.agent-mesh')), false);
+    // Only the template layer is asserted: `.agent-mesh/swarm/<id>.md` is the live board, written
+    // by design 50ms after start, so asserting the whole directory raced under a loaded machine.
+    assert.equal(await pathExists(path.join(harness.repo, '.agent-mesh', 'prompts')), false);
   } finally {
     await harness.dispose();
   }

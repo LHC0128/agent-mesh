@@ -4,6 +4,8 @@ import { SessionLifecycle } from '../dist/session-lifecycle.js';
 import { permitsQoderRequest, permitsSwarmCall, qoderToolView } from '../dist/swarm-permissions.js';
 import { createSwarmMcpServerEntry, visibleTools } from '../dist/swarm-mcp-gateway.js';
 import { buildTurnPrompt } from '../dist/swarm-prompt.js';
+import { MemberTable } from '../dist/swarm-member-phase.js';
+import { SwarmTokenRegistry } from '../dist/swarm-tokens.js';
 
 
 test('read-only Qoder discovery and reminders agree, without changing full-access clients', () => {
@@ -31,20 +33,23 @@ test('read-only Qoder discovery and reminders agree, without changing full-acces
 });
 
 function fixture() {
-  const token = 'fixture-connection-token';
-  const server = createSwarmMcpServerEntry({ token, baseUrl: 'http://localhost', adapterId: 'qoder' });
   const session = { id: 'managed', adapterId: 'qoder', acpSessionId: 'native', metadata: { permissionPolicy: 'read_only' } };
+  const tokens = new SwarmTokenRegistry();
+  const token = tokens.issue({ swarmId: 'swarm1', memberName: 'a' });
+  tokens.bindSession(session.id, token);
+  const server = createSwarmMcpServerEntry({ token, baseUrl: 'http://localhost', adapterId: 'qoder' });
   const member = { adapterId: 'qoder', role: 'coordinator', permission: 'read_only', depth: 0, state: 'working', sessionId: session.id };
   const swarm = { status: 'active', permissionCeiling: 'read_only', allowedAdapters: ['qoder'] };
-  const record = { sessionId: session.id, swarmId: 'swarm1', memberName: 'a' };
+  const members = new MemberTable();
+  members.bindSession('a', session.id);
+  members.ensure('a').claim();
   const runtime = {
-    tokens: new Set([token]), inFlight: new Set(['a']), memberSessions: new Map([['a', session.id]]),
+    id: 'swarm1', members,
     store: { getMember: () => member, readSwarmRecord: () => swarm },
   };
   const host = {
     isDisposed: () => false, service: { getSession: () => ({ session }) },
-    tokens: new Map([[token, record]]), sessionTokens: new Map([[session.id, token]]),
-    runtimes: new Map([[record.swarmId, runtime]]),
+    tokens, runtimes: new Map([[runtime.id, runtime]]),
   };
   const provider = { permitsReadOnlyCall: (id, request) => permitsQoderRequest(host, id, request) };
   const lifecycle = new SessionLifecycle({ sessionMcpProviders: new Set([provider]) });
@@ -106,15 +111,15 @@ test('read-only Qoder cannot delegate writes, change preferences or use a stale 
   assert.equal((await decide(request('swarm_post', { kind: 'result', review_action: 'pass' }))).outcome.optionId, 'once');
   assert.equal((await decide(request('swarm_post', { kind: 'directive' }))).outcome.optionId, 'deny');
   assert.equal((await decide(request('swarm_update_goal'))).outcome.optionId, 'deny');
-  runtime.memberSessions.set('a', 'replacement');
+  runtime.members.bindSession('a', 'replacement');
   assert.equal((await decide(request())).outcome.optionId, 'deny');
-  runtime.memberSessions.set('a', member.sessionId);
-  runtime.inFlight.clear();
+  runtime.members.bindSession('a', member.sessionId);
+  runtime.members.ensure('a').release();
   assert.equal((await decide(request())).outcome.optionId, 'deny');
-  runtime.inFlight.add('a');
+  runtime.members.ensure('a').claim();
   runtime.closing = true;
   assert.equal((await decide(request())).outcome.optionId, 'deny');
   runtime.closing = false;
-  host.tokens.delete(token);
+  host.tokens.revoke(token);
   assert.equal((await decide(request())).outcome.optionId, 'deny');
 });

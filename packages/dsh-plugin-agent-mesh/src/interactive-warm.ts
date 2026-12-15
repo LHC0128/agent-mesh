@@ -101,6 +101,21 @@ export class InteractiveWarmCoordinator {
       (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity));
   }
 
+  /**
+   * Evicts the oldest idle interactive warm slot (optionally matching `adapterId`) so explicit
+   * or Swarm prewarming can reclaim pool capacity without waiting for the retention timer.
+   */
+  evictIdle(filter?: { adapterId?: string }): boolean {
+    const victim = this.ranked().find(
+      (slot) =>
+        slot.entry?.state === 'idle' &&
+        (filter?.adapterId === undefined || slot.adapter === filter.adapterId),
+    );
+    if (!victim) return false;
+    this.retire(victim);
+    return true;
+  }
+
   async reconcile(): Promise<void> {
     for (const slot of [...this.slots.values()]) {
       if (!this.deps.isAdapterEnabled(slot.adapter)) this.retire(slot);

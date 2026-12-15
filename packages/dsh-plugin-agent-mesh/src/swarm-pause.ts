@@ -21,20 +21,11 @@ function requirePausableRuntime(host: SwarmHost, swarmId: string): SwarmRuntime 
   return rt;
 }
 
-/** Clears one member's pending wake timer; returns true when a timer was actually removed. */
-function clearMemberWake(host: SwarmHost, rt: SwarmRuntime, memberName: string): boolean {
-  const entry = rt.timers.get(memberName);
-  if (!entry) return false;
-  clearTimeout(entry.timer);
-  rt.timers.delete(memberName);
-  host.notifyIdleChanged();
-  return true;
-}
-
 /**
  * Pauses one worker/helper. Ordering is the whole point: cancel the running turn and wait for it
  * to settle *before* the state flips, because `endTurn` of a cancelled turn recomputes
- * queued/waiting and would otherwise overwrite the stop (and re-arm a wake).
+ * queued/waiting and would otherwise overwrite the stop (and re-arm a wake). A second click while
+ * the pause is in flight joins it.
  */
 export async function pauseMember(
   host: SwarmHost,
@@ -44,34 +35,39 @@ export async function pauseMember(
   const rt = requirePausableRuntime(host, swarmId);
   const member = rt.store.getMember(memberName);
   assertControllable(member, 'paused');
+  const inFlight = rt.members.peek(memberName)?.pauseOp;
+  if (inFlight) return inFlight;
   if (member.state === 'stopped') {
     return { swarmId: rt.id, member, cancelledTurn: false, wakeScheduled: false };
   }
-  if (member.state === 'spawning' || rt.coldStarts?.has(memberName)) {
+  const runtime = rt.members.ensure(memberName);
+  if (member.state === 'spawning' || runtime.phase === 'starting' || runtime.coldStart) {
     throw new SwarmError(
       'STATE_CONFLICT',
       `Member "${memberName}" is still starting its ACP session; pause it once it is ready.`,
     );
   }
 
-  // Freeze this member synchronously: a wake timer that fires from here on must not start a turn
-  // between the cancel and the state write.
-  rt.pausingMembers.add(memberName);
-  const cancelledTurn = rt.inFlight.has(memberName);
-  try {
-    clearMemberWake(host, rt, memberName);
-    // Cancels the in-flight ACP turn (if any) and waits for its turn promise to settle.
-    await host.waitForMemberIdle(rt, memberName);
-    // A requeue from the cancelled turn may have re-armed a timer while we were waiting.
-    clearMemberWake(host, rt, memberName);
-    const paused = await rt.store.pauseMember(memberName);
-    emitMember(host, rt, paused);
-    return { swarmId: rt.id, member: paused, cancelledTurn, wakeScheduled: false };
-  } finally {
-    rt.pausingMembers.delete(memberName);
-    scheduleBoardRefresh(host, rt);
-    host.notifyIdleChanged();
-  }
+  // Freeze this member synchronously: from here on no wake can be armed and no turn claimed, so
+  // nothing can start between the cancel and the state write. A pending wake timer is dropped.
+  const cancelledTurn = runtime.inTurn;
+  if (runtime.beginPause()) host.notifyIdleChanged();
+  const run = (async (): Promise<SwarmPauseResult> => {
+    try {
+      // Cancels the in-flight ACP turn (if any) and waits for its turn promise to settle.
+      await host.waitForMemberIdle(rt, memberName);
+      const paused = await rt.store.pauseMember(memberName);
+      emitMember(host, rt, paused);
+      return { swarmId: rt.id, member: paused, cancelledTurn, wakeScheduled: false };
+    } finally {
+      runtime.pauseOp = null;
+      runtime.endPause();
+      scheduleBoardRefresh(host, rt);
+      host.notifyIdleChanged();
+    }
+  })();
+  runtime.pauseOp = run;
+  return run;
 }
 
 /**
@@ -92,10 +88,11 @@ export async function resumeMember(
 ): Promise<SwarmPauseResult> {
   const rt = requirePausableRuntime(host, swarmId);
   const member = rt.store.getMember(memberName);
+  const runtime = rt.members.peek(memberName);
   if (
     rt.coldResumedAt &&
-    rt.coldResumedMembers?.has(memberName) &&
-    (rt.coldStarts?.has(memberName) || (!member.sessionId && !rt.memberSessions.has(memberName)))
+    runtime?.recovered &&
+    (runtime.coldStart || (!member.sessionId && !rt.members.sessionOf(memberName)))
   ) {
     return resumeColdResumedMember(host, rt, memberName);
   }

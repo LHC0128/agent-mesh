@@ -1,0 +1,349 @@
+import { SwarmError } from '@agent-mesh/swarm';
+
+import type { SwarmToolView } from './swarm-permissions.js';
+import type {
+  SwarmColdMemberResumeResult,
+  SwarmPauseResult,
+  SwarmWorktreeHealth,
+} from './swarm-types.js';
+
+/**
+ * Host-side runtime state of one swarm member (never persisted). The persisted `member.state`
+ * belongs to the board kernel; this phase only says what the host is doing with the member right
+ * now, and it changes exclusively through `MEMBER_PHASE_TRANSITIONS`:
+ *
+ * - `idle`: nothing in flight (the member may or may not have a bound ACP session).
+ * - `scheduled`: one wake timer is armed; it fires into `idle` and the turn claims right after.
+ * - `working`: a turn is claimed, from `beginTurn` until the kernel settled it.
+ * - `starting`: an ACP session is being created/bound (spawn, approve-start, cold start).
+ * - `pausing`: an operator pause is in flight and no turn is running.
+ * - `draining`: an operator pause is in flight and the cancelled turn has not settled yet.
+ *
+ * Wakes and claims are frozen in `starting`, `pausing` and `draining`.
+ */
+export type MemberPhase = 'idle' | 'scheduled' | 'working' | 'starting' | 'pausing' | 'draining';
+
+export type MemberPhaseEvent =
+  | 'arm'
+  | 'fire'
+  | 'disarm'
+  | 'claim'
+  | 'release'
+  | 'beginStart'
+  | 'endStart'
+  | 'beginPause'
+  | 'endPause';
+
+export const MEMBER_PHASE_TRANSITIONS: Readonly<
+  Record<MemberPhase, Readonly<Partial<Record<MemberPhaseEvent, MemberPhase>>>>
+> = {
+  idle: { arm: 'scheduled', claim: 'working', beginStart: 'starting', beginPause: 'pausing' },
+  // Re-arming keeps the earlier deadline; starting/pausing cancel the pending timer.
+  scheduled: {
+    arm: 'scheduled',
+    fire: 'idle',
+    disarm: 'idle',
+    beginStart: 'starting',
+    beginPause: 'pausing',
+  },
+  working: { release: 'idle', beginPause: 'draining' },
+  starting: { endStart: 'idle' },
+  pausing: { endPause: 'idle' },
+  // A pause that gave up waiting hands the still-running turn back.
+  draining: { release: 'pausing', endPause: 'working' },
+};
+
+export function nextMemberPhase(from: MemberPhase, event: MemberPhaseEvent): MemberPhase {
+  const to = MEMBER_PHASE_TRANSITIONS[from][event];
+  if (!to) {
+    throw new SwarmError('STATE_CONFLICT', `Illegal member phase transition "${event}" from "${from}".`);
+  }
+  return to;
+}
+
+export interface MemberWake {
+  timer: NodeJS.Timeout;
+  due: number;
+  scheduledAt: number;
+}
+
+/** Last successful prompt delivery; a new session (rollover/cold resume) always gets a snapshot. */
+export interface MemberPromptCursor {
+  sessionId: string;
+  toolView: SwarmToolView;
+  revision: number;
+  reviewTask: number | undefined;
+}
+
+/** Review scope that may already have reached the model, even when the turn was interrupted. */
+export interface MemberReviewContext {
+  sessionId: string;
+  task: number;
+}
+
+export class MemberRuntime {
+  private current: MemberPhase = 'idle';
+  private pendingWake: MemberWake | null = null;
+  /** The pause in flight; a second operator click joins it instead of racing it. */
+  pauseOp: Promise<SwarmPauseResult> | null = null;
+  /** Shared by operator resumes and board wakes of a cold-resumed member, including pause rollback. */
+  coldStart: Promise<SwarmColdMemberResumeResult> | null = null;
+  /** Mounted by cold resume: only an explicit operator action may start its ACP session. */
+  recovered = false;
+  /** Cold-resumed from a pending proposal whose brief never reached the board. */
+  pendingBrief = false;
+  worktreeHealth: SwarmWorktreeHealth | null = null;
+  /** Rollover handoff block delivered with the next successful turn. */
+  handoff: string | null = null;
+  promptCursor: MemberPromptCursor | null = null;
+  reviewContext: MemberReviewContext | null = null;
+  /** The cancel of a host wait tool is in flight for the current turn. */
+  unblockingWait = false;
+  private readonly hostWaits = new Set<string>();
+  private readonly subagentSpawns = new Set<string>();
+  private subagentBalance = 0;
+  private readonly turnSubagentSpawns = new Set<string>();
+
+  get phase(): MemberPhase {
+    return this.current;
+  }
+
+  get wake(): MemberWake | null {
+    return this.pendingWake;
+  }
+
+  /** A turn is claimed (also while a pause waits for it). */
+  get inTurn(): boolean {
+    return this.current === 'working' || this.current === 'draining';
+  }
+
+  get isPausing(): boolean {
+    return this.current === 'pausing' || this.current === 'draining';
+  }
+
+  /** Any host-side work that must keep the swarm awake. */
+  get hasPendingWork(): boolean {
+    return this.current !== 'idle' || this.coldStart !== null || this.hostWaits.size > 0 ||
+      this.unblockingWait || this.subagentBalance > 0 || this.handoff !== null || this.pendingBrief;
+  }
+
+  private transition(event: MemberPhaseEvent): void {
+    this.current = nextMemberPhase(this.current, event);
+  }
+
+  /** Arms (or moves earlier) the wake timer; the replaced timer is cleared. */
+  arm(wake: MemberWake): void {
+    this.transition('arm');
+    if (this.pendingWake && this.pendingWake.timer !== wake.timer) clearTimeout(this.pendingWake.timer);
+    this.pendingWake = wake;
+  }
+
+  /** The armed timer fired: the caller claims the turn next. */
+  fire(): void {
+    this.transition('fire');
+    this.pendingWake = null;
+  }
+
+  /** Cancels the armed wake; returns true when a timer was actually removed. */
+  disarm(): boolean {
+    if (this.current !== 'scheduled') return false;
+    this.transition('disarm');
+    this.cancelTimer();
+    return true;
+  }
+
+  claim(): void {
+    this.transition('claim');
+  }
+
+  release(): void {
+    this.transition('release');
+  }
+
+  beginStart(): void {
+    this.transition('beginStart');
+    this.cancelTimer();
+  }
+
+  endStart(): void {
+    this.transition('endStart');
+  }
+
+  /** Freezes wakes and claims; returns true when a pending wake timer was cancelled. */
+  beginPause(): boolean {
+    const hadWake = this.pendingWake !== null;
+    this.transition('beginPause');
+    this.cancelTimer();
+    return hadWake;
+  }
+
+  endPause(): void {
+    this.transition('endPause');
+  }
+
+  private cancelTimer(): void {
+    if (!this.pendingWake) return;
+    clearTimeout(this.pendingWake.timer);
+    this.pendingWake = null;
+  }
+
+  addHostWait(toolCallId: string): void {
+    this.hostWaits.add(toolCallId);
+  }
+
+  deleteHostWait(toolCallId: string): boolean {
+    return this.hostWaits.delete(toolCallId);
+  }
+
+  /** Blocked inside a host-side `wait_agent` that cannot observe board posts (no subagent to wait on). */
+  isBlockedInHostWait(): boolean {
+    return this.hostWaits.size > 0 && !this.hasActiveSubagent();
+  }
+
+  private hasActiveSubagent(): boolean {
+    return this.turnSubagentSpawns.size > 0 || this.subagentBalance > 0;
+  }
+
+  recordSubagentSpawn(toolCallId: string, status: string | undefined): void {
+    if (status === 'failed') {
+      this.revertSubagentSpawn(toolCallId);
+      return;
+    }
+    if (!this.subagentSpawns.has(toolCallId)) {
+      this.subagentSpawns.add(toolCallId);
+      this.subagentBalance += 1;
+    }
+    this.turnSubagentSpawns.add(toolCallId);
+  }
+
+  revertSubagentSpawn(toolCallId: string): void {
+    if (this.subagentSpawns.delete(toolCallId)) {
+      this.subagentBalance = Math.max(0, this.subagentBalance - 1);
+    }
+    this.turnSubagentSpawns.delete(toolCallId);
+  }
+
+  consumeSubagentWait(): void {
+    this.subagentBalance = Math.max(0, this.subagentBalance - 1);
+  }
+
+  clearSubagentTracking(): void {
+    this.subagentSpawns.clear();
+    this.subagentBalance = 0;
+    this.turnSubagentSpawns.clear();
+  }
+
+  /** Tool tracking that only lives for one turn. */
+  endTurnTracking(): void {
+    this.hostWaits.clear();
+    this.turnSubagentSpawns.clear();
+    this.unblockingWait = false;
+  }
+
+  resetToolTracking(): void {
+    this.endTurnTracking();
+    this.clearSubagentTracking();
+  }
+}
+
+/**
+ * Owner of every member's runtime record and bound ACP session in one swarm runtime. Records are
+ * created on first use and live as long as the runtime, so a claimed turn always releases the same
+ * record it claimed. Bound sessions keep their own insertion-ordered map: teardown and session
+ * lookups iterate in binding order.
+ */
+export class MemberTable {
+  private readonly records = new Map<string, MemberRuntime>();
+  private readonly sessionIds = new Map<string, string>();
+
+  peek(name: string): MemberRuntime | undefined {
+    return this.records.get(name);
+  }
+
+  ensure(name: string): MemberRuntime {
+    let record = this.records.get(name);
+    if (!record) {
+      record = new MemberRuntime();
+      this.records.set(name, record);
+    }
+    return record;
+  }
+
+  phaseOf(name: string): MemberPhase {
+    return this.records.get(name)?.phase ?? 'idle';
+  }
+
+  entries(): IterableIterator<[string, MemberRuntime]> {
+    return this.records.entries();
+  }
+
+  count(...phases: MemberPhase[]): number {
+    let total = 0;
+    for (const record of this.records.values()) if (phases.includes(record.phase)) total += 1;
+    return total;
+  }
+
+  hasPendingWork(): boolean {
+    for (const record of this.records.values()) if (record.hasPendingWork) return true;
+    return false;
+  }
+
+  isRecovered(name: string): boolean {
+    return this.records.get(name)?.recovered ?? false;
+  }
+
+  anyRecovered(): boolean {
+    for (const record of this.records.values()) if (record.recovered) return true;
+    return false;
+  }
+
+  recoveredNames(): string[] {
+    return Array.from(this.records.entries(), ([name, record]) => (record.recovered ? name : null))
+      .filter((name): name is string => name !== null);
+  }
+
+  worktreeHealthView(): Record<string, SwarmWorktreeHealth> {
+    const view: Record<string, SwarmWorktreeHealth> = {};
+    for (const [name, record] of this.records) if (record.worktreeHealth) view[name] = record.worktreeHealth;
+    return view;
+  }
+
+  /** Cancels every armed wake timer; returns how many were removed. */
+  disarmAll(): number {
+    let removed = 0;
+    for (const record of this.records.values()) if (record.disarm()) removed += 1;
+    return removed;
+  }
+
+  resetToolTracking(): void {
+    for (const record of this.records.values()) record.resetToolTracking();
+  }
+
+  get sessions(): ReadonlyMap<string, string> {
+    return this.sessionIds;
+  }
+
+  sessionOf(name: string): string | undefined {
+    return this.sessionIds.get(name);
+  }
+
+  hasSession(sessionId: string): boolean {
+    for (const id of this.sessionIds.values()) if (id === sessionId) return true;
+    return false;
+  }
+
+  bindSession(name: string, sessionId: string): void {
+    this.sessionIds.set(name, sessionId);
+  }
+
+  /** Forgets the member's live session binding and returns the session id it had. */
+  unbindSession(name: string): string | undefined {
+    const sessionId = this.sessionIds.get(name);
+    this.sessionIds.delete(name);
+    return sessionId;
+  }
+
+  clearSessions(): void {
+    this.sessionIds.clear();
+  }
+}

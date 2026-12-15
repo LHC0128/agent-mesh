@@ -12,7 +12,6 @@ import {
 import { buildSkillCatalogPayload } from './skill-catalog-view.js';
 import type { SwarmService } from './swarm-service.js';
 import { currentModelId } from './swarm-util.js';
-import { SwarmError } from '@agent-mesh/swarm';
 import {
   inspectSkillSync,
   readCatalogEntry,
@@ -20,8 +19,8 @@ import {
   syncSkills,
   type SkillSyncScope,
 } from '@agent-mesh/skill-sync';
+import { NotFoundError } from './mesh-errors.js';
 import {
-  extractHostName,
   HttpError,
   optionalBoolean,
   optionalString,
@@ -33,7 +32,8 @@ import {
   sendJson,
   sendStatic,
 } from './web-http.js';
-import { handleSwarmRoutes } from './web-swarm-routes.js';
+import { createApiHandler, type ApiRequest, type ApiRoute } from './web-router.js';
+import { buildSwarmRoutes } from './web-swarm-routes.js';
 
 const SSE_HEARTBEAT_MS = 25_000;
 const SSE_DELTA_COALESCE_MS = 16;
@@ -45,6 +45,12 @@ const SSE_DELTA_COALESCE_MS = 16;
  * (~4 bytes/minute) keeps the connection provably active and costs nothing.
  */
 const ASK_HEARTBEAT_MS = 15_000;
+
+/** `?lite=1` (or `true`) asks for the snapshot without per-session event history. */
+function liteFlag(url: URL): boolean {
+  const value = url.searchParams.get('lite');
+  return value === '1' || value === 'true';
+}
 
 /** Drops `recentEvents`; everything else on the session stays exactly as it is. */
 function liteSessionView(view: MeshSessionView): Record<string, unknown> {
@@ -270,149 +276,203 @@ export function registerDshWebPanel(
     }
   };
 
-  const handleApi = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+  /**
+   * `/ask` streams: the headers go out before the turn runs and a newline keeps the connection
+   * alive (see ASK_HEARTBEAT_MS); the result or the failure is the body the client unwraps.
+   */
+  const handleAsk = async ({ req, res }: ApiRequest): Promise<void> => {
+    const body = await readJsonBody(req);
+    const adapterId = requiredString(body, 'adapterId');
+    const content = parsePromptContent(body);
+    const prompt = readPromptText(body, content);
+    const workspaceMode =
+      body.workspaceMode === 'worktree' || body.workspaceMode === 'inherit'
+        ? body.workspaceMode
+        : undefined;
+    const permissionPolicy =
+      body.permissionPolicy === 'auto_allow' ||
+      body.permissionPolicy === 'read_only' ||
+      body.permissionPolicy === 'deny_all' ||
+      body.permissionPolicy === 'ask_user'
+        ? body.permissionPolicy
+        : undefined;
+    // Only questions that predate this message may be auto-answered; a blocker the member
+    // posts during the turn is new information the operator has not seen yet.
+    const attentionSessionId = optionalString(body, 'sessionId');
+    const attentionCutoff =
+      attentionSessionId && swarmService
+        ? swarmService.attentionCutoffForSession(attentionSessionId)
+        : null;
+    // A page that navigates away or reloads closes this request. The turn must not keep
+    // running unwatched afterwards, so the close aborts it through the same signal path the
+    // stop button uses (the agent receives `session/cancel`).
+    const abandon = new AbortController();
+    const onClose = (): void => {
+      if (!res.writableEnded) abandon.abort();
+    };
+    res.on('close', onClose);
+    // Commit the headers before the turn runs and keep writing a newline while it is in
+    // flight (see ASK_HEARTBEAT_MS): a response that stays silent for minutes is dropped by
+    // transports that time out idle connections, and the panel then shows a send failure for
+    // a turn that is still running. Leading whitespace is legal JSON, so the body the client
+    // parses is unchanged.
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
     try {
-      const hostname = extractHostName(req.headers.host);
-      if (!trustedHosts.has(hostname)) {
-        sendJson(res, 403, { error: 'Untrusted Host header.' });
+      res.writeHead(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+        connection: 'keep-alive',
+      });
+      res.flushHeaders();
+      heartbeat = setInterval(() => {
+        if (res.writableEnded || res.destroyed) return;
+        try {
+          res.write('\n');
+        } catch {
+          // The client is already gone; 'close' aborts the turn, the timer has nothing to do.
+          if (heartbeat) clearInterval(heartbeat);
+          heartbeat = undefined;
+        }
+      }, ASK_HEARTBEAT_MS);
+      heartbeat.unref();
+      const result = await service.quickAsk({
+        adapterId,
+        prompt,
+        content,
+        cwd: optionalString(body, 'cwd'),
+        sessionId: optionalString(body, 'sessionId'),
+        workspaceMode,
+        permissionPolicy,
+        modeId: optionalString(body, 'modeId'),
+        modelId: optionalString(body, 'modelId'),
+        reasoningEffort: optionalString(body, 'reasoningEffort'),
+        reuseSession: typeof body.reuseSession === 'boolean' ? body.reuseSession : true,
+        requestKey: optionalString(body, 'requestKey'),
+        signal: abandon.signal,
+      });
+      // The main composer path (the operator's real input box) reaches /ask, so a message
+      // sent into a member conversation must auto-resolve that member's blockers here too.
+      if (attentionCutoff !== null) {
+        await resolveSessionAttention(result.sessionId, attentionCutoff);
+      }
+      // The client is gone: writing to a closed response is not a result anybody reads.
+      if (!abandon.signal.aborted && !res.writableEnded) res.end(JSON.stringify(result));
+    } catch (error) {
+      // Headers are already out, so the failure travels as a body the client unwraps instead
+      // of as an HTTP status; the panel turns `error` into the same plain-language message.
+      if (!abandon.signal.aborted && !res.writableEnded) {
+        res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+      }
+    } finally {
+      if (heartbeat) clearInterval(heartbeat);
+      res.off('close', onClose);
+    }
+  };
+
+  const handleEvents = ({ req, res, url }: ApiRequest): void => {
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-store',
+      connection: 'keep-alive',
+    });
+    res.write(`: connected\n\n`);
+    res.write(
+      `data: ${JSON.stringify({
+        type: 'snapshot',
+        ...buildStateSnapshot(service, { lite: liteFlag(url) }),
+        swarms: swarmService?.listDetails() ?? [],
+        inbox: swarmService?.inbox() ?? null,
+        timestamp: new Date().toISOString(),
+      })}\n\n`,
+    );
+
+    const heartbeat = setInterval(() => {
+      if (res.writableEnded || res.destroyed) {
+        entry.cleanup();
         return;
       }
-
-      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-      const pathname = url.pathname;
-      const method = (req.method ?? 'GET').toUpperCase();
-
-      if (pathname === '/agent-mesh/api/state' && method === 'GET') {
-        const liteParam = url.searchParams.get('lite');
-        const lite = liteParam === '1' || liteParam === 'true';
-        sendJson(res, 200, buildStateSnapshot(service, { lite }));
-        return;
+      try {
+        res.write(`: ping\n\n`);
+      } catch {
+        entry.cleanup();
       }
+    }, SSE_HEARTBEAT_MS);
+    heartbeat.unref();
 
-      if (pathname === '/agent-mesh/api/config') {
-        if (method === 'GET') {
-          sendJson(res, 200, service.getSettings());
-          return;
+    let cleaned = false;
+    const entry = {
+      res,
+      cleanup: () => {
+        if (cleaned) return;
+        cleaned = true;
+        clearInterval(heartbeat);
+        sseClients.delete(entry);
+        stopBroadcasterIfIdle();
+        if (!res.writableEnded && !res.destroyed) {
+          res.end();
         }
-        if (method === 'POST') {
-          const body = await readJsonBody(req);
-          const settings = await service.updateSettings(body);
-          sendJson(res, 200, { settings, adapters: service.listAdapterDetails() });
-          return;
-        }
-      }
+      },
+    };
 
-      if (pathname === '/agent-mesh/api/prewarm' && method === 'POST') {
+    sseClients.add(entry);
+    ensureBroadcaster();
+    req.on('close', entry.cleanup);
+    res.on('close', entry.cleanup);
+  };
+
+  /** Pattern for `/agent-mesh/api/sessions/:id<suffix>`; the id is params[0]. */
+  const sessionPath = (suffix: string): RegExp =>
+    new RegExp(`^/agent-mesh/api/sessions/([^/]+)${suffix}$`);
+
+  /**
+   * The panel's own routes, then the swarm routes. Order matters only where two paths overlap
+   * (first match wins); success shapes and statuses are the API contract the UI depends on.
+   */
+  const routes: ApiRoute[] = [
+    {
+      method: 'GET',
+      path: '/agent-mesh/api/state',
+      handler: ({ res, url }) => sendJson(res, 200, buildStateSnapshot(service, { lite: liteFlag(url) })),
+    },
+    {
+      method: 'GET',
+      path: '/agent-mesh/api/config',
+      handler: ({ res }) => sendJson(res, 200, service.getSettings()),
+    },
+    {
+      method: 'POST',
+      path: '/agent-mesh/api/config',
+      handler: async ({ req, res }) => {
+        const settings = await service.updateSettings(await readJsonBody(req));
+        sendJson(res, 200, { settings, adapters: service.listAdapterDetails() });
+      },
+    },
+    {
+      method: 'POST',
+      path: '/agent-mesh/api/prewarm',
+      handler: async ({ req, res }) => {
         const body = await readJsonBody(req);
         const adapterId = requiredString(body, 'adapterId');
         const cwd =
           optionalString(body, 'cwd') || service.getSettings().defaultCwd.trim() || process.cwd();
         const result = service.prewarmInteractiveSession(adapterId, cwd);
         sendJson(res, result.status === 'warming' ? 202 : 200, { ok: true, ...result });
-        return;
-      }
-
-      if (pathname === '/agent-mesh/api/ask' && method === 'POST') {
-        const body = await readJsonBody(req);
-        const adapterId = requiredString(body, 'adapterId');
-        const content = parsePromptContent(body);
-        const prompt = readPromptText(body, content);
-        const workspaceMode =
-          body.workspaceMode === 'worktree' || body.workspaceMode === 'inherit'
-            ? body.workspaceMode
-            : undefined;
-        const permissionPolicy =
-          body.permissionPolicy === 'auto_allow' ||
-          body.permissionPolicy === 'read_only' ||
-          body.permissionPolicy === 'deny_all' ||
-          body.permissionPolicy === 'ask_user'
-            ? body.permissionPolicy
-            : undefined;
-        // Only questions that predate this message may be auto-answered; a blocker the member
-        // posts during the turn is new information the operator has not seen yet.
-        const attentionSessionId = optionalString(body, 'sessionId');
-        const attentionCutoff =
-          attentionSessionId && swarmService
-            ? swarmService.attentionCutoffForSession(attentionSessionId)
-            : null;
-        // A page that navigates away or reloads closes this request. The turn must not keep
-        // running unwatched afterwards, so the close aborts it through the same signal path the
-        // stop button uses (the agent receives `session/cancel`).
-        const abandon = new AbortController();
-        const onClose = (): void => {
-          if (!res.writableEnded) abandon.abort();
-        };
-        res.on('close', onClose);
-        // Commit the headers before the turn runs and keep writing a newline while it is in
-        // flight (see ASK_HEARTBEAT_MS): a response that stays silent for minutes is dropped by
-        // transports that time out idle connections, and the panel then shows a send failure for
-        // a turn that is still running. Leading whitespace is legal JSON, so the body the client
-        // parses is unchanged.
-        let heartbeat: ReturnType<typeof setInterval> | undefined;
-        try {
-          res.writeHead(200, {
-            'content-type': 'application/json; charset=utf-8',
-            'cache-control': 'no-store',
-            connection: 'keep-alive',
-          });
-          res.flushHeaders();
-          heartbeat = setInterval(() => {
-            if (res.writableEnded || res.destroyed) return;
-            try {
-              res.write('\n');
-            } catch {
-              // The client is already gone; 'close' aborts the turn, the timer has nothing to do.
-              if (heartbeat) clearInterval(heartbeat);
-              heartbeat = undefined;
-            }
-          }, ASK_HEARTBEAT_MS);
-          heartbeat.unref();
-          const result = await service.quickAsk({
-            adapterId,
-            prompt,
-            content,
-            cwd: optionalString(body, 'cwd'),
-            sessionId: optionalString(body, 'sessionId'),
-            workspaceMode,
-            permissionPolicy,
-            modeId: optionalString(body, 'modeId'),
-            modelId: optionalString(body, 'modelId'),
-            reasoningEffort: optionalString(body, 'reasoningEffort'),
-            reuseSession: typeof body.reuseSession === 'boolean' ? body.reuseSession : true,
-            requestKey: optionalString(body, 'requestKey'),
-            signal: abandon.signal,
-          });
-          // The main composer path (the operator's real input box) reaches /ask, so a message
-          // sent into a member conversation must auto-resolve that member's blockers here too.
-          if (attentionCutoff !== null) {
-            await resolveSessionAttention(result.sessionId, attentionCutoff);
-          }
-          // The client is gone: writing to a closed response is not a result anybody reads.
-          if (!abandon.signal.aborted && !res.writableEnded) res.end(JSON.stringify(result));
-        } catch (error) {
-          // Headers are already out, so the failure travels as a body the client unwraps instead
-          // of as an HTTP status; the panel turns `error` into the same plain-language message.
-          if (!abandon.signal.aborted && !res.writableEnded) {
-            res.end(
-              JSON.stringify({ error: error instanceof Error ? error.message : String(error) }),
-            );
-          }
-        } finally {
-          if (heartbeat) clearInterval(heartbeat);
-          res.off('close', onClose);
-        }
-        return;
-      }
-
-      if (pathname === '/agent-mesh/api/ask/cancel' && method === 'POST') {
-        const body = await readJsonBody(req);
-        const requestKey = optionalString(body, 'requestKey');
+      },
+    },
+    { method: 'POST', path: '/agent-mesh/api/ask', handler: handleAsk },
+    {
+      method: 'POST',
+      path: '/agent-mesh/api/ask/cancel',
+      handler: async ({ req, res }) => {
+        const requestKey = optionalString(await readJsonBody(req), 'requestKey');
         const cancelled = requestKey ? service.cancelPendingAsk(requestKey) : false;
         sendJson(res, 200, { ok: true, cancelled });
-        return;
-      }
-
-      if (pathname === '/agent-mesh/api/files' && method === 'GET') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/agent-mesh/api/files',
+      handler: async ({ res, url }) => {
         const cwd = url.searchParams.get('cwd');
         if (!cwd || !cwd.trim()) {
           throw new HttpError(400, "Missing required query parameter 'cwd'.");
@@ -427,105 +487,57 @@ export function registerDshWebPanel(
         } catch (error) {
           throw new HttpError(400, error instanceof Error ? error.message : String(error));
         }
-        return;
-      }
-
-      if (pathname === '/agent-mesh/api/bindings' && method === 'GET') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/agent-mesh/api/bindings',
+      handler: ({ res, url }) => {
         const id = url.searchParams.get('id');
         if (id === null) {
           sendJson(res, 200, { bindings: service.listBindings() });
-        } else {
-          const record = service.getBinding(id);
-          sendJson(res, 200, { bindings: record ? { [id]: record } : {} });
-        }
-        return;
-      }
-
-      const bindingMatch = /^\/agent-mesh\/api\/bindings\/([^/]+)$/.exec(pathname);
-      if (bindingMatch) {
-        const dshSessionId = decodeURIComponent(bindingMatch[1]);
-        if (method === 'POST') {
-          const body = await readJsonBody(req);
-          const adapterId = requiredString(body, 'adapterId');
-          const record = await service.upsertBinding(dshSessionId, {
-            ...body,
-            adapterId,
-          });
-          sendJson(res, 200, { binding: record });
           return;
         }
-        if (method === 'DELETE') {
-          const deleted = await service.deleteBinding(dshSessionId);
-          sendJson(res, 200, { ok: true, deleted });
-          return;
-        }
-      }
-
-      if (pathname === '/agent-mesh/api/events' && method === 'GET') {
-        const liteParam = url.searchParams.get('lite');
-        const lite = liteParam === '1' || liteParam === 'true';
-        res.writeHead(200, {
-          'content-type': 'text/event-stream; charset=utf-8',
-          'cache-control': 'no-store',
-          connection: 'keep-alive',
-        });
-        res.write(`: connected\n\n`);
-        res.write(
-          `data: ${JSON.stringify({
-            type: 'snapshot',
-            ...buildStateSnapshot(service, { lite }),
-            swarms: swarmService?.listDetails() ?? [],
-            inbox: swarmService?.inbox() ?? null,
-            timestamp: new Date().toISOString(),
-          })}\n\n`,
-        );
-
-        const heartbeat = setInterval(() => {
-          if (res.writableEnded || res.destroyed) {
-            entry.cleanup();
-            return;
-          }
-          try {
-            res.write(`: ping\n\n`);
-          } catch {
-            entry.cleanup();
-          }
-        }, SSE_HEARTBEAT_MS);
-        heartbeat.unref();
-
-        let cleaned = false;
-        const entry = {
-          res,
-          cleanup: () => {
-            if (cleaned) return;
-            cleaned = true;
-            clearInterval(heartbeat);
-            sseClients.delete(entry);
-            stopBroadcasterIfIdle();
-            if (!res.writableEnded && !res.destroyed) {
-              res.end();
-            }
-          },
-        };
-
-        sseClients.add(entry);
-        ensureBroadcaster();
-        req.on('close', entry.cleanup);
-        res.on('close', entry.cleanup);
-        return;
-      }
-
-      const probeMatch = /^\/agent-mesh\/api\/adapters\/([^/]+)\/probe$/.exec(pathname);
-      if (probeMatch && method === 'POST') {
+        const record = service.getBinding(id);
+        sendJson(res, 200, { bindings: record ? { [id]: record } : {} });
+      },
+    },
+    {
+      method: 'POST',
+      path: /^\/agent-mesh\/api\/bindings\/([^/]+)$/,
+      handler: async ({ req, res, params: [dshSessionId] }) => {
         const body = await readJsonBody(req);
-        const adapterId = decodeURIComponent(probeMatch[1]);
-        const cwd = optionalString(body, 'cwd');
-        const report = await service.probeAdapter(adapterId, cwd);
-        sendJson(res, 200, report);
-        return;
-      }
-
-      if (pathname === '/agent-mesh/api/adapters/quota/refresh' && method === 'POST') {
+        const adapterId = requiredString(body, 'adapterId');
+        const record = await service.upsertBinding(dshSessionId, { ...body, adapterId });
+        sendJson(res, 200, { binding: record });
+      },
+    },
+    {
+      method: 'DELETE',
+      path: /^\/agent-mesh\/api\/bindings\/([^/]+)$/,
+      handler: async ({ res, params: [dshSessionId] }) => {
+        const deleted = await service.deleteBinding(dshSessionId);
+        sendJson(res, 200, { ok: true, deleted });
+      },
+    },
+    { method: 'GET', path: '/agent-mesh/api/events', handler: handleEvents },
+    {
+      method: 'POST',
+      path: /^\/agent-mesh\/api\/adapters\/([^/]+)\/probe$/,
+      handler: async ({ req, res, params: [adapterId] }) => {
+        const cwd = optionalString(await readJsonBody(req), 'cwd');
+        sendJson(res, 200, await service.probeAdapter(adapterId, cwd));
+      },
+    },
+    {
+      method: 'POST',
+      path: '/agent-mesh/api/adapters/rediscover',
+      handler: ({ res }) => sendJson(res, 200, { adapters: service.rediscoverAdapters() }),
+    },
+    {
+      method: 'POST',
+      path: '/agent-mesh/api/adapters/quota/refresh',
+      handler: async ({ req, res }) => {
         const body = await readJsonBody(req);
         const cwd = optionalString(body, 'cwd');
         let adapterIds: string[] | undefined;
@@ -543,36 +555,35 @@ export function registerDshWebPanel(
           quotas,
           adapters: service.listAdapterDetails({ cloneCapabilities: false }),
         });
-        return;
-      }
-
-      const quotaRefreshMatch = /^\/agent-mesh\/api\/adapters\/([^/]+)\/quota\/refresh$/.exec(
-        pathname,
-      );
-      if (quotaRefreshMatch && method === 'POST') {
-        const body = await readJsonBody(req);
-        const adapterId = decodeURIComponent(quotaRefreshMatch[1]);
-        const cwd = optionalString(body, 'cwd');
+      },
+    },
+    {
+      method: 'POST',
+      path: /^\/agent-mesh\/api\/adapters\/([^/]+)\/quota\/refresh$/,
+      handler: async ({ req, res, params: [adapterId] }) => {
+        const cwd = optionalString(await readJsonBody(req), 'cwd');
         const quota = await service.refreshAdapterQuota(adapterId, cwd);
         sendJson(res, 200, {
           quota,
           adapters: service.listAdapterDetails({ cloneCapabilities: false }),
         });
-        return;
-      }
-
-      if (pathname === '/agent-mesh/api/sessions' && method === 'POST') {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/agent-mesh/api/sessions',
+      handler: async ({ req, res }) => {
         const body = await readJsonBody(req);
         const adapterId = requiredString(body, 'adapterId');
         const cwd = requiredString(body, 'cwd');
-        const workspaceMode =
-          body.workspaceMode === undefined
-            ? 'inherit'
-            : body.workspaceMode === 'worktree' || body.workspaceMode === 'inherit'
-              ? body.workspaceMode
-              : (() => {
-                  throw new HttpError(400, "Field 'workspaceMode' must be 'inherit' or 'worktree'.");
-                })();
+        if (
+          body.workspaceMode !== undefined &&
+          body.workspaceMode !== 'worktree' &&
+          body.workspaceMode !== 'inherit'
+        ) {
+          throw new HttpError(400, "Field 'workspaceMode' must be 'inherit' or 'worktree'.");
+        }
+        const workspaceMode = body.workspaceMode ?? 'inherit';
         const permissionPolicy = permissionPolicyFrom(service, body.permissionPolicy);
         const view = await service.spawnSession({
           adapterId,
@@ -586,45 +597,42 @@ export function registerDshWebPanel(
           reasoningEffort: optionalString(body, 'reasoningEffort'),
         });
         sendJson(res, 201, view);
-        return;
-      }
-
-      const sessionDetailMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)$/.exec(pathname);
-      if (sessionDetailMatch && method === 'GET') {
-        const sessionId = decodeURIComponent(sessionDetailMatch[1]);
+      },
+    },
+    {
+      method: 'GET',
+      path: sessionPath(''),
+      handler: ({ res, params: [sessionId] }) => {
         const view = service.getSession(sessionId);
-        if (!view) {
-          throw new HttpError(404, `Managed session not found: ${sessionId}`);
-        }
+        if (!view) throw new NotFoundError(`Managed session not found: ${sessionId}`);
         sendJson(res, 200, view);
-        return;
-      }
-
-      const modeMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/mode$/.exec(pathname);
-      if (modeMatch && method === 'POST') {
-        const sessionId = decodeURIComponent(modeMatch[1]);
+      },
+    },
+    {
+      method: 'POST',
+      path: sessionPath('/mode'),
+      handler: async ({ req, res, params: [sessionId] }) => {
         const body = await readJsonBody(req);
         const resMode = await service.setMode(sessionId, requiredString(body, 'modeId'));
         sendJson(res, 200, { ok: true, session: service.getSession(sessionId), result: resMode });
-        return;
-      }
-
-      const modelMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/model$/.exec(pathname);
-      if (modelMatch && method === 'POST') {
-        const sessionId = decodeURIComponent(modelMatch[1]);
-        const body = await readJsonBody(req);
-        const modelId = requiredString(body, 'modelId');
+      },
+    },
+    {
+      method: 'POST',
+      path: sessionPath('/model'),
+      handler: async ({ req, res, params: [sessionId] }) => {
+        const modelId = requiredString(await readJsonBody(req), 'modelId');
         const prevSession = service.getSession(sessionId, { includeEvents: false })?.session;
         const previousModel = prevSession ? currentModelId(prevSession) : null;
         await service.setModel(sessionId, modelId);
         if (swarmService) await swarmService.syncMemberSessionModel(sessionId, modelId, previousModel);
         sendJson(res, 200, { ok: true, session: service.getSession(sessionId) });
-        return;
-      }
-
-      const cfgOptMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/config-option$/.exec(pathname);
-      if (cfgOptMatch && method === 'POST') {
-        const sessionId = decodeURIComponent(cfgOptMatch[1]);
+      },
+    },
+    {
+      method: 'POST',
+      path: sessionPath('/config-option'),
+      handler: async ({ req, res, params: [sessionId] }) => {
         const body = await readJsonBody(req);
         const configId = requiredString(body, 'configId');
         const value = requiredString(body, 'value');
@@ -639,32 +647,30 @@ export function registerDshWebPanel(
           await swarmService.syncMemberSessionEffort(sessionId, configId, value, previousValue);
         }
         sendJson(res, 200, { ok: true, session: service.getSession(sessionId), result });
-        return;
-      }
-
-      const policyMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/permission-policy$/.exec(pathname);
-      if (policyMatch && method === 'POST') {
-        const sessionId = decodeURIComponent(policyMatch[1]);
+      },
+    },
+    {
+      method: 'POST',
+      path: sessionPath('/permission-policy'),
+      handler: async ({ req, res, params: [sessionId] }) => {
         const body = await readJsonBody(req);
-        const permissionPolicy =
-          body.permissionPolicy === undefined
-            ? (() => {
-                throw new HttpError(
-                  400,
-                  "Field 'permissionPolicy' must be one of 'ask_user', 'auto_allow', 'read_only', 'deny_all'.",
-                );
-              })()
-            : permissionPolicyFrom(service, body.permissionPolicy);
+        if (body.permissionPolicy === undefined) {
+          throw new HttpError(
+            400,
+            "Field 'permissionPolicy' must be one of 'ask_user', 'auto_allow', 'read_only', 'deny_all'.",
+          );
+        }
+        const permissionPolicy = permissionPolicyFrom(service, body.permissionPolicy);
         swarmService?.assertSessionPermissionAllowed(sessionId, permissionPolicy);
         const session = service.setPermissionPolicy(sessionId, permissionPolicy);
         if (swarmService) await swarmService.syncMemberSessionPermission(sessionId, permissionPolicy);
         sendJson(res, 200, { ok: true, session });
-        return;
-      }
-
-      const sendMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/send$/.exec(pathname);
-      if (sendMatch && method === 'POST') {
-        const sessionId = decodeURIComponent(sendMatch[1]);
+      },
+    },
+    {
+      method: 'POST',
+      path: sessionPath('/send'),
+      handler: async ({ req, res, params: [sessionId] }) => {
         const body = await readJsonBody(req);
         const content = parsePromptContent(body);
         const prompt = readPromptText(body, content);
@@ -674,136 +680,122 @@ export function registerDshWebPanel(
         const turn = await service.send(sessionId, prompt, { content });
         await resolveSessionAttention(sessionId, attentionCutoff);
         sendJson(res, 200, turn);
-        return;
-      }
-
-      const cancelMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/cancel$/.exec(pathname);
-      if (cancelMatch && method === 'POST') {
-        const sessionId = decodeURIComponent(cancelMatch[1]);
+      },
+    },
+    {
+      method: 'POST',
+      path: sessionPath('/cancel'),
+      handler: async ({ res, params: [sessionId] }) => {
         await service.cancel(sessionId);
         sendJson(res, 200, { ok: true, sessionId });
-        return;
-      }
-
-      const steerMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/steer$/.exec(pathname);
-      if (steerMatch && method === 'POST') {
-        const sessionId = decodeURIComponent(steerMatch[1]);
+      },
+    },
+    {
+      method: 'POST',
+      path: sessionPath('/steer'),
+      handler: async ({ req, res, params: [sessionId] }) => {
         const body = await readJsonBody(req);
         const content = parsePromptContent(body);
         const prompt = readPromptText(body, content);
-        const idleBehavior =
-          body.idleBehavior === undefined
-            ? undefined
-            : body.idleBehavior === 'promptRequired'
-              ? 'promptRequired'
-              : (() => {
-                  throw new HttpError(400, "Field 'idleBehavior' must be 'promptRequired'.");
-                })();
-        try {
-          const result = await service.steerSession(sessionId, prompt, {
-            ...(content.length > 0 ? { content } : {}),
-            ...(idleBehavior ? { idleBehavior } : {}),
-          });
-          sendJson(res, 200, {
-            ok: true,
-            mode: 'native_steer',
-            outcome: result.outcome,
-            ...(result.reason ? { reason: result.reason } : {}),
-          });
-        } catch (error) {
-          const msg = error instanceof Error ? error.message : String(error);
-          if (/does not support/i.test(msg)) throw new HttpError(409, msg);
-          throw error;
+        if (body.idleBehavior !== undefined && body.idleBehavior !== 'promptRequired') {
+          throw new HttpError(400, "Field 'idleBehavior' must be 'promptRequired'.");
         }
-        return;
-      }
-
-      const rewindMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/rewind$/.exec(pathname);
-      if (rewindMatch && method === 'POST') {
-        const sessionId = decodeURIComponent(rewindMatch[1]);
-        const body = await readJsonBody(req);
-        const cursorId = requiredString(body, 'cursorId');
-        try {
-          await service.rewindSession(sessionId, cursorId);
-          sendJson(res, 200, { ok: true, session: service.getSession(sessionId) });
-        } catch (error) {
-          const msg = error instanceof Error ? error.message : String(error);
-          if (/does not support|is busy/i.test(msg)) throw new HttpError(409, msg);
-          throw error;
-        }
-        return;
-      }
-
-      const forkMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/fork$/.exec(pathname);
-      if (forkMatch && method === 'POST') {
-        const sessionId = decodeURIComponent(forkMatch[1]);
-        const body = await readJsonBody(req);
-        const cursorId = optionalString(body, 'cursorId');
-        try {
-          const view = await service.forkSession(sessionId, { ...(cursorId ? { cursorId } : {}) });
-          sendJson(res, 201, { ok: true, session: view });
-        } catch (error) {
-          const msg = error instanceof Error ? error.message : String(error);
-          if (/does not support|cannot open a forked|is busy/i.test(msg)) {
-            throw new HttpError(409, msg);
-          }
-          throw error;
-        }
-        return;
-      }
-
-      const diffMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/diff$/.exec(pathname);
-      if (diffMatch && method === 'GET') {
-        const sessionId = decodeURIComponent(diffMatch[1]);
+        const idleBehavior = body.idleBehavior;
+        // An agent without native steering is a 409 through the legacy fallback (acp-core error).
+        const result = await service.steerSession(sessionId, prompt, {
+          ...(content.length > 0 ? { content } : {}),
+          ...(idleBehavior ? { idleBehavior } : {}),
+        });
+        sendJson(res, 200, {
+          ok: true,
+          mode: 'native_steer',
+          outcome: result.outcome,
+          ...(result.reason ? { reason: result.reason } : {}),
+        });
+      },
+    },
+    {
+      method: 'POST',
+      path: sessionPath('/rewind'),
+      handler: async ({ req, res, params: [sessionId] }) => {
+        const cursorId = requiredString(await readJsonBody(req), 'cursorId');
+        await service.rewindSession(sessionId, cursorId);
+        sendJson(res, 200, { ok: true, session: service.getSession(sessionId) });
+      },
+    },
+    {
+      method: 'POST',
+      path: sessionPath('/fork'),
+      handler: async ({ req, res, params: [sessionId] }) => {
+        const cursorId = optionalString(await readJsonBody(req), 'cursorId');
+        const view = await service.forkSession(sessionId, { ...(cursorId ? { cursorId } : {}) });
+        sendJson(res, 201, { ok: true, session: view });
+      },
+    },
+    {
+      method: 'GET',
+      path: sessionPath('/diff'),
+      handler: async ({ res, url, params: [sessionId] }) => {
         const maxRaw = url.searchParams.get('maxDiffBytes');
         const maxDiffBytes = maxRaw ? Number(maxRaw) : undefined;
         const diff = await service.diff(sessionId, {
           ...(Number.isFinite(maxDiffBytes) ? { maxDiffBytes } : {}),
         });
         sendJson(res, 200, diff);
-        return;
-      }
-
-      const mergeMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/merge$/.exec(pathname);
-      if (mergeMatch && method === 'POST') {
-        const sessionId = decodeURIComponent(mergeMatch[1]);
+      },
+    },
+    {
+      method: 'POST',
+      path: sessionPath('/merge'),
+      handler: async ({ req, res, params: [sessionId] }) => {
         const body = await readJsonBody(req);
-        const strategy =
-          body.strategy === undefined
-            ? 'merge'
-            : body.strategy === 'ff-only' || body.strategy === 'squash' || body.strategy === 'merge'
-              ? body.strategy
-              : (() => {
-                  throw new HttpError(400, "Field 'strategy' must be 'merge', 'ff-only' or 'squash'.");
-                })();
+        if (
+          body.strategy !== undefined &&
+          body.strategy !== 'ff-only' &&
+          body.strategy !== 'squash' &&
+          body.strategy !== 'merge'
+        ) {
+          throw new HttpError(400, "Field 'strategy' must be 'merge', 'ff-only' or 'squash'.");
+        }
         const result = await service.merge(sessionId, {
           targetBranch: optionalString(body, 'targetBranch'),
-          strategy,
+          strategy: body.strategy ?? 'merge',
           // Safe default: merging is destructive, so dry-run unless the caller opted in.
           dryRun: optionalBoolean(body, 'dryRun', true),
           autoCommitDirty: optionalBoolean(body, 'autoCommitDirty', false),
           commitMessage: optionalString(body, 'commitMessage'),
         });
         sendJson(res, 200, result);
-        return;
-      }
-
-      const closeMatch = /^\/agent-mesh\/api\/sessions\/([^/]+)\/close$/.exec(pathname);
-      if (closeMatch && method === 'POST') {
-        const sessionId = decodeURIComponent(closeMatch[1]);
+      },
+    },
+    {
+      method: 'POST',
+      path: sessionPath('/close'),
+      handler: async ({ req, res, params: [sessionId] }) => {
         const body = await readJsonBody(req);
-        await service.closeSession(sessionId, {
+        const options = {
           removeWorktree: optionalBoolean(body, 'removeWorktree', false),
           deleteBranch: optionalBoolean(body, 'deleteBranch', false),
           force: optionalBoolean(body, 'force', false),
-        });
+        };
+        // The client may be stale: never tear down a live coordinator or its worktree first.
+        if (swarmService?.isSessionReserved(sessionId)) {
+          const owners = swarmService.listDetails().filter((d) => d.coordinatorSessionId === sessionId);
+          if (!owners.length) throw new HttpError(409, '请从协同工作台管理正在使用的成员。');
+          for (const owner of owners) await swarmService.hibernate(owner.swarm.id);
+          if (swarmService.isSessionReserved(sessionId)) throw new HttpError(409, '会话仍由协同使用。');
+          options.removeWorktree = false;
+        }
+        if (service.getSession(sessionId)?.session.status !== 'closed') {
+          await service.closeSession(sessionId, options);
+        }
         sendJson(res, 200, { ok: true, sessionId });
-        return;
-      }
-
-      const approvalMatch = /^\/agent-mesh\/api\/approvals\/([^/]+)$/.exec(pathname);
-      if (approvalMatch && method === 'POST') {
-        const approvalId = decodeURIComponent(approvalMatch[1]);
+      },
+    },
+    {
+      method: 'POST',
+      path: /^\/agent-mesh\/api\/approvals\/([^/]+)$/,
+      handler: async ({ req, res, params: [approvalId] }) => {
         const body = await readJsonBody(req);
         let resolution: PermissionResolution;
         if (body.outcome === 'selected') {
@@ -813,15 +805,16 @@ export function registerDshWebPanel(
         } else {
           throw new HttpError(400, "Approval resolution 'outcome' must be 'selected' or 'cancelled'.");
         }
-        const resolved = service.resolveApproval(approvalId, resolution);
-        if (!resolved) {
-          throw new HttpError(404, `Pending approval not found: ${approvalId}`);
+        if (!service.resolveApproval(approvalId, resolution)) {
+          throw new NotFoundError(`Pending approval not found: ${approvalId}`);
         }
         sendJson(res, 200, { ok: true, approvalId, resolution });
-        return;
-      }
-
-      if (pathname === '/agent-mesh/api/skills/status' && method === 'GET') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/agent-mesh/api/skills/status',
+      handler: async ({ res, url }) => {
         const scope: SkillSyncScope =
           url.searchParams.get('scope') === 'project' ? 'project' : 'global';
         const projectDir = url.searchParams.get('projectDir') ?? undefined;
@@ -832,10 +825,12 @@ export function registerDshWebPanel(
           includeOptional,
         });
         sendJson(res, 200, report);
-        return;
-      }
-
-      if (pathname === '/agent-mesh/api/skills/sync' && method === 'POST') {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/agent-mesh/api/skills/sync',
+      handler: async ({ req, res }) => {
         const body = await readJsonBody(req);
         const scope: SkillSyncScope = body.scope === 'project' ? 'project' : 'global';
         const targets = Array.isArray(body.targets)
@@ -850,10 +845,12 @@ export function registerDshWebPanel(
           includeOptional: optionalBoolean(body, 'includeOptional', false),
         });
         sendJson(res, 200, result);
-        return;
-      }
-
-      if (pathname === '/agent-mesh/api/skills/catalog' && method === 'GET') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/agent-mesh/api/skills/catalog',
+      handler: async ({ res, url }) => {
         const adapterId = (url.searchParams.get('adapterId') ?? '').trim();
         if (!adapterId) throw new HttpError(400, "Missing required query parameter 'adapterId'.");
         const cwd = (url.searchParams.get('cwd') ?? '').trim();
@@ -861,10 +858,12 @@ export function registerDshWebPanel(
         // Read-only: a cache miss must not spawn an agent or rescan skill directories.
         const entry = await readCatalogEntry(adapterId, cwd, { onWarning: reportCatalogWarning });
         sendJson(res, 200, buildSkillCatalogPayload(adapterId, cwd, service.adapterAdvertisesSkillCommands(adapterId), entry));
-        return;
-      }
-
-      if (pathname === '/agent-mesh/api/skills/catalog/refresh' && method === 'POST') {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/agent-mesh/api/skills/catalog/refresh',
+      handler: async ({ req, res }) => {
         const body = await readJsonBody(req);
         const adapterId = requiredString(body, 'adapterId');
         const cwd = requiredString(body, 'cwd');
@@ -877,47 +876,10 @@ export function registerDshWebPanel(
           onWarning: reportCatalogWarning,
         });
         sendJson(res, 200, buildSkillCatalogPayload(adapterId, cwd, advertises, entry));
-        return;
-      }
-
-      if (await handleSwarmRoutes(req, res, url, method, swarmService)) {
-        return;
-      }
-
-      sendJson(res, 404, { error: `Unknown Agent Mesh endpoint: ${method} ${pathname}` });
-    } catch (error) {
-      // The /ask stream commits its headers before the turn runs, so an error can surface after
-      // the status line is gone; writing a status then would throw on the finished response.
-      if (res.headersSent) {
-        if (!res.writableEnded) {
-          res.end(
-            JSON.stringify({ error: error instanceof Error ? error.message : String(error) }),
-          );
-        }
-        return;
-      }
-      if (error instanceof HttpError) {
-        sendJson(res, error.status, { error: error.message });
-        return;
-      }
-      if (error instanceof SwarmError) {
-        const status =
-          error.code === 'NOT_FOUND'
-            ? 404
-            : error.code === 'INVALID_REQUEST'
-              ? 400
-              : error.code === 'SCOPE_DENIED'
-                ? 403
-                : 409;
-        sendJson(res, status, { error: error.message, code: error.code });
-        return;
-      }
-      const message = error instanceof Error ? error.message : String(error);
-      const status = /not found/i.test(message) ? 404 : 500;
-      ctx.logger?.warn?.('[agent-mesh] web API error:', message);
-      sendJson(res, status, { error: message });
-    }
-  };
+      },
+    },
+    ...buildSwarmRoutes(swarmService),
+  ];
 
   const disposers: Array<() => void> = [
     ctx.webServer.register({
@@ -946,7 +908,11 @@ export function registerDshWebPanel(
     ctx.webServer.register({
       kind: 'prefix',
       path: '/agent-mesh/api',
-      handler: handleApi,
+      handler: createApiHandler({
+        routes,
+        trustedHosts,
+        onUntypedError: (message) => ctx.logger?.warn?.('[agent-mesh] web API error:', message),
+      }),
     }),
     () => {
       for (const client of Array.from(sseClients)) {

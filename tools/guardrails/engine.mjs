@@ -214,6 +214,46 @@ function targetsHostSlotWrapper(selector) {
   return /\[data-(?:slot|chain-overlay-fallback)\b/.test(topLevelSubject);
 }
 
+/** CJK script (Han, kana, Hangul, CJK punctuation); fullwidth symbols such as '＋' are not copy. */
+const CJK_SCRIPT_RE = /[　-〿぀-ヿ㐀-䶿一-鿿豈-﫿가-힯]/;
+/** Panel dictionaries: the only ui/src files that may hold user-facing CJK copy. */
+const UI_DICTIONARY_DIR_RE = /\/ui\/src\/i18n\/(?:zh|en)\//;
+
+const UI_NO_CJK_LITERAL_RULE = {
+  id: 'ui/no-cjk-literal',
+  title: '界面文案只能来自 zh/en 字典：ui/src 的字符串与模板字面量不得含中日韩文字',
+  why:
+    '面板跟随宿主语言渲染（zh/en）。硬编码的中文字面量绕过字典，英文宿主用户会看到中英混杂；' +
+    '且 en 字典的类型由 zh 推导，只有进了字典的文案才会被「缺键即编译失败」守住。',
+  fix:
+    '把文案加到 ui/src/i18n/zh/<领域>.ts，并在 ui/src/i18n/en/<领域>.ts 写对应英文（同名键，类型会强制两边一致），' +
+    "源码改为 tr('<领域>.<键>', { 具名参数 })；拼接的半句改成带 {name} 占位符的整句。表驱动标签存 PlainMsgKey 并在渲染时 tr()，不要在模块顶层求值。" +
+    '注释、日志与发给服务端/模型的协议文本不属于界面文案：日志写英文；需要匹配服务端中文消息时用正则字面量（不在本规则范围）。',
+  check(ctx) {
+    const ruleId = this.id;
+    const out = [];
+    for (const file of ctx.uiSrcFiles || []) {
+      if (!file.sf || UI_DICTIONARY_DIR_RE.test('/' + file.rel)) continue;
+      forEachNode(file.sf, function (node) {
+        const isLiteral =
+          ts.isStringLiteral(node) ||
+          ts.isNoSubstitutionTemplateLiteral(node) ||
+          ts.isTemplateHead(node) ||
+          ts.isTemplateMiddle(node) ||
+          ts.isTemplateTail(node);
+        if (!isLiteral || !CJK_SCRIPT_RE.test(node.text)) return;
+        out.push(
+          violation(file, ruleId, node, {
+            snippet: node.text,
+            detail: 'user-facing CJK literal outside the zh/en dictionaries',
+          }),
+        );
+      });
+    }
+    return out;
+  },
+};
+
 export const RULES = [
   {
     id: 'boundary/package-imports',
@@ -566,6 +606,72 @@ export const RULES = [
     },
   },
   {
+    id: 'api/guarded-api-entry',
+    title: '本地 API 只能经由带跨站防护的单一入口注册',
+    why: '任意网页都能向本机端口发无预检的「简单请求」（text/plain POST）；绕过 createApiHandler 注册的 /agent-mesh/api 处理器没有 Host/Origin/Content-Type 防护，一次跨站请求就可能触发付费模型调用，或在 auto_allow 下让 Agent 执行命令。',
+    fix: '不要给 /agent-mesh/api* 单独注册处理器：把接口写成 web-panel.ts / web-swarm-routes.ts 路由表里的 { method, path, handler } 条目，由 register({ kind: \'prefix\', path: \'/agent-mesh/api\', handler: createApiHandler({ routes, trustedHosts }) }) 统一分发。',
+    check(ctx) {
+      const ruleId = this.id;
+      const out = [];
+      for (const file of ctx.srcFiles) {
+        // `const API = '/agent-mesh/api'` must not hide the path from the check.
+        const constStrings = new Map();
+        forEachNode(file.sf, function (node) {
+          if (
+            ts.isVariableDeclaration(node) &&
+            ts.isIdentifier(node.name) &&
+            node.initializer &&
+            (ts.isStringLiteral(node.initializer) || ts.isNoSubstitutionTemplateLiteral(node.initializer))
+          ) {
+            constStrings.set(node.name.text, node.initializer.text);
+          }
+        });
+        const pathText = function (expr) {
+          if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) return expr.text;
+          if (ts.isTemplateExpression(expr)) return expr.head.text;
+          if (ts.isIdentifier(expr)) return constStrings.get(expr.text);
+          return undefined;
+        };
+        forEachNode(file.sf, function (node) {
+          if (!ts.isObjectLiteralExpression(node)) return;
+          let pathValue;
+          let handler;
+          let hasKind = false;
+          for (const prop of node.properties) {
+            if (!ts.isPropertyAssignment(prop) && !ts.isShorthandPropertyAssignment(prop)) continue;
+            const name = propertyNameText(prop.name);
+            const value = ts.isPropertyAssignment(prop) ? prop.initializer : prop.name;
+            if (name === 'path') pathValue = pathText(value);
+            else if (name === 'handler') handler = value;
+            else if (name === 'kind') hasKind = true;
+          }
+          // A host registration is `register({ kind, path, handler })`; route-table entries
+          // ({ method, path, handler }) are dispatched by the guarded handler and stay allowed.
+          const parent = node.parent;
+          const isRegisterArg =
+            ts.isCallExpression(parent) &&
+            parent.arguments.includes(node) &&
+            ((ts.isPropertyAccessExpression(parent.expression) && parent.expression.name.text === 'register') ||
+              (ts.isIdentifier(parent.expression) && parent.expression.text === 'register'));
+          if (!hasKind && !isRegisterArg) return;
+          if (!handler || typeof pathValue !== 'string' || !pathValue.startsWith('/agent-mesh/api')) return;
+          const guarded =
+            ts.isCallExpression(handler) &&
+            ts.isIdentifier(handler.expression) &&
+            handler.expression.text === 'createApiHandler';
+          if (guarded) return;
+          out.push(
+            violation(file, ruleId, node, {
+              snippet: 'register ' + pathValue + ' -> ' + handler.getText(file.sf).slice(0, 80),
+              detail: 'an /agent-mesh/api handler is registered without the createApiHandler guard',
+            }),
+          );
+        });
+      }
+      return out;
+    },
+  },
+  {
     id: 'hygiene/no-process-exit',
     title: '库代码禁止 process.exit()',
     why: 'process.exit 会截断未 flush 的 stdout，并让宿主进程无法回收；CLI 成功退出必须用 process.exitCode。',
@@ -881,6 +987,7 @@ export const RULES = [
       return out;
     },
   },
+  UI_NO_CJK_LITERAL_RULE,
   {
     id: 'structure/max-ui-module-lines',
     title: '界面模块行数上限（防止模块化回潮为单文件）',

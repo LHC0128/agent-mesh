@@ -2,11 +2,13 @@
  * shared primitives: status pill, notice rows, usage meter, popover dismissal and text shortening.
  * Moved verbatim from the former single-file panel client; behaviour is unchanged.
  */
-import { STATUS_LABELS, STATUS_TONES } from '../theme.js';
+import { sseDownText, STATUS_LABELS, STATUS_TONES } from '../theme.js';
 import { h, React } from '../runtime.js';
 import type { AmNotice } from '../ui-composer-types.js';
 import type { AmPairStats, AmTokenTotals, AmUsageSnapshot } from '../ui-models.js';
+import type { AmToast, MeshStore } from '../ui-types.js';
 import { store, useMeshStore } from '../store.js';
+import { tr } from '../i18n/index.js';
 
 /** The only status badge in the client: one tone map, one label map. */
 interface StatusPillProps {
@@ -55,7 +57,7 @@ export function NoticeRows(props: { notices?: AmNotice[]; onDismiss: (id: string
           {
             type: 'button',
             className: 'am-chip-x',
-            title: '忽略',
+            title: tr('common.dismiss'),
             onClick: () => props.onDismiss(notice.id),
           },
           '×',
@@ -75,7 +77,7 @@ export function UsageMeter(props: { usage?: AmUsageSnapshot; totals?: AmTokenTot
   const totals = props.totals;
   const stats = props.stats;
   const totalText = totals
-    ? ` · 累计 ${fmt(totals.totalTokens)} tokens（入 ${fmt(totals.inputTokens)} / 出 ${fmt(totals.outputTokens)}）`
+    ? tr('common.usageTotals', { total: fmt(totals.totalTokens), input: fmt(totals.inputTokens), output: fmt(totals.outputTokens) })
     : '';
   if (usage && usage.size > 0) {
     const pct = Math.min(100, Math.round((usage.used / usage.size) * 100));
@@ -83,7 +85,7 @@ export function UsageMeter(props: { usage?: AmUsageSnapshot; totals?: AmTokenTot
       'span',
       {
         className: 'am-meter',
-        title: `上下文 ${usage.used} / ${usage.size} tokens${usage.cost ? ` · ${usage.cost.amount} ${usage.cost.currency}` : ''}${totalText}`,
+        title: tr('common.contextUsageTitle', { used: usage.used, size: usage.size, cost: usage.cost ? ` · ${usage.cost.amount} ${usage.cost.currency}` : '', totalText }),
       },
       h(
         'span',
@@ -94,14 +96,14 @@ export function UsageMeter(props: { usage?: AmUsageSnapshot; totals?: AmTokenTot
     );
   }
   const parts = [];
-  if (stats?.turns) parts.push(`${stats.turns} 轮`);
-  if (stats?.sentChars) parts.push(`发 ${fmt(stats.sentChars)} 字`);
-  if (stats?.recvChars) parts.push(`收 ${fmt(stats.recvChars)} 字`);
+  if (stats?.turns) parts.push(tr('common.statTurns', { turns: stats.turns }));
+  if (stats?.sentChars) parts.push(tr('common.statSent', { chars: fmt(stats.sentChars) }));
+  if (stats?.recvChars) parts.push(tr('common.statRecv', { chars: fmt(stats.recvChars) }));
   if (parts.length === 0 && !totals) return null;
   return h(
     'span',
-    { className: 'am-meter', title: `该 Agent 未上报上下文用量${totalText}` },
-    h('span', null, parts.length ? `用量未上报 · ${parts.join(' · ')}` : '用量未上报'),
+    { className: 'am-meter', title: tr('common.usageNotReportedTitle', { totalText }) },
+    h('span', null, parts.length ? tr('common.usageNotReportedWith', { parts: parts.join(' · ') }) : tr('common.usageNotReported')),
   );
 }
 
@@ -134,18 +136,79 @@ export const shorten = (value: unknown, max: number): string => {
 };
 
 
-/** The one place a failed request becomes visible. */
-export function ErrorRow() {
-  const lastError = useMeshStore((s) => s.lastError);
-  if (!lastError) return null;
+const clock = (at: number): string => {
+  const d = new Date(at);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+};
+
+
+/**
+ * Realtime link indicator: hidden while connected or still connecting, visible only while the
+ * EventSource is down. It is state, not a notice, so it cannot be dismissed and needs no clear.
+ */
+export function ConnectionIndicator() {
+  const sseState = useMeshStore((s) => s.sseState);
+  if (sseState !== 'error') return null;
+  return h(
+    'span',
+    { className: 'am-conn', role: 'status' },
+    h(StatusPill, { tone: 'warn', label: tr('common.sseDownShort'), title: sseDownText() }),
+  );
+}
+
+
+function ToastItem(props: { toast: AmToast }) {
+  const toast = props.toast;
   return h(
     'div',
-    { className: 'am-error-inline', role: 'alert' },
-    lastError,
+    {
+      className: 'am-toast am-error-inline',
+      'data-level': toast.level,
+      role: toast.level === 'error' ? 'alert' : 'status',
+    },
+    h('span', { className: 'am-toast-source' }, toast.source),
+    h('span', { className: 'am-toast-msg' }, toast.message),
+    toast.count > 1
+      ? h('span', { className: 'am-toast-count', title: tr('common.toastCount', { count: toast.count }) }, `×${toast.count}`)
+      : null,
+    h('time', { className: 'am-toast-time', dateTime: new Date(toast.at).toISOString() }, clock(toast.at)),
+    toast.retry
+      ? h(
+          'button',
+          {
+            type: 'button',
+            className: 'am-btn tiny',
+            title: tr('common.retryTitle', { source: toast.source }),
+            'aria-label': tr('common.retryAria', { source: toast.source }),
+            onClick: () => void store.retryToast(toast.id),
+          },
+          tr('common.retry'),
+        )
+      : null,
     h(
       'button',
-      { type: 'button', className: 'am-chip-x', title: '关闭', onClick: () => store.setError('') },
+      {
+        type: 'button',
+        className: 'am-chip-x',
+        title: tr('common.close'),
+        'aria-label': tr('common.closeToastAria', { source: toast.source }),
+        onClick: () => store.dismissToast(toast.id),
+      },
       '×',
     ),
+  );
+}
+
+
+/** The one place failed operations become visible: the connection indicator, then the queue. */
+export function ToastStack() {
+  const [toasts, sseState] = useMeshStore<[AmToast[], MeshStore['sseState']]>((s) => [s.toasts, s.sseState]);
+  if (toasts.length === 0 && sseState !== 'error') return null;
+  return h(
+    'div',
+    { className: 'am-toasts', 'aria-label': tr('common.toastRegionAria') },
+    h(ConnectionIndicator),
+    ...toasts.map((toast) => h(ToastItem, { key: toast.id, toast })),
   );
 }

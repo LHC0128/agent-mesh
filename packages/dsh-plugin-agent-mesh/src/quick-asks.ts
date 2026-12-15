@@ -3,6 +3,7 @@ import type { AgentMeshSettings } from './config-store.js';
 import type { MeshEvent, MeshSessionView, QuickAskOptions, QuickAskResult } from './service-contracts.js';
 import type { SessionLifecycle } from './session-lifecycle.js';
 import { applySessionPreferences, type PreferenceControls } from './session-preferences.js';
+import { ConflictError, NotFoundError } from './mesh-errors.js';
 
 interface AskDeps {
   sessions: SessionLifecycle;
@@ -29,7 +30,7 @@ export class QuickAsks {
     const requestKey = options.requestKey?.trim();
     if (!requestKey) return this.runQuickAsk(options);
     if (this.pendingAsks.has(requestKey)) {
-      throw new Error(`A turn is already running for '${requestKey}'.`);
+      throw new ConflictError(`A turn is already running for '${requestKey}'.`);
     }
     const controller = new AbortController();
     const external = options.signal;
@@ -90,12 +91,12 @@ export class QuickAsks {
     let view: MeshSessionView | undefined;
     if (options.sessionId) {
       view = sessions.getSession(options.sessionId, { includeEvents: false });
-      if (!view || view.phase === 'closed') throw new Error(`Managed session not found: ${options.sessionId}`);
+      if (!view || view.phase === 'closed') throw new NotFoundError(`Managed session not found: ${options.sessionId}`);
       if (this.claimed.has(options.sessionId) || !['ready', 'error'].includes(view.phase)) {
-        throw new Error(`Managed ACP session is busy: ${options.sessionId}`);
+        throw new ConflictError(`Managed ACP session is busy: ${options.sessionId}`);
       }
     } else {
-      if (override?.enabled === false) throw new Error(`Adapter '${options.adapterId}' is disabled in Agent Mesh settings.`);
+      if (override?.enabled === false) throw new ConflictError(`Adapter '${options.adapterId}' is disabled in Agent Mesh settings.`);
       if (options.reuseSession !== false) {
         const key = normalizeAcpCwd(cwd);
         view = sessions.listSessions({ includeEvents: false }).find((candidate) =>

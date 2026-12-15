@@ -11,6 +11,28 @@ export interface DshWebRoute {
   handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
 }
 
+export interface DshCommandContext {
+  readonly agent?: {
+    readonly id?: string;
+    readonly cwd?: string;
+    readonly workingDirectory?: string;
+  };
+  readonly rawInput: string;
+  readonly signal?: AbortSignal;
+}
+
+export interface DshCommandResult {
+  readonly kind: 'success' | 'error';
+  readonly text: string;
+}
+
+export interface DshCommandDefinition {
+  readonly name: string;
+  readonly description: string;
+  readonly input?: { readonly hint?: string };
+  handler(ctx: DshCommandContext): Promise<DshCommandResult>;
+}
+
 export interface CordisLikeContext {
   on(event: 'dispose', listener: () => void | Promise<void>): () => void;
   inject?: (deps: string[], callback: (ctx: CordisLikeContext) => void) => () => void;
@@ -28,6 +50,9 @@ export interface CordisLikeContext {
   };
   tools?: {
     register(definition: DshToolDefinition): () => void;
+  };
+  commands?: {
+    register(definition: DshCommandDefinition): () => void;
   };
   webServer?: {
     register(route: DshWebRoute): () => void;

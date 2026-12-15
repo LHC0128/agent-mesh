@@ -30,12 +30,12 @@ function record(value: unknown): value is Record<string, unknown> {
 export function permitsSwarmCall(
   host: SwarmHost, token: string, name: unknown, args: unknown,
 ): boolean {
-  const binding = host.tokens.get(token);
+  const binding = host.tokens.lookup(token);
   if (!binding?.sessionId || !binding.swarmId || !binding.memberName || host.isDisposed()) return false;
   const { sessionId, memberName } = binding;
   const rt = host.runtimes.get(binding.swarmId);
-  if (!rt || rt.closing || !rt.tokens.has(token) || host.sessionTokens.get(sessionId) !== token ||
-      rt.memberSessions.get(memberName) !== sessionId || !rt.inFlight.has(memberName)) return false;
+  if (!rt || rt.closing || !host.tokens.belongsTo(rt.id, token) || host.tokens.bySession(sessionId) !== token ||
+      rt.members.sessionOf(memberName) !== sessionId || !rt.members.peek(memberName)?.inTurn) return false;
   const member = rt.store.getMember(memberName);
   const swarm = rt.store.readSwarmRecord();
   if (swarm.status !== 'active' || member.sessionId !== sessionId || member.state !== 'working' ||
@@ -54,8 +54,8 @@ export function permitsSwarmCall(
 }
 
 export function permitsQoderRequest(host: SwarmHost, id: string, request: RequestPermissionRequest): boolean {
-  const token = host.sessionTokens.get(id);
-  if (!token || host.tokens.get(token)?.sessionId !== id) return false;
+  const token = host.tokens.bySession(id);
+  if (!token || host.tokens.lookup(token)?.sessionId !== id) return false;
   const session = host.service.getSession(id, { includeEvents: false })?.session;
   if (!session || session.adapterId !== 'qoder' || session.metadata?.permissionPolicy !== 'read_only' ||
       session.acpSessionId !== request.sessionId || session.status === 'closed') return false;

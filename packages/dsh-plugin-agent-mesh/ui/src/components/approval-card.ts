@@ -9,23 +9,25 @@ import { decideApproval } from '../api.js';
 import { AgentFace, displayAdapterName } from '../marks.js';
 import { h, React } from '../runtime.js';
 import { store } from '../store.js';
+import { tr, type PlainMsgKey } from '../i18n/index.js';
 
 const APPROVAL_SUMMARY_MAX_CHARS = 96;
 
-const PERMISSION_KIND_LABELS: Readonly<Record<string, string>> = {
-  execute: '执行命令',
-  edit: '修改文件',
-  delete: '删除文件',
-  read: '读取文件',
-  search: '搜索',
-  fetch: '网络请求',
-  move: '移动文件',
+const PERMISSION_KIND_KEYS: Readonly<Record<string, PlainMsgKey>> = {
+  execute: 'chat.permKindExecute',
+  edit: 'chat.permKindEdit',
+  delete: 'chat.permKindDelete',
+  read: 'chat.permKindRead',
+  search: 'chat.permKindSearch',
+  fetch: 'chat.permKindFetch',
+  move: 'chat.permKindMove',
 };
 
-/** Maps ACP tool call kinds to concise Chinese labels for approval badges. */
+/** Maps ACP tool call kinds to concise labels for approval badges. */
 export function permissionKindLabel(kind?: string): string {
   const key = String(kind || '').trim().toLowerCase();
-  return PERMISSION_KIND_LABELS[key] || '工具授权';
+  const labelKey = PERMISSION_KIND_KEYS[key];
+  return labelKey ? tr(labelKey) : tr('chat.permKindFallback');
 }
 
 /**
@@ -33,7 +35,7 @@ export function permissionKindLabel(kind?: string): string {
  * when the command is multiline or exceeds the compact header width.
  */
 export function summarizeApprovalTitle(title: string): { summary: string; detail: string | null } {
-  const raw = String(title || '').trim() || '权限请求';
+  const raw = String(title || '').trim() || tr('chat.permissionRequest');
   const singleLine = raw.replace(/\s+/g, ' ');
   if (raw.includes('\n') || singleLine.length > APPROVAL_SUMMARY_MAX_CHARS) {
     return {
@@ -99,7 +101,7 @@ function ApprovalCard(props: {
               'aria-expanded': String(expanded),
               onClick: () => setExpanded((value) => !value),
             },
-            expanded ? '收起命令' : '查看完整内容',
+            expanded ? tr('chat.collapseCommand') : tr('chat.showFullContent'),
           )
         : null,
     ),
@@ -134,7 +136,7 @@ function ApprovalCard(props: {
           disabled: props.busy,
           onClick: () => props.onDecide(ap.id, { outcome: 'cancelled' }),
         },
-        '取消',
+        tr('common.cancel'),
       ),
     ),
   );
@@ -149,8 +151,9 @@ export function ApprovalQueueRows(props: { approvals?: PendingPermissionView[] }
     setSubmittingId(approvalId);
     try {
       await decideApproval(approvalId, payload);
+      store.clearErrors(tr('chat.submitApproval'));
     } catch (error) {
-      store.reportError(error, '提交审批失败');
+      store.reportError(tr('chat.submitApproval'), error, { retry: () => decide(approvalId, payload) });
     } finally {
       setSubmittingId((current) => (current === approvalId ? '' : current));
     }

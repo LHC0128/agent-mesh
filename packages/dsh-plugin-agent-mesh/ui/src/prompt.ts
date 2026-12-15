@@ -5,6 +5,7 @@
 import type { AmProjectFile, AmProjectFileList, AmPromptCapabilities, AmPromptContent } from './ui-models.js';
 import { apiJson, describeError } from './api.js';
 import type { AmAttachment, AmPromptBuildResult, AmToolContentSummary } from './ui-composer-types.js';
+import { tr } from './i18n/index.js';
 
 export const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
@@ -27,7 +28,7 @@ function shortPath(value: string): string {
 export function readFileAsBase64(file: File): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error(`读取文件失败：${file.name}`));
+    reader.onerror = () => reject(new Error(tr('chat.readFileFailed', { name: file.name })));
     reader.onload = () => {
       const result = String(reader.result || '');
       const comma = result.indexOf(',');
@@ -95,7 +96,7 @@ export async function searchProjectFiles(
     const data = await apiJson<AmProjectFileList>(`/agent-mesh/api/files?${params.toString()}`);
     return { files: Array.isArray(data.files) ? data.files : [] };
   } catch (error) {
-    return { files: [], error: describeError(error, '搜索项目文件失败') };
+    return { files: [], error: describeError(error, tr('chat.searchFilesFailed')) };
   }
 }
 
@@ -111,7 +112,7 @@ export function buildPromptContent(
   for (const item of attachments) {
     if (item.kind === 'image') {
       if (promptCaps && promptCaps.image !== true) {
-        return { error: '该 Agent 未声明支持图片（promptCapabilities.image ≠ true），请移除图片后再发送。' };
+        return { error: tr('chat.imageUnsupported') };
       }
       blocks.push({ type: 'image', data: item.data, mimeType: item.mimeType });
       continue;
@@ -139,7 +140,7 @@ export function buildPromptContent(
       continue;
     }
     return {
-      error: `无法附加「${item.name}」：浏览器端没有本机路径，且该 Agent 未声明支持内嵌上下文。请改用 @ 引用项目内文件。`,
+      error: tr('chat.attachUnsupported', { name: item.name }),
     };
   }
   return { blocks, mentions };
@@ -156,15 +157,15 @@ export function describeToolContent(content: unknown): AmToolContentSummary | nu
       const oldText = typeof item.oldText === 'string' ? item.oldText : '';
       const newText = typeof item.newText === 'string' ? item.newText : '';
       const delta = newText.split('\n').length - (oldText ? oldText.split('\n').length : 0);
-      summaries.push(`${shortPath(item.path)} ${oldText ? `${delta >= 0 ? '+' : ''}${delta} 行` : '新文件'}`);
+      summaries.push(`${shortPath(item.path)} ${oldText ? tr('chat.diffLines', { sign: delta >= 0 ? '+' : '', delta }) : tr('chat.newFile')}`);
       parts.push(`--- ${item.path}\n${newText.slice(0, 4000)}`);
     } else if (item.type === 'content' && item.content?.type === 'text') {
-      summaries.push('输出');
+      summaries.push(tr('chat.toolOutput'));
       parts.push(String(item.content.text || '').slice(0, 4000));
     } else if (item.type === 'terminal') {
-      summaries.push(`终端 ${item.terminalId}`);
+      summaries.push(tr('chat.terminalLabel', { id: item.terminalId }));
     }
   }
   if (summaries.length === 0) return null;
-  return { summary: summaries.join(' · '), body: parts.join('\n\n') || '(无文本内容)' };
+  return { summary: summaries.join(' · '), body: parts.join('\n\n') || tr('chat.noTextContent') };
 }

@@ -3,6 +3,2250 @@
   var __defProp = Object.defineProperty;
   var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
+  // packages/dsh-plugin-agent-mesh/ui/src/host.ts
+  var appCtx = null;
+  var injectedSessionsSvc = null;
+  var injectedWorkspacesSvc = null;
+  var injectedUiWorkspaceSvc = null;
+  var injectedLayoutSvc = null;
+  var injectedSidebarRightSvc = null;
+  var injectedBetterSidebarSvc = null;
+  function setAppCtx(ctx) {
+    appCtx = ctx;
+  }
+  __name(setAppCtx, "setAppCtx");
+  function setInjectedSessionsSvc(value) {
+    injectedSessionsSvc = value;
+  }
+  __name(setInjectedSessionsSvc, "setInjectedSessionsSvc");
+  function setInjectedWorkspacesSvc(value) {
+    injectedWorkspacesSvc = value;
+  }
+  __name(setInjectedWorkspacesSvc, "setInjectedWorkspacesSvc");
+  function setInjectedUiWorkspaceSvc(value) {
+    injectedUiWorkspaceSvc = value;
+  }
+  __name(setInjectedUiWorkspaceSvc, "setInjectedUiWorkspaceSvc");
+  function setInjectedLayoutSvc(value) {
+    injectedLayoutSvc = value;
+  }
+  __name(setInjectedLayoutSvc, "setInjectedLayoutSvc");
+  function setInjectedSidebarRightSvc(value) {
+    injectedSidebarRightSvc = value;
+  }
+  __name(setInjectedSidebarRightSvc, "setInjectedSidebarRightSvc");
+  function setInjectedBetterSidebarSvc(value) {
+    injectedBetterSidebarSvc = value;
+  }
+  __name(setInjectedBetterSidebarSvc, "setInjectedBetterSidebarSvc");
+  function readCtxService(target, id) {
+    if (!target) return void 0;
+    try {
+      return target.get?.(id);
+    } catch (error) {
+      console.warn(`[agent-mesh] host service lookup '${id}' failed:`, error);
+      return void 0;
+    }
+  }
+  __name(readCtxService, "readCtxService");
+  function getSessionsService(ctx) {
+    return readCtxService(ctx, "sessions") || ctx?.sessions || injectedSessionsSvc || readCtxService(appCtx, "sessions") || appCtx?.sessions || null;
+  }
+  __name(getSessionsService, "getSessionsService");
+  function getWorkspacesService(ctx) {
+    return readCtxService(ctx, "workspaces") || ctx?.workspaces || injectedWorkspacesSvc || readCtxService(appCtx, "workspaces") || appCtx?.workspaces || null;
+  }
+  __name(getWorkspacesService, "getWorkspacesService");
+  function getUiWorkspaceService(ctx) {
+    return readCtxService(ctx, "uiWorkspace") || ctx?.uiWorkspace || injectedUiWorkspaceSvc || readCtxService(appCtx, "uiWorkspace") || appCtx?.uiWorkspace || null;
+  }
+  __name(getUiWorkspaceService, "getUiWorkspaceService");
+  function getLayoutService(ctx) {
+    return readCtxService(ctx, "layout") || ctx?.layout || injectedLayoutSvc || readCtxService(appCtx, "layout") || appCtx?.layout || null;
+  }
+  __name(getLayoutService, "getLayoutService");
+  function getSidebarRightService(ctx) {
+    return readCtxService(ctx, "sidebarRight") || injectedSidebarRightSvc || readCtxService(appCtx, "sidebarRight") || null;
+  }
+  __name(getSidebarRightService, "getSidebarRightService");
+  function getBetterSidebarService(ctx) {
+    return readCtxService(ctx, "betterSidebar") || injectedBetterSidebarSvc || readCtxService(appCtx, "betterSidebar") || null;
+  }
+  __name(getBetterSidebarService, "getBetterSidebarService");
+
+  // packages/dsh-plugin-agent-mesh/ui/src/i18n/en/chat.ts
+  var chat = {
+    toolCall: "Tool call",
+    permissionRejectedPrefix: "Approval denied: ",
+    permissionCancelledPrefix: "Approval cancelled: ",
+    permissionErrorPrefix: "Approval error: ",
+    permissionPendingPrefix: "Awaiting approval: ",
+    effortConfigFallback: "Reasoning effort",
+    chipMemberTitle: "Selected Swarm member: @{member}",
+    chipAgentTitle: "Selected agent: {label} (click to configure model, reasoning effort and permissions)",
+    readFileFailed: "Failed to read file: {name}",
+    searchFilesFailed: "Failed to search project files",
+    imageUnsupported: "This agent does not declare image support (promptCapabilities.image ≠ true). Remove the images and send again.",
+    attachUnsupported: 'Cannot attach "{name}": the browser has no local path for it and this agent does not declare embedded-context support. Use @ to reference a file inside the project instead.',
+    diffLines: "{sign}{delta} lines",
+    newFile: "new file",
+    toolOutput: "output",
+    terminalLabel: "terminal {id}",
+    noTextContent: "(no text content)",
+    copy: "Copy",
+    copied: "Copied",
+    code: "Code",
+    wrapLines: "Wrap lines",
+    unwrapLines: "No wrap",
+    copyCode: "Copy code",
+    thinkingOpen: "▾ Thinking…",
+    thinkingClosed: "▸ Thinking…",
+    thinkingCollapse: "▾ Hide reasoning",
+    thinkingDone: "▸ Thought",
+    permKindExecute: "Run command",
+    permKindEdit: "Edit file",
+    permKindDelete: "Delete file",
+    permKindRead: "Read file",
+    permKindSearch: "Search",
+    permKindFetch: "Network request",
+    permKindMove: "Move file",
+    permKindFallback: "Tool approval",
+    permissionRequest: "Permission request",
+    collapseCommand: "Hide command",
+    showFullContent: "Show full content",
+    submitApproval: "Submit decision",
+    phaseReady: "Session ready",
+    phaseRunning: "Running",
+    phaseAwaitingApproval: "Awaiting approval",
+    phaseInitializing: "Initializing",
+    phaseClosed: "Session closed",
+    phaseError: "Session error",
+    phaseMissing: "Session lost",
+    phaseUnbound: "No session bound",
+    phaseParked: "Waiting to resume",
+    phaseTitle: "Session status: {label}",
+    queuedAdapterFull: "Queued · this agent's start slots are full",
+    queuedGlobalFull: "Queued · global start slots are full",
+    wsInheritTitle: "Current directory",
+    wsInheritDesc: "Read and write files directly in the current workspace; no new branch",
+    wsIsolatedTitle: "Isolated worktree",
+    wsIsolatedDesc: "Create an isolated Git branch and worktree; Diff / merge when done",
+    wsIsolatedHint: "New sessions use an isolated Git worktree (this session only; Swarm members are unchanged)",
+    wsInheritHint: "New sessions use the current directory (this session only; Swarm members are unchanged)",
+    loadingModels: "Loading models…",
+    defaultModel: "Default model",
+    modelSettingsTitle: "Model and reasoning settings (this session only; Swarm members are unchanged)",
+    configure: "Configure",
+    modelSettingsAria: "Model and reasoning settings",
+    model: "Model",
+    reasoningLevel: "Reasoning level",
+    runMode: "Run mode",
+    selectModel: "Select model",
+    toolPermissionTitle: "Tool permission: {label} (this session only; Swarm members are unchanged)",
+    toolPermissionAria: "Tool permission",
+    cappedBySwarm: "Limited by the current Swarm permission ceiling",
+    switchAgentTitle: "Switch the conversation's agent (current: {agent})",
+    endExternalTitle: "Close the external process and clean up the worktree",
+    endExternalSession: "End external session",
+    planProgress: "Plan {done}/{total}",
+    thinking: "Thinking…",
+    streamingReply: "Writing the reply…",
+    wrappingUp: "Wrapping up the result…",
+    executing: "Running · {text}",
+    processingResult: "Processing the result…",
+    generatingReply: "Generating the reply…",
+    runFailed: "Run failed",
+    runDone: "Done",
+    elapsed: "Took {duration}",
+    toolCount: "{count} tool calls",
+    failedCount: "{count} failed",
+    replyChars: "Reply {chars} chars",
+    awaitingYourApproval: "Waiting for your approval",
+    agentSegmentTitle: "Agent: {label}{meta}",
+    memberSegmentTitle: "Swarm member: @{member}",
+    rewindTitle: "Rewind to before this message and edit it again",
+    rewindHere: "↺ Rewind here",
+    backToBottom: "↓ Back to bottom",
+    collapseToolResult: "Hide tool result",
+    expandToolResult: "Show tool result: {summary}",
+    collapseResult: "Hide result",
+    collapseExecLog: "Hide execution log",
+    expandExecLog: "Show the execution log with every tool call and reasoning step (does not affect the agent)",
+    execLog: "Execution log",
+    execLogCount: "· {count} entries",
+    execLogFailedTitle: "{failed} tool calls failed; expand to see the error details",
+    execLogFailed: "⚠ {failed} failed",
+    srcUpdateArchivedBinding: "Update archived session binding",
+    srcCleanArchived: "Clean up archived sessions",
+    srcCleanDeleted: "Clean up deleted sessions",
+    srcOpenLinked: "Open linked conversation",
+    openLinkedNoNav: "Cannot open the linked conversation: the DSH workspace navigation service was not detected.",
+    srcSaveBinding: "Save session binding",
+    srcSendMessage: "Send message",
+    historyNotRestored: "History has not been restored yet, so this question was not sent. Please send it again.",
+    sendFailed: "Send failed",
+    srcSteer: "Native steer",
+    srcInterrupt: "Interrupt current turn",
+    srcRewind: "Rewind conversation",
+    rewindWhileRunning: "The current turn is still running; stop it before rewinding the conversation.",
+    rewindNoSession: "There is no active external session to rewind.",
+    srcFork: "Fork conversation",
+    forkWhileRunning: "The current turn is still running; wait for it to finish before forking the conversation.",
+    forkNoSession: "There is no external session to fork.",
+    forkNoNewSession: "Forking failed: no new session was returned.",
+    forkWindowFailed: "Fork succeeded, but creating the DSH session window failed.",
+    forkTitle: "{title} (fork)",
+    openRightPaneFailed: "Failed to open the right panel",
+    noRightPane: "No right panel is available in the current view.",
+    srcOpenSwarmPage: "Open full-screen Swarm page",
+    pillTitle: "Selected agent: {label}{meta}; click to rename or configure model/reasoning effort",
+    pillMeta: " ({meta})",
+    mentionAllAlias: "everyone",
+    fileTooLarge: '"{name}" exceeds the 8 MB limit and was not attached.',
+    fileNotAttachable: '"{name}" cannot be attached: the browser has no local path for it and it is not an embeddable text file.',
+    wakeAllMembers: "Wake all members",
+    assignAgentHint: "Assign this agent (click the chip to adjust the model)",
+    pickAgentHint: "Pick this agent (turns on Swarm automatically)",
+    projectFile: "Project file",
+    sendToSwarmDesc: "Send a task to the current Swarm (supports @member and model settings)",
+    startSwarmDesc: "Start Swarm multi-agent collaboration mode",
+    cmdForkDesc: "Fork the current conversation into an independent new session",
+    cmdRewindDesc: "Rewind to the previous user message and edit it again",
+    cmdStopDesc: "Stop the turn that is currently running",
+    cmdNewDesc: "End the current external session and start a new conversation",
+    cmdDiffDesc: "View the code changes in the current isolated worktree",
+    historyRestoreFailed: "Restoring history failed; your input is kept. Please try again.",
+    commandsAria: "Available commands",
+    noCommands: "No commands available",
+    insertCommand: "Insert {name}",
+    menuMembers: "Current Swarm members (↑↓ to pick, Enter / Tab to insert)",
+    menuAgentsMulti: "Local agents (↑↓ to pick, Enter / Tab to insert a chip; the same type can be @-ed more than once)",
+    menuAgentsSwarm: "Local agents (↑↓ to pick; Swarm mode turns on automatically)",
+    searchProjectFiles: "Search project files…",
+    noMenuMatches: "No matching agents, members or project files",
+    noWorkDir: "The current session has no working directory",
+    menuAria: "Pick an agent or file",
+    swarmComposerPlaceholder: "Type a Swarm instruction; @member or @agent to dispatch work (↑↓ and Enter to pick)…",
+    swarmStartPlaceholder: "Type the Swarm objective, @ to pick agents (↑↓ and Enter to confirm), Enter to start the Swarm",
+    busyNativeSteerPlaceholder: "Agent is working: Enter to steer natively, Shift+Enter for a new line",
+    busyQueuePlaceholder: "Agent is working: Enter to queue, Ctrl+Enter to steer, Shift+Enter for a new line",
+    composerPlaceholder: "Message {agent} (@ agent or file, / command, $ Skill)",
+    attachmentOnly: "(attachment)",
+    steerNow: "Steer now",
+    attachTitle: "Attach an image or file",
+    attachButton: "＋",
+    nativeSteerTitle: "Native steer: inject into the current turn without interrupting generation",
+    steerTitle: "Steer: interrupt the current turn and send right away",
+    steer: "Steer",
+    sending: "Sending…",
+    interrupting: "Interrupting…",
+    stop: "Stop",
+    stopTurn: "Stop current turn",
+    sendSwarmInstruction: "Send Swarm instruction",
+    mergeStrategy: "Merge strategy",
+    commitMessagePlaceholder: "Commit message (optional)",
+    commitMessageTitle: "Merge commit message",
+    precheck: "Preflight",
+    merge: "Merge",
+    swarmPaused: "Swarm paused",
+    swarmClosed: "Swarm closed",
+    swarmNeedsAttention: "The Swarm needs attention; check the board",
+    membersBusy: "{count} members working",
+    memberFailed: "@{member} failed; check the board",
+    resultNotDelivered: 'Board result #{seq} has not reached the coordinator yet; you can send "Please summarize the board results"',
+    noMemberRunning: "No member is running right now",
+    srcInterruptTurn: "Interrupt turn",
+    noTurnToInterrupt: "There is no running turn to interrupt (it may have just finished).",
+    srcStartSwarm: "Start Swarm",
+    swarmStarted: "Swarm started ({count} members). Watch the collaboration graph, message board and sub-agent activity live on the board at the right.",
+    swarmToggleActiveTitle: "This session is running a Swarm; click to open the Swarm board on the right",
+    swarmToggleTitle: "Turn Swarm multi-agent collaboration mode on / off",
+    swarmOn: "Swarm on",
+    swarmFallbackTitle: "Swarm collaboration",
+    collaborationGraph: "Collaboration graph",
+    boardCount: "Board ({count})",
+    subAgentActivity: "Sub-agent activity",
+    submittingSwarm: "Submitting the Swarm request…",
+    connectingSession: 'Connecting the session; see "Active sessions" for startup progress',
+    chatWith: "Chat with {agent}",
+    heroHint: "Context is saved per agent. Switch agents at any time, or use ⚡ Swarm to have several agents work on the same objective in parallel.",
+    swarmBoardCount: "Swarm board ({count})",
+    srcEnterSwarm: "Enter Swarm",
+    noAgentCheckSettings: 'No usable Agent CLI detected; check the "Agents" configuration in Settings first.',
+    enterSwarmTitle: "Enter Swarm multi-agent collaboration mode in one click; @ different agents and choose their model and reasoning effort",
+    swarmButton: "⚡ Swarm"
+  };
+
+  // packages/dsh-plugin-agent-mesh/ui/src/i18n/en/common.ts
+  var common = {
+    statusIdle: "Idle",
+    statusRunning: "Running",
+    statusError: "Error",
+    statusClosed: "Closed",
+    statusActive: "Active",
+    statusNeedsAttention: "Needs attention",
+    statusStopped: "Stopped",
+    statusReady: "Ready locally",
+    statusDisabled: "Disabled",
+    statusMissing: "CLI not found",
+    statusPaused: "Paused",
+    statusSpawning: "Starting",
+    statusQueued: "Queued",
+    statusWorking: "Working",
+    statusWaiting: "Standing by",
+    statusProposed: "Proposal pending review",
+    statusFailed: "Failed",
+    statusKilled: "Terminated",
+    modeDefault: "Default",
+    modeAuto: "Auto",
+    modePlan: "Plan mode",
+    modeAcceptEdits: "Accept edits",
+    modeDontAsk: "Don't ask",
+    modeFullAccess: "Full access",
+    modeReadOnly: "Read-only",
+    modeArchitect: "Architect",
+    modeAsk: "Ask every time",
+    policyAutoAllowShort: "Full access",
+    policyAutoAllowDesc: "Tools read/write files and run commands without asking",
+    policyAskUser: "Manual approval",
+    policyAskUserDesc: "Ask for approval before each tool runs",
+    policyReadOnly: "Read-only only",
+    policyReadOnlyShort: "Read-only",
+    policyReadOnlyDesc: "Only reading and searching are allowed; edits are blocked",
+    policyDenyAll: "Deny all",
+    policyDenyAllDesc: "Reject every tool execution request",
+    effortOff: "Off",
+    effortMinimal: "Minimal",
+    effortLow: "Low",
+    effortMedium: "Medium",
+    effortHigh: "High",
+    effortMax: "Max",
+    effortXhigh: "Extra high",
+    sseDownLong: "Live connection lost; reconnecting automatically…",
+    listSeparator: ", ",
+    errUnreachable: "Cannot reach the local service",
+    errMissingRequired: "The request is missing required fields",
+    errNotFound: "The target does not exist or has been closed",
+    errUnknownEndpoint: "The endpoint does not exist",
+    errBadRequestBody: "The request format is invalid",
+    errTooLarge: "The content exceeds the size limit",
+    errUntrustedHost: "The origin is not trusted",
+    failedWithHttp: "{fallback} (HTTP {status})",
+    failedWithHint: "{fallback}: {text}",
+    noCodeChanges: "(no code changes yet)",
+    mergePreflightOk: "Preflight passed: ready to merge",
+    mergeTargetBranchFallback: "the target branch",
+    mergedInto: "Merged into {branch}",
+    mergePreflightFailed: "Preflight failed",
+    mergeFailed: "Merge failed",
+    mergeConflicts: "{head}: {count} conflicted files",
+    textWithReason: "{text} ({reason})",
+    refresh: "Refresh",
+    sourceFailed: "{source} failed",
+    leadWithDetail: "{lead}: {raw}",
+    sourceLiveEvents: "Live events",
+    liveEventUnparsable: "Received a live event that could not be parsed",
+    liveEventFailed: "Failed to process a live event",
+    sourceUiUpdate: "UI update",
+    uiUpdateFailed: "UI update failed",
+    sourceLoadState: "Load state",
+    sourceLoadSkillState: "Load Skill state",
+    sourceProbe: "Probe {adapter}",
+    sourceCloseSession: "Close session",
+    sourceUnbind: "Unbind",
+    cancel: "Cancel",
+    collapse: "Collapse",
+    dismiss: "Dismiss",
+    usageTotals: " · total {total} tokens (in {input} / out {output})",
+    contextUsageTitle: "Context {used} / {size} tokens{cost}{totalText}",
+    statTurns: "{turns} turns",
+    statSent: "sent {chars} chars",
+    statRecv: "received {chars} chars",
+    usageNotReportedTitle: "This agent does not report context usage{totalText}",
+    usageNotReportedWith: "Usage not reported · {parts}",
+    usageNotReported: "Usage not reported",
+    sseDownShort: "Live connection lost · reconnecting",
+    toastCount: "Occurred {count} times",
+    retryTitle: 'Retry "{source}"',
+    retryAria: "Retry: {source}",
+    retry: "Retry",
+    close: "Close",
+    closeToastAria: "Close notice: {source}",
+    toastRegionAria: "Notifications",
+    send: "Send",
+    delete: "Delete",
+    expand: "Expand",
+    edit: "Edit"
+  };
+
+  // packages/dsh-plugin-agent-mesh/ui/src/i18n/en/host.ts
+  var host = {
+    nav: "Agent Mesh",
+    panel: "Agent Mesh",
+    newSession: "New Session"
+  };
+
+  // packages/dsh-plugin-agent-mesh/ui/src/i18n/en/quota.ts
+  var quota = {
+    sourceRefresh: "Refresh subscription quota",
+    sourceRefreshAll: "Refresh all subscription quotas",
+    windowGeneric: "Window",
+    weekShort: "Weekly",
+    windowLabel: "{win} window",
+    resetSoon: "Resets soon",
+    resetInDaysHours: "Resets in {days}d {hours}h",
+    resetInDays: "Resets in {days}d",
+    resetInHoursMins: "Resets in {hours}h {mins}m",
+    resetInHours: "Resets in {hours}h",
+    resetInMins: "Resets in {mins} min",
+    justNow: "Just now",
+    minsAgo: "{mins} min ago",
+    hoursAgo: "{hours}h ago",
+    daysAgo: "{days}d ago",
+    stateExhausted: "Limit reached",
+    stateNotLoggedIn: "Not signed in",
+    stateUnavailable: "Unavailable",
+    stateQueryFailed: "Query failed",
+    creditsUnlimited: "Unlimited credits",
+    creditsBalance: "Credits balance {balance}",
+    creditsAvailable: "Credits available",
+    creditsNoneWithBalance: "No extra credits (balance {balance})",
+    creditsNone: "No extra credits",
+    cliNoReadOnlyQuery: "Subscription quota: the official CLI does not support read-only queries yet",
+    refreshingQuota: "Refreshing subscription quota…",
+    quotaNotRefreshed: "Subscription quota not refreshed; click Refresh below",
+    lastRefreshed: "Last refreshed: {time}",
+    refreshing: "Refreshing…",
+    remainingPercent: "{percent}% left",
+    noBreakdown: "No quota breakdown yet",
+    quotaAndPlan: "Subscription quota & plan",
+    refreshQuota: "Refresh quota",
+    source: "Source: {source}",
+    refreshedAt: "Refreshed at: {time} ({ago})",
+    remainingUsed: "{remaining}% left ({used}% used)",
+    extraCredits: "Extra credits: {credits}",
+    minimaxNoQuota: "MiniMax Code CLI has no standalone read-only subscription quota command yet (ACP /usage only shows per-session usage).",
+    dshNoQuota: "The DeepSeek Harness host does not expose a public subscription quota API yet.",
+    agentNoQuota: "This agent is not wired to an official read-only subscription quota query yet.",
+    quotaHintRefresh: 'Subscription quota not refreshed yet. Click "Refresh quota" at the top right to query it with the official read-only command (no model inference is triggered).',
+    cliMissingNoQuota: "This CLI was not detected on this machine, so its subscription quota cannot be queried."
+  };
+
+  // packages/dsh-plugin-agent-mesh/ui/src/i18n/en/settings.ts
+  var settings = {
+    pageSubtitle: "Manage the official Agent CLIs installed on this machine, their defaults and Skill sync.",
+    tabAgents: "Agents",
+    tabDefaults: "Global defaults",
+    tabSkills: "Skills & sync",
+    boardSubtitle: "Connection profiles, default models and running sessions.",
+    tabActiveSessions: "Active sessions ({count})",
+    tabStartingSuffix: " · starting {count}",
+    tabQueuedSuffix: " · queued {count}",
+    tabSwarm: "Swarm{suffix}",
+    redetect: "Detect again",
+    redetectTitle: "Rescan this machine for Agent CLIs now (skips the detection cache); no Agent is started",
+    sourceRedetect: "Detect agents again",
+    detecting: "Detecting…",
+    discoveryCacheHintBefore: 'After installing a CLI, click "Detect again" to rescan right away. You can also run ',
+    discoveryCacheHintAfter: " from the Agent Mesh repository root for a zero-inference connection check (it only handshakes and opens a session; no prompt is sent).",
+    discoveryCommandTitle: "Command looked up during detection",
+    discoveryAria: "Agent CLI detection guide",
+    discoveryNoneUsable: "No usable Agent CLI has been detected on this machine.",
+    discoveryNoneFound: "No local Agent CLI has been found yet.",
+    discoveryInstallHint: 'Install any CLI below (or the official ACP adapter named in its hint), then click "Detect again". If it is installed but not recognized, click "Configure" on its card and set the executable under "Advanced settings & launch path".',
+    discoveryNoList: "The local service has not returned the supported agent list yet: it may still be starting, or loading failed (see the notice above).",
+    supportedAgentsAria: "Supported agents",
+    discoveryCardHint: 'After installing, click "Detect again"; if it is installed but not recognized, set the executable under "Configure → Advanced settings & launch path" on the card.',
+    phaseQueued: "Queued",
+    phaseStarting: "Preparing to start",
+    phaseConnect: "Connecting",
+    phaseInitialize: "Initialize handshake",
+    phaseSessionNew: "Creating session",
+    phaseSessionLoad: "Restoring session",
+    purposeInteractive: "Chat",
+    purposeSwarm: "Swarm",
+    purposeWarm: "Prewarm",
+    outcomeSucceeded: "Started",
+    outcomeFailed: "Start failed",
+    outcomeCancelled: "Cancelled",
+    seconds: "{value}s",
+    warmEconomy: "Save resources",
+    warmBalanced: "Balanced",
+    warmResponsive: "Responsiveness first",
+    hitRate: "{percent}% ({hits}/{total})",
+    noSamples: "No samples yet",
+    warmSummary: "Chat prewarm · {mode} · idle processes {idle} · preparing {warming} · hit rate {rate}",
+    lastStateSuffix: "(last known state)",
+    warmLimitHint: 'Limit {limit}; change it under "Global defaults". The hit rate is the share of attempts in this run that successfully claimed a prewarmed process.',
+    warmIdleEntry: "Idle for {idle} · kept about {remaining} longer",
+    startupAria: "Startup activity",
+    startupSummary: "Starting {active} · queued {queued}",
+    disconnectedLastState: "(connection lost; showing the last known state)",
+    adapterSlotsFull: "This agent's start slots are full ({max})",
+    globalSlotsFull: "Global start slots are full ({max})",
+    moreQueued: "{count} more queued",
+    recentStarts: "Recent starts ({count}) · {agent} {outcome}",
+    cliMissingNotice: '{notes} After installing, click "Detect again", or set the executable under "Advanced settings & launch path" below.',
+    cliNotFoundOnPathDot: "This CLI was not found on the system PATH or in the standard install locations.",
+    autoSaved: "Saved automatically",
+    saveFailed: "Save failed",
+    modelCount: "{count} models",
+    supportsEffort: "Supports reasoning effort",
+    modeCount: "{count} run modes",
+    noAcpAdapter: "ACP adapter not installed",
+    reprobe: "Probe again",
+    followCliDefault: "Follow CLI default",
+    cliNoModelList: "This CLI provides no model list",
+    pickAfterProbe: "Available after probing",
+    runModeTitle: 'Run modes each CLI declares natively; to auto-approve tool calls, configure "Permission policy" below',
+    cliNoModeSwitch: "This CLI provides no mode switching",
+    defaultEffort: "Default thinking / reasoning effort",
+    permissionPolicy: "Permission policy",
+    workspaceMode: "Workspace mode",
+    advancedOpen: "▾ Advanced settings & launch path",
+    advancedClosed: "▸ Advanced settings & launch path",
+    discoveredCommand: "Auto-discovered CLI launch command",
+    cliNotFoundOnPath: "This CLI was not found on the system PATH or in the standard install locations",
+    executableOverride: "Executable override path (leave empty to auto-discover)",
+    autoDiscoverPlaceholder: "Leave empty to auto-discover",
+    applyPath: "Apply path",
+    toggleEnabledAria: "Toggle {agent} enabled state",
+    modeCountShort: "{count} modes",
+    enabledClickToDisable: "Enabled (click to disable)",
+    disabledClickToEnable: "Disabled (click to enable)",
+    cliNotDetectedYet: "This CLI has not been detected on this machine yet",
+    collapseConfig: "Hide configuration",
+    rosterSummary: "{count} agents ready on this machine · click a card to adjust its default model and permissions (saved automatically)",
+    refreshingQuotas: "Refreshing quotas…",
+    refreshAllQuotas: "Refresh all quotas",
+    collapseMissing: "▾ Hide uninstalled extension CLIs ({count})",
+    showMissing: "▸ More extension CLIs ({count} not installed)",
+    noRunningSessions: "No external agent sessions are running.",
+    syncNative: "native {count}",
+    syncRedundant: "duplicate {count}",
+    syncConflict: "conflict {count}",
+    syncLinked: "linked {count}",
+    syncMissing: "missing {count}",
+    syncDangling: "dangling {count}",
+    previewing: "Previewing…",
+    syncing: "Syncing…",
+    previewDone: "Preview done: {count} items to sync",
+    syncDone: "Sync done: {count} new links created",
+    syncFailed: "Sync failed",
+    unknown: "Unknown",
+    skillVisibility: "Skill visibility",
+    skillSourceSummary: 'Source: {dir} · {count} Skills · each CLI uses either "native read" or "symlink", never both, so nothing is injected twice',
+    skillSourceHint: "Each CLI either reads ~/.agents/skills itself or relies on symlinks; scan to label each one",
+    syncScope: "Sync scope",
+    projectDirPlaceholder: "Project directory",
+    cleanDangling: "Clean up dangling links",
+    scan: "Scan",
+    preview: "Preview",
+    syncLinks: "Sync symlinks",
+    frontmatterDiagnostics: "frontmatter compatibility diagnostics (these can make some CLIs miss a Skill entirely)",
+    frontmatterIssue: "! {name}: {detail}",
+    collapseDetails: "Hide details",
+    expandDetailsCount: "Show details ({count} issues)",
+    expandDetails: "Show details",
+    alertReason: ": {reason}",
+    nativeSummary: "Natively visible {native} · duplicate {redundant} · conflict {conflict}",
+    linkSummary: "Linked {linked} · missing {missing} · conflict {conflict}",
+    saved: "Saved",
+    approvalPolicy: "Tool execution approval policy",
+    approvalPolicyDesc: "Default handling when an external agent asks to edit files or run commands",
+    defaultWorkspaceMode: "Default workspace mode",
+    defaultWorkspaceModeDesc: "A single task can run in the current directory; isolated worktrees are recommended for parallel work",
+    chatPrewarm: "Chat prewarm",
+    chatPrewarmDesc: 'Opens sessions ahead of time for current-directory mode only; no prompt is sent. After saving, idle processes are recycled to the limit; sessions in use are not closed. See the hit rate under "Active sessions".',
+    prewarmEconomyOption: "Save resources · no prewarm",
+    prewarmBalancedOption: "Balanced · up to 2",
+    prewarmResponsiveOption: "Responsiveness first · up to 4",
+    defaultWorkDirDesc: "Leave empty to follow the project directory of the current session automatically",
+    followProjectPlaceholder: "Follow the current project automatically",
+    saveSettings: "Save changes"
+  };
+
+  // packages/dsh-plugin-agent-mesh/ui/src/i18n/en/skills.ts
+  var skills = {
+    confidenceConfirmed: "Confirmed",
+    confidenceExpected: "Expected",
+    confidenceScanOnly: "Directory only",
+    scopeGlobal: "Global",
+    scopeProject: "Project",
+    catalogNotCollected: "Not collected: this CLI's Skill list is not cached yet",
+    catalogScanOnly: "This CLI does not advertise commands; only a directory scan can list them ({count} items)",
+    catalogConfirmedEmpty: "Confirmed: no Skills available right now",
+    groupProject: "Project Skills",
+    groupProjectEmpty: "No project-level Skills in the current project directory",
+    groupGlobal: "Shared global Skills",
+    groupGlobalEmpty: "No shared global Skills",
+    groupNative: "CLI built-ins & plugins",
+    groupNativeHint: "Built-in commands and bundled extensions",
+    groupNativeEmpty: "This CLI has no built-in commands or bundled extensions",
+    noEntries: "No entries",
+    confidenceCounts: "Confirmed {confirmed} · expected {expected} · directory only {scanOnly}",
+    rescanTitle: "Rescan the Skills this agent can see in the current directory",
+    noWorkDir: "(no working directory)",
+    alignTitle: "Prefill an alignment message in the board input: {command}",
+    align: "Align",
+    boardIntro: 'Skills each agent advertises itself; "Align" only prefills a message and never sends it',
+    refreshAll: "Refresh all",
+    noMembers: "The Swarm has no members yet.",
+    defaultWorkDir: "Default working directory",
+    totalCount: "{count} in total",
+    totalWithConfidence: "{count} in total (confirmed {confirmed} · expected {expected} · directory only {scanOnly})",
+    filterGlobal: "Shared global",
+    catalogTitle: "Skills available to each agent, by project",
+    catalogIntro: "Pick a project directory and a single agent, then browse by source: project / shared global / CLI built-in (read-only, zero inference).",
+    refreshCurrent: "Refresh current",
+    customCwd: "Custom · {path}",
+    otherPathPlaceholder: "Or enter another project path…",
+    pathPlaceholder: "Enter a project directory path to see its Skills…",
+    switchProject: "Switch project",
+    pickProjectFirst: "Pick a project directory or enter a workspace path first.",
+    noEnabledAgents: "No discovered and enabled Agent CLI right now.",
+    notCollectedShort: "not collected",
+    searchPlaceholder: "Search Skill name or description…",
+    clear: "Clear",
+    noProjectSkills: "No project-specific Skills in .agents/skills of the current project",
+    noMatch: 'No Skill matches "{query}".',
+    noEntriesDot: "No entries.",
+    groupCount: "{label} ({count})"
+  };
+
+  // packages/dsh-plugin-agent-mesh/ui/src/i18n/en/swarm.ts
+  var swarm = {
+    boardTitle: "Swarm Board",
+    boardDescription: "View the Swarm collaboration graph, message board and live member activity",
+    allActiveMembers: "all active members",
+    blockedKilled: "has been terminated",
+    blockedStopped: "is paused (stopped)",
+    blockedProposed: "is still a proposal pending approval",
+    blockedUnwakeable: "cannot be woken right now",
+    blockedTargetFallback: "This target",
+    routeBlockedHint: '{subject} {label}, so the message cannot be delivered. Click "Back to coordinator" to return to the coordinator session, or explicitly @ another active member.',
+    reasonUnrecorded: "reason not recorded",
+    routeFailedHint: "{member} failed its last turn: {reason}. Sending will try to wake this member.",
+    routeFailedConfirm: "Sent to {target}; trying to wake {member} (last failure: {reason}).",
+    routeBusyHint: "{member} is working on the current turn: the message is queued and will be delivered automatically when the turn ends.",
+    routeBusyConfirm: "Sent to {member}; the message is queued and will be delivered automatically when the turn ends.",
+    routeWakeHint: "After sending, {target} will be woken directly through the message board.",
+    routeSentConfirm: "Sent to {target}.",
+    loadVersionFailed: "Failed to load the earlier version",
+    commitNotCaptured: "not captured",
+    boardResultLabel: "@{sender} · board result #{seq}",
+    signalAwaitingApproval: "Awaiting approval: {title}",
+    signalAwaitingCoordinator: "Waiting for the coordinator's reply",
+    senderYou: "you",
+    sourceLoadSwarm: "Load Swarm",
+    sourceLoadInbox: "Load attention inbox",
+    roleCoordinator: "Coordinator",
+    roleMember: "Member",
+    roleSubAgent: "Sub-agent",
+    autonomyAuto: "Auto dispatch",
+    autonomySupervised: "Dispatch needs approval",
+    inboxKindPermission: "Permission approval",
+    inboxKindBlocker: "Blocking question",
+    inboxKindProposal: "Proposal to approve",
+    inboxKindDeliverable: "Deliverable to merge",
+    inboxHost: "Host",
+    inboxRequestedBy: "Requested by @",
+    inboxCollapseDrawer: "Collapse triage drawer",
+    inboxExpandDrawer: "Expand triage drawer",
+    inboxNeedsYou: "Needs your decision",
+    inboxTitle: "Attention inbox",
+    inboxExpand: "Expand triage",
+    inboxEmpty: "Nothing needs your decision: permissions, proposals, blockers and deliverables all collect here.",
+    wrapperProtocol: "Collaboration protocol",
+    wrapperCharter: "Shared charter",
+    wrapperObjective: "Swarm objective",
+    wrapperBoardDelta: "Board delta",
+    wrapperBoardPointer: "Board pointer",
+    wrapperProtocolSupplement: "Protocol supplement",
+    wrapperRoleInstructions: "Role instructions",
+    wrapperReviewContract: "Review contract",
+    wrapperRolloverHandoff: "Session handoff",
+    wrapperSummary: "{label}{subject}{range} · {lines} lines",
+    wrapperCollapseRaw: "Hide raw system wrapper",
+    wrapperExpandRaw: "Show raw system wrapper (read-only view; the original data is unchanged)",
+    wrapperInjected: "System injected · {label}",
+    collapseRaw: "Hide raw text",
+    expandRaw: "Show raw text",
+    worktreeHealth: "@{name}'s worktree is {problem}: {detail} (the main directory is never used silently instead)",
+    worktreeMissing: "missing",
+    worktreeInvalid: "invalid",
+    worktreeNoDiagnosis: "no diagnosis provided",
+    restoreToGraph: "Restore to work graph",
+    interruptedSwarms: "Interrupted Swarms {count}",
+    interruptedHint: "Processes are not relaunched after a restart; restoring only remounts state, members and the message board",
+    interruptedPill: "Interrupted",
+    interruptedMeta: "{members} members · message #{seq} · previous status {status}",
+    interruptedAt: "Interrupted at {time} · {id} · {file}",
+    restoreTitle: "Remount the member roster, message board and any worktrees that still exist; no ACP process is started and no model request is sent",
+    restoring: "Restoring…",
+    coldResumed: 'Cold-resumed: {count} old sessions were archived to sessionHistory and every non-terminated member is parked as waiting; click "Continue" or send a message to start new sessions.',
+    subAgentTag: "sub",
+    readOnlyVersion: "Read-only v{version}",
+    versionSwitchTitle: "Switch session version: earlier versions are read-only replays and make no ACP calls",
+    versionCurrentSuffix: " · current",
+    versionReadOnlySuffix: " · read-only",
+    effortChip: "Effort: {effort}",
+    dispatchedBy: "Dispatched by @{member}",
+    worktreeChip: "Worktree {branch}",
+    readOnlyReplay: "Read-only replay v{version} · commit {commit}",
+    replayReason: " · reason: {reason}",
+    loadingHistory: "Loading conversation history…",
+    historyLoadFailed: "Cannot load history: {error}",
+    versionNoTranscript: "This version has no saved conversation.",
+    noLiveOutput: "No live output yet. Tool calls and replies stream here once the member starts working.",
+    noActiveSession: "This member has no active session yet.",
+    directInstructPlaceholder: "@{name} directly with more instructions…",
+    skipKilled: "Terminated",
+    skipEdgePaused: "Link tripped",
+    skipRateLimited: "Rate limited",
+    skipEpochBudget: "Budget exhausted",
+    skipPairHardCap: "Round-trip limit reached",
+    skipTextOnlyPause: "Mutual @ tripped",
+    skipReviewRoundCap: "Review round limit reached",
+    skipJoinBarrier: "Gathering at barrier",
+    skipProposed: "Pending approval, not started",
+    filterAll: "All",
+    filterAttention: "Needs attention",
+    searchPostsPlaceholder: "Search messages…",
+    replayLive: "Live",
+    replayPosition: "Replay #{seq} / #{max}",
+    replayAria: "Message board timeline replay",
+    backToLive: "Back to live",
+    noMatchingPosts: "No matching messages.",
+    urgent: "Urgent",
+    reviewUndelivered: "Review submission not delivered",
+    undelivered: "Not delivered",
+    deferred: "Deferred",
+    boardComposerPlaceholder: "Post to the board (supports @member)…",
+    postBrief: "Brief",
+    postDirective: "Directive",
+    postHandoff: "Handoff",
+    postQuestion: "Question",
+    postBlocker: "Blocker",
+    postReviewRequest: "Review request",
+    postResult: "Result",
+    postAck: "Ack",
+    postStatusUpdate: "Progress",
+    filterByMemberTitle: "Click to filter messages related to {label}",
+    startSwarm: "Start Swarm",
+    noAgentForSwarm: 'No usable Agent CLI detected yet: install one and click "Detect again", or set the CLI path under "Agents".',
+    coordinatorPickerTitle: "The session or new agent that coordinates this Swarm",
+    currentSessionSuffix: " · current session",
+    newAgentOption: "New · {agent}",
+    autonomy: "Autonomy",
+    autonomyTitle: "Decide whether dispatched members start right away or first become grey proposals for you to review",
+    autonomyAutoOption: "{label} (start right away)",
+    autonomySupervisedOption: "{label} (review proposals first)",
+    allowedAgents: "Allowed agents",
+    objective: "Objective",
+    objectivePlaceholder: "What should this Swarm accomplish?",
+    startSwarmTitle: "By default members may read/write files and run commands inside their own workspaces",
+    starting: "Starting…",
+    collapseInlineEdit: "Collapse inline editing",
+    clickToInlineEdit: "Click the grey card to edit inline",
+    noTaskBrief: "(no task description)",
+    collapseInlineEditArrow: "▲ Collapse inline editing",
+    expandInlineEditArrow: "▾ Click to edit inline (adapter / model / reasoning level / permission / workspace / task brief)",
+    approveStart: "Approve & start",
+    park: "Park",
+    editInPlace: "Edit in place",
+    deleteProposalTitle: "Delete only this grey proposal card; other proposals in the batch are unaffected",
+    adapter: "Adapter",
+    followDefaultModel: "Follow default model",
+    followDefaultModelPlaceholder: "Leave empty to follow the default model",
+    reasoningTier: "Reasoning level",
+    followDefault: "Follow default",
+    effortPlaceholder: "e.g. high (leave empty to follow the default)",
+    permission: "Permission",
+    workspace: "Workspace",
+    taskBrief: "Task brief",
+    taskBriefPlaceholder: "The concrete task this member owns and its definition of done…",
+    proposalSaveHint: "Changes persist as soon as you save; approving creates the session and worktree from this configuration.",
+    saveDraftTitle: "Save draft changes",
+    saving: "Saving…",
+    saveChanges: "Save changes",
+    memberTotal: "{count} members in total (including dispatched sub-agents)",
+    collapseForm: "Hide form",
+    dispatchNewMember: "＋ Dispatch new member",
+    proposedParkedSummary: "{proposed} proposals pending · {parked} parked",
+    approveAndStart: "Approve and start",
+    createParkedOnly: "Create parked only",
+    rejectWithFeedback: "Reject with feedback",
+    approvedParked: "Approved · parked (no session)",
+    start: "Start",
+    reject: "Reject",
+    memberNameOptional: "Member name (optional)",
+    memberNamePlaceholder: "e.g. frontend / reviewer",
+    leaveEmptyDefault: "Leave empty for default",
+    reasoningEffort: "Reasoning effort",
+    cliNotProvided: "Not provided by this CLI",
+    parentNode: "Parent node",
+    parentNodeTitle: "The new member hangs under this node (only depth < 2 can dispatch further children)",
+    coordinatorOption: "@coordinator · Coordinator",
+    taskDescription: "Task description",
+    taskDescriptionPlaceholder: "Describe the concrete task this member owns and its definition of done…",
+    dispatchNowHint: "Create the session and start work immediately",
+    dispatchSupervisedHint: "Under supervised autonomy this only creates a grey proposal card; no session or worktree is created",
+    dispatchMember: "Dispatch member",
+    dispatching: "Dispatching…",
+    dispatchNow: "Dispatch now",
+    submitDraft: "Submit draft",
+    worktreeDiffTitle: "@{member} worktree diff",
+    slotConfigAria: "Configure Swarm agent settings",
+    followGlobalModelWith: "Follow global model ({label})",
+    followGlobalModel: "Follow global model",
+    probing: "Probing…",
+    modelIdPlaceholder: "Model ID (leave empty for default)",
+    memberNameLabel: "Member name (synced to the chip and the collaboration graph)",
+    memberNameInputPlaceholder: "e.g. {example} (leave empty to auto-name; press Enter to finish)",
+    slotPermissionTitle: "Inherits this Swarm's permission ceiling by default",
+    fullAccessReadWrite: "Full access (read/write)",
+    readOnlyReview: "Read-only (for review/research)",
+    followGlobalWith: "Follow global ({label})",
+    isolatedRecommended: "Isolated worktree (recommended)",
+    sharedCurrentDir: "Share the current directory",
+    reasoningThinkingEffort: "Reasoning / thinking effort",
+    effortFollowAdapterTitle: "Follow the adapter's global default (Settings → this agent → default reasoning effort)",
+    followGlobal: "Follow global",
+    slotScopeHint: "Applies to this Swarm member only; the current session's own model / permission / workspace are set by the pickers in the input box below, and neither overrides the other.",
+    removeMember: "Remove member",
+    slotChipTitle: "Click to adjust this agent's model, reasoning effort and workspace",
+    remove: "Remove",
+    addAgentTitle: "Add a specific agent and configure its model and reasoning effort (type @ or use ↑↓ and Enter to pick)",
+    addAgentButton: "＋ @Agent",
+    autonomySupervisedToggleTitle: 'Now: before dispatching a new agent, the coordinator puts a grey card on the work graph for your approval; click to switch to "Auto dispatch"',
+    autonomyAutoToggleTitle: 'Now: the coordinator creates a worktree and starts a new agent directly when dispatching; click to switch to "Dispatch needs approval"',
+    swarmChipMeta: "{count} members · {used}/{limit}",
+    rightWorkGraph: "Work graph on the right",
+    actorUser: "User",
+    objectiveConflict: "Version conflict; the objective was not overwritten. Check the latest content and try again.",
+    objectiveUpdateFailed: "Could not update the Swarm objective",
+    sameAsCurrent: "Same as current",
+    reasonLabel: "Reason: {reason}",
+    versionChangedPickAgain: "The version has changed; pick again",
+    restoreCreatesVersion: "Restoring creates a new version",
+    confirmRestore: "Confirm restore",
+    restoreThisVersion: "Restore this version",
+    restoreOriginalRequest: "Restore the original request",
+    objectiveEditedMeanwhile: "The objective was updated while you were editing; your draft is kept. Check the latest content above first.",
+    objectiveCounter: "Swarm objective · {length}/300",
+    changeReasonRequired: "Reason for change (required)",
+    lockObjectiveHint: "Lock the objective; the coordinator can still update the focus",
+    reviewedContinueEditing: "Reviewed the new version, keep editing",
+    saveObjective: "Save objective",
+    objectiveHeader: "Swarm objective · Goal",
+    objectiveLocked: "Locked",
+    objectiveAutoMaintained: "Auto-maintained",
+    originalRequest: "Original request",
+    noObjective: "No objective set",
+    lastFocus: "Last focus",
+    currentFocus: "Current focus",
+    deliverySummary: "Delivery summary",
+    objectiveUnchanged: "Objective not updated",
+    waitingCoordinatorUpdate: "Waiting for the coordinator to update",
+    collapseHistory: "Hide history",
+    history: "History",
+    unlock: "Unlock",
+    lock: "Lock",
+    savingEllipsis: "Saving…",
+    noObjectiveChanges: "No objective changes yet",
+    originalRequestByUser: "Original request · User",
+    archiveClosed: "Ended",
+    archiveSleeping: "Sleeping",
+    historyLoadFailedShort: "Failed to load history",
+    loadingHistoryShort: "Loading history…",
+    swarmHistory: "Swarm history",
+    backToWorkbench: "Back to workbench",
+    searchHistoryPlaceholder: "Search title or objective",
+    searchHistoryAria: "Search Swarm history",
+    search: "Search",
+    allProjects: "All projects",
+    currentProject: "Current project",
+    prevPage: "Previous",
+    pageInfo: "Page {page} · {total} total",
+    nextPage: "Next",
+    noMatchingHistory: "No matching Swarm history",
+    archiveRowMeta: "{status} · {members} members · message #{seq} · {time}",
+    filterProject: "Filter project: {project}",
+    viewRecord: "View record",
+    backToHistoryList: "Back to history list",
+    archiveReadOnly: "Read-only · viewing does not start any agent",
+    archiveRestoreTitle: "Only restores the work graph; sessions start when you continue a member or send a message",
+    archiveTabsAria: "Archived board or member conversations",
+    archiveBoardTab: "Archived board · {count} members",
+    archiveMemberTab: "@{name} · {adapter} conversation",
+    conversationVersionsAria: "Conversation versions",
+    goalLine: "Goal: {goal}",
+    currentFocusLine: "Current focus: {focus}",
+    resultLine: "Result: {result}",
+    memberProgress: "Member progress ({count})",
+    noProgressSummary: "No progress summary yet",
+    olderPosts: "Older messages",
+    newerPosts: "Newer messages",
+    noPosts: "No messages yet",
+    archiveIncomplete: "The archive is incomplete; only saved conversations are shown.",
+    olderConversation: "Earlier conversation",
+    newerConversation: "Later conversation",
+    versionNoSavedConversation: "This version has no saved conversation yet",
+    worktreeHealthShort: "Worktree {problem}: {detail} (the main directory is never used silently instead)",
+    proposalLine: "Proposal: {brief}",
+    pendingReview: "pending review",
+    gatePassedClean: "Gate passed (no unmerged changes in the worktree)",
+    gateFailed: "Gate failed: {command}",
+    gateVerifyFailed: "verify command failed",
+    gateBadgeTitle: "WorktreeGate passed · {kind} · {ms}ms{pending}",
+    gatePendingFiles: " · {count} files to merge",
+    gateKindReview: "Review",
+    gateKindResult: "Result",
+    signalDoing: "Doing: {doing}",
+    signalPlan: "Plan: {plan}",
+    signalWaitingFor: "Waiting for @{member}",
+    signalError: "Error: {error}",
+    pausedLine: 'Paused: wake-ups are blocked; click "Continue" to resume delivering undelivered messages from the suspended cursor',
+    gatePassedBadge: "Gate passed",
+    worktreeStatusTitle: "Worktree status: {branch} · {path}",
+    versionSwitchTitleShort: "Switch session version (earlier versions are read-only replays)",
+    resumeTitle: "Return to standby and resume delivering undelivered messages from the suspended cursor",
+    pauseTitle: "Cancel this member's running ACP turn and pause it; it is not woken while paused",
+    continue: "Continue",
+    pause: "Pause",
+    addChildTitle: "Add a child node under @{member} (depth {depth})",
+    addChild: "+ Child node",
+    liveActivity: "Live activity",
+    board: "Board",
+    worktreeBrokenContinueTitle: "The worktree is broken; continuing will be refused with a diagnosis",
+    continueTitle: "Create a new ACP session for this member and pick up from its message board cursor",
+    diffMergeTitle: "View the worktree diff and run a conservative merge preflight (dry-run; nothing is merged)",
+    diffMerge: "Diff & merge",
+    rolloverTitle: "Start a fresh-context session (worktree and changes are kept; the old session stays archived for replay)",
+    rolloverSession: "Switch to new session",
+    newSession: "New session",
+    stopMemberTitle: "Stop this member and the sub-agents it dispatched (worktrees are kept)",
+    joinWaitingTitle: "Fork-Join gathering: waiting for {members}",
+    joinWaitingNone: "none",
+    proposedCount: "Proposals pending {count}{parked}",
+    parkedSuffix: " · parked {count}",
+    addChildHeader: "New child node · parent @{parent}",
+    autoNamePlaceholder: "Leave empty to auto-name",
+    permissionWorkspace: "Permission / workspace",
+    readWrite: "Read/write",
+    childBriefPlaceholder: "Write a clear one-line division of work for @{parent}'s child node…",
+    creating: "Creating…",
+    createChild: "Create child node",
+    replayViewAt: "Replay view: as of #{seq}",
+    diffAndMergeTitle: "@{member} worktree diff & safe merge",
+    confirmMergeBack: "Confirm merge back into the main branch",
+    mergeBackQuestion: "Merge @{member} back into the main branch?",
+    mergeWorktree: "Merge worktree",
+    merging: "Merging…",
+    runMerge: "Merge",
+    charterHeader: "Shared charter · Charter",
+    workingWaiting: "Working {working} · standing by {waiting}",
+    activeMembers: "Active members {active}/{total}",
+    messageSeq: "Message #{seq}",
+    joinChip: "Join {id} · {remaining} left",
+    pausedEdges: "Tripped links {count}",
+    attentionChip: "Needs attention: {reason}",
+    autonomyChipTitle: "Autonomy: decides whether swarm_spawn starts work right away or first becomes a proposal for review",
+    autonomyChip: "Autonomy: {label}",
+    startingEllipsis: "Starting…",
+    rejectFeedbackPlaceholder: "Revision notes for the rejection (optional; sent back to the requester for replanning)",
+    graphHint: "Click a node card to focus its conversation or edit a proposal; pause, + child node and gated merge all work directly on the graph",
+    proposalEditHeader: "Edit proposal · @{name} (click another grey card on the graph to switch)",
+    approvedParkedCount: "Approved and parked ({count})",
+    topoWorktreeHealth: "Worktree {problem}: {detail}",
+    topoCheckDirectory: "check the directory",
+    edgeTitle: "{from} {arrow} {to} · {hops} round trips{latest}{paused}",
+    edgeLatestSuffix: " · latest exchange",
+    edgePausedSuffix: " · paused: {reason}",
+    edgeUnknownReason: "unknown reason",
+    stepReadDiff: "Load diff",
+    stepSafetyCheck: "Safety check",
+    precheckNotRun: "Merge preflight not run",
+    precheckFailed: "Merge preflight failed",
+    stepApprovePermission: "Approve permission",
+    stepApproveProposal: "Approve proposal",
+    stepRejectProposal: "Reject proposal",
+    stepMergePrecheck: "Merge preflight",
+    noActiveSwarm: 'No Swarm is in progress. Click "⚡ Swarm" in the chat box on the left, or type /swarm followed by the objective, to start one.',
+    runningSessions: "Running agent sessions ({count})",
+    backgroundSession: "Independent background session",
+    jumpToLinkedTitle: "Click to jump to the linked conversation",
+    notLinkedTitle: "Not linked to an active conversation window; you can close it directly",
+    open: "Open",
+    stepSwitchAutonomy: "Switch autonomy",
+    stepDeleteDraft: "Delete draft",
+    stepStartMember: "Start member",
+    stepPauseMember: "Pause member",
+    stepResumeMember: "Resume member",
+    stepPostMessage: "Post message",
+    openFullscreenTitle: "Open the same interactive work graph in the full-screen two-column workbench (selection stays in sync)",
+    noFullscreenPage: "No full-screen Swarm page is available in the current view.",
+    enlarge: "Enlarge",
+    autonomyToggleTitle: "Dispatch needs approval: a grey card waits for your approval first; Auto dispatch: create the worktree and start right away",
+    wakeBudgetTitle: "Wake budget {used}/{limit}",
+    topUpBudget: "Top up budget",
+    hibernateTitle: "Keep the board and worktrees and release running resources; restore it from Swarm history",
+    hibernateSwarm: "Hibernate Swarm",
+    hibernating: "Hibernating…",
+    hibernate: "Hibernate",
+    closeSwarmTitle: "End the Swarm; its history becomes read-only and cannot continue. Hibernate instead if you want to continue later.",
+    closeSwarm: "Close Swarm",
+    restoreDefaultsTitle: "Closing the Swarm restores the original default model/reasoning effort automatically",
+    restoreOnClose: "Closing will automatically restore {count} persisted CLI preferences",
+    collapseStartForm: "Hide start form",
+    workbenchHint: "Full screen and the right dock share the same interactive work graph: pause/continue, + child node and Diff & merge work right on the cards.",
+    topoWorking: "Working",
+    topoStandby: "Standing by",
+    topoWaiting: "Waiting",
+    topoStarting: "Starting",
+    proposalClickToEdit: "Proposal pending review (click to edit)",
+    pausedWakeBlocked: "Paused · wake-ups blocked",
+    waitingForMember: "Waiting for @{member}",
+    coordinatorRole: "Plans, splits, dispatches and merges the work",
+    ready: "Ready",
+    topologyAria: "Member signal-flow topology",
+    dispatchedLink: "{from} dispatched {to}",
+    dispatchedStandby: "{parent} dispatched {count} standby members",
+    approve: "Approve",
+    deleteShort: "Del",
+    resumeShortTitle: "Return to standby and resume the suspended messages",
+    pauseShortTitle: "Pause this member and cancel its current turn",
+    addChildShortTitle: "Add a child node under @{member}",
+    diffMergeShortTitle: "View the diff and run a safe merge preflight",
+    memberDiffTitle: "View this member's worktree diff",
+    stopMemberShortTitle: "Stop this member and its sub-agents (worktrees are kept)",
+    turnsSuffix: " · {turns} turns",
+    scopeLine: "\nScope: {scope}",
+    branchLine: "\nBranch: {branch}",
+    versionsTitle: "{count} session versions; click to view history",
+    turnsSuggestRollover: "{turns} turns · new session suggested",
+    foldedTitle: "Folded {count} standby members that have not posted yet: {names}",
+    foldedLabel: "Standing by · {count} members without posts",
+    expandCount: "Expand ({count})",
+    foldMembers: "Fold {count} standby members without posts",
+    focusModel: "Model {model}",
+    focusEffort: "Effort {effort}",
+    focusWsInherit: "Workspace: current directory",
+    focusWsIsolated: "Workspace: isolated worktree",
+    stepSwitchModel: "Switch model",
+    stepSwitchEffort: "Switch reasoning effort",
+    stepSwitchMode: "Switch run mode",
+    stepSwitchPolicy: "Switch permission policy",
+    stepReadMemberDiff: "Load member diff",
+    stepInterruptMember: "Interrupt member turn",
+    interruptFailed: "Interrupt failed",
+    noSwarmToSend: "No Swarm in progress; cannot send.",
+    stepSendSwarmMessage: "Send Swarm message",
+    sendSwarmMessageFailed: "Failed to send the Swarm message",
+    noMemberSessionTrace: "This member has no active session yet, so there is no session trace.",
+    memberNoSavedOutput: "@{member}'s session has no saved output yet; tool calls and replies show up here live once it starts working.",
+    loadingMemberTrace: "Loading @{member}'s session trace…",
+    awaitingApprovalCount: "Waiting for your approval ({count})",
+    memberDiffReadTitle: "Load this member's worktree diff (read-only; no agent call is made)",
+    loadingEllipsis: "Loading…",
+    backToCoordinatorTitle: "Return to the coordinator's main session",
+    backToCoordinator: "Back to coordinator",
+    focusRouteTitle: "Messages are delivered to this member through the message board; type @another member or @all to change the target",
+    backToCoordinatorSendTitle: "Return to the coordinator session to keep sending",
+    focusPlaceholder: "Message @{member} (Enter to send, Shift+Enter for a new line; @another member reroutes)",
+    focusInputAria: "Message the focused member @{member}",
+    noSessionNoModel: "This member has no active session, so its model cannot be changed",
+    adjustMemberModel: "Adjust @{member}'s model and reasoning settings",
+    readOnlyCeiling: "Limited by this Swarm's read-only ceiling; write access cannot be granted",
+    noSessionNoPolicy: "This member has no active session, so its permission cannot be changed",
+    adjustMemberPolicy: "Adjust @{member}'s tool permission",
+    stopMemberTurn: "Stop @{member}'s current turn",
+    sendEnter: "Send (Enter)",
+    usageUnknown: "Usage unknown",
+    usageNotReported: "Not reported",
+    usageWithTurns: "{total} ({turns}/{attempts} turns)",
+    averageMs: "{ms} ms ({n} samples)",
+    timingHeader: "Time per stage · average",
+    timingSession: "Session acquisition: {value}",
+    timingDispatch: "Dispatch to send: {value}",
+    timingFirstEvent: "Send to first event: {value}",
+    timingTool: "Tool busy time: {value}",
+    timingNote: "The first event includes reasoning, text or tool activity. Tools count only turns that made calls, and overlapping time within a turn counts once. The stages cannot be added together.",
+    runSince: "This run started at {started}; counts reset after a cold resume.",
+    statAttempts: "Turns run",
+    statPromptChars: "Prompt chars",
+    statPeak: "Peak per turn",
+    turnOutcomes: "Turns returned {completed} · in flight {inFlight} · cancelled {cancelled} · failed {failed}",
+    toolFailures: "{count} tool calls failed. A returned turn does not mean the task succeeded; check the execution log.",
+    memberCost: "Member cost",
+    sortedByPromptChars: "Sorted by prompt chars, descending",
+    colTurns: "Turns",
+    tokensReported: "Reported {total} tokens · input {input} / output {output}",
+    noTokenStats: "No token statistics available.",
+    tokensNotReported: "Tokens not reported; prompt chars do not represent usage.",
+    zeroUsageTurns: "{count} turns returned all-zero usage and were excluded; that does not mean they were free.",
+    boardMessages: "Board messages",
+    foldedPercent: "Folded {percent}%",
+    noMessages: "No messages yet",
+    postsDelivered: "Delivered {posts} · folded {folded} ({chars} chars)",
+    noTurnsYet: "No turns have run in this session yet.",
+    taskReviews: "Task reviews",
+    boardHistory: "Board history",
+    boardHistoryIncomplete: "The board history is incomplete; only readable records are counted below.",
+    passedAssigned: "Passed / assigned",
+    pendingCount: "Pending",
+    returnedCount: "Times sent back",
+    reviewSummary: "Submitted for review {submitted} times · passed first time {firstPass} · passed after rework {afterRework}",
+    noFormalReviews: "No formal review tasks yet.",
+    undeliveredHandoffs: "{count} handoffs were not delivered",
+    metricsLoadFailed: "Cannot load collaboration efficiency",
+    efficiency: "Collaboration efficiency",
+    lastUpdated: "Last updated {time}",
+    loadingStats: "Loading statistics…",
+    stillShowingLast: "; still showing the last result.",
+    workGraph: "Work graph",
+    boardTab: "Board ({count})",
+    swarmBarMeta: "{count} members{subAgents} · budget {used}/{limit}",
+    subAgentsSuffix: " (incl. {count} sub-agents)",
+    purposeSwarmLabel: "Swarm"
+  };
+
+  // packages/dsh-plugin-agent-mesh/ui/src/i18n/en/index.ts
+  var en = {
+    chat,
+    common,
+    host,
+    quota,
+    settings,
+    skills,
+    swarm
+  };
+
+  // packages/dsh-plugin-agent-mesh/ui/src/i18n/zh/chat.ts
+  var chat2 = {
+    toolCall: "工具调用",
+    permissionRejectedPrefix: "已拒绝授权：",
+    permissionCancelledPrefix: "已取消授权：",
+    permissionErrorPrefix: "授权异常：",
+    permissionPendingPrefix: "等待授权：",
+    effortConfigFallback: "思考强度",
+    chipMemberTitle: "已选协同成员：@{member}",
+    chipAgentTitle: "已选智能体：{label}（点击配置模型、推理强度与权限）",
+    readFileFailed: "读取文件失败：{name}",
+    searchFilesFailed: "搜索项目文件失败",
+    imageUnsupported: "该 Agent 未声明支持图片（promptCapabilities.image ≠ true），请移除图片后再发送。",
+    attachUnsupported: "无法附加「{name}」：浏览器端没有本机路径，且该 Agent 未声明支持内嵌上下文。请改用 @ 引用项目内文件。",
+    diffLines: "{sign}{delta} 行",
+    newFile: "新文件",
+    toolOutput: "输出",
+    terminalLabel: "终端 {id}",
+    noTextContent: "(无文本内容)",
+    copy: "复制",
+    copied: "已复制",
+    code: "代码",
+    wrapLines: "自动换行",
+    unwrapLines: "取消换行",
+    copyCode: "复制代码",
+    thinkingOpen: "▾ 正在思考…",
+    thinkingClosed: "▸ 正在思考…",
+    thinkingCollapse: "▾ 收起思考过程",
+    thinkingDone: "▸ 已思考",
+    permKindExecute: "执行命令",
+    permKindEdit: "修改文件",
+    permKindDelete: "删除文件",
+    permKindRead: "读取文件",
+    permKindSearch: "搜索",
+    permKindFetch: "网络请求",
+    permKindMove: "移动文件",
+    permKindFallback: "工具授权",
+    permissionRequest: "权限请求",
+    collapseCommand: "收起命令",
+    showFullContent: "查看完整内容",
+    submitApproval: "提交审批",
+    phaseReady: "会话就绪",
+    phaseRunning: "执行中",
+    phaseAwaitingApproval: "等待审批",
+    phaseInitializing: "初始化中",
+    phaseClosed: "会话已关闭",
+    phaseError: "会话异常",
+    phaseMissing: "会话失联",
+    phaseUnbound: "未绑定会话",
+    phaseParked: "等待恢复",
+    phaseTitle: "会话状态：{label}",
+    queuedAdapterFull: "排队 · 同类启动已满",
+    queuedGlobalFull: "排队 · 全局启动已满",
+    wsInheritTitle: "当前目录",
+    wsInheritDesc: "直接在当前工作区读写文件，不新建分支",
+    wsIsolatedTitle: "独立工作树",
+    wsIsolatedDesc: "创建隔离 Git 分支与工作树，完成后可 Diff / 合并",
+    wsIsolatedHint: "新会话使用独立 Git 工作树（仅作用于当前会话，不改变 Swarm 成员）",
+    wsInheritHint: "新会话直接使用当前目录（仅作用于当前会话，不改变 Swarm 成员）",
+    loadingModels: "读取模型中…",
+    defaultModel: "默认模型",
+    modelSettingsTitle: "模型与推理设置（仅作用于当前会话，不改变 Swarm 成员）",
+    configure: "配置",
+    modelSettingsAria: "模型与推理设置",
+    model: "模型",
+    reasoningLevel: "推理等级",
+    runMode: "运行模式",
+    selectModel: "选择模型",
+    toolPermissionTitle: "工具执行权限：{label}（仅作用于当前会话，不改变 Swarm 成员）",
+    toolPermissionAria: "工具执行权限",
+    cappedBySwarm: "受当前协同权限上限限制",
+    switchAgentTitle: "切换对话的 Agent（当前：{agent}）",
+    endExternalTitle: "关闭外部进程并清理工作树",
+    endExternalSession: "结束外部会话",
+    planProgress: "计划 {done}/{total}",
+    thinking: "正在思考…",
+    streamingReply: "正在输出回复…",
+    wrappingUp: "正在整理结果…",
+    executing: "正在执行 · {text}",
+    processingResult: "正在处理结果…",
+    generatingReply: "正在生成回复…",
+    runFailed: "执行失败",
+    runDone: "完成",
+    elapsed: "用时 {duration}",
+    toolCount: "工具 {count} 次",
+    failedCount: "{count} 项失败",
+    replyChars: "回复 {chars} 字",
+    awaitingYourApproval: "等待你的授权",
+    agentSegmentTitle: "智能体：{label}{meta}",
+    memberSegmentTitle: "协同成员：@{member}",
+    rewindTitle: "回退到此消息前并重新编辑",
+    rewindHere: "↺ 回退到此",
+    backToBottom: "↓ 回到底部",
+    collapseToolResult: "收起工具返回结果",
+    expandToolResult: "展开工具返回结果：{summary}",
+    collapseResult: "收起结果",
+    collapseExecLog: "收起执行日志",
+    expandExecLog: "展开执行日志，查看完整工具调用与思考记录（不影响 Agent 执行）",
+    execLog: "执行日志",
+    execLogCount: "· {count} 条",
+    execLogFailedTitle: "{failed} 条工具调用失败，展开可查看错误详情",
+    execLogFailed: "⚠ {failed} 项失败",
+    srcUpdateArchivedBinding: "更新已归档会话绑定",
+    srcCleanArchived: "清理已归档会话",
+    srcCleanDeleted: "清理已删除会话",
+    srcOpenLinked: "打开关联对话",
+    openLinkedNoNav: "无法打开关联对话：未检测到 DSH 工作区导航服务。",
+    srcSaveBinding: "保存会话绑定",
+    srcSendMessage: "发送消息",
+    historyNotRestored: "历史消息尚未恢复，未发送本次提问。请重新发送。",
+    sendFailed: "发送失败",
+    srcSteer: "原生插话",
+    srcInterrupt: "中断当前回合",
+    srcRewind: "回退对话",
+    rewindWhileRunning: "当前回合仍在运行，请先停止后再回退对话。",
+    rewindNoSession: "当前没有活跃的外部会话，无法回退。",
+    srcFork: "分叉对话",
+    forkWhileRunning: "当前回合仍在运行，请等待结束后再分叉对话。",
+    forkNoSession: "当前没有可分叉的外部会话。",
+    forkNoNewSession: "分叉会话失败：未返回新会话。",
+    forkWindowFailed: "分叉成功，但创建 DSH 会话窗口失败。",
+    forkTitle: "{title} (分支)",
+    openRightPaneFailed: "打开右侧面板失败",
+    noRightPane: "当前界面没有可用的右侧面板。",
+    srcOpenSwarmPage: "打开全屏协同页",
+    pillTitle: "已选智能体：{label}{meta}，点击重命名或配置模型/推理强度",
+    pillMeta: "（{meta}）",
+    mentionAllAlias: "全体",
+    fileTooLarge: "「{name}」超过 8 MB 上限，未附加。",
+    fileNotAttachable: "「{name}」无法附加：浏览器端没有本机路径，且不是可内嵌的文本文件。",
+    wakeAllMembers: "唤醒全部成员",
+    assignAgentHint: "指派此 Agent（可点击胶囊调模型）",
+    pickAgentHint: "选择此 Agent（自动开启协同）",
+    projectFile: "项目文件",
+    sendToSwarmDesc: "向当前协同发送任务（支持 @ 成员与模型配置）",
+    startSwarmDesc: "启动 Swarm 多 Agent 协同模式",
+    cmdForkDesc: "从当前对话分叉出独立新会话",
+    cmdRewindDesc: "回退到上一条用户消息并重新编辑",
+    cmdStopDesc: "停止当前正在运行的回合",
+    cmdNewDesc: "结束当前外部会话并开始新对话",
+    cmdDiffDesc: "查看当前隔离工作树的代码变更",
+    historyRestoreFailed: "历史消息恢复失败，已保留输入，请重试。",
+    commandsAria: "可用命令",
+    noCommands: "没有可用命令",
+    insertCommand: "插入 {name}",
+    menuMembers: "当前协同成员（↑↓ 选择，Enter / Tab 插入）",
+    menuAgentsMulti: "本机智能体（↑↓ 选择，Enter / Tab 插入胶囊，可多次 @ 同类型）",
+    menuAgentsSwarm: "本机智能体（↑↓ 选择，自动进入协同模式）",
+    searchProjectFiles: "搜索项目文件…",
+    noMenuMatches: "没有匹配的智能体、成员或项目文件",
+    noWorkDir: "当前会话没有工作目录",
+    menuAria: "选择智能体或文件",
+    swarmComposerPlaceholder: "输入协同指令，@成员 或 @智能体 派发任务（↑↓ 回车选择）…",
+    swarmStartPlaceholder: "输入协同目标，@ 选择智能体（↑↓ 回车确认），Enter 启动 Swarm",
+    busyNativeSteerPlaceholder: "Agent 处理中：Enter 原生插话，Shift+Enter 换行",
+    busyQueuePlaceholder: "Agent 处理中：Enter 入队，Ctrl+Enter 插话，Shift+Enter 换行",
+    composerPlaceholder: "向 {agent} 发送消息（@ 智能体或文件，/ 命令，$ Skill）",
+    attachmentOnly: "(附件)",
+    steerNow: "插队",
+    attachTitle: "附加图片或文件",
+    attachButton: "＋",
+    nativeSteerTitle: "原生插话：直接注入当前回合，不中断生成",
+    steerTitle: "插话：中断当前回合并立即发送",
+    steer: "插话",
+    sending: "正在发送…",
+    interrupting: "正在中断…",
+    stop: "停止",
+    stopTurn: "停止当前回合",
+    sendSwarmInstruction: "发送协同指令",
+    mergeStrategy: "合并策略",
+    commitMessagePlaceholder: "提交信息（可选）",
+    commitMessageTitle: "合并提交信息",
+    precheck: "预检",
+    merge: "合并",
+    swarmPaused: "协同已暂停",
+    swarmClosed: "协同已关闭",
+    swarmNeedsAttention: "协同需要处理，请查看看板",
+    membersBusy: "{count} 名成员处理中",
+    memberFailed: "@{member} 执行失败，请查看看板",
+    resultNotDelivered: "看板结果 #{seq} 尚未送达协调者，可发送“请汇总看板结果”",
+    noMemberRunning: "当前无成员在执行",
+    srcInterruptTurn: "中断回合",
+    noTurnToInterrupt: "没有正在运行的回合可中断（可能刚结束）。",
+    srcStartSwarm: "启动 Swarm",
+    swarmStarted: "已启动 Swarm 协同（{count} 成员），可在右侧看板实时查看协作图、留言板与子 Agent 过程。",
+    swarmToggleActiveTitle: "当前会话正在进行 Swarm 协同，点击打开右侧协同看板",
+    swarmToggleTitle: "开启 / 关闭 Swarm 多 Agent 协同模式",
+    swarmOn: "协同中",
+    swarmFallbackTitle: "Swarm 协同",
+    collaborationGraph: "协作图",
+    boardCount: "看板 ({count})",
+    subAgentActivity: "子 Agent 过程",
+    submittingSwarm: "正在提交协同请求…",
+    connectingSession: "正在连接会话，启动进度见「活跃会话」",
+    chatWith: "与 {agent} 对话",
+    heroHint: "上下文独立保存，可随时切换 Agent，或用 ⚡ 协同 让多个 Agent 并行处理同一目标。",
+    swarmBoardCount: "协同看板 ({count})",
+    srcEnterSwarm: "进入协同",
+    noAgentCheckSettings: "未检测到可用的 Agent CLI，请先在设置中检查「智能体」配置。",
+    enterSwarmTitle: "一键进入 Swarm 多 Agent 协同模式，可 @ 不同 Agent 并指定模型与推理强度",
+    swarmButton: "⚡ 协同"
+  };
+
+  // packages/dsh-plugin-agent-mesh/ui/src/i18n/zh/common.ts
+  var common2 = {
+    statusIdle: "空闲",
+    statusRunning: "运行中",
+    statusError: "出错",
+    statusClosed: "已关闭",
+    statusActive: "进行中",
+    statusNeedsAttention: "需要关注",
+    statusStopped: "已停止",
+    statusReady: "本机就绪",
+    statusDisabled: "已停用",
+    statusMissing: "未检测到 CLI",
+    statusPaused: "已暂停",
+    statusSpawning: "启动中",
+    statusQueued: "排队中",
+    statusWorking: "工作中",
+    statusWaiting: "待命",
+    statusProposed: "提案待审",
+    statusFailed: "失败",
+    statusKilled: "已终止",
+    modeDefault: "默认",
+    modeAuto: "自动",
+    modePlan: "计划模式",
+    modeAcceptEdits: "接受编辑",
+    modeDontAsk: "不询问",
+    modeFullAccess: "完全访问权限",
+    modeReadOnly: "只读",
+    modeArchitect: "架构",
+    modeAsk: "每次询问",
+    policyAutoAllowShort: "完全访问",
+    policyAutoAllowDesc: "自动放行工具读写文件与执行命令",
+    policyAskUser: "人工审批",
+    policyAskUserDesc: "工具执行前弹出审批确认",
+    policyReadOnly: "仅允许只读",
+    policyReadOnlyShort: "仅只读",
+    policyReadOnlyDesc: "仅允许读取与检索，拦截修改操作",
+    policyDenyAll: "全部拒绝",
+    policyDenyAllDesc: "拒绝全部工具执行请求",
+    effortOff: "关闭",
+    effortMinimal: "最低",
+    effortLow: "低",
+    effortMedium: "中",
+    effortHigh: "高",
+    effortMax: "最高",
+    effortXhigh: "极高",
+    sseDownLong: "实时连接已断开，正在自动重连…",
+    listSeparator: "、",
+    errUnreachable: "连不上本地服务",
+    errMissingRequired: "请求缺少必填内容",
+    errNotFound: "目标不存在或已关闭",
+    errUnknownEndpoint: "接口不存在",
+    errBadRequestBody: "请求格式不正确",
+    errTooLarge: "内容超过大小上限",
+    errUntrustedHost: "来源不被信任",
+    failedWithHttp: "{fallback}（HTTP {status}）",
+    failedWithHint: "{fallback}：{text}",
+    noCodeChanges: "(暂无代码变更)",
+    mergePreflightOk: "预检通过：可以合并",
+    mergeTargetBranchFallback: "目标分支",
+    mergedInto: "已合并到 {branch}",
+    mergePreflightFailed: "预检未通过",
+    mergeFailed: "合并失败",
+    mergeConflicts: "{head}：{count} 个文件冲突",
+    textWithReason: "{text}（{reason}）",
+    refresh: "刷新",
+    sourceFailed: "{source}失败",
+    leadWithDetail: "{lead}：{raw}",
+    sourceLiveEvents: "实时事件",
+    liveEventUnparsable: "收到无法解析的实时事件",
+    liveEventFailed: "处理实时事件失败",
+    sourceUiUpdate: "界面更新",
+    uiUpdateFailed: "界面更新失败",
+    sourceLoadState: "读取状态",
+    sourceLoadSkillState: "读取 Skill 状态",
+    sourceProbe: "探测 {adapter}",
+    sourceCloseSession: "关闭会话",
+    sourceUnbind: "解除绑定",
+    cancel: "取消",
+    collapse: "收起",
+    dismiss: "忽略",
+    usageTotals: " · 累计 {total} tokens（入 {input} / 出 {output}）",
+    contextUsageTitle: "上下文 {used} / {size} tokens{cost}{totalText}",
+    statTurns: "{turns} 轮",
+    statSent: "发 {chars} 字",
+    statRecv: "收 {chars} 字",
+    usageNotReportedTitle: "该 Agent 未上报上下文用量{totalText}",
+    usageNotReportedWith: "用量未上报 · {parts}",
+    usageNotReported: "用量未上报",
+    sseDownShort: "实时连接已断开 · 正在重连",
+    toastCount: "已发生 {count} 次",
+    retryTitle: "重试「{source}」",
+    retryAria: "重试：{source}",
+    retry: "重试",
+    close: "关闭",
+    closeToastAria: "关闭提示：{source}",
+    toastRegionAria: "操作提示",
+    send: "发送",
+    delete: "删除",
+    expand: "展开",
+    edit: "编辑"
+  };
+
+  // packages/dsh-plugin-agent-mesh/ui/src/i18n/zh/host.ts
+  var host2 = {
+    nav: "Agent Mesh",
+    panel: "Agent 协同",
+    newSession: "新建会话"
+  };
+
+  // packages/dsh-plugin-agent-mesh/ui/src/i18n/zh/quota.ts
+  var quota2 = {
+    sourceRefresh: "刷新订阅额度",
+    sourceRefreshAll: "批量刷新订阅额度",
+    windowGeneric: "窗口",
+    weekShort: "周",
+    windowLabel: "{win} 窗口",
+    resetSoon: "即将重置",
+    resetInDaysHours: "{days} 天 {hours} 小时后重置",
+    resetInDays: "{days} 天后重置",
+    resetInHoursMins: "{hours} 小时 {mins} 分后重置",
+    resetInHours: "{hours} 小时后重置",
+    resetInMins: "{mins} 分钟后重置",
+    justNow: "刚刚",
+    minsAgo: "{mins} 分钟前",
+    hoursAgo: "{hours} 小时前",
+    daysAgo: "{days} 天前",
+    stateExhausted: "已触顶",
+    stateNotLoggedIn: "未登录",
+    stateUnavailable: "不可用",
+    stateQueryFailed: "查询失败",
+    creditsUnlimited: "Credits 不限量",
+    creditsBalance: "Credits 余额 {balance}",
+    creditsAvailable: "Credits 可用",
+    creditsNoneWithBalance: "无额外 Credits（余额 {balance}）",
+    creditsNone: "无额外 Credits",
+    cliNoReadOnlyQuery: "订阅额度：官方 CLI 暂不支持只读查询",
+    refreshingQuota: "正在刷新订阅额度…",
+    quotaNotRefreshed: "未刷新订阅额度，点击下方刷新",
+    lastRefreshed: "上次刷新：{time}",
+    refreshing: "刷新中…",
+    remainingPercent: "剩余 {percent}%",
+    noBreakdown: "暂无额度明细",
+    quotaAndPlan: "订阅额度与套餐",
+    refreshQuota: "刷新额度",
+    source: "来源：{source}",
+    refreshedAt: "刷新时间：{time}（{ago}）",
+    remainingUsed: "剩余 {remaining}%（已用 {used}%）",
+    extraCredits: "附加额度：{credits}",
+    minimaxNoQuota: "MiniMax Code CLI 暂未提供独立只读订阅额度命令（ACP /usage 仅显示单会话用量）。",
+    dshNoQuota: "DeepSeek Harness 宿主暂未暴露公开的订阅额度查询接口。",
+    agentNoQuota: "该智能体暂未接入官方只读订阅额度查询。",
+    quotaHintRefresh: "尚未刷新订阅额度，点击右上角「刷新额度」即可调用官方只读命令查询（不触发模型推理）。",
+    cliMissingNoQuota: "未在本机检测到该 CLI，无法查询订阅额度。"
+  };
+
+  // packages/dsh-plugin-agent-mesh/ui/src/i18n/zh/settings.ts
+  var settings2 = {
+    pageSubtitle: "管理本机已安装的官方 Agent CLI、默认配置与 Skill 同步。",
+    tabAgents: "智能体",
+    tabDefaults: "全局默认",
+    tabSkills: "技能与同步",
+    boardSubtitle: "连接档案、默认模型与运行中的会话。",
+    tabActiveSessions: "活跃会话 ({count})",
+    tabStartingSuffix: " · 启动 {count}",
+    tabQueuedSuffix: " · 排队 {count}",
+    tabSwarm: "协同{suffix}",
+    redetect: "重新检测",
+    redetectTitle: "立即重新扫描本机 Agent CLI（跳过检测缓存），不启动任何 Agent",
+    sourceRedetect: "重新检测 Agent",
+    detecting: "检测中…",
+    discoveryCacheHintBefore: "刚安装 CLI 后点「重新检测」即可立即重新扫描。也可以在 Agent Mesh 仓库根目录运行 ",
+    discoveryCacheHintAfter: " 做零推理连接检查（只握手并建会话，不发送提示词）。",
+    discoveryCommandTitle: "检测时查找的命令",
+    discoveryAria: "Agent CLI 检测指引",
+    discoveryNoneUsable: "本机尚未检测到可用的 Agent CLI。",
+    discoveryNoneFound: "尚未发现任何本机 Agent CLI。",
+    discoveryInstallHint: "安装下列任一 CLI（或提示中的官方 ACP 适配器）后点击「重新检测」。已安装却未被识别时，点击下方卡片的「配置」，在「高级设置与启动路径」里指定可执行文件。",
+    discoveryNoList: "本地服务还没有返回支持的 Agent 列表：可能仍在启动，或读取失败（见上方提示）。",
+    supportedAgentsAria: "支持的 Agent",
+    discoveryCardHint: "安装后点击「重新检测」；已安装却未识别时，在卡片「配置 → 高级设置与启动路径」里指定可执行文件。",
+    phaseQueued: "排队",
+    phaseStarting: "准备启动",
+    phaseConnect: "建立连接",
+    phaseInitialize: "初始化握手",
+    phaseSessionNew: "创建会话",
+    phaseSessionLoad: "恢复会话",
+    purposeInteractive: "对话",
+    purposeSwarm: "协同",
+    purposeWarm: "预热",
+    outcomeSucceeded: "启动成功",
+    outcomeFailed: "启动失败",
+    outcomeCancelled: "已取消",
+    seconds: "{value} 秒",
+    warmEconomy: "节省资源",
+    warmBalanced: "均衡",
+    warmResponsive: "响应优先",
+    hitRate: "{percent}%（{hits}/{total}）",
+    noSamples: "暂无样本",
+    warmSummary: "对话预热 · {mode} · 空闲进程 {idle} · 准备中 {warming} · 命中率 {rate}",
+    lastStateSuffix: "（上次状态）",
+    warmLimitHint: "上限 {limit} 个，可在「全局默认」修改。命中率统计本次运行中成功领取预热的次数占尝试领取次数的比例。",
+    warmIdleEntry: "已空闲 {idle} · 预计再保留 {remaining}",
+    startupAria: "启动情况",
+    startupSummary: "启动中 {active} · 排队 {queued}",
+    disconnectedLastState: "（连接中断，显示上次状态）",
+    adapterSlotsFull: "同一智能体的启动名额已满（{max} 个）",
+    globalSlotsFull: "全局启动名额已满（{max} 个）",
+    moreQueued: "还有 {count} 项排队中",
+    recentStarts: "最近启动 ({count}) · {agent} {outcome}",
+    cliMissingNotice: "{notes} 安装后点击「重新检测」，或在下方「高级设置与启动路径」里指定可执行文件。",
+    cliNotFoundOnPathDot: "未在系统 PATH 或标准安装目录检测到该 CLI。",
+    autoSaved: "已自动保存",
+    saveFailed: "保存失败",
+    modelCount: "{count} 模型",
+    supportsEffort: "支持思考强度",
+    modeCount: "{count} 运行模式",
+    noAcpAdapter: "未安装 ACP 适配器",
+    reprobe: "重新探测",
+    followCliDefault: "跟随 CLI 默认",
+    cliNoModelList: "该 CLI 未提供模型列表",
+    pickAfterProbe: "探测后可选",
+    runModeTitle: "各 CLI 原生声明的运行模式；如需自动放行工具调用请配置下方「权限策略」",
+    cliNoModeSwitch: "该 CLI 未提供模式切换",
+    defaultEffort: "默认思考 / 推理强度",
+    permissionPolicy: "权限策略",
+    workspaceMode: "工作区模式",
+    advancedOpen: "▾ 高级设置与启动路径",
+    advancedClosed: "▸ 高级设置与启动路径",
+    discoveredCommand: "自动发现的 CLI 启动命令",
+    cliNotFoundOnPath: "未在系统 PATH 或标准安装目录检测到该 CLI",
+    executableOverride: "可执行文件覆盖路径（留空自动发现）",
+    autoDiscoverPlaceholder: "留空自动发现",
+    applyPath: "应用路径",
+    toggleEnabledAria: "切换 {agent} 启用状态",
+    modeCountShort: "{count} 模式",
+    enabledClickToDisable: "已启用（点击停用）",
+    disabledClickToEnable: "已停用（点击启用）",
+    cliNotDetectedYet: "尚未在本机检测到该 CLI",
+    collapseConfig: "收起配置",
+    rosterSummary: "本机已就绪 {count} 个智能体 · 点击卡片调整默认模型与权限（自动保存）",
+    refreshingQuotas: "刷新额度中…",
+    refreshAllQuotas: "刷新全部额度",
+    collapseMissing: "▾ 收起未安装的扩展 CLI（{count}）",
+    showMissing: "▸ 更多可扩展 CLI（{count} 个未安装）",
+    noRunningSessions: "当前没有运行中的外部 Agent 会话。",
+    syncNative: "原生 {count}",
+    syncRedundant: "重复 {count}",
+    syncConflict: "冲突 {count}",
+    syncLinked: "已链 {count}",
+    syncMissing: "缺失 {count}",
+    syncDangling: "悬空 {count}",
+    previewing: "预演中…",
+    syncing: "同步中…",
+    previewDone: "预演完成：待同步 {count} 项",
+    syncDone: "同步完成：新建 {count} 项链接",
+    syncFailed: "同步失败",
+    unknown: "未知",
+    skillVisibility: "Skill 可见性",
+    skillSourceSummary: "源目录：{dir} · {count} 个 Skill · 每家只走「原生读取」或「软链」其中一条，避免重复注入",
+    skillSourceHint: "每家 CLI 要么自己读 ~/.agents/skills，要么靠软链；扫描后逐家标注",
+    syncScope: "同步范围",
+    projectDirPlaceholder: "项目目录",
+    cleanDangling: "清理悬空链接",
+    scan: "扫描",
+    preview: "预演",
+    syncLinks: "同步软链",
+    frontmatterDiagnostics: "frontmatter 兼容性诊断（会让某些 CLI 直接看不见）",
+    frontmatterIssue: "! {name}：{detail}",
+    collapseDetails: "收起明细",
+    expandDetailsCount: "展开明细（{count} 项异常）",
+    expandDetails: "展开明细",
+    alertReason: "：{reason}",
+    nativeSummary: "原生可见 {native} · 重复 {redundant} · 冲突 {conflict}",
+    linkSummary: "已链 {linked} · 缺失 {missing} · 冲突 {conflict}",
+    saved: "已保存",
+    approvalPolicy: "工具执行审批策略",
+    approvalPolicyDesc: "外部 Agent 请求改文件或执行命令时的默认权限处理方式",
+    defaultWorkspaceMode: "默认工作区模式",
+    defaultWorkspaceModeDesc: "单任务可直接在当前目录执行，并行开发推荐独立工作树",
+    chatPrewarm: "对话预热",
+    chatPrewarmDesc: "仅为当前目录模式提前建会话，不发送提问。保存后按额度回收空闲进程，不关闭已用会话。在「活跃会话」查看命中率。",
+    prewarmEconomyOption: "节省资源 · 不预热",
+    prewarmBalancedOption: "均衡 · 最多 2 个",
+    prewarmResponsiveOption: "响应优先 · 最多 4 个",
+    defaultWorkDirDesc: "留空则自动跟随当前会话所在项目目录",
+    followProjectPlaceholder: "自动跟随当前项目",
+    saveSettings: "保存更改"
+  };
+
+  // packages/dsh-plugin-agent-mesh/ui/src/i18n/zh/skills.ts
+  var skills2 = {
+    confidenceConfirmed: "已确认",
+    confidenceExpected: "预计",
+    confidenceScanOnly: "仅目录",
+    scopeGlobal: "全局",
+    scopeProject: "项目",
+    catalogNotCollected: "未采集：尚未缓存该 CLI 的 Skill 清单",
+    catalogScanOnly: "该 CLI 不通告命令，仅目录扫描可列（{count} 项）",
+    catalogConfirmedEmpty: "已确认：当前无可用 Skill",
+    groupProject: "项目 Skill",
+    groupProjectEmpty: "当前项目目录下暂无项目级 Skill",
+    groupGlobal: "全局共享 Skill",
+    groupGlobalEmpty: "暂无全局共享 Skill",
+    groupNative: "CLI 原生与插件",
+    groupNativeHint: "内置命令与自带扩展",
+    groupNativeEmpty: "该 CLI 暂无原生命令或自带扩展",
+    noEntries: "暂无条目",
+    confidenceCounts: "已确认 {confirmed} · 预计 {expected} · 仅目录 {scanOnly}",
+    rescanTitle: "重新扫描该 Agent 在当前目录能看到的 Skill",
+    noWorkDir: "（无工作目录）",
+    alignTitle: "把一条对齐留言预填到看板输入框：{command}",
+    align: "对齐",
+    boardIntro: "每个 Agent 自己通告的可用 Skill；「对齐」只预填留言，不直接发送",
+    refreshAll: "全部刷新",
+    noMembers: "协同里还没有成员。",
+    defaultWorkDir: "默认工作目录",
+    totalCount: "共 {count} 项",
+    totalWithConfidence: "共 {count} 项（已确认 {confirmed} · 预计 {expected} · 仅目录 {scanOnly}）",
+    filterGlobal: "全局共享",
+    catalogTitle: "按项目查看各 Agent 可用 Skill",
+    catalogIntro: "选择项目目录与单个 Agent，按项目 / 全局共享 / CLI 原生来源分类查看（只读零推理）。",
+    refreshCurrent: "刷新当前",
+    customCwd: "自定义 · {path}",
+    otherPathPlaceholder: "或输入其他项目路径…",
+    pathPlaceholder: "输入项目目录路径查看可用 Skill…",
+    switchProject: "切换项目",
+    pickProjectFirst: "请先选择一个项目目录或填写工作区路径。",
+    noEnabledAgents: "当前没有已发现且启用的 Agent CLI。",
+    notCollectedShort: "未采",
+    searchPlaceholder: "搜索 Skill 名称或说明…",
+    clear: "清空",
+    noProjectSkills: "当前项目 .agents/skills 暂无专属 Skill",
+    noMatch: "没有匹配「{query}」的 Skill。",
+    noEntriesDot: "暂无条目。",
+    groupCount: "{label}（{count}）"
+  };
+
+  // packages/dsh-plugin-agent-mesh/ui/src/i18n/zh/swarm.ts
+  var swarm2 = {
+    boardTitle: "协同看板",
+    boardDescription: "查看 Swarm 协作图、留言板与成员实时过程",
+    allActiveMembers: "全部活跃成员",
+    blockedKilled: "已被终止",
+    blockedStopped: "已暂停（stopped）",
+    blockedProposed: "仍是待审批提案",
+    blockedUnwakeable: "当前不可唤醒",
+    blockedTargetFallback: "该目标",
+    routeBlockedHint: "{subject} {label}，消息无法送达。请点击「返回协调者」回到协调者会话，或显式 @ 其他活跃成员。",
+    reasonUnrecorded: "原因未记录",
+    routeFailedHint: "{member} 上次回合失败：{reason}。继续发送将尝试唤醒该成员。",
+    routeFailedConfirm: "已发送至 {target}，正在尝试唤醒 {member}（上次失败：{reason}）。",
+    routeBusyHint: "{member} 正在执行本轮任务：消息已入队，将在本轮结束后自动送达。",
+    routeBusyConfirm: "已发送至 {member}；消息已入队，将在本轮结束后自动送达。",
+    routeWakeHint: "发送后将经留言板定向唤醒 {target}。",
+    routeSentConfirm: "已发送至 {target}。",
+    loadVersionFailed: "读取历史版本失败",
+    commitNotCaptured: "未捕获",
+    boardResultLabel: "@{sender} · 看板结果 #{seq}",
+    signalAwaitingApproval: "等待审批：{title}",
+    signalAwaitingCoordinator: "等协调者回复",
+    senderYou: "你",
+    sourceLoadSwarm: "读取协同",
+    sourceLoadInbox: "读取注意力收件箱",
+    roleCoordinator: "协调者",
+    roleMember: "成员",
+    roleSubAgent: "子 Agent",
+    autonomyAuto: "自动派发",
+    autonomySupervised: "派发需审批",
+    inboxKindPermission: "权限审批",
+    inboxKindBlocker: "阻塞提问",
+    inboxKindProposal: "待批提案",
+    inboxKindDeliverable: "待合并交付",
+    inboxHost: "宿主",
+    inboxRequestedBy: "发起 @",
+    inboxCollapseDrawer: "收起分诊抽屉",
+    inboxExpandDrawer: "展开分诊抽屉",
+    inboxNeedsYou: "待你拍板",
+    inboxTitle: "注意力收件箱",
+    inboxExpand: "展开分诊",
+    inboxEmpty: "暂无待你拍板的事项：权限、提案、阻塞与交付都会收拢到这里。",
+    wrapperProtocol: "协作协议",
+    wrapperCharter: "共享契约",
+    wrapperObjective: "协同目标",
+    wrapperBoardDelta: "看板增量",
+    wrapperBoardPointer: "看板指针",
+    wrapperProtocolSupplement: "协议补充",
+    wrapperRoleInstructions: "角色说明",
+    wrapperReviewContract: "评审契约",
+    wrapperRolloverHandoff: "会话交接",
+    wrapperSummary: "{label}{subject}{range} · {lines} 行",
+    wrapperCollapseRaw: "收起系统包装原文",
+    wrapperExpandRaw: "展开系统包装原文（只读展示，不改动原始数据）",
+    wrapperInjected: "系统注入 · {label}",
+    collapseRaw: "收起原文",
+    expandRaw: "展开原文",
+    worktreeHealth: "@{name} 的工作树{problem}：{detail}（不会静默改用主目录）",
+    worktreeMissing: "缺失",
+    worktreeInvalid: "无效",
+    worktreeNoDiagnosis: "未提供诊断",
+    restoreToGraph: "恢复到工作图",
+    interruptedSwarms: "中断的协同 {count}",
+    interruptedHint: "重启后不会自动拉起进程；恢复只重新挂载状态、成员与留言板",
+    interruptedPill: "已中断",
+    interruptedMeta: "{members} 成员 · 留言 #{seq} · 原状态 {status}",
+    interruptedAt: "中断于 {time} · {id} · {file}",
+    restoreTitle: "重新挂载成员名册、留言板与仍存在的 Worktree；不会启动任何 ACP 进程或发送模型请求",
+    restoring: "恢复中…",
+    coldResumed: "已冷恢复：{count} 个旧会话归档至 sessionHistory，所有非终止成员停驻为 waiting；点「继续」或发送消息才会拉起新会话。",
+    subAgentTag: "子",
+    readOnlyVersion: "只读 v{version}",
+    versionSwitchTitle: "切换会话版本：历史版本只读回看，不触发任何 ACP 调用",
+    versionCurrentSuffix: " · 当前",
+    versionReadOnlySuffix: " · 只读",
+    effortChip: "推理:{effort}",
+    dispatchedBy: "由 @{member} 分发",
+    worktreeChip: "工作树 {branch}",
+    readOnlyReplay: "只读回看 v{version} · commit {commit}",
+    replayReason: " · 原因：{reason}",
+    loadingHistory: "正在读取历史对话记录…",
+    historyLoadFailed: "无法读取历史记录：{error}",
+    versionNoTranscript: "该版本没有已保存的对话记录。",
+    noLiveOutput: "暂无实时输出记录，成员开始工作后会在这里实时流式展示工具调用与回复。",
+    noActiveSession: "该成员尚未建立活动会话。",
+    directInstructPlaceholder: "直接 @{name} 追加指令…",
+    skipKilled: "已终止",
+    skipEdgePaused: "连线已熔断",
+    skipRateLimited: "触发限流",
+    skipEpochBudget: "预算已耗尽",
+    skipPairHardCap: "往返达上限",
+    skipTextOnlyPause: "互@已熔断",
+    skipReviewRoundCap: "评审达上限",
+    skipJoinBarrier: "屏障汇总中",
+    skipProposed: "待审批未启动",
+    filterAll: "全部",
+    filterAttention: "需关注",
+    searchPostsPlaceholder: "搜索留言…",
+    replayLive: "实时",
+    replayPosition: "回放 #{seq} / #{max}",
+    replayAria: "留言板时间线回放",
+    backToLive: "回到实时",
+    noMatchingPosts: "没有匹配的留言。",
+    urgent: "紧急",
+    reviewUndelivered: "送审未生效",
+    undelivered: "未送达",
+    deferred: "暂缓",
+    boardComposerPlaceholder: "发消息到看板（支持 @成员名）…",
+    postBrief: "任务书",
+    postDirective: "指令",
+    postHandoff: "交接",
+    postQuestion: "提问",
+    postBlocker: "阻塞",
+    postReviewRequest: "请求评审",
+    postResult: "结果",
+    postAck: "确认",
+    postStatusUpdate: "进展",
+    filterByMemberTitle: "点击筛选 {label} 的相关留言",
+    startSwarm: "发起协同",
+    noAgentForSwarm: "尚未检测到可用的 Agent CLI：安装后点击「重新检测」，或在「智能体」中指定 CLI 路径。",
+    coordinatorPickerTitle: "统筹这次协同的会话或新建 Agent",
+    currentSessionSuffix: " · 当前会话",
+    newAgentOption: "新建 · {agent}",
+    autonomy: "自主度",
+    autonomyTitle: "决定成员派发是直接开工，还是先落成需要你审查的灰色提案",
+    autonomyAutoOption: "{label}（直接开工）",
+    autonomySupervisedOption: "{label}（先审提案）",
+    allowedAgents: "允许参与",
+    objective: "目标",
+    objectivePlaceholder: "这次协同要完成什么",
+    startSwarmTitle: "默认允许成员在各自工作区内读写文件与执行命令",
+    starting: "发起中…",
+    collapseInlineEdit: "收起内联编辑",
+    clickToInlineEdit: "点击灰卡展开内联编辑",
+    noTaskBrief: "（无任务说明）",
+    collapseInlineEditArrow: "▲ 收起内联编辑",
+    expandInlineEditArrow: "▾ 点击展开内联编辑（适配器 / 模型 / 思考档位 / 权限 / 工作区 / 任务简报）",
+    approveStart: "批准启动",
+    park: "停驻",
+    editInPlace: "就地编辑",
+    deleteProposalTitle: "只删除这一张待审灰卡，不影响同批其他提案",
+    adapter: "适配器",
+    followDefaultModel: "跟随默认模型",
+    followDefaultModelPlaceholder: "留空跟随默认模型",
+    reasoningTier: "思考档位",
+    followDefault: "跟随默认",
+    effortPlaceholder: "如 high（留空跟随默认）",
+    permission: "权限",
+    workspace: "工作区",
+    taskBrief: "任务简报",
+    taskBriefPlaceholder: "该成员负责的具体任务与完成标准…",
+    proposalSaveHint: "保存后立即持久化；批准启动时按这里的配置创建会话与工作树。",
+    saveDraftTitle: "保存草案修改",
+    saving: "保存中…",
+    saveChanges: "保存修改",
+    memberTotal: "共 {count} 个成员（含分发的子 Agent）",
+    collapseForm: "收起表单",
+    dispatchNewMember: "＋ 派发新成员",
+    proposedParkedSummary: "待审提案 {proposed} · 已停驻 {parked}",
+    approveAndStart: "批准并启动",
+    createParkedOnly: "仅创建停驻",
+    rejectWithFeedback: "驳回并反馈",
+    approvedParked: "已批准 · 停驻中（无会话）",
+    start: "启动",
+    reject: "驳回",
+    memberNameOptional: "成员名（可选）",
+    memberNamePlaceholder: "如 frontend / reviewer",
+    leaveEmptyDefault: "留空用默认",
+    reasoningEffort: "推理强度",
+    cliNotProvided: "该 CLI 未提供",
+    parentNode: "上级节点",
+    parentNodeTitle: "新成员挂在该节点下（depth < 2 才能继续分发子节点）",
+    coordinatorOption: "@coordinator · 协调者",
+    taskDescription: "任务说明",
+    taskDescriptionPlaceholder: "交代该成员负责的具体任务与完成标准…",
+    dispatchNowHint: "立即创建会话并开工",
+    dispatchSupervisedHint: "受控自主度下只落成待审灰卡，不创建会话或工作树",
+    dispatchMember: "派发成员",
+    dispatching: "派发中…",
+    dispatchNow: "立即派发",
+    submitDraft: "提交草案",
+    worktreeDiffTitle: "@{member} 工作树 Diff",
+    slotConfigAria: "配置协同 Agent 参数",
+    followGlobalModelWith: "跟随全局模型（{label}）",
+    followGlobalModel: "跟随全局模型",
+    probing: "探测中…",
+    modelIdPlaceholder: "模型 ID（留空用默认）",
+    memberNameLabel: "成员名称（同步到胶囊与协作图）",
+    memberNameInputPlaceholder: "如 {example}（留空自动命名，回车完成）",
+    slotPermissionTitle: "默认继承本次协同的权限上限",
+    fullAccessReadWrite: "完全访问权限（可读写）",
+    readOnlyReview: "仅只读（适合审查/调研）",
+    followGlobalWith: "跟随全局（{label}）",
+    isolatedRecommended: "独立工作树（推荐）",
+    sharedCurrentDir: "共享当前目录",
+    reasoningThinkingEffort: "推理 / 思考强度",
+    effortFollowAdapterTitle: "跟随适配器全局默认（设置 → 该智能体 → 默认思考强度）",
+    followGlobal: "跟随全局",
+    slotScopeHint: "只作用于这个 Swarm 成员；当前会话自己的模型 / 权限 / 工作区由下方输入框的选择器控制，两者互不覆盖。",
+    removeMember: "移除成员",
+    slotChipTitle: "点击调整该 Agent 的模型、推理强度与工作区",
+    remove: "移除",
+    addAgentTitle: "添加指定 Agent 并配置模型与推理强度（支持输入 @ 或 ↑↓ 回车选择）",
+    addAgentButton: "＋ @Agent",
+    autonomySupervisedToggleTitle: "当前：协调者派发新 Agent 前先在工作图出灰卡等你批准；点击切换为「自动派发」",
+    autonomyAutoToggleTitle: "当前：协调者派发新 Agent 时直接创建工作树并启动；点击切换为「派发需审批」",
+    swarmChipMeta: "{count} 成员 · {used}/{limit}",
+    rightWorkGraph: "右侧工作图",
+    actorUser: "用户",
+    objectiveConflict: "版本冲突，未覆盖目标。请核对最新内容后再操作。",
+    objectiveUpdateFailed: "未能更新协同目标",
+    sameAsCurrent: "与当前相同",
+    reasonLabel: "原因：{reason}",
+    versionChangedPickAgain: "版本已变更，请重新选择",
+    restoreCreatesVersion: "恢复后将创建新版本",
+    confirmRestore: "确认恢复",
+    restoreThisVersion: "恢复此版本",
+    restoreOriginalRequest: "恢复原始诉求",
+    objectiveEditedMeanwhile: "编辑期间目标已更新，草稿已保留。请先核对上方最新内容。",
+    objectiveCounter: "协同目标 · {length}/300",
+    changeReasonRequired: "变更原因（必填）",
+    lockObjectiveHint: "锁定目标，协调者仍可更新工作重点",
+    reviewedContinueEditing: "已核对新版，继续编辑",
+    saveObjective: "保存目标",
+    objectiveHeader: "协同目标 · Goal",
+    objectiveLocked: "已锁定",
+    objectiveAutoMaintained: "自动维护",
+    originalRequest: "原始诉求",
+    noObjective: "未设置目标",
+    lastFocus: "最后重点",
+    currentFocus: "当前重点",
+    deliverySummary: "交付摘要",
+    objectiveUnchanged: "目标无更新",
+    waitingCoordinatorUpdate: "等待协调者更新",
+    collapseHistory: "收起历史",
+    history: "历史",
+    unlock: "解锁",
+    lock: "锁定",
+    savingEllipsis: "正在保存…",
+    noObjectiveChanges: "尚无目标变更",
+    originalRequestByUser: "原始诉求 · 用户",
+    archiveClosed: "已结束",
+    archiveSleeping: "已休眠",
+    historyLoadFailedShort: "读取历史失败",
+    loadingHistoryShort: "正在读取历史…",
+    swarmHistory: "协同历史",
+    backToWorkbench: "返回工作台",
+    searchHistoryPlaceholder: "搜索标题或目标",
+    searchHistoryAria: "搜索协同历史",
+    search: "搜索",
+    allProjects: "所有项目",
+    currentProject: "当前项目",
+    prevPage: "上一页",
+    pageInfo: "第 {page} 页 · 共 {total} 条",
+    nextPage: "下一页",
+    noMatchingHistory: "没有匹配的协同历史",
+    archiveRowMeta: "{status} · {members} 成员 · 留言 #{seq} · {time}",
+    filterProject: "筛选项目：{project}",
+    viewRecord: "查看记录",
+    backToHistoryList: "返回历史列表",
+    archiveReadOnly: "只读 · 查看不会启动智能体",
+    archiveRestoreTitle: "仅恢复工作图；继续成员或发送消息才会启动会话",
+    archiveTabsAria: "历史看板或成员对话",
+    archiveBoardTab: "历史看板 · {count} 成员",
+    archiveMemberTab: "@{name} · {adapter} 对话",
+    conversationVersionsAria: "对话版本",
+    goalLine: "目标：{goal}",
+    currentFocusLine: "当前重点：{focus}",
+    resultLine: "交付结果：{result}",
+    memberProgress: "成员进展（{count}）",
+    noProgressSummary: "暂无进展摘要",
+    olderPosts: "更早留言",
+    newerPosts: "较新留言",
+    noPosts: "暂无留言",
+    archiveIncomplete: "归档不完整，仅显示已保存的对话。",
+    olderConversation: "更早对话",
+    newerConversation: "较新对话",
+    versionNoSavedConversation: "此版本暂无已保存的对话",
+    worktreeHealthShort: "工作树{problem}：{detail}（不会静默改用主目录）",
+    proposalLine: "提案：{brief}",
+    pendingReview: "待审",
+    gatePassedClean: "门禁已通过（工作树暂无未合并改动）",
+    gateFailed: "门禁未通过：{command}",
+    gateVerifyFailed: "verify 命令失败",
+    gateBadgeTitle: "WorktreeGate 通过 · {kind} · {ms}ms{pending}",
+    gatePendingFiles: " · {count} 个文件待合并",
+    gateKindReview: "评审",
+    gateKindResult: "结果",
+    signalDoing: "在做：{doing}",
+    signalPlan: "计划：{plan}",
+    signalWaitingFor: "等 @{member}",
+    signalError: "错误：{error}",
+    pausedLine: "已暂停：唤醒已屏蔽，点击「继续」按挂起游标续推未送达的消息",
+    gatePassedBadge: "门禁通过",
+    worktreeStatusTitle: "Worktree 状态：{branch} · {path}",
+    versionSwitchTitleShort: "切换会话版本（历史版本只读回看）",
+    resumeTitle: "恢复为待命，并按挂起游标续推未送达的留言",
+    pauseTitle: "取消该成员正在运行的 ACP 回合并暂停，暂停期间不再被唤醒",
+    continue: "继续",
+    pause: "暂停",
+    addChildTitle: "以 @{member} 为上级新增一个子节点（depth {depth}）",
+    addChild: "+ 子节点",
+    liveActivity: "实时过程",
+    board: "看板",
+    worktreeBrokenContinueTitle: "工作树异常，继续会被拒绝并给出诊断",
+    continueTitle: "为该成员创建新 ACP 会话并衔接留言板游标",
+    diffMergeTitle: "查看工作树 Diff 并做一次保守的合并预检（dry-run，不真正合并）",
+    diffMerge: "Diff & 合并",
+    rolloverTitle: "开启新上下文会话（保留工作树与改动，旧会话存档可回看）",
+    rolloverSession: "切换新会话",
+    newSession: "新会话",
+    stopMemberTitle: "停止该成员及其分发的子 Agent（保留工作树）",
+    joinWaitingTitle: "Fork-Join 汇合中：等待 {members}",
+    joinWaitingNone: "无",
+    proposedCount: "待审提案 {count}{parked}",
+    parkedSuffix: " · 已停驻 {count}",
+    addChildHeader: "新增子节点 · 上级 @{parent}",
+    autoNamePlaceholder: "留空自动命名",
+    permissionWorkspace: "权限 / 工作区",
+    readWrite: "可读写",
+    childBriefPlaceholder: "给 @{parent} 的子节点写一句清晰分工说明…",
+    creating: "创建中…",
+    createChild: "创建子节点",
+    replayViewAt: "回放视角：截至 #{seq}",
+    diffAndMergeTitle: "@{member} 工作树 Diff 与安全合并",
+    confirmMergeBack: "确认合并回主分支",
+    mergeBackQuestion: "将 @{member} 合并回主分支？",
+    mergeWorktree: "合并工作树",
+    merging: "合并中…",
+    runMerge: "执行合并",
+    charterHeader: "共享契约 · Charter",
+    workingWaiting: "工作中 {working} · 待命 {waiting}",
+    activeMembers: "活跃成员 {active}/{total}",
+    messageSeq: "留言 #{seq}",
+    joinChip: "汇合 {id} · 剩 {remaining}",
+    pausedEdges: "熔断边 {count}",
+    attentionChip: "需关注：{reason}",
+    autonomyChipTitle: "自主度：决定 swarm_spawn 是直接开工，还是先落成待审提案",
+    autonomyChip: "自主度：{label}",
+    startingEllipsis: "启动中…",
+    rejectFeedbackPlaceholder: "驳回修改意见（可选，将回投给发起者重新规划）",
+    graphHint: "点击节点卡聚焦对话或编辑提案；暂停、+ 子节点与门禁合并均可在图上直接操作",
+    proposalEditHeader: "提案编辑 · @{name}（点击图上其他灰卡切换）",
+    approvedParkedCount: "已批准停驻 ({count})",
+    topoWorktreeHealth: "工作树{problem}：{detail}",
+    topoCheckDirectory: "请检查目录",
+    edgeTitle: "{from} {arrow} {to} · {hops} 次往返{latest}{paused}",
+    edgeLatestSuffix: " · 最新通讯",
+    edgePausedSuffix: " · 已暂停：{reason}",
+    edgeUnknownReason: "未知原因",
+    stepReadDiff: "读取 Diff",
+    stepSafetyCheck: "安全检查",
+    precheckNotRun: "合并预检未执行",
+    precheckFailed: "合并预检失败",
+    stepApprovePermission: "审批权限",
+    stepApproveProposal: "审批提案",
+    stepRejectProposal: "驳回提案",
+    stepMergePrecheck: "合并预检",
+    noActiveSwarm: "当前没有进行中的 Swarm 协同。在左侧聊天框点击「⚡ 协同」或输入 /swarm 任务目标 即可一键启动。",
+    runningSessions: "运行中的 Agent 会话 ({count})",
+    backgroundSession: "独立后台会话",
+    jumpToLinkedTitle: "点击跳转到关联对话",
+    notLinkedTitle: "未关联到活跃对话窗口，可直接关闭",
+    open: "打开",
+    stepSwitchAutonomy: "切换自主度",
+    stepDeleteDraft: "删除草案",
+    stepStartMember: "启动成员",
+    stepPauseMember: "暂停成员",
+    stepResumeMember: "继续成员",
+    stepPostMessage: "发送留言",
+    openFullscreenTitle: "在全屏双栏工作台打开同一份可交互工作图（选中节点同步）",
+    noFullscreenPage: "当前界面没有可用的全屏协同页。",
+    enlarge: "放大",
+    autonomyToggleTitle: "派发需审批：先出灰卡等你批准；自动派发：直接建工作树启动",
+    wakeBudgetTitle: "唤醒预算 {used}/{limit}",
+    topUpBudget: "补充预算",
+    hibernateTitle: "保留看板和工作树，释放运行资源；可从协同历史恢复",
+    hibernateSwarm: "休眠协同",
+    hibernating: "休眠中…",
+    hibernate: "休眠",
+    closeSwarmTitle: "结束协同；历史只读，不能继续。若还要继续，请改用休眠。",
+    closeSwarm: "关闭协同",
+    restoreDefaultsTitle: "关闭协同后自动恢复原默认模型/推理强度",
+    restoreOnClose: "关闭时将自动恢复 {count} 项 CLI 持久化偏好",
+    collapseStartForm: "收起发起表单",
+    workbenchHint: "全屏与右侧 Dock 复用同一份可交互工作图：卡片上可直接暂停/继续、+ 子节点、Diff & 合并。",
+    topoWorking: "工作中",
+    topoStandby: "待命中",
+    topoWaiting: "等待中",
+    topoStarting: "启动中",
+    proposalClickToEdit: "待审提案（点击编辑）",
+    pausedWakeBlocked: "已暂停 · 唤醒已屏蔽",
+    waitingForMember: "等待 @{member}",
+    coordinatorRole: "统筹拆解、派发与合流",
+    ready: "已就绪",
+    topologyAria: "成员信号流拓扑",
+    dispatchedLink: "{from} 分发了 {to}",
+    dispatchedStandby: "{parent} 分发了 {count} 名待命成员",
+    approve: "批准",
+    deleteShort: "删",
+    resumeShortTitle: "恢复待命并续推挂起消息",
+    pauseShortTitle: "暂停该成员并取消当前回合",
+    addChildShortTitle: "以 @{member} 为上级新增子节点",
+    diffMergeShortTitle: "查看 Diff 并执行安全合并预检",
+    memberDiffTitle: "查看该成员工作树 Diff",
+    stopMemberShortTitle: "停止该成员及其子 Agent（保留工作树）",
+    turnsSuffix: " · {turns} 轮",
+    scopeLine: "\n分工：{scope}",
+    branchLine: "\n分支：{branch}",
+    versionsTitle: "共 {count} 个会话版本，点击查看历史",
+    turnsSuggestRollover: "{turns} 轮·建议新会话",
+    foldedTitle: "已折叠 {count} 名尚未发帖的待命成员：{names}",
+    foldedLabel: "待命中 · {count} 名未发帖成员",
+    expandCount: "展开 ({count})",
+    foldMembers: "折叠 {count} 名未发帖待命成员",
+    focusModel: "模型 {model}",
+    focusEffort: "推理 {effort}",
+    focusWsInherit: "工作区 当前目录",
+    focusWsIsolated: "工作区 独立工作树",
+    stepSwitchModel: "切换模型",
+    stepSwitchEffort: "切换思考强度",
+    stepSwitchMode: "切换运行模式",
+    stepSwitchPolicy: "切换权限策略",
+    stepReadMemberDiff: "读取成员 Diff",
+    stepInterruptMember: "中断成员回合",
+    interruptFailed: "中断失败",
+    noSwarmToSend: "未找到进行中的协同，无法发送。",
+    stepSendSwarmMessage: "发送协同消息",
+    sendSwarmMessageFailed: "发送协同消息失败",
+    noMemberSessionTrace: "该成员尚未建立活动会话，暂无会话轨迹。",
+    memberNoSavedOutput: "@{member} 的会话暂无已保存的输出；开始工作后会在这里实时展示工具调用与回复。",
+    loadingMemberTrace: "正在读取 @{member} 的会话轨迹…",
+    awaitingApprovalCount: "等待你的授权（{count} 项）",
+    memberDiffReadTitle: "读取该成员工作树的 Diff（只读，不触发任何 Agent 调用）",
+    loadingEllipsis: "读取中…",
+    backToCoordinatorTitle: "回到协调者主会话",
+    backToCoordinator: "返回协调者",
+    focusRouteTitle: "消息经留言板定向送达该成员；输入 @其他成员 或 @all 可切换目标",
+    backToCoordinatorSendTitle: "回到协调者会话继续发送",
+    focusPlaceholder: "向 @{member} 发送消息（Enter 发送，Shift+Enter 换行，可用 @其他成员 改路由）",
+    focusInputAria: "向聚焦成员 @{member} 发送消息",
+    noSessionNoModel: "该成员当前无活动会话，无法调整模型",
+    adjustMemberModel: "调整 @{member} 的模型与推理设置",
+    readOnlyCeiling: "受本次协同只读上限限制，无法放开写权限",
+    noSessionNoPolicy: "该成员当前无活动会话，无法调整权限",
+    adjustMemberPolicy: "调整 @{member} 的工具执行权限",
+    stopMemberTurn: "停止 @{member} 当前回合",
+    sendEnter: "发送（Enter）",
+    usageUnknown: "用量未知",
+    usageNotReported: "未上报",
+    usageWithTurns: "{total}（{turns}/{attempts} 回合）",
+    averageMs: "{ms} ms（{n} 次）",
+    timingHeader: "分阶段耗时 · 平均值",
+    timingSession: "会话获取：{value}",
+    timingDispatch: "调度到发送：{value}",
+    timingFirstEvent: "发送到首事件：{value}",
+    timingTool: "工具占用：{value}",
+    timingNote: "首事件含思考、文字或工具活动。工具按有调用的回合计，回合内重叠时间只算一次。各项不可相加。",
+    runSince: "本次运行自 {started} 起，冷恢复后重新计数。",
+    statAttempts: "执行回合",
+    statPromptChars: "提示字符",
+    statPeak: "单轮峰值",
+    turnOutcomes: "回合返回 {completed} · 进行中 {inFlight} · 取消 {cancelled} · 失败 {failed}",
+    toolFailures: "工具调用失败 {count} 次。回合返回不代表任务成功，请查看执行日志。",
+    memberCost: "成员开销",
+    sortedByPromptChars: "按提示字符降序",
+    colTurns: "回合",
+    tokensReported: "已上报 {total} Token · 输入 {input} / 输出 {output}",
+    noTokenStats: "没有可用的 Token 统计。",
+    tokensNotReported: "Token 未上报，提示字符数不代表用量。",
+    zeroUsageTurns: "{count} 个回合返回全零用量，未计入统计，不代表免费。",
+    boardMessages: "看板消息",
+    foldedPercent: "折叠 {percent}%",
+    noMessages: "暂无消息",
+    postsDelivered: "投递 {posts} 条 · 折叠 {folded} 条（{chars} 字符）",
+    noTurnsYet: "本次运行还没有执行回合。",
+    taskReviews: "任务验收",
+    boardHistory: "看板历史",
+    boardHistoryIncomplete: "看板历史不完整，以下仅统计可读记录。",
+    passedAssigned: "通过 / 分配",
+    pendingCount: "待完成",
+    returnedCount: "退回次数",
+    reviewSummary: "送审 {submitted} 次 · 首次通过 {firstPass} 项 · 返工后通过 {afterRework} 项",
+    noFormalReviews: "暂无正式验收任务。",
+    undeliveredHandoffs: "有 {count} 次交接未送达",
+    metricsLoadFailed: "无法读取协作效率",
+    efficiency: "协作效率",
+    lastUpdated: "上次更新 {time}",
+    loadingStats: "正在读取统计…",
+    stillShowingLast: "，仍显示上次结果。",
+    workGraph: "工作图",
+    boardTab: "看板 ({count})",
+    swarmBarMeta: "{count} 成员{subAgents} · 预算 {used}/{limit}",
+    subAgentsSuffix: "（含 {count} 子 Agent）",
+    purposeSwarmLabel: "协同"
+  };
+
+  // packages/dsh-plugin-agent-mesh/ui/src/i18n/zh/index.ts
+  var zh = {
+    chat: chat2,
+    common: common2,
+    host: host2,
+    quota: quota2,
+    settings: settings2,
+    skills: skills2,
+    swarm: swarm2
+  };
+
+  // packages/dsh-plugin-agent-mesh/ui/src/i18n/index.ts
+  var NS = "agentMesh";
+  var LANG_PROBE_KEY = "__agentMeshLang";
+  var DICTIONARIES = { zh, en };
+  function tableFor(lang) {
+    return DICTIONARIES[lang];
+  }
+  __name(tableFor, "tableFor");
+  function normalizeLang(value) {
+    if (typeof value !== "string") return null;
+    const tag = value.trim().toLowerCase();
+    if (!tag) return null;
+    return tag === "zh" || tag.startsWith("zh-") || tag.startsWith("zh_") ? "zh" : "en";
+  }
+  __name(normalizeLang, "normalizeLang");
+  function hostLang() {
+    const locale = appCtx?.locale;
+    if (!locale) return null;
+    try {
+      const snapshot2 = typeof locale.getLocale === "function" ? locale.getLocale() : null;
+      const active = normalizeLang(snapshot2?.active);
+      if (active) return active;
+      if (typeof locale.bind !== "function") return null;
+      const probed = locale.bind(NS)(LANG_PROBE_KEY);
+      return probed === LANG_PROBE_KEY ? null : normalizeLang(probed);
+    } catch (error) {
+      console.warn("[agent-mesh] host locale lookup failed; falling back to the document language:", error);
+      return null;
+    }
+  }
+  __name(hostLang, "hostLang");
+  function documentLang() {
+    if (typeof document === "undefined") return null;
+    const fromDocument = normalizeLang(document.documentElement?.lang);
+    if (fromDocument) return fromDocument;
+    return typeof navigator === "undefined" ? null : normalizeLang(navigator.language);
+  }
+  __name(documentLang, "documentLang");
+  function currentLang() {
+    return hostLang() ?? documentLang() ?? "zh";
+  }
+  __name(currentLang, "currentLang");
+  function intlLocale() {
+    return currentLang() === "zh" ? "zh-CN" : "en-US";
+  }
+  __name(intlLocale, "intlLocale");
+  function interpolate(template, params) {
+    if (!params) return template;
+    return template.replace(
+      /\{(\w+)\}/g,
+      (match, name) => Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : match
+    );
+  }
+  __name(interpolate, "interpolate");
+  function templateFor(lang, key) {
+    const dot = key.indexOf(".");
+    if (dot <= 0) return void 0;
+    return tableFor(lang)[key.slice(0, dot)]?.[key.slice(dot + 1)];
+  }
+  __name(templateFor, "templateFor");
+  function tr(key, ...args) {
+    const params = args[0];
+    const template = templateFor(currentLang(), key) ?? templateFor("zh", key) ?? key;
+    return interpolate(template, params);
+  }
+  __name(tr, "tr");
+  function hostDictionaries() {
+    return {
+      zh: { ...zh.host, [LANG_PROBE_KEY]: "zh" },
+      en: { ...en.host, [LANG_PROBE_KEY]: "en" }
+    };
+  }
+  __name(hostDictionaries, "hostDictionaries");
+  var dictionaries = { zh: tableFor("zh"), en: tableFor("en") };
+
   // packages/dsh-plugin-agent-mesh/ui/src/api.ts
   var ApiError = class extends Error {
     static {
@@ -29,21 +2273,24 @@
     return data;
   }
   __name(apiJson, "apiJson");
-  var SERVER_ERROR_HINTS = [
-    [/failed to fetch|networkerror|load failed/i, "连不上本地服务"],
-    [/missing required/i, "请求缺少必填内容"],
-    [/not found/i, "目标不存在或已关闭"],
-    [/unknown agent mesh endpoint/i, "接口不存在"],
-    [/request body must be/i, "请求格式不正确"],
-    [/too large/i, "内容超过大小上限"],
-    [/untrusted host/i, "来源不被信任"]
-  ];
+  function serverErrorHints() {
+    return [
+      [/failed to fetch|networkerror|load failed/i, tr("common.errUnreachable")],
+      [/missing required/i, tr("common.errMissingRequired")],
+      [/not found/i, tr("common.errNotFound")],
+      [/unknown agent mesh endpoint/i, tr("common.errUnknownEndpoint")],
+      [/request body must be/i, tr("common.errBadRequestBody")],
+      [/too large/i, tr("common.errTooLarge")],
+      [/untrusted host/i, tr("common.errUntrustedHost")]
+    ];
+  }
+  __name(serverErrorHints, "serverErrorHints");
   function describeError(error, fallback) {
     const raw = error instanceof Error ? error.message : String(error ?? "");
     const http = /^HTTP (\d+)$/.exec(raw);
-    if (http) return `${fallback}（HTTP ${http[1]}）`;
-    for (const [pattern, text] of SERVER_ERROR_HINTS) {
-      if (pattern.test(raw)) return `${fallback}：${text}`;
+    if (http) return tr("common.failedWithHttp", { fallback, status: http[1] });
+    for (const [pattern, text] of serverErrorHints()) {
+      if (pattern.test(raw)) return tr("common.failedWithHint", { fallback, text });
     }
     console.warn("[agent-mesh] request failed:", raw);
     return fallback;
@@ -53,7 +2300,7 @@
   async function loadSessionDiff(sessionId) {
     const data = await apiJson(sessionUrl(sessionId, "/diff"));
     return `branch: ${data.branch || "(detached)"}
-${data.diffText || "(暂无代码变更)"}`;
+${data.diffText || tr("common.noCodeChanges")}`;
   }
   __name(loadSessionDiff, "loadSessionDiff");
   async function mergeSession(sessionId, options = {}) {
@@ -78,10 +2325,15 @@ ${data.diffText || "(暂无代码变更)"}`;
   __name(closeAcpSession, "closeAcpSession");
   function describeMerge(result, dryRun) {
     if (result?.ok) {
-      return dryRun ? "预检通过：可以合并" : `已合并到 ${result.targetBranch || "目标分支"}`;
+      if (dryRun) return tr("common.mergePreflightOk");
+      const branch = result.targetBranch || tr("common.mergeTargetBranchFallback");
+      return tr("common.mergedInto", { branch });
     }
-    const conflicts = (result?.conflictedFiles || []).length;
-    return `${dryRun ? "预检未通过" : "合并失败"}${conflicts ? `：${conflicts} 个文件冲突` : ""}${result?.message ? `（${result.message}）` : ""}`;
+    const count2 = (result?.conflictedFiles || []).length;
+    const head = dryRun ? tr("common.mergePreflightFailed") : tr("common.mergeFailed");
+    const text = count2 ? tr("common.mergeConflicts", { head, count: count2 }) : head;
+    const reason = result?.message;
+    return reason ? tr("common.textWithReason", { text, reason }) : text;
   }
   __name(describeMerge, "describeMerge");
   async function cancelSession(sessionId) {
@@ -154,10 +2406,10 @@ ${data.diffText || "(暂无代码变更)"}`;
     });
   }
   __name(decideApproval, "decideApproval");
-  async function saveSettings(settings) {
+  async function saveSettings(settings3) {
     return apiJson("/agent-mesh/api/config", {
       method: "POST",
-      body: JSON.stringify(settings)
+      body: JSON.stringify(settings3)
     });
   }
   __name(saveSettings, "saveSettings");
@@ -200,32 +2452,6 @@ ${data.diffText || "(暂无代码变更)"}`;
   }
   __name(handleRuntimeEvent, "handleRuntimeEvent");
 
-  // packages/dsh-plugin-agent-mesh/ui/src/swarm-objective.ts
-  function newerObjective(base, other) {
-    if (!other || other.id !== base.id || other.objective.revision <= base.objective.revision) return base;
-    return { ...base, goal: other.goal, objective: other.objective };
-  }
-  __name(newerObjective, "newerObjective");
-  function mergeObjectiveSnapshot(current, incoming) {
-    const previous = new Map(current.map((entry) => [entry.swarm.id, entry.swarm]));
-    return incoming.map((entry) => {
-      const swarm = newerObjective(entry.swarm, previous.get(entry.swarm.id));
-      return swarm === entry.swarm ? entry : { ...entry, swarm };
-    });
-  }
-  __name(mergeObjectiveSnapshot, "mergeObjectiveSnapshot");
-  async function updateObjective(store2, id, input) {
-    const detail = await apiJson(`/agent-mesh/api/swarms/${encodeURIComponent(id)}/goal`, {
-      method: "POST",
-      body: JSON.stringify(input)
-    });
-    const current = store2.swarms.find((entry) => entry.swarm.id === id)?.swarm;
-    if (!current) return;
-    const swarm = newerObjective(current, detail.swarm);
-    if (swarm !== current && store2.patchSwarm(id, { swarm })) store2.notify();
-  }
-  __name(updateObjective, "updateObjective");
-
   // packages/dsh-plugin-agent-mesh/ui/src/runtime.ts
   var React;
   var reactReady = false;
@@ -260,1466 +2486,10 @@ ${data.diffText || "(暂无代码变更)"}`;
     return typeof runtime.memo === "function" ? runtime.memo(fn) : fn;
   }, "memoComponent");
 
-  // packages/dsh-plugin-agent-mesh/ui/src/config.ts
-  function localizeOption(map, id, fallback) {
-    const key = String(id || "");
-    return map[key] || map[key.toLowerCase()] || fallback || key;
-  }
-  __name(localizeOption, "localizeOption");
-  function asPermissionPolicy(value) {
-    return value === "auto_allow" || value === "read_only" || value === "deny_all" || value === "ask_user" ? value : void 0;
-  }
-  __name(asPermissionPolicy, "asPermissionPolicy");
-  function swarmPermissionFromPolicy(policy) {
-    return policy === "read_only" || policy === "deny_all" ? "read_only" : "workspace_full";
-  }
-  __name(swarmPermissionFromPolicy, "swarmPermissionFromPolicy");
-  function acpPolicyFromSwarmPermission(permission) {
-    if (permission === "read_only") return "read_only";
-    if (permission === "workspace_full") return "auto_allow";
-    return "ask_user";
-  }
-  __name(acpPolicyFromSwarmPermission, "acpPolicyFromSwarmPermission");
-  function formatModelLabel(modelId, caps) {
-    const raw = String(modelId || "").trim();
-    if (!raw) return "";
-    const option = caps?.models?.options.find((opt) => opt.id === raw);
-    if (option?.label && !option.label.startsWith("[") && !option.label.startsWith("{")) {
-      return option.label;
-    }
-    if (raw.startsWith("[")) {
-      const tokens = raw.match(/"([^"]+)"/g);
-      if (tokens && tokens.length > 0) {
-        const last = tokens[tokens.length - 1].slice(1, -1).trim();
-        if (last) return last;
-      }
-    }
-    return raw;
-  }
-  __name(formatModelLabel, "formatModelLabel");
-  function flattenConfigOptions(rawOptions) {
-    if (!Array.isArray(rawOptions)) return [];
-    const out = [];
-    for (const entry of rawOptions) {
-      if (!entry || typeof entry !== "object") continue;
-      if (Array.isArray(entry.options)) {
-        const groupLabel = entry.name || entry.group || "";
-        for (const child of entry.options) {
-          if (!child || typeof child !== "object" || child.value === void 0) continue;
-          out.push({
-            id: String(child.value),
-            label: child.name || String(child.value),
-            ...groupLabel ? { group: groupLabel } : {},
-            ...child.description ? { description: child.description } : {}
-          });
-        }
-        continue;
-      }
-      if (entry.value === void 0) continue;
-      out.push({
-        id: String(entry.value),
-        label: entry.name || String(entry.value),
-        ...entry.description ? { description: entry.description } : {}
-      });
-    }
-    return out;
-  }
-  __name(flattenConfigOptions, "flattenConfigOptions");
-  function renderSelectOptions(options) {
-    const hasGroups = options.some((opt) => opt.group);
-    if (!hasGroups) {
-      return options.map(
-        (opt) => h("option", { key: opt.id, value: opt.id, title: opt.description || void 0 }, opt.label)
-      );
-    }
-    const groups = [];
-    const byGroup = /* @__PURE__ */ new Map();
-    for (const opt of options) {
-      const key = opt.group || "";
-      if (!byGroup.has(key)) {
-        const bucket = [];
-        byGroup.set(key, bucket);
-        groups.push([key, bucket]);
-      }
-      byGroup.get(key).push(opt);
-    }
-    return groups.map(
-      ([groupLabel, items]) => groupLabel ? h(
-        "optgroup",
-        { key: groupLabel, label: groupLabel },
-        ...items.map(
-          (opt) => h("option", { key: opt.id, value: opt.id, title: opt.description || void 0 }, opt.label)
-        )
-      ) : items.map(
-        (opt) => h("option", { key: opt.id, value: opt.id, title: opt.description || void 0 }, opt.label)
-      )
-    );
-  }
-  __name(renderSelectOptions, "renderSelectOptions");
-  function configOptionsOf(caps) {
-    return caps?.configOptions || [];
-  }
-  __name(configOptionsOf, "configOptionsOf");
-  function extractCaps(adapter, liveSession) {
-    const caps = liveSession ? {
-      models: liveSession.models,
-      modes: liveSession.modes,
-      configOptions: liveSession.configOptions
-    } : adapter?.capabilities;
-    if (!caps) return { models: null, efforts: null, modes: null };
-    let models = null;
-    const modelCfg = configOptionsOf(caps).find(
-      (o) => o.category === "model" || o.id === "model"
-    );
-    const modelCfgOptions = modelCfg ? flattenConfigOptions(modelCfg.options) : [];
-    if (modelCfg && modelCfgOptions.length > 0) {
-      models = {
-        source: "config",
-        configId: modelCfg.id,
-        currentId: String(modelCfg.currentValue || ""),
-        options: modelCfgOptions
-      };
-    } else if (caps.models?.availableModels?.length) {
-      models = {
-        source: "models",
-        currentId: caps.models.currentModelId || "",
-        options: caps.models.availableModels.map((m) => ({
-          id: m.modelId,
-          label: m.name || m.modelId,
-          ...m.description ? { description: m.description } : {}
-        }))
-      };
-    }
-    let efforts = null;
-    const effortCfg = configOptionsOf(caps).find(
-      (o) => o.category === "thought_level" || /reason|thought|effort/i.test(String(o.id || ""))
-    );
-    const effortCfgOptions = effortCfg ? flattenConfigOptions(effortCfg.options) : [];
-    if (effortCfg && effortCfgOptions.length > 0) {
-      efforts = {
-        configId: effortCfg.id,
-        label: effortCfg.name || "思考强度",
-        currentId: String(effortCfg.currentValue || ""),
-        options: effortCfgOptions
-      };
-    }
-    let modes = null;
-    if (caps.modes?.availableModes?.length) {
-      modes = {
-        currentId: caps.modes.currentModeId || "",
-        options: caps.modes.availableModes.map((m) => ({
-          id: m.id,
-          label: m.name || m.id,
-          ...m.description ? { description: m.description } : {}
-        }))
-      };
-    }
-    return { models, efforts, modes };
-  }
-  __name(extractCaps, "extractCaps");
-
-  // packages/dsh-plugin-agent-mesh/ui/src/swarm-shared.ts
-  var SWARM_COORDINATOR = "coordinator";
-  var AUTONOMY_STORAGE_KEY = "agent-mesh:swarm-autonomy-mode";
-  function depthLabel(depth) {
-    return depth === 0 ? "协调者" : depth === 1 ? "成员" : "子 Agent";
-  }
-  __name(depthLabel, "depthLabel");
-  var AUTONOMY_LABELS = {
-    autonomous: "自动派发",
-    supervised: "派发需审批",
-    manual_step: "派发需审批"
-  };
-  var AUTONOMY_SHORT_LABELS = {
-    supervised: "派发需审批",
-    autonomous: "自动派发"
-  };
-  function isSwarmAutonomyMode(value) {
-    return value === "autonomous" || value === "supervised" || value === "manual_step";
-  }
-  __name(isSwarmAutonomyMode, "isSwarmAutonomyMode");
-  function uiAutonomyMode(value, fallback = "supervised") {
-    if (value === "autonomous") return "autonomous";
-    if (value === "supervised" || value === "manual_step") return "supervised";
-    return fallback;
-  }
-  __name(uiAutonomyMode, "uiAutonomyMode");
-  function readStoredAutonomyMode(fallback) {
-    try {
-      if (typeof localStorage === "undefined") return fallback;
-      const raw = localStorage.getItem(AUTONOMY_STORAGE_KEY);
-      return isSwarmAutonomyMode(raw) ? uiAutonomyMode(raw, fallback) : fallback;
-    } catch (error) {
-      console.warn("[agent-mesh] failed to read saved autonomyMode", error);
-      return fallback;
-    }
-  }
-  __name(readStoredAutonomyMode, "readStoredAutonomyMode");
-  function writeStoredAutonomyMode(mode) {
-    try {
-      if (typeof localStorage === "undefined") return;
-      localStorage.setItem(AUTONOMY_STORAGE_KEY, mode);
-    } catch (error) {
-      console.warn("[agent-mesh] failed to persist autonomyMode", error);
-    }
-  }
-  __name(writeStoredAutonomyMode, "writeStoredAutonomyMode");
-  function autonomyLabel(mode) {
-    return AUTONOMY_LABELS[mode || "autonomous"] || AUTONOMY_LABELS.autonomous;
-  }
-  __name(autonomyLabel, "autonomyLabel");
-
-  // packages/dsh-plugin-agent-mesh/ui/src/theme.ts
-  var STATUS_TONES = {
-    idle: "ok",
-    running: "warn",
-    error: "err",
-    closed: "muted",
-    active: "ok",
-    needs_attention: "warn",
-    stopped: "muted",
-    ready: "ok",
-    disabled: "warn",
-    missing: "warn",
-    paused: "warn",
-    spawning: "warn",
-    queued: "warn",
-    working: "warn",
-    waiting: "muted",
-    proposed: "muted",
-    failed: "err",
-    killed: "muted"
-  };
-  var STATUS_LABELS = {
-    idle: "空闲",
-    running: "运行中",
-    error: "出错",
-    closed: "已关闭",
-    active: "进行中",
-    needs_attention: "需要关注",
-    stopped: "已停止",
-    ready: "本机就绪",
-    disabled: "已停用",
-    missing: "未检测到 CLI",
-    paused: "已暂停",
-    spawning: "启动中",
-    queued: "排队中",
-    working: "工作中",
-    waiting: "待命",
-    proposed: "提案待审",
-    failed: "失败",
-    killed: "已终止"
-  };
-  var SSE_DOWN_TEXT = "实时连接已断开，正在自动重连…";
-  var RIGHT_TAB_ID = "agent-mesh-chat";
-  var BOARD_PANEL_KEY = "agent-mesh";
-  var MODE_LABELS = {
-    default: "默认",
-    auto: "自动",
-    plan: "计划模式",
-    "accept-edits": "接受编辑",
-    acceptedits: "接受编辑",
-    dontask: "不询问",
-    yolo: "完全访问权限",
-    bypass: "完全访问权限",
-    "bypass-permissions": "完全访问权限",
-    bypasspermissions: "完全访问权限",
-    "full-access": "完全访问权限",
-    full_access: "完全访问权限",
-    "read-only": "只读",
-    readonly: "只读",
-    architect: "架构",
-    ask: "每次询问"
-  };
-  var PERMISSION_POLICY_OPTIONS = [
-    {
-      id: "auto_allow",
-      label: "完全访问权限",
-      shortLabel: "完全访问",
-      desc: "自动放行工具读写文件与执行命令"
-    },
-    {
-      id: "ask_user",
-      label: "人工审批",
-      shortLabel: "每次询问",
-      desc: "工具执行前弹出审批确认"
-    },
-    {
-      id: "read_only",
-      label: "仅允许只读",
-      shortLabel: "仅只读",
-      desc: "仅允许读取与检索，拦截修改操作"
-    },
-    {
-      id: "deny_all",
-      label: "全部拒绝",
-      shortLabel: "全部拒绝",
-      desc: "拒绝全部工具执行请求"
-    }
-  ];
-  var EFFORT_LABELS = {
-    off: "关闭",
-    none: "关闭",
-    minimal: "最低",
-    low: "低",
-    medium: "中",
-    high: "高",
-    max: "最高",
-    xhigh: "极高"
-  };
-  function cssTemplate() {
-    const CSS = `
-:root,.am-root{--am-radius-xs:6px;--am-radius-sm:8px;--am-radius-md:12px;--am-radius-lg:16px;--am-radius-pill:999px;--am-text-2xs:10px;--am-text-xs:11px;--am-text-sm:12px;--am-text-md:13px;--am-text-lg:14px;--am-text-xl:16px;--am-space-1:4px;--am-space-2:6px;--am-space-3:8px;--am-space-4:10px;--am-space-5:12px;--am-space-6:16px;--am-space-7:20px}
-.am-root{font-family:var(--dsw-font-family-sans,inherit);color:var(--dsw-alias-label-primary,#111827)}
-body{
-  --am-fill-subtle:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.14));
-  --am-fill-strong:var(--dsw-alias-interactive-bg-active,rgba(128,128,128,.2));
-  --am-accent:var(--dsw-alias-state-business-primary,#4d6bfe);
-  --am-accent-tint:var(--dsw-alias-state-business-tertiary,rgba(77,107,254,.12));
-  --am-ok:#15803d;
-  --am-ok-dot:var(--dsw-alias-state-success-primary,#22c55e);
-  --am-ok-tint:var(--dsw-alias-state-success-tertiary,rgba(34,197,94,.12));
-  --am-warn:#b45309;
-  --am-warn-dot:var(--dsw-alias-state-warn-primary,#f59e0b);
-  --am-warn-tint:var(--dsw-alias-state-warn-tertiary,rgba(245,158,11,.12));
-  --am-danger:var(--dsw-alias-state-error-primary,#dc2626);
-  --am-danger-dot:var(--dsw-alias-state-error-secondary,#ef4444);
-  --am-danger-tint:color-mix(in srgb,var(--am-danger) 12%,transparent);
-  --am-shadow-float:0 8px 28px var(--dsw-alias-bg-mask-2,rgba(0,0,0,.12));
-}
-body[data-ds-dark-theme]{
-  --am-ok:var(--dsw-static-green-400,#4ed17e);
-  --am-warn:var(--dsw-static-amber-400,#f7ad31);
-  --am-danger:var(--dsw-alias-state-error-primary,#f25a5a);
-}
-.am-root button,.am-root select,.am-root textarea,.am-root input,.am-inline-tools,.am-inline-tools button,.am-menu,.am-menu button,.am-cfg-card,.am-cfg-card button{font-family:inherit}
-.am-inline-tools{display:inline-flex;align-items:center;gap:2px;font-family:var(--dsw-font-family-sans,inherit)}
-.am-logo{display:block;flex:none}
-.am-logo-fallback{display:inline-flex;align-items:center;justify-content:center;border-radius:var(--am-radius-pill);background:var(--am-fill-subtle);color:var(--dsw-alias-label-secondary,#4b5563);font-weight:600;flex:none}
-
-/* takeover: one transcript + one composer, replacing the resident composer */
-.am-mesh{box-sizing:border-box;display:flex;flex-direction:column;gap:var(--am-space-4);width:min(calc(var(--dsh-chat-content-width,720px) + 32px),calc(100% - 16px));margin:0 auto;height:calc(var(--dsh-conversation-viewport-height,70vh) - 20px);min-height:320px}
-/* The composer takeover is a whole conversation, not a composer card. Fill the
-   host scrollport from the top and scroll only the transcript; otherwise the
-   sticky composer seat keeps its content height, docks at the bottom, and
-   leaves the first message halfway down the column. The hero (blank) card is
-   excluded so picking an Agent still lands exactly on the resident composer.
-   DSH renders [data-slot="conversation.session"] with an inline
-   style="display: contents", so !important is required to take its
-   .viewArea (flex: 1 0 auto) out of the flex column; without it, the empty
-   native viewArea steals half the vertical space above the takeover. */
-[data-conversation-content] [data-conversation-scroll]:has(> [data-composer-seat] .am-mesh:not(.am-mesh-blank):not(.am-mesh-pane)){justify-content:flex-start;overflow-y:hidden}
-[data-conversation-content] [data-conversation-scroll] > [data-composer-seat]:has(.am-mesh:not(.am-mesh-blank):not(.am-mesh-pane)){position:relative;bottom:auto;flex:1 1 auto;min-height:0;margin-top:0;background:none}
-[data-conversation-content] [data-conversation-scroll] > [data-composer-seat]:has(.am-mesh:not(.am-mesh-blank):not(.am-mesh-pane)) .am-mesh:not(.am-mesh-blank):not(.am-mesh-pane){flex:1 1 auto;height:auto;min-height:0;margin-top:0;padding-top:12px;padding-bottom:0}
-.am-mesh-focus > .am-empty-card{margin:auto 0}
-.am-focus-empty{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;justify-content:center}
-[data-conversation-content]:has(.am-mesh:not(.am-mesh-blank):not(.am-mesh-pane)) [data-slot="conversation.session"]{display:none !important}
- /* A blank conversation is the composer alone, so switching Agent never moves the box. */
- .am-mesh-blank{height:auto;min-height:0;gap:0;width:min(var(--dsh-composer-card-max-width,912px),100%)}
- .am-mesh-blank > *:not(.am-composer){display:none}
-   /* The host hides its own composer bar behind data-chain-overlay-fallback while a takeover is
-      elected. A blank conversation keeps that hero chrome (logo, workspace row, plugin options)
-      and drops only the input card, so the takeover composer sits exactly where the card was.
-      The bar stays mounted (it keeps the draft), merely hidden; the stack keeps its 32px foot
-      padding, so the card is pulled back by the 24px the missing bar left behind. */
-  [data-conversation-content]:has(.am-mesh-blank) [data-chain-overlay-fallback="conversation.composer"]{display:contents !important}
-  [data-conversation-content]:has(.am-mesh-blank) [data-slot="conversation.composer.bar"]{display:none !important}
-  [data-conversation-content][data-content-phase="hero"]:has(.am-mesh-blank) .am-mesh-blank{margin-top:-24px;padding-bottom:32px;width:min(calc(var(--dsh-composer-card-max-width,912px) + 2 * var(--dsh-composer-side-clearance,8px)),100%)}
-.am-mesh-head{display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-4);padding:0 var(--am-space-1);min-height:26px}
-.am-mesh-id{display:inline-flex;align-items:center;gap:7px;min-width:0;font-size:var(--am-text-sm);font-weight:600;color:var(--dsw-alias-label-secondary,#4b5563)}
-.am-mesh-id .am-dim{font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* left main conversation focused on one swarm member */
-.am-focus-bar{display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-4);flex-wrap:wrap;padding:8px 11px;border-radius:var(--am-radius-md);border:0.5px solid color-mix(in srgb,var(--am-accent) 38%,transparent);background:var(--am-accent-tint);font-size:var(--am-text-sm);color:var(--dsw-alias-label-primary,#111827);flex:none}
-.am-focus-main{display:flex;align-items:center;gap:var(--am-space-3);min-width:0;flex:1 1 220px}
-.am-focus-face{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;flex:none;border-radius:var(--am-radius-pill);background:var(--dsw-alias-bg-base,#fff);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));overflow:hidden}
-.am-focus-text{display:flex;flex-direction:column;gap:2px;min-width:0}
-.am-focus-title{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:600;min-width:0}
-.am-focus-meta{font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-focus-composer{flex:none;margin-top:auto}
-.am-focus-composer-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 14px 5px;border-bottom:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16));min-width:0}
-.am-focus-composer-route{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto;overflow:hidden}
-.am-focus-input{min-height:44px;font-family:inherit}
-.am-focus-input:disabled{opacity:.65;cursor:not-allowed}
-.am-focus-bar-left{min-width:0;flex:1 1 auto}
-.am-focus-route-pill{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px 0 6px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-xs);font-weight:500;white-space:nowrap;flex:none}
-.am-focus-route-pill[data-gate="blocked"]{border-color:color-mix(in srgb,var(--am-danger) 45%,transparent);color:var(--am-danger)}
-.am-focus-feedback{font-size:var(--am-text-xs);line-height:1.4;color:var(--dsw-alias-label-tertiary,#6b7280);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.am-focus-feedback[data-gate="queued"]{color:var(--am-accent)}
-.am-focus-feedback[data-gate="blocked"]{color:var(--am-danger)}
-.am-skill-project-bar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
-.am-skill-project-bar .am-select,.am-skill-project-bar .am-input{flex:1 1 220px;min-width:180px}
-.am-skill-sync-card{display:flex;flex-direction:column;gap:10px;min-width:0;padding:12px 14px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));border-radius:var(--am-radius-md);background:var(--dsw-alias-bg-layer-1,transparent)}
-.am-skill-sync-strip{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
-.am-skill-sync-pill{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.26));background:var(--am-fill-subtle);color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-xs);font-weight:500;white-space:nowrap}
-.am-skill-sync-pill[data-tone="ok"]{color:var(--am-ok);background:var(--am-ok-tint);border-color:color-mix(in srgb,var(--am-ok-dot) 32%,transparent)}
-.am-skill-sync-pill[data-tone="warn"]{color:var(--am-warn);background:var(--am-warn-tint);border-color:color-mix(in srgb,var(--am-warn) 35%,transparent)}
-.am-skill-sync-pill[data-tone="err"]{color:var(--am-danger);background:var(--am-danger-tint);border-color:color-mix(in srgb,var(--am-danger) 35%,transparent)}
-.am-skill-sync-alerts{display:flex;flex-direction:column;gap:3px;padding:7px 10px;border-radius:var(--am-radius-sm);border:0.5px solid color-mix(in srgb,var(--am-warn) 38%,transparent);background:var(--am-warn-tint);font-size:var(--am-text-xs);color:var(--am-warn);min-width:0}
-.am-skill-sync-entry{white-space:nowrap}
-.am-skill-sync-entry[data-state="conflict"]{color:var(--am-danger);font-weight:600}
-.am-skill-sync-entry[data-state="missing"],.am-skill-sync-entry[data-state="dangling"]{color:var(--am-warn);font-weight:500}
-.am-skill-sync-entry[data-state="redundant"]{color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-skill-agent-tabs{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
-.am-skill-agent-tab{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 11px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-sm);font-weight:500;cursor:pointer;white-space:nowrap;transition:background .12s,border-color .12s,color .12s}
-.am-skill-agent-tab:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08));color:var(--dsw-alias-label-primary,#111827)}
-.am-skill-agent-tab[data-active="true"]{background:var(--am-accent-tint);border-color:color-mix(in srgb,var(--am-accent) 45%,transparent);color:var(--dsw-alias-label-primary,#111827);font-weight:600}
-.am-skill-count{font-size:var(--am-text-xs);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary,#6b7280);padding:0 5px;border-radius:var(--am-radius-pill);background:var(--am-fill-subtle)}
-.am-skill-agent-tab[data-active="true"] .am-skill-count{background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#111827)}
-.am-skill-panel{display:flex;flex-direction:column;gap:12px;min-width:0;overflow:hidden;padding:12px 14px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));border-radius:var(--am-radius-md);background:var(--dsw-alias-bg-elevated,rgba(127,127,127,.03))}
-.am-skill-panel-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;min-width:0}
-.am-skill-panel-id{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;flex:1 1 260px}
-.am-skill-search-wrap{display:inline-flex;align-items:center;gap:6px;flex:0 1 280px;min-width:180px}
-.am-skill-search{width:100%;min-width:0}
-.am-skill-cat-bar{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
-.am-skill-cat-pill{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.26));background:transparent;color:var(--dsw-alias-label-tertiary,#6b7280);font-size:var(--am-text-xs);font-weight:500;cursor:pointer;white-space:nowrap}
-.am-skill-cat-pill:hover{background:var(--am-fill-subtle);color:var(--dsw-alias-label-primary,#111827)}
-.am-skill-cat-pill[data-active="true"]{background:var(--dsw-alias-label-primary,#111827);border-color:transparent;color:var(--dsw-alias-bg-base,#fff)}
-.am-skill-groups{display:flex;flex-direction:column;gap:14px;min-width:0}
-.am-skill-group{display:flex;flex-direction:column;gap:6px;min-width:0}
-.am-skill-group-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;min-width:0;padding:0 2px}
-.am-skill-group-title{font-size:var(--am-text-sm);font-weight:600;color:var(--dsw-alias-label-secondary,#4b5563)}
-.am-skill-group-hint{font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-skill-list{width:100%;min-width:0;border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));border-radius:var(--am-radius-sm);overflow:hidden;background:var(--dsw-alias-bg-base,transparent)}
-.am-skill-row{display:flex;align-items:center;gap:10px;min-width:0;padding:7px 10px;border-top:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.14))}
-.am-skill-row:first-child{border-top:0}
-.am-skill-row:hover{background:var(--am-fill-subtle)}
-.am-skill-name{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:var(--am-text-sm);font-weight:500;color:var(--dsw-alias-label-primary,#111827);flex:0 1 260px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-skill-ns{color:var(--dsw-alias-label-tertiary,#6b7280);font-weight:400}
-.am-skill-desc{font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563);flex:1 1 240px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-skill-meta{display:inline-flex;align-items:center;gap:6px;flex:none}
-/* folded system prompt wrappers: compact summary by default, original text on demand */
-.am-sys-wrap{display:flex;flex-direction:column;margin:6px 0;border-radius:var(--am-radius-md);border:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.34));background:var(--am-fill-subtle);overflow:hidden}
-.am-sys-wrap-head{display:flex;align-items:center;min-width:0}
-.am-sys-wrap-toggle{display:flex;align-items:center;gap:6px;width:100%;min-width:0;padding:6px 10px;border:0;background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-family:inherit;font-size:var(--am-text-xs);line-height:1.4;text-align:left;cursor:pointer}
-.am-sys-wrap-toggle:hover{background:var(--am-fill-strong)}
-.am-sys-wrap-caret{flex:none}
-.am-sys-wrap-title{font-weight:600;white-space:nowrap}
-.am-sys-wrap-meta{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary,#6b7280);font-weight:400}
-.am-sys-wrap-action{margin-left:auto;flex:none;text-decoration:underline}
-.am-sys-wrap-raw{margin:0;padding:8px 10px 10px;max-height:240px;overflow:auto;white-space:pre-wrap;word-break:break-word;border-top:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.3));color:var(--dsw-alias-label-secondary,#4b5563);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:var(--am-text-xs);line-height:1.5}
-.am-sys-wrap-text{white-space:pre-wrap}
-.am-mesh-body{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;overscroll-behavior:contain;display:flex;flex-direction:column;gap:var(--am-space-7);padding:4px 6px 10px;scrollbar-width:thin;scrollbar-color:var(--dsw-alias-border-l2,rgba(128,128,128,.26)) transparent}
-.am-mesh-body::-webkit-scrollbar{width:8px;height:8px}
-.am-mesh-body::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:content-box;border-radius:var(--am-radius-pill);background-color:var(--dsw-alias-border-l2,rgba(128,128,128,.26))}
-.am-mesh-body::-webkit-scrollbar-thumb:hover{background-color:var(--dsw-alias-label-tertiary,rgba(128,128,128,.42))}
-.am-empty-state{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--am-space-3);margin:auto;padding:36px 20px;text-align:center;animation:am-fade-in .3s ease-out}
-.am-empty-face{display:inline-flex;align-items:center;justify-content:center;width:56px;height:56px;margin-bottom:2px;border-radius:var(--am-radius-pill);background:var(--am-fill-subtle)}
-.am-empty-title{font-size:var(--am-text-lg);font-weight:600;color:var(--dsw-alias-label-primary,#111827)}
-.am-empty-hint{max-width:340px;font-size:var(--am-text-sm);line-height:1.6;color:var(--dsw-alias-label-tertiary,#6b7280)}
-
-.am-msg{font-size:var(--am-text-md);line-height:1.65;word-break:break-word}
-.am-msg.user{position:relative;align-self:flex-end;max-width:min(76%,560px);padding:9px 14px;border-radius:16px 16px 5px 16px;background:rgba(128,128,128,.14);background:var(--am-fill-subtle);color:var(--dsw-alias-label-primary,#111827);white-space:pre-wrap;transition:background .16s ease}
-.am-msg.user:hover{background:rgba(128,128,128,.22);background:color-mix(in srgb,var(--dsw-alias-label-primary,#111827) 10%,transparent)}
-.am-msg-actions{display:flex;justify-content:flex-end;gap:4px;margin-top:4px;opacity:0;transition:opacity .12s}
-.am-msg.user:hover .am-msg-actions,.am-msg.user:focus-within .am-msg-actions{opacity:1}
-.am-msg-action-btn{border:0;background:transparent;padding:1px 6px;border-radius:var(--am-radius-xs);color:var(--dsw-alias-label-tertiary,#6b7280);font-family:inherit;font-size:var(--am-text-2xs);font-weight:500;cursor:pointer}
-.am-msg-action-btn:hover{background:var(--am-fill-strong);color:var(--dsw-alias-label-primary,#111827)}
-.am-msg.assistant{position:relative;max-width:100%;color:var(--dsw-alias-label-primary,#111827);display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:var(--am-space-4);align-items:start}
-.am-msg.error{font-size:var(--am-text-sm);color:var(--am-danger);padding:2px 4px}
-.am-md p{margin:0 0 9px}
-.am-md p:last-child{margin-bottom:0}
-.am-md h1,.am-md h2,.am-md h3,.am-md h4,.am-md h5,.am-md h6{margin:12px 0 6px;font-weight:600;line-height:1.35}
-.am-md h1{font-size:1.25em}
-.am-md h2{font-size:1.12em}
-.am-md h3{font-size:1.04em}
-.am-md h1:first-child,.am-md h2:first-child,.am-md h3:first-child{margin-top:0}
-.am-md hr{margin:10px 0;border:0;border-top:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28))}
-.am-md ul,.am-md ol{margin:0 0 9px;padding-left:20px}
-.am-md ul:last-child,.am-md ol:last-child{margin-bottom:0}
-.am-md li{margin:2px 0}
-.am-md blockquote{margin:0 0 9px;padding:2px 0 2px 10px;border-left:2px solid var(--dsw-alias-border-l2,rgba(128,128,128,.35));color:var(--dsw-alias-label-secondary,#4b5563)}
-.am-md strong{font-weight:600}
-.am-md code{padding:1px 5px;border-radius:var(--am-radius-xs);background:var(--am-fill-subtle);font:12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace}
-.am-md pre{margin:0;padding:var(--am-space-4) var(--am-space-5);border-radius:var(--am-radius-md);background:var(--am-fill-subtle);overflow:auto}
-.am-md pre code{padding:0;background:transparent;font-size:var(--am-text-sm);line-height:1.5}
-.am-md a{color:inherit;text-decoration:underline}
-.am-md-host{min-width:0;overflow-wrap:anywhere;white-space:normal}
-.am-msg.assistant .am-md-host{overflow-wrap:anywhere}
-.am-think{font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-think-toggle{border:0;background:transparent;padding:0;color:inherit;font-weight:500;font-size:var(--am-text-sm);cursor:pointer;display:inline-flex;align-items:center;gap:var(--am-space-1)}
-.am-think-body{margin-top:4px;padding:var(--am-space-2) var(--am-space-4);border-left:1.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));white-space:pre-wrap;font-size:var(--am-text-sm)}
-.am-tool{display:flex;align-items:center;flex-wrap:wrap;gap:var(--am-space-2);font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;padding:1px 2px}
-.am-tool[data-status="failed"],.am-tool[data-status="error"]{color:var(--am-danger)}
-
-.am-composer,.am-composer *,.am-status-row{box-sizing:border-box}
-.am-page,.am-page *,.am-board,.am-board *{box-sizing:border-box}
-.am-composer{position:relative;container-type:inline-size;container-name:am-composer;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));border-radius:28px;background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.04));padding:8px 0 0;display:flex;flex-direction:column;gap:12px;box-shadow:0 2px 12px rgba(0,0,0,.04)}
-.am-composer > .am-attach-row,.am-composer > .am-queue,.am-composer > .am-error-inline{padding:0 14px}
-.am-textarea{width:100%;border:0;background:transparent;color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-lg);line-height:24px;resize:none;outline:none;min-height:36px;max-height:var(--dsh-composer-text-max-height,336px);padding:4px 14px 0;overflow-y:auto}
-.am-bar{display:flex;align-items:center;gap:var(--am-space-3);flex-wrap:nowrap;padding:0 var(--am-space-5) var(--am-space-3);min-height:42px}
-.am-bar > .am-ctrl-group{flex-wrap:nowrap;min-width:0;flex:1 1 0}
-.am-bar > .am-ctrl-group:last-child{flex:none;margin-left:auto}
-[data-role="model-switch"]{min-width:0;flex:0 1 auto}
-[data-role="model-trigger"]{min-width:0;max-width:100%;overflow:hidden}
-.am-model-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-status-row{display:flex;align-items:center;justify-content:center;gap:var(--am-space-5);min-height:24px;padding:0 var(--am-space-6) var(--am-space-1);margin-top:-4px}
-.am-ctrl-group{display:flex;align-items:center;flex-wrap:wrap;gap:var(--am-space-1)}
-.am-ghost-select{height:26px;max-width:144px;min-width:0;flex:0 1 auto;padding:0 var(--am-space-2);border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-weight:500;font-size:var(--am-text-sm);cursor:pointer;outline:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-ghost-select:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08));color:var(--dsw-alias-label-primary,#111827)}
-.am-ghost-input{height:26px;width:150px;flex:0 1 auto;padding:0 var(--am-space-2);border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-sm);outline:none}
-.am-ghost-input::placeholder{color:var(--dsw-alias-label-tertiary,#9ca3af)}
-.am-send-circle{width:30px;height:30px;border-radius:var(--am-radius-pill);border:0;background:var(--dsw-alias-label-primary,#111827);color:var(--dsw-alias-bg-base,#fff);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none;font-size:var(--am-text-lg)}
-.am-send-circle:disabled{opacity:.3;cursor:not-allowed}
-
-.am-btn{height:28px;padding:0 11px;border-radius:var(--am-radius-sm);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:transparent;color:var(--dsw-alias-label-primary,#111827);font-family:inherit;font-weight:500;font-size:var(--am-text-sm);line-height:1;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;flex:none}
-.am-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08))}
-.am-btn:disabled{opacity:.45;cursor:not-allowed}
-.am-btn[data-on="true"]{background:var(--am-fill-strong);border-color:var(--dsw-alias-label-secondary,#4b5563);color:var(--dsw-alias-label-primary,#111827)}
-.am-btn.primary{background:var(--dsw-alias-label-primary,#111827);border-color:transparent;color:var(--dsw-alias-bg-base,#ffffff)}
-.am-btn.primary:hover:not(:disabled){opacity:.88;background:var(--dsw-alias-label-primary,#111827)}
-.am-btn.tiny{height:24px;padding:0 var(--am-space-3);font-size:var(--am-text-sm);border-radius:var(--am-radius-xs)}
-.am-btn.danger{color:var(--am-danger);border-color:color-mix(in srgb,var(--am-danger) 35%,transparent)}
-.am-tool-btn{height:26px;padding:0 8px;border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-family:inherit;font-weight:500;font-size:var(--am-text-sm);line-height:1;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;flex:none;transition:background .12s,color .12s}
-.am-tool-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08));color:var(--dsw-alias-label-primary,#111827)}
-.am-tool-btn[data-on="true"]{background:var(--am-fill-strong);color:var(--dsw-alias-label-primary,#111827)}
-.am-tool-btn:disabled{opacity:.45;cursor:not-allowed}
-.am-tool-btn.icon-only{width:26px;padding:0;justify-content:center}
-.am-cfg-trigger-effort{color:var(--dsw-alias-label-tertiary,#6b7280);font-weight:400}
-.am-cfg-card{position:absolute;left:0;bottom:calc(100% + 8px);z-index:42;min-width:252px;width:max-content;max-width:320px;padding:6px;border-radius:14px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));background:var(--dsw-alias-bg-base,#fff);box-shadow:0 10px 30px rgba(0,0,0,.14);display:flex;flex-direction:column;gap:2px}
-.am-cfg-card[data-open="down"]{bottom:auto;top:calc(100% + 8px)}
-.am-cfg-row{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;min-height:36px;padding:6px 10px;border:0;border-radius:10px;background:transparent;color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-md);font-weight:500;cursor:pointer;text-align:left;white-space:nowrap}
-.am-cfg-row:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08))}
-.am-cfg-val{display:inline-flex;align-items:center;gap:5px;color:var(--dsw-alias-label-tertiary,#6b7280);font-weight:400;font-size:var(--am-text-sm);max-width:168px;overflow:hidden;text-overflow:ellipsis}
-.am-cfg-subhead{display:flex;align-items:center;gap:6px;padding:3px 4px 6px;border-bottom:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16));margin-bottom:2px;font-size:var(--am-text-sm);font-weight:600;color:var(--dsw-alias-label-secondary,#4b5563)}
-.am-cfg-back{display:inline-flex;align-items:center;gap:3px;border:0;background:transparent;padding:2px 6px;border-radius:var(--am-radius-xs);color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-sm);cursor:pointer}
-.am-cfg-back:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08));color:var(--dsw-alias-label-primary,#111827)}
-.am-cfg-list{display:flex;flex-direction:column;gap:1px;max-height:240px;overflow-y:auto}
-.am-cfg-group{padding:6px 10px 2px;font-size:var(--am-text-xs);font-weight:600;color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-cfg-opt{display:flex;align-items:flex-start;gap:8px;width:100%;padding:7px 10px;border:0;border-radius:10px;background:transparent;color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-sm);cursor:pointer;text-align:left}
-.am-cfg-opt:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08))}
-.am-cfg-opt[data-active="true"]{background:var(--am-fill-strong)}
-.am-cfg-opt:disabled{opacity:.45;cursor:not-allowed}
-.am-cfg-opt:disabled:hover{background:transparent}
-.am-cfg-opt-icon{margin-top:2px;color:var(--dsw-alias-label-secondary,#4b5563);flex:none}
-.am-cfg-opt-body{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
-.am-cfg-opt-title{font-weight:500;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.am-cfg-opt-desc{font-size:var(--am-text-xs);font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280);line-height:1.35;white-space:normal}
-.am-dot{width:7px;height:7px;border-radius:var(--am-radius-pill);display:inline-block;flex:none;background:var(--dsw-alias-label-tertiary,#9ca3af)}
-.am-dot.ok{background:var(--am-ok-dot)}
-.am-dot.warn{background:var(--am-warn-dot)}
-.am-dot.err{background:var(--am-danger-dot)}
-.am-notice{font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-empty-card{width:100%;padding:28px 20px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));border-radius:var(--am-radius-md);background:var(--dsw-alias-bg-layer-1,transparent);text-align:center;font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);word-break:break-all;overflow-wrap:anywhere}
-
-/* single agent switcher (composer tool row) */
-.am-switch-wrap{position:relative;display:inline-flex;flex:none}
-.am-switch{height:26px;padding:0 var(--am-space-3);border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-family:inherit;font-weight:500;font-size:var(--am-text-sm);line-height:1;cursor:pointer;display:inline-flex;align-items:center;gap:var(--am-space-2);white-space:nowrap;flex:none}
-.am-switch:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08));color:var(--dsw-alias-label-primary,#111827)}
-.am-switch-caret{font-size:var(--am-text-xs);opacity:.6}
-.am-menu{position:absolute;left:0;bottom:calc(100% + 6px);z-index:40;min-width:200px;width:max-content;max-width:280px;padding:var(--am-space-2);border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,#fff);box-shadow:0 12px 32px rgba(0,0,0,.16);display:flex;flex-direction:column;gap:2px}
-.am-menu[data-open="down"]{bottom:auto;top:calc(100% + 6px)}
-.am-menu-item{display:flex;align-items:center;gap:var(--am-space-3);width:100%;height:34px;padding:0 10px;border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-primary,#111827);font-weight:500;font-size:var(--am-text-sm);cursor:pointer;text-align:left;white-space:nowrap;transition:background .1s}
-.am-menu-item:hover{background:rgba(128,128,128,.11)}
-.am-menu-item[data-active="true"]{background:var(--am-accent-tint);box-shadow:inset 2px 0 0 var(--am-accent)}
-.am-menu-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-menu-check{margin-left:auto;font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563);flex:none}
-.am-menu-danger{color:var(--am-danger)}
-.am-menu-item .am-menu-hint{margin-left:auto;font-size:var(--am-text-xs);font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280);white-space:nowrap;flex:none}
-.am-pop-item .am-menu-hint{margin-left:auto;flex:1 1 auto;min-width:0;font-size:var(--am-text-xs);font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
-.am-pop-cmd-name{flex:0 0 auto;max-width:48%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.am-pop-cmd-arg{flex:none;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:var(--am-text-xs);font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-pop-cmd-hint{flex:1 1 auto;min-width:0;font-size:var(--am-text-xs);font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
-.am-pop-mention-label{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-cmd-raw,.am-cmd-badge,.am-cmd-scope{flex:none;white-space:nowrap}
-.am-interject-btn{height:28px;padding:0 10px;border-radius:var(--am-radius-pill);border:0.5px solid color-mix(in srgb,var(--am-accent) 42%,transparent);background:var(--am-accent-tint);color:var(--am-accent);font-family:inherit;font-size:var(--am-text-xs);font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;flex:none;transition:background .12s,border-color .12s}
-.am-interject-btn:hover:not(:disabled){background:color-mix(in srgb,var(--am-accent) 18%,transparent);border-color:var(--am-accent)}
-.am-interject-btn:disabled{opacity:.45;cursor:not-allowed}
-.am-menu-sep{height:0.5px;margin:4px 2px;background:var(--dsw-alias-border-l1,rgba(128,128,128,.18))}
-.am-check{display:flex;align-items:center;gap:var(--am-space-2);padding:5px 8px;font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563);cursor:pointer;user-select:none;white-space:nowrap}
-
-.am-approval-list{display:flex;flex-direction:column;gap:6px}
-.am-approval-row{border:0.5px solid color-mix(in srgb,var(--am-warn) 55%,transparent);border-radius:var(--am-radius-md);padding:var(--am-space-3) var(--am-space-4);background:var(--am-warn-tint);display:flex;flex-direction:column;gap:6px;font-size:var(--am-text-sm);min-width:0}
-.am-approval-head{display:flex;align-items:center;gap:6px;min-width:0}
-.am-approval-agent{font-weight:600;white-space:nowrap;flex:none}
-.am-approval-kind{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:var(--am-radius-xs);background:color-mix(in srgb,var(--am-warn) 16%,transparent);color:var(--am-warn);font-size:10.5px;font-weight:600;white-space:nowrap;flex:none}
-.am-approval-summary{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary,#111827)}
-.am-approval-toggle{border:0;background:transparent;padding:2px 4px;color:var(--am-warn);font-size:var(--am-text-xs);font-weight:600;cursor:pointer;white-space:nowrap;flex:none}
-.am-approval-toggle:hover{text-decoration:underline}
-.am-approval-detail{margin:0;padding:8px 10px;border-radius:var(--am-radius-sm);border:0.5px solid color-mix(in srgb,var(--am-warn) 35%,transparent);background:var(--dsw-alias-bg-base,#fff);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11.5px;line-height:1.45;max-height:160px;overflow:auto;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-primary,#111827)}
-.am-approval-actions{justify-content:flex-end}
-.am-diff-box{margin:0;padding:var(--am-space-4) var(--am-space-5);border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));background:var(--am-fill-subtle);font:11.5px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;max-height:220px;overflow:auto;white-space:pre-wrap}
-
-/* board / settings */
-.am-page{width:100%;max-width:780px;min-width:0;padding:8px 0 36px;display:flex;flex-direction:column;gap:18px;color:var(--dsw-alias-label-primary,#111827)}
-.am-board-scroll{width:100%;height:100%;max-height:100vh;flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--dsw-alias-border-l2,rgba(128,128,128,.26)) transparent}
-.am-board-scroll::-webkit-scrollbar{width:8px;height:8px}
-.am-board-scroll::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:content-box;border-radius:var(--am-radius-pill);background-color:var(--dsw-alias-border-l2,rgba(128,128,128,.26))}
-.am-board-scroll::-webkit-scrollbar-thumb:hover{background-color:var(--dsw-alias-label-tertiary,rgba(128,128,128,.42))}
-.am-board{width:100%;max-width:1080px;min-width:0;margin:0 auto;padding:24px 28px 48px;display:flex;flex-direction:column;gap:18px;color:var(--dsw-alias-label-primary,#111827)}
-.am-page > *,.am-board > *{width:100%;min-width:0}
-.am-head-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--am-space-4);width:100%;min-width:0}
-.am-head-row > div:first-child{min-width:0;flex:1 1 220px}
-.am-h1{margin:0;font-size:var(--am-text-xl);font-weight:600;line-height:26px}
-.am-sub{margin:4px 0 0;font-size:var(--am-text-md);color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-tabs{display:flex;flex-wrap:wrap;gap:22px;width:100%;border-bottom:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));margin-top:2px}
-.am-tab{position:relative;border:0;background:transparent;padding:7px 1px 9px;font-weight:500;font-size:var(--am-text-md);line-height:20px;color:var(--dsw-alias-label-tertiary,#6b7280);cursor:pointer;white-space:nowrap}
-.am-tab:hover{color:var(--dsw-alias-label-primary,#111827)}
-.am-tab[data-active=true]{color:var(--dsw-alias-label-primary,#111827);font-weight:600}
-.am-tab[data-active=true]::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;border-radius:var(--am-radius-xs) var(--am-radius-xs) 0 0;background:var(--dsw-alias-label-primary,#111827)}
-.am-group-title{margin:0 0 8px;font-size:var(--am-text-sm);font-weight:600;color:var(--dsw-alias-label-secondary,#4b5563)}
-.am-list{width:100%;min-width:0;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));border-radius:var(--am-radius-md);overflow:hidden;background:var(--dsw-alias-bg-layer-1,transparent)}
-.am-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--am-space-4);padding:12px 14px;border-top:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
-.am-row:first-child{border-top:0}
-.am-row-main{display:flex;align-items:center;gap:var(--am-space-4);min-width:0;flex:1 1 200px}
-.am-row-text{min-width:0;flex:1 1 180px}
-.am-row-title{display:flex;align-items:center;gap:var(--am-space-2);font-size:var(--am-text-md);font-weight:500;color:var(--dsw-alias-label-primary,#111827)}
-.am-row-hint{font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-row-actions{display:flex;align-items:center;flex-wrap:wrap;gap:var(--am-space-3);flex:none}
-.am-row > .am-select,.am-row > .am-input{width:220px;max-width:100%;flex:none}
-.am-switch-toggle{position:relative;width:32px;height:18px;border-radius:var(--am-radius-pill);border:0;background:var(--dsw-alias-border-l2,rgba(128,128,128,.35));cursor:pointer;padding:2px;transition:background .15s;flex:none}
-.am-switch-toggle[data-on=true]{background:var(--dsw-alias-label-primary,#111827)}
-.am-switch-knob{display:block;width:14px;height:14px;border-radius:var(--am-radius-pill);background:var(--dsw-alias-bg-base,#fff);transition:transform .15s}
-.am-switch-toggle[data-on=true] .am-switch-knob{transform:translateX(14px)}
-.am-footer-bar{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:var(--am-space-3);width:100%}
-
-/* agent gallery & profile drawer */
-.am-roster{display:flex;flex-direction:column;gap:14px;width:100%;min-width:0}
-.am-agent-toolbar{display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-4);flex-wrap:wrap;width:100%}
-.am-agent-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(228px,1fr));gap:12px;width:100%;min-width:0}
-.am-agent-card{display:flex;flex-direction:column;gap:10px;min-width:0;padding:14px;border-radius:var(--am-radius-lg);border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22));background:var(--dsw-alias-bg-base,#fff);cursor:pointer;transition:border-color .15s,box-shadow .15s,transform .15s,opacity .15s}
-.am-agent-card:hover{border-color:var(--dsw-alias-label-tertiary,rgba(128,128,128,.48));box-shadow:0 4px 14px rgba(0,0,0,.05)}
-.am-agent-card[data-selected="true"]{border-color:var(--am-accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--am-accent) 15%,transparent)}
-.am-agent-card[data-disabled="true"]{opacity:.68}
-.am-agent-card-top{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
-.am-agent-card-id{display:flex;align-items:center;gap:10px;min-width:0;flex:1 1 auto}
-.am-agent-avatar{width:40px;height:40px;border-radius:var(--am-radius-pill);border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.04));box-shadow:0 2px 6px rgba(0,0,0,.05);display:inline-flex;align-items:center;justify-content:center;flex:none}
-.am-agent-card-title{font-size:var(--am-text-md);font-weight:600;color:var(--dsw-alias-label-primary,#111827);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-agent-card-sub{display:flex;align-items:center;gap:6px;margin-top:3px;min-width:0}
-.am-agent-summary{font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563);padding:6px 9px;border-radius:var(--am-radius-sm);background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.05));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-agent-caps{display:flex;align-items:center;flex-wrap:wrap;gap:5px}
-.am-agent-card-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:auto;padding-top:4px;border-top:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.14))}
-.am-agent-more-btn{display:inline-flex;align-items:center;gap:6px;border:0;background:transparent;padding:4px 2px;font-size:var(--am-text-sm);font-weight:500;color:var(--dsw-alias-label-tertiary,#6b7280);cursor:pointer}
-.am-agent-more-btn:hover{color:var(--dsw-alias-label-primary,#111827)}
-.am-profile{width:100%;min-width:0;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));border-radius:var(--am-radius-lg);padding:18px;display:flex;flex-direction:column;gap:16px;background:var(--dsw-alias-bg-base,#fff);box-shadow:0 4px 18px rgba(0,0,0,.04)}
-.am-profile-head{display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-5);flex-wrap:wrap}
-.am-profile-id{display:flex;align-items:center;gap:12px;min-width:0;flex:1 1 auto}
-.am-profile-id > div{min-width:0}
-.am-profile-name{margin:0;font-size:var(--am-text-xl);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-profile-meta{display:flex;align-items:center;gap:var(--am-space-3);flex-wrap:wrap;margin-top:3px;font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-profile-section{display:flex;flex-direction:column;gap:12px}
-.am-profile .am-mono{padding:8px 10px;border-radius:var(--am-radius-sm);background:var(--am-fill-subtle);font-size:var(--am-text-xs);line-height:1.45;min-width:0}
-.am-adv-box{border-top:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));padding-top:10px;display:flex;flex-direction:column;gap:10px}
-.am-adv-toggle{display:inline-flex;align-items:center;gap:6px;border:0;background:transparent;padding:2px 0;font-size:var(--am-text-sm);font-weight:500;color:var(--dsw-alias-label-tertiary,#6b7280);cursor:pointer;align-self:flex-start}
-.am-adv-toggle:hover{color:var(--dsw-alias-label-primary,#111827)}
-.am-adv-row{display:flex;align-items:center;gap:8px;width:100%}
-.am-adv-row .am-input{flex:1 1 auto}
-.am-save-badge{font-size:var(--am-text-xs);color:var(--am-ok);font-weight:500}
-.am-pill{display:inline-flex;align-items:center;gap:var(--am-space-1);padding:2px 8px;border-radius:var(--am-radius-pill);font-size:var(--am-text-xs);font-weight:500;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));color:var(--dsw-alias-label-tertiary,#6b7280);white-space:nowrap;flex:none}
-.am-pill.ok{color:var(--am-ok);border-color:color-mix(in srgb,var(--am-ok) 35%,transparent)}
-.am-pill.warn{color:var(--am-warn);border-color:color-mix(in srgb,var(--am-warn) 35%,transparent)}
-.am-pill.err{color:var(--am-danger);border-color:color-mix(in srgb,var(--am-danger) 35%,transparent)}
-.am-defaults{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--am-space-4);width:100%}
-@media (max-width:560px){.am-defaults{grid-template-columns:1fr}}
-.am-field{display:flex;flex-direction:column;gap:var(--am-space-1);min-width:0;width:100%;font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-input,.am-select{height:30px;padding:0 9px;border-radius:var(--am-radius-sm);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,transparent);color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-sm);outline:none;min-width:0}
-.am-field > .am-input,.am-field > .am-select{width:100%;max-width:100%}
-.am-input:disabled,.am-select:disabled{opacity:.6;cursor:not-allowed}
-.am-input:focus,.am-select:focus{border-color:var(--dsw-alias-label-primary,#111827)}
-.am-kv{display:grid;grid-template-columns:110px minmax(0,1fr);gap:var(--am-space-2) var(--am-space-5);font-size:var(--am-text-sm)}
-.am-kv dt{color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-kv dd{margin:0;color:var(--dsw-alias-label-secondary,#4b5563);word-break:break-all}
-.am-row-logo{display:inline-flex;align-items:center;justify-content:center;margin-right:5px;flex:none;vertical-align:middle}
-
-/* pixel mascot: which agent is answering */
-.am-mascot{display:inline-block;flex:none;background-repeat:no-repeat;background-size:100% 100%;image-rendering:pixelated}
-.am-composer-top{position:absolute;left:12px;top:-12px;display:inline-flex;align-items:center;gap:var(--am-space-2);height:24px;padding:0 9px 0 3px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,#fff);font-size:var(--am-text-xs);font-weight:500;color:var(--dsw-alias-label-secondary,#4b5563);max-width:72%}
-.am-composer-top .am-dim{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400}
-.am-msg.assistant .am-msg-body{flex:1;min-width:0;padding-top:1px}
-.am-msg.assistant .am-md{overflow-wrap:anywhere}
-.am-msg.user .am-attach-row{justify-content:flex-end;margin-top:6px}
-
-/* attachments, mention/command menus, queue */
-.am-attach-row{display:flex;flex-wrap:wrap;gap:var(--am-space-2)}
-.am-chip{display:inline-flex;align-items:center;gap:var(--am-space-2);max-width:230px;height:24px;padding:0 5px 0 8px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563)}
-.am-chip img{width:16px;height:16px;border-radius:var(--am-radius-xs);object-fit:cover;flex:none}
-.am-chip-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-chip-x{border:0;background:transparent;color:inherit;cursor:pointer;font-size:var(--am-text-sm);line-height:1;padding:0 2px}
-.am-drop{outline:1.5px dashed var(--dsw-alias-label-tertiary,#9ca3af);outline-offset:3px}
-.am-pop{position:absolute;left:8px;right:8px;bottom:calc(100% + 6px);z-index:46;max-height:230px;overflow-y:auto;overflow-x:hidden;padding:5px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,#fff);box-shadow:0 12px 32px rgba(0,0,0,.16);display:flex;flex-direction:column;gap:1px}
-.am-pop-item{display:flex;align-items:center;gap:var(--am-space-3);width:100%;min-width:0;overflow:hidden;padding:var(--am-space-2) var(--am-space-3);border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-primary,#111827);font-weight:500;font-size:var(--am-text-sm);cursor:pointer;text-align:left;transition:background .1s}
-.am-pop-item:hover{background:rgba(128,128,128,.11)}
-.am-pop-item[data-active="true"]{background:var(--am-accent-tint);box-shadow:inset 2px 0 0 var(--am-accent)}
-.am-editor{position:relative;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;cursor:text}
-.am-editor[data-empty="true"]::before{content:attr(data-placeholder);color:var(--dsw-alias-label-tertiary,#9ca3af);pointer-events:none;position:absolute;left:14px;right:14px;top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.am-mention-pill{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px 0 6px;margin:0 2px;border-radius:var(--am-radius-pill);border:1px solid color-mix(in srgb,var(--am-accent) 30%,transparent);background:var(--am-accent-tint);color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-md);font-weight:500;line-height:20px;vertical-align:-2px;user-select:none;cursor:pointer;white-space:nowrap;transition:background .12s,border-color .12s,box-shadow .12s}
-.am-mention-pill:hover{background:color-mix(in srgb,var(--am-accent) 16%,transparent);border-color:color-mix(in srgb,var(--am-accent) 46%,transparent)}
-.am-mention-pill[data-open="true"]{border-color:var(--am-accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--am-accent) 18%,transparent)}
-.am-mention-pill[data-adapter="qoder"]{border-color:rgba(42,219,92,.36);background:rgba(42,219,92,.10)}
-.am-mention-pill[data-adapter="qoder"]:hover{background:rgba(42,219,92,.17);border-color:rgba(42,219,92,.52)}
-.am-mention-pill[data-adapter="qoder"][data-open="true"]{border-color:#22c55e;box-shadow:0 0 0 2px rgba(42,219,92,.20)}
-.am-mention-pill[data-adapter="antigravity"]{border-color:rgba(49,134,255,.34);background:rgba(49,134,255,.10)}
-.am-mention-pill[data-adapter="antigravity"]:hover{background:rgba(49,134,255,.16);border-color:rgba(49,134,255,.50)}
-.am-mention-pill[data-adapter="antigravity"][data-open="true"]{border-color:#3186FF;box-shadow:0 0 0 2px rgba(49,134,255,.20)}
-.am-mention-pill[data-adapter="minimax"]{border-color:rgba(235,44,107,.34);background:rgba(235,44,107,.10)}
-.am-mention-pill[data-adapter="minimax"]:hover{background:rgba(235,44,107,.16);border-color:rgba(235,44,107,.50)}
-.am-mention-pill[data-adapter="minimax"][data-open="true"]{border-color:#eb2c6b;box-shadow:0 0 0 2px rgba(235,44,107,.20)}
-.am-mention-pill[data-kind="member"]{border-color:var(--dsw-alias-border-l2,rgba(128,128,128,.34));background:var(--am-fill-subtle);cursor:default}
-.am-mention-pill.in-msg{height:20px;padding:0 6px 0 5px;font-size:var(--am-text-sm);line-height:18px;vertical-align:-2px;cursor:default}
-.am-mention-meta{font-size:var(--am-text-xs);font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280);max-width:110px;overflow:hidden;text-overflow:ellipsis}
-.am-mention-caret{font-size:10px;opacity:.65;margin-left:1px}
-.am-pop-empty{padding:var(--am-space-2) var(--am-space-3);font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-queue{display:flex;flex-direction:column;gap:var(--am-space-1)}
-.am-queue-row{display:flex;align-items:center;gap:var(--am-space-3);padding:5px 8px;border-radius:var(--am-radius-md);border:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.32));font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563)}
-.am-queue-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-
-/* plan, notices, tool details, usage meter */
-.am-plan{border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));border-radius:var(--am-radius-md);padding:var(--am-space-3) var(--am-space-4);font-size:var(--am-text-sm);display:flex;flex-direction:column;gap:5px}
-.am-plan-head{display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-3);width:100%;border:0;background:transparent;padding:0;font-weight:600;font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563);cursor:pointer;text-align:left}
-.am-plan-item{display:flex;align-items:flex-start;gap:var(--am-space-2);color:var(--dsw-alias-label-secondary,#4b5563)}
-.am-plan-item[data-status="completed"]{color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-notice-row{display:flex;align-items:flex-start;gap:var(--am-space-3);padding:6px 9px;border-radius:var(--am-radius-md);font-size:var(--am-text-sm);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));color:var(--dsw-alias-label-secondary,#4b5563)}
-.am-notice-row[data-severity="error"]{border-color:color-mix(in srgb,var(--am-danger) 45%,transparent);color:var(--am-danger)}
-.am-notice-row[data-severity="warning"]{border-color:color-mix(in srgb,var(--am-warn) 50%,transparent);color:var(--am-warn)}
-.am-notice-body{flex:1;min-width:0}
-.am-tool-main{display:flex;align-items:center;gap:var(--am-space-2);min-width:0}
-.am-tool-toggle{border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;padding:0 2px;text-decoration:underline}
-.am-tool-detail{width:100%;margin:2px 0 0 14px;padding:var(--am-space-2) var(--am-space-3);border-radius:var(--am-radius-sm);background:var(--am-fill-subtle);font-size:var(--am-text-xs);white-space:pre-wrap;max-height:190px;overflow:auto}
-/* execution log: the single collapsible area for raw tool calls and thinking */
-.am-exec-log{border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));border-radius:var(--am-radius-md);padding:var(--am-space-2) var(--am-space-3);font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-exec-log[data-failed="true"]{border-color:color-mix(in srgb,var(--am-danger) 40%,transparent)}
-.am-exec-log-head{display:flex;align-items:center;gap:var(--am-space-2);width:100%;border:0;background:transparent;padding:0;color:inherit;font:inherit;font-size:var(--am-text-sm);cursor:pointer;text-align:left}
-.am-exec-log-head:hover .am-exec-log-title{color:var(--dsw-alias-label-primary,#111827)}
-.am-exec-log-caret{width:12px;flex:none}
-.am-exec-log-title{font-weight:600;color:var(--dsw-alias-label-secondary,#4b5563)}
-.am-exec-log-meta{font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-exec-log-alert{font-weight:600;color:var(--am-danger)}
-.am-exec-log-running{display:inline-flex;align-items:center;gap:5px;color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-exec-log-body{margin-top:var(--am-space-2);padding-top:var(--am-space-2);border-top:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16));display:flex;flex-direction:column;gap:var(--am-space-2);max-height:360px;overflow:auto}
-.am-exec-log-body .am-tool{padding:1px 0}
-/* transcript turns: spacing carries the hierarchy, one prompt plus its records is one turn */
-.am-turn{display:flex;flex-direction:column;gap:var(--am-space-3);min-width:0;animation:am-rise .22s ease-out both}
-.am-msg-face{flex:none;display:inline-flex}
-.am-typing-label{color:var(--dsw-alias-label-secondary,#4b5563);font-weight:500}
-.am-typing-dots{display:inline-flex;align-items:center;gap:3px}
-.am-typing-dots span{width:5px;height:5px;border-radius:50%;background:currentColor;opacity:.35;animation:am-bounce 1.25s ease-in-out infinite}
-.am-typing-dots span:nth-child(2){animation-delay:.15s}
-.am-typing-dots span:nth-child(3){animation-delay:.3s}
-.am-turn-status{display:flex;align-items:center;gap:var(--am-space-2);min-height:20px;margin-left:calc(22px + var(--am-space-4));font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);animation:am-fade-in .18s ease-out}
-.am-turn-status-phase{font-weight:500;color:var(--dsw-alias-label-secondary,#4b5563);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-turn-status-time{font-size:var(--am-text-xs);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-turn-done{display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-height:20px;margin-left:calc(22px + var(--am-space-4));font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280);opacity:.82;transition:opacity .15s ease;animation:am-fade-in .22s ease-out}
-.am-turn-done:hover{opacity:1}
-.am-turn-done-mark{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;flex:none;border-radius:50%;background:var(--am-ok-tint);color:var(--am-ok);font-size:9px;font-weight:700}
-.am-turn-done-title{font-weight:600;color:var(--dsw-alias-label-secondary,#4b5563)}
-.am-turn-done[data-state="failed"]{color:var(--am-danger);opacity:.95}
-.am-turn-done[data-state="failed"] .am-turn-done-title{color:var(--am-danger)}
-.am-turn-done[data-state="failed"] .am-turn-done-mark{background:var(--am-danger-tint);color:var(--am-danger)}
-.am-turn-done-sep{opacity:.45}
-.am-turn-done-time{font-variant-numeric:tabular-nums}
-.am-stream-caret{display:inline-block;width:2px;height:1em;margin-left:2px;vertical-align:-2px;border-radius:1px;background:currentColor;animation:am-caret 1.05s steps(1,end) infinite}
-@keyframes am-rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-@keyframes am-fade-in{from{opacity:0}to{opacity:1}}
-@keyframes am-spin{to{transform:rotate(360deg)}}
-@keyframes am-bounce{0%,60%,100%{transform:translateY(0);opacity:.35}30%{transform:translateY(-3px);opacity:.9}}
-@keyframes am-caret{0%,45%{opacity:.15}50%,100%{opacity:.8}}
-.am-meter{display:inline-flex;align-items:center;gap:var(--am-space-2);font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-meter-bar{width:54px;height:4px;border-radius:var(--am-radius-xs);background:var(--am-fill-subtle);overflow:hidden;flex:none}
-.am-meter-fill{height:100%;background:var(--dsw-alias-label-secondary,#4b5563)}
-.am-mesh-pane{height:100%;min-height:0;width:100%}
-.am-error-inline{font-size:var(--am-text-sm);color:var(--am-danger)}
-.am-dim{font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280)}
-
-/* swarm */
-.am-swarm{display:flex;flex-direction:column;gap:16px;width:100%;min-width:0}
-.am-swarm-start{display:flex;flex-direction:column;gap:12px;width:100%;min-width:0;padding:14px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));border-radius:var(--am-radius-lg);background:var(--dsw-alias-bg-layer-1,transparent)}
-.am-swarm-goal{height:auto;min-height:60px;padding:8px 9px;line-height:1.5;resize:vertical}
-.am-chip-toggle{height:26px;padding:0 10px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:transparent;color:var(--dsw-alias-label-tertiary,#6b7280);font-size:var(--am-text-sm);font-weight:500;cursor:pointer;white-space:nowrap}
-.am-chip-toggle[data-on=true]{background:var(--dsw-alias-label-primary,#111827);border-color:transparent;color:var(--dsw-alias-bg-base,#ffffff)}
-.am-swarm-card{display:flex;flex-direction:column;gap:12px;width:100%;min-width:0;padding:14px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));border-radius:var(--am-radius-lg);background:var(--dsw-alias-bg-layer-1,transparent)}
-.am-swarm-head{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--am-space-5);flex-wrap:wrap}
-.am-swarm-members{display:flex;flex-direction:column;gap:8px}
-.am-member{padding:8px 10px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
-.am-member-head{display:flex;align-items:flex-start;gap:var(--am-space-4)}
-.am-line{font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-line[data-kind=blocked]{color:var(--am-warn)}
-.am-line[data-kind=waiting]{color:var(--dsw-alias-label-secondary,#4b5563)}
-.am-workgraph-card{padding:12px 10px;background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.03))}
-.am-topo-viewport{width:100%;overflow-x:auto;overflow-y:visible;padding:2px 0 4px}
-.am-topo-canvas{position:relative;margin:0 auto;min-height:124px}
-.am-topo{color:var(--dsw-alias-label-tertiary,#6b7280);display:block;overflow:visible}
-.am-topo-layer{position:absolute;inset:0;pointer-events:none}
-.am-topo-node{position:absolute;display:flex;flex-direction:column;gap:5px;padding:8px 9px 7px 12px;border-radius:var(--am-radius-md);border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.26));background:var(--dsw-alias-bg-base,#ffffff);box-shadow:0 2px 8px rgba(0,0,0,.05);transition:border-color .14s,box-shadow .14s,transform .14s,opacity .14s;overflow:hidden;text-align:left}
-.am-topo-node[data-clickable="true"]{cursor:pointer}
-.am-topo-node[data-clickable="true"]:hover{border-color:var(--dsw-alias-label-secondary,#4b5563);box-shadow:0 4px 14px rgba(0,0,0,.09);transform:translateY(-1px)}
-.am-topo-node[data-selected="true"]{border-color:var(--dsw-alias-label-primary,#111827);box-shadow:0 0 0 1.5px var(--dsw-alias-label-primary,#111827),0 4px 14px rgba(0,0,0,.09)}
-.am-topo-node[data-state=working]{border-color:color-mix(in srgb,var(--am-warn-dot) 55%,transparent)}
-.am-topo-node[data-state=failed]{border-color:color-mix(in srgb,var(--am-danger-dot) 60%,transparent)}
-.am-topo-node[data-state=killed]{opacity:.52}
-.am-topo-node[data-state=proposed]{border:1.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.55));background:var(--am-fill-subtle);opacity:.92}
-.am-topo-node[data-paused="true"]{border:1.5px dashed color-mix(in srgb,var(--am-warn) 55%,transparent);background:var(--am-warn-tint)}
-.am-topo-node[data-gate="passed"]{border-color:color-mix(in srgb,var(--am-ok-dot) 55%,transparent)}
-.am-topo-node[data-health="missing"],.am-topo-node[data-health="invalid"]{border:1.5px dashed var(--am-danger)}
-.am-topo-spine{position:absolute;left:0;top:0;bottom:0;width:3.5px}
-.am-topo-card-head{display:flex;align-items:center;gap:6px;min-width:0}
-.am-topo-avatar-bg{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;flex:none;background:var(--am-fill-subtle);border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.22))}
-.am-topo-node[data-state=proposed] .am-topo-avatar-bg{border:1px dashed rgba(156,163,175,.8)}
-.am-topo-card-id{display:flex;flex-direction:column;min-width:0;flex:1}
-.am-topo-mascot{image-rendering:pixelated}
-.am-topo-name{color:var(--dsw-alias-label-primary,#111827);font-size:12px;font-weight:600;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-topo-meta{color:var(--dsw-alias-label-tertiary,#6b7280);font-size:10.5px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-topo-ver-pill{display:inline-flex;align-items:center;height:18px;padding:0 5px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--am-fill-subtle);color:var(--dsw-alias-label-secondary,#4b5563);font-size:10px;font-weight:600;cursor:pointer;flex:none;line-height:1}
-.am-topo-ver-pill:hover{border-color:var(--dsw-alias-label-primary,#111827);color:var(--dsw-alias-label-primary,#111827)}
-.am-topo-status-pill{display:inline-flex;align-items:center;gap:4px;flex:none}
-.am-topo-status-dot{width:6px;height:6px;border-radius:50%;flex:none}
-.am-topo-status{color:var(--dsw-alias-label-tertiary,#6b7280);font-size:10.5px;font-weight:500;white-space:nowrap}
-.am-topo-card-summary{display:flex;align-items:center;gap:5px;min-width:0;font-size:11px;line-height:1.35;color:var(--dsw-alias-label-secondary,#4b5563)}
-.am-topo-card-summary[data-kind="blocked"]{color:var(--am-danger)}
-.am-topo-card-summary[data-kind="paused"]{color:var(--am-warn)}
-.am-topo-card-summary-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
-.am-topo-card-scope{font-size:10.5px;line-height:1.3;color:var(--dsw-alias-label-tertiary,#6b7280);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-topo-actions{display:flex;align-items:center;flex-wrap:nowrap;gap:4px;margin-top:auto;padding-top:2px;min-width:0;overflow-x:auto;scrollbar-width:none}
-.am-topo-actions::-webkit-scrollbar{display:none}
-.am-topo-actions .am-btn.tiny{height:21px;padding:0 6px;font-size:10.5px;white-space:nowrap;flex:none}
-.am-topo-actions .am-btn.tiny.danger{margin-left:auto}
-.am-topo-edge{fill:none;stroke:rgba(128,128,128,.45);stroke-width:1.5;stroke-linecap:round}
-.am-topo-edge.peer{stroke-dasharray:3 3;stroke:rgba(128,128,128,.35)}
-.am-topo-edge.paused{stroke:var(--am-danger-dot);stroke-dasharray:4 3}
-.am-topo-spawn{fill:none;stroke:rgba(128,128,128,.36);stroke-width:1.5;stroke-linecap:round;stroke-dasharray:4 3}
-.am-topo-spawn.proposed{stroke:rgba(156,163,175,.65);stroke-dasharray:5 4}
-.am-graph-drawer{display:flex;flex-direction:column;gap:8px;padding:10px 11px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.04))}
-.am-graph-drawer-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.am-diff-drawer{border-color:color-mix(in srgb,var(--am-ok-dot) 45%,transparent)}
-.am-autonomy-toggle{display:inline-flex;align-items:center;gap:5px}
-.am-autonomy-toggle[data-on="true"]{border-color:color-mix(in srgb,var(--am-warn) 48%,transparent);background:var(--am-warn-tint);color:var(--am-warn)}
-.am-autonomy-dot{width:6px;height:6px;border-radius:50%;flex:none;background:var(--am-ok-dot)}
-.am-autonomy-dot[data-mode="supervised"]{background:var(--am-warn-dot)}
-.am-topo-overview{display:flex;flex-direction:column;gap:10px;padding:11px 12px;border-radius:var(--am-radius-lg);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.04))}
-.am-topo-section{display:flex;flex-direction:column;gap:4px;min-width:0}
-.am-topo-section-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.am-topo-label{font-size:11px;font-weight:600;color:var(--dsw-alias-label-tertiary,#6b7280);letter-spacing:.02em}
-.am-topo-goal-text{font-size:var(--am-text-sm);color:var(--dsw-alias-label-primary,#111827);line-height:1.5;white-space:pre-wrap;word-break:break-word}
-.am-topo-goal-text[data-clamped="true"]{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.am-goal{gap:6px;font-size:var(--am-text-xs);line-height:1.5;overflow-wrap:anywhere}
-.am-goal-row{display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-width:0}
-.am-goal-row>.am-topo-label:first-child,.am-goal-meta{margin-right:auto}
-.am-goal-meta{color:var(--dsw-alias-label-tertiary,#6b7280);font-size:11px}
-.am-goal-row .am-btn.tiny{height:22px;padding:0 6px;font-size:11px}
-.am-goal-focus,.am-goal-result{border-left:2px solid var(--am-accent);padding-left:8px;color:var(--dsw-alias-label-secondary,#4b5563);white-space:pre-wrap}
-.am-goal-result{border-color:var(--dsw-alias-label-tertiary,#6b7280);max-height:9em;overflow:auto}
-.am-goal-focus strong,.am-goal-result strong{margin-right:6px;color:var(--dsw-alias-label-primary,#111827);font-weight:600}
-.am-goal-versions{max-height:240px;overflow:auto;overscroll-behavior:contain}
-.am-goal-version,.am-goal-editor{display:flex;flex-direction:column;gap:6px;padding:8px;border-radius:var(--am-radius-sm);background:var(--am-fill-subtle)}
-.am-goal-version+.am-goal-version{margin-top:6px}
-.am-goal-copy{white-space:pre-wrap}
-.am-goal-warning{color:var(--am-warn)}
-.am-goal-editor textarea.am-input{height:auto;resize:vertical;min-height:64px;padding:6px 9px;line-height:1.5;font:inherit}
-.am-topo-charter-text{font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563);line-height:1.45;white-space:pre-wrap;word-break:break-word;padding:6px 8px;border-radius:var(--am-radius-sm);background:var(--am-fill-subtle);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
-.am-topo-chips{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
-.am-topo-chip{display:inline-flex;align-items:center;gap:4px;height:21px;padding:0 7px;border-radius:var(--am-radius-pill);font-size:11px;font-weight:500;background:var(--am-fill-subtle);color:var(--dsw-alias-label-secondary,#4b5563);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
-.am-topo-chip[data-tone="warn"]{background:var(--am-warn-tint);color:var(--am-warn);border-color:color-mix(in srgb,var(--am-warn) 32%,transparent)}
-.am-topo-chip[data-tone="danger"]{background:var(--am-danger-tint);color:var(--am-danger);border-color:color-mix(in srgb,var(--am-danger) 30%,transparent)}
-.am-topo-chip[data-tone="ok"]{background:var(--am-ok-tint);color:var(--am-ok);border-color:color-mix(in srgb,var(--am-ok-dot) 28%,transparent)}
-.am-topo-roster{display:flex;flex-direction:column;gap:5px;padding-top:8px;border-top:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
-.am-topo-roster-item{display:flex;align-items:flex-start;gap:8px;width:100%;padding:6px 8px;border-radius:var(--am-radius-sm);border:0.5px solid transparent;background:transparent;text-align:left;cursor:pointer;transition:background .12s,border-color .12s}
-.am-topo-roster-item:hover{background:var(--am-fill-subtle);border-color:var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
-.am-topo-roster-item[data-selected="true"]{background:var(--am-fill-strong);border-color:var(--dsw-alias-border-l2,rgba(128,128,128,.28))}
-.am-topo-roster-item[data-proposed="true"]{border:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.5));opacity:.85}
-.am-proposal-panel{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.42));border-radius:var(--am-radius-md);background:var(--am-fill-subtle)}
-.am-proposal-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.am-proposal-card{display:flex;flex-direction:column;gap:5px;padding:7px 9px;border:1px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.45));border-radius:var(--am-radius-sm);background:transparent}
-.am-proposal-card[data-editing="true"]{border-color:var(--dsw-alias-label-primary,#111827);background:var(--am-fill-subtle)}
-.am-proposal-card-head{display:flex;flex-direction:column;gap:5px;cursor:pointer;border-radius:var(--am-radius-xs)}
-.am-proposal-card-head:hover{background:var(--am-fill-subtle)}
-.am-proposal-editor{display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.38))}
-.am-recovered-card{display:flex;flex-direction:column;gap:5px;padding:8px 9px;border:0.5px dashed var(--am-warn);border-radius:var(--am-radius-sm);background:transparent}
-.am-topo-roster-item[data-health="missing"],.am-topo-roster-item[data-health="invalid"]{border:0.5px dashed var(--am-danger)}
-.am-proposal-brief{font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563);overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;white-space:pre-wrap}
-.am-tree-row[data-proposed="true"]{border:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.48));background:var(--am-fill-subtle);opacity:.88}
-.am-topo-roster-dot{width:7px;height:7px;border-radius:50%;margin-top:5px;flex:none}
-.am-topo-roster-main{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
-.am-topo-roster-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:var(--am-text-xs)}
-.am-topo-roster-name{font-weight:600;color:var(--dsw-alias-label-primary,#111827)}
-.am-topo-roster-meta{color:var(--dsw-alias-label-tertiary,#6b7280);font-size:11px}
-.am-topo-roster-scope{font-size:11.5px;color:var(--dsw-alias-label-secondary,#4b5563);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-swarm-board{display:flex;flex-direction:column;gap:8px}
-.am-post{padding:10px 12px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22));background:var(--dsw-alias-bg-base,#fff);box-shadow:0 1px 3px rgba(0,0,0,.03);font-size:var(--am-text-sm);display:flex;flex-direction:column;gap:7px}
-.am-post[data-kind="result"]{border-left:2.5px solid var(--am-ok-dot)}
-.am-post[data-kind="question"]{border-left:2.5px solid var(--am-warn-dot)}
-.am-post[data-kind="blocker"]{border-left:2.5px solid var(--am-danger-dot)}
-.am-post[data-kind="brief"],.am-post[data-kind="directive"]{border-left:2.5px solid var(--am-accent)}
-.am-post[data-urgent=true]{border-color:color-mix(in srgb,var(--am-danger) 50%,transparent);background:var(--am-danger-tint)}
-.am-post-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:var(--dsw-alias-label-tertiary,#6b7280);font-size:var(--am-text-xs)}
-.am-post-seq{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;color:var(--dsw-alias-label-tertiary,#9ca3af)}
-.am-post-meta-right{margin-left:auto;display:inline-flex;align-items:center;gap:5px;flex:none}
-.am-board-pill{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px 0 5px;border-radius:var(--am-radius-pill);border:1px solid rgba(128,128,128,.24);background:rgba(128,128,128,.08);color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-xs);font-weight:500;line-height:1;white-space:nowrap;transition:background .12s,border-color .12s}
-button.am-board-pill{cursor:pointer}
-button.am-board-pill:hover{filter:brightness(.96)}
-.am-board-pill[data-adapter="dsh"]{border-color:color-mix(in srgb,var(--am-accent) 30%,transparent);background:var(--am-accent-tint)}
-.am-board-pill[data-adapter="qoder"]{border-color:rgba(42,219,92,.36);background:rgba(42,219,92,.11)}
-.am-board-pill[data-adapter="antigravity"]{border-color:rgba(49,134,255,.32);background:rgba(49,134,255,.10)}
-.am-board-pill[data-adapter="claude"]{border-color:rgba(201,106,75,.34);background:rgba(201,106,75,.10)}
-.am-board-pill[data-adapter="codex"]{border-color:rgba(132,102,246,.34);background:rgba(132,102,246,.10)}
-.am-board-pill[data-role="host"]{border-color:var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--am-fill-subtle);padding:0 8px}
-.am-board-pill[data-role="all"]{border-color:rgba(99,102,241,.3);background:rgba(99,102,241,.09);padding:0 8px}
-.am-post-kind{display:inline-flex;align-items:center;height:19px;padding:0 6px;border-radius:var(--am-radius-xs);background:var(--am-fill-subtle);color:var(--dsw-alias-label-secondary,#4b5563);font-size:10.5px;font-weight:500;white-space:nowrap}
-.am-post-kind[data-kind="result"]{background:var(--am-ok-tint);color:var(--am-ok)}
-.am-post-kind[data-kind="question"]{background:var(--am-warn-tint);color:var(--am-warn)}
-.am-post-kind[data-kind="blocker"]{background:var(--am-danger-tint);color:var(--am-danger)}
-.am-post-kind[data-kind="brief"],.am-post-kind[data-kind="directive"]{background:var(--am-accent-tint);color:var(--am-accent)}
-.am-arrow{opacity:.55;font-size:11px}
-.am-post-body{white-space:pre-wrap;word-break:break-word;line-height:1.55;color:var(--dsw-alias-label-primary,#111827)}
-.am-restores{padding:8px 10px;border-radius:var(--am-radius-md);border:0.5px solid color-mix(in srgb,var(--am-warn) 50%,transparent);background:var(--am-warn-tint);font-size:var(--am-text-sm);color:var(--am-warn);display:flex;flex-direction:column;gap:2px}
-
-/* swarm composer bar, @Agent slot capsules & popover */
-.am-swarm-strip{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--am-space-3);padding:7px 11px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.05));font-size:var(--am-text-sm);flex:none}
-.am-swarm-strip-main{display:flex;align-items:center;gap:var(--am-space-2);min-width:0;flex-wrap:wrap}
-.am-swarm-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;padding:6px 14px 5px;border-bottom:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
-.am-swarm-bar-right{margin-left:auto}
-.am-slot-row{display:flex;align-items:center;flex-wrap:wrap;gap:var(--am-space-2)}
-.am-slot-chip{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 6px 0 7px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.32));background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-xs);font-weight:500;max-width:100%}
-.am-slot-chip[data-open="true"]{border-color:var(--dsw-alias-label-primary,#111827)}
-.am-slot-btn{display:inline-flex;align-items:center;gap:5px;border:0;background:transparent;padding:0;color:inherit;font:inherit;cursor:pointer;white-space:nowrap}
-.am-slot-meta{color:var(--dsw-alias-label-tertiary,#6b7280);font-weight:400;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-slot-pop{position:absolute;left:12px;right:12px;bottom:calc(100% + 6px);z-index:45;padding:12px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.32));background:var(--dsw-alias-bg-base,#fff);box-shadow:0 14px 36px rgba(0,0,0,.18);display:flex;flex-direction:column;gap:10px}
-.am-slot-pop-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:var(--am-text-sm);font-weight:600}
-.am-slot-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%}
-.am-effort-pills{display:flex;flex-wrap:wrap;gap:4px}
-.am-pop-section{padding:4px 8px 2px;font-size:var(--am-text-xs);font-weight:600;color:var(--dsw-alias-label-tertiary,#6b7280)}
-
-/* right-side swarm dock */
-.am-dock{display:flex;flex-direction:column;height:100%;min-height:0;width:100%;padding:10px 12px 12px;gap:10px;box-sizing:border-box}
-.am-dock *{box-sizing:border-box}
-.am-dock-modebar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none}
-.am-seg{display:inline-flex;padding:2px;border-radius:var(--am-radius-sm);background:var(--am-fill-subtle);gap:2px}
-.am-seg-btn{height:24px;padding:0 10px;border:0;border-radius:var(--am-radius-xs);background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-xs);font-weight:500;cursor:pointer;white-space:nowrap}
-.am-seg-btn[data-active="true"]{background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#111827);box-shadow:0 1px 2px rgba(0,0,0,.08)}
-.am-dock-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex:none}
-.am-dock-body{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding-right:2px}
-.am-dock-tabs{display:flex;gap:14px;border-bottom:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));flex:none}
-.am-dock-tabs .am-tab{padding:5px 1px 7px;font-size:var(--am-text-sm)}
-.am-eff-toggle{margin-left:auto;align-self:center;border:0;border-radius:var(--am-radius-xs);padding:4px 6px;background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-sm);cursor:pointer;white-space:nowrap}
-.am-eff-toggle::after{content:'';display:inline-block;vertical-align:3px;width:5px;height:5px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 2px 0 7px}
-.am-eff-toggle:hover{background:var(--am-fill-subtle)}
-.am-eff-toggle[aria-expanded=true]{background:var(--am-accent-tint);color:var(--am-accent)}
-.am-eff-toggle[aria-expanded=true]::after{transform:rotate(225deg);vertical-align:0}
-.am-eff{flex:0 1 auto;min-height:0;max-height:min(46vh,480px);overflow:auto;overscroll-behavior:contain;padding:0 10px 10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));border-radius:var(--am-radius-md);font-size:var(--am-text-sm);line-height:1.55;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.am-eff-line,.am-eff-title{display:flex;align-items:center;justify-content:space-between;gap:6px}
-.am-eff-line{padding:8px 0 4px}
-.am-eff-title{margin-top:12px;padding:8px 0 4px;border-top:1px solid var(--am-fill-subtle);font-size:var(--am-text-md);font-weight:600}
-.am-eff-note,.am-eff dt,.am-eff-line span,.am-eff-title span,.am-eff thead th,.am-eff small{font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563);font-weight:400}
-.am-eff-warning{color:var(--am-warn)}
-.am-eff-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:8px;margin:6px 0;border-radius:var(--am-radius-sm);background:var(--am-fill-subtle)}
-.am-eff dd{margin:0;font-size:var(--am-text-xl);font-weight:600}
-.am-eff table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:inherit;color:inherit}
-.am-eff th,.am-eff td{font-weight:400;text-align:right;padding:5px 2px;vertical-align:top}
-.am-eff th:first-child{text-align:left;width:30%}
-.am-eff th:nth-child(2){width:13%}
-.am-eff tbody tr{border-top:1px solid var(--am-fill-subtle)}
-.am-eff small{display:block}
-.am-eff-track{height:4px;margin:4px 0 7px;border-radius:4px;background:var(--am-fill-subtle);overflow:hidden}
-.am-eff-track>div{height:100%;background:var(--am-accent);border-radius:inherit}
-.am-eff td .am-eff-track{height:3px;margin-bottom:0}
-.am-eff td .am-eff-track>div{margin-left:auto}
-.am-tree-row{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));background:var(--dsw-alias-bg-layer-1,transparent)}
-.am-tree-row[data-depth="1"]{margin-left:14px;border-left:2px solid var(--dsw-alias-border-l2,rgba(128,128,128,.35))}
-.am-tree-row[data-depth="2"]{margin-left:28px;border-left:2px solid rgba(59,130,246,.45)}
-.am-tree-row[data-selected="true"]{border-color:var(--dsw-alias-label-primary,#111827)}
-.am-tree-row[data-clickable="true"]{cursor:pointer;transition:background .12s,border-color .12s}
-.am-tree-row[data-clickable="true"]:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.06));border-color:var(--dsw-alias-border-l2,rgba(128,128,128,.36))}
-.am-tree-row-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
-.am-tree-row-actions{display:inline-flex;align-items:center;gap:4px;flex:none}
-.am-member-strip{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;flex:none}
-.am-member-pill{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 9px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-xs);font-weight:500;cursor:pointer;white-space:nowrap;flex:none}
-.am-member-pill[data-active="true"]{background:var(--dsw-alias-label-primary,#111827);border-color:transparent;color:var(--dsw-alias-bg-base,#fff)}
-.am-board-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:none}
-.am-tag{display:inline-flex;align-items:center;padding:1px 6px;border-radius:var(--am-radius-xs);background:var(--am-fill-subtle);color:var(--dsw-alias-label-secondary,#4b5563);font-size:10.5px;font-weight:500;white-space:nowrap}
-.am-code-wrap{position:relative;margin:0 0 8px}
-.am-code-wrap pre{margin:0}
-.am-code-copy{position:absolute;top:6px;right:6px;height:22px;padding:0 7px;border-radius:var(--am-radius-xs);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-xs);cursor:pointer;opacity:.75;transition:opacity .12s}
-.am-code-copy:hover{opacity:1;color:var(--dsw-alias-label-primary,#111827)}
-/* #5 direct-manipulation work graph: green gate badge, in-place node cards, full-canvas reuse */
-.am-gate-badge{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:var(--am-radius-pill);border:0.5px solid color-mix(in srgb,var(--am-ok-dot) 55%,transparent);background:var(--am-ok-tint);color:var(--am-ok);font-size:10.5px;font-weight:600;white-space:nowrap}
-.am-tree-row[data-paused="true"]{border-style:dashed;border-color:color-mix(in srgb,var(--am-warn) 45%,transparent);background:var(--am-warn-tint)}
-.am-line[data-kind="paused"]{color:var(--am-warn)}
-.am-node-cards{display:flex;flex-direction:column;gap:6px}
-/* #6 unified attention inbox: top-of-workbench triage bar + collapsible drawer */
-.am-inbox{display:flex;flex-direction:column;gap:6px;flex:none;border:0.5px solid color-mix(in srgb,var(--am-warn) 42%,transparent);border-radius:var(--am-radius-md);background:var(--am-warn-tint);padding:6px 8px}
-.am-inbox[data-empty="true"]{background:transparent;border-color:var(--dsw-alias-border-l1,rgba(128,128,128,.2));padding:3px 8px;opacity:.75}
-.am-inbox[data-empty="true"]:hover{opacity:1}
-.am-inbox[data-empty="true"][data-open="false"] .am-inbox-chip[data-empty="true"]{display:none}
-.am-inbox-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.am-inbox-toggle{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;border:0;background:transparent;padding:2px 0;color:var(--dsw-alias-label-primary,#111827);cursor:pointer;font:inherit;text-align:left}
-.am-inbox-badge{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:var(--am-radius-pill);background:var(--dsw-alias-label-primary,#111827);color:var(--dsw-alias-bg-base,#fff);font-size:var(--am-text-xs);font-weight:700}
-.am-inbox-badge[data-empty="true"]{background:var(--am-fill-subtle);color:var(--dsw-alias-label-tertiary,#6b7280);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.32))}
-.am-inbox-title{font-size:var(--am-text-sm);font-weight:600}
-.am-inbox-chip{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-secondary,#4b5563);font-size:10.5px;font-weight:500;white-space:nowrap}
-.am-inbox-chip[data-kind="permission"]{color:#b91c1c;border-color:rgba(185,28,28,.35)}
-.am-inbox-chip[data-kind="blocker"]{color:#b45309;border-color:rgba(180,83,9,.35)}
-.am-inbox-chip[data-kind="deliverable"]{color:#15803d;border-color:rgba(21,128,61,.3)}
-.am-inbox-chip[data-empty="true"]{opacity:.55}
-.am-inbox-hint{font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-inbox-drawer{display:none;flex-direction:column;gap:6px;max-height:300px;overflow-y:auto;padding:2px 1px 0}
-.am-inbox[data-open="true"] .am-inbox-drawer{display:flex}
-.am-inbox-empty{padding:8px 4px;font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-inbox-item{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:var(--am-radius-sm);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.2));background:var(--dsw-alias-bg-base,#fff)}
-.am-inbox-item-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
-.am-inbox-subject{font-size:var(--am-text-sm);font-weight:600}
-.am-inbox-vendor{font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563)}
-.am-inbox-kind{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:var(--am-radius-xs);font-size:10.5px;font-weight:600;background:var(--am-fill-subtle);color:var(--dsw-alias-label-secondary,#4b5563);white-space:nowrap}
-.am-inbox-kind[data-tone="err"]{color:#b91c1c;background:rgba(185,28,28,.1)}
-.am-inbox-kind[data-tone="warn"]{color:#b45309;background:rgba(180,83,9,.12)}
-.am-inbox-kind[data-tone="ok"]{color:#15803d;background:rgba(21,128,61,.1)}
-.am-inbox-requester,.am-inbox-time{font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280);white-space:nowrap}
-.am-inbox-time{margin-left:auto}
-.am-inbox-item-title{font-size:var(--am-text-sm);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-inbox-item-summary{font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
-.am-inbox-actions{display:flex;flex-wrap:wrap;gap:4px}
-.am-inbox-host-dot{width:14px;height:14px;border-radius:50%;background:var(--dsw-alias-border-l2,rgba(128,128,128,.4));flex:none}
-.am-workbench-full{height:auto;min-height:560px;max-height:calc(100vh - 180px)}
-.am-workbench-full .am-dock-body{max-height:calc(100vh - 280px)}
-.am-workbench-full-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(320px,1fr);gap:14px;flex:1;min-height:0;align-items:stretch}
-.am-workbench-graph-col{display:flex;flex-direction:column;min-width:0;min-height:0}
-.am-workbench-side-col{display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0;padding-left:14px;border-left:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24))}
-@media (max-width:920px){.am-workbench-full-grid{grid-template-columns:minmax(0,1fr)}.am-workbench-side-col{padding-left:0;padding-top:10px;border-left:0;border-top:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24))}}
-.am-scroll-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
-.am-scroll-bottom{position:absolute;left:50%;bottom:10px;z-index:10;transform:translateX(-50%);display:inline-flex;align-items:center;height:28px;padding:0 12px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-xs);font-weight:500;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.08);transition:transform .15s ease,background .15s ease}
-.am-scroll-bottom:hover{transform:translateX(-50%) translateY(-1px);background:var(--am-fill-subtle)}
-.am-typing{display:inline-flex;align-items:center;gap:7px;min-height:20px;font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);padding:0}
-.am-typing-pulse{display:inline-block;width:9px;height:9px;flex:none;border-radius:var(--am-radius-pill);border:1.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.38));border-top-color:var(--dsw-alias-label-secondary,#4b5563);animation:am-spin .9s linear infinite}
-.am-turn-status[data-waiting-approval="true"]{color:var(--am-warn);font-weight:600}
-.am-turn-status-wait-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--am-warn);flex:none}
-@media (prefers-reduced-motion:reduce){.am-turn,.am-turn-done,.am-turn-status{animation:none}.am-typing-pulse{animation-duration:2.6s}.am-stream-caret{animation:none;opacity:.65}.am-scroll-bottom{transition:none}}
-@media (max-width:720px){.am-mesh{gap:var(--am-space-2)}.am-mesh-body{gap:18px;padding:4px 2px 8px}.am-msg.user{max-width:88%}.am-msg.assistant{column-gap:var(--am-space-3)}.am-turn{gap:var(--am-space-2)}}
-@media (max-width:640px){.am-skill-row{flex-wrap:wrap;gap:4px 8px}.am-skill-name{flex:1 1 100%}.am-skill-desc{flex:1 1 100%}.am-skill-search-wrap{flex:1 1 100%}}
-@media (max-width:560px){.am-bar{flex-wrap:wrap;row-gap:6px;padding:0 var(--am-space-3) var(--am-space-2);min-height:36px}.am-bar > .am-ctrl-group{flex:1 1 auto}.am-bar > .am-ctrl-group:last-child{flex:none;margin-left:auto}.am-bar .am-tool-btn,.am-bar .am-switch{padding:0 6px}.am-code-copy{display:none}}
-@media (max-width:480px){.am-msg.user{max-width:92%;padding:8px 12px;border-radius:14px 14px 5px 14px}.am-msg.assistant{grid-template-columns:minmax(0,1fr)}.am-msg.assistant .am-msg-face{display:none}.am-turn-status,.am-turn-done{margin-left:0}.am-turn-done{font-size:var(--am-text-2xs);gap:4px}}
-@container am-composer (max-width:560px){.am-bar{gap:6px;padding:0 var(--am-space-4) var(--am-space-3)}.am-bar .am-switch,.am-bar .am-tool-btn{padding:0 6px;gap:4px}.am-switch-label,.am-ws-label{display:none}.am-swarm-bar{padding:5px 12px 4px;gap:4px}}
-@container am-composer (max-width:460px){.am-cfg-trigger-effort,.am-swarm-toggle-label{display:none}}
-@container am-composer (max-width:360px){.am-perm-label,.am-swarm-bar-count,.am-switch .am-switch-caret,.am-tool-btn[data-permission] .am-switch-caret,[data-role="ws-toggle"] .am-switch-caret{display:none}}
-/* subscription quota cards and details */
-.am-quota-card{display:flex;flex-direction:column;gap:6px;padding:7px 9px;border-radius:var(--am-radius-sm);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.04));font-size:var(--am-text-xs)}
-.am-quota-card[data-state="limited"]{border-color:color-mix(in srgb,var(--am-danger) 42%,transparent);background:var(--am-danger-tint)}
-.am-quota-card[data-state="unauthenticated"]{border-color:color-mix(in srgb,var(--am-warn) 42%,transparent);background:var(--am-warn-tint)}
-.am-quota-head{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
-.am-quota-head-left{display:flex;align-items:center;gap:5px;min-width:0;flex:1 1 auto;flex-wrap:wrap}
-.am-quota-plan{display:inline-flex;align-items:center;padding:1px 7px;border-radius:var(--am-radius-pill);border:0.5px solid color-mix(in srgb,var(--am-accent) 32%,transparent);background:var(--am-accent-tint);color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-2xs);font-weight:600;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
-.am-quota-time{font-size:var(--am-text-2xs);color:var(--dsw-alias-label-tertiary,#6b7280);white-space:nowrap;flex:none}
-.am-quota-bars{display:flex;flex-direction:column;gap:5px}
-.am-quota-row{display:grid;grid-template-columns:minmax(0,1fr) 54px auto;align-items:center;gap:6px}
-.am-quota-row-label{color:var(--dsw-alias-label-secondary,#4b5563);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.am-quota-bar{height:5px;border-radius:var(--am-radius-pill);background:var(--am-fill-subtle);overflow:hidden}
-.am-quota-bar.wide{width:100%;height:6px}
-.am-quota-bar-fill{display:block;height:100%;border-radius:var(--am-radius-pill);background:var(--am-ok-dot);transition:width .18s ease}
-.am-quota-bar-fill[data-tone="warn"]{background:var(--am-warn-dot)}
-.am-quota-bar-fill[data-tone="err"]{background:var(--am-danger-dot)}
-.am-quota-pct{font-variant-numeric:tabular-nums;font-weight:600;color:var(--am-ok);white-space:nowrap}
-.am-quota-pct[data-tone="warn"]{color:var(--am-warn)}
-.am-quota-pct[data-tone="err"]{color:var(--am-danger)}
-.am-quota-note{font-size:var(--am-text-xs);line-height:1.45;color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-quota-note[data-tone="warn"]{color:var(--am-warn)}
-.am-quota-note[data-tone="err"]{color:var(--am-danger)}
-.am-quota-credits{font-size:var(--am-text-2xs);color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-quota-detail{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22));background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.04))}
-.am-quota-detail-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.am-quota-detail-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.am-quota-detail-meta{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-quota-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
-.am-quota-group{display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:var(--am-radius-sm);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));background:var(--dsw-alias-bg-base,#fff)}
-.am-quota-group-head{display:flex;flex-direction:column;gap:2px;font-size:var(--am-text-sm)}
-.am-quota-group-desc{font-size:var(--am-text-2xs);color:var(--dsw-alias-label-tertiary,#6b7280);line-height:1.4}
-.am-quota-group-rows{display:flex;flex-direction:column;gap:8px}
-.am-quota-detail-row{display:flex;flex-direction:column;gap:4px}
-.am-quota-detail-row-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563)}
-.am-quota-reset{font-size:var(--am-text-2xs);color:var(--dsw-alias-label-tertiary,#6b7280)}
-`;
-    return CSS;
-  }
-  __name(cssTemplate, "cssTemplate");
-
-  // packages/dsh-plugin-agent-mesh/ui/src/stream-reveal.ts
-  var DEFAULT_OPTIONS = {
-    catchupMs: 180,
-    velocityTauMs: 90,
-    minCps: 26,
-    maxCps: 260,
-    burstBacklog: 60,
-    burstCps: 520,
-    snapBacklog: 1200,
-    maxFrameMs: 64,
-    reducedMotion: false
-  };
-  var FIRST_FRAME_MS = 1e3 / 60;
-  var EXTENDING_MARK = /\p{M}/u;
-  var REGIONAL_INDICATOR_START = 127462;
-  var REGIONAL_INDICATOR_END = 127487;
-  var ZWJ = 8205;
-  function codePointSize(cp) {
-    return cp > 65535 ? 2 : 1;
-  }
-  __name(codePointSize, "codePointSize");
-  function isRegionalIndicator(cp) {
-    return cp >= REGIONAL_INDICATOR_START && cp <= REGIONAL_INDICATOR_END;
-  }
-  __name(isRegionalIndicator, "isRegionalIndicator");
-  function isExtendingCodePoint(cp) {
-    if (cp === ZWJ) return true;
-    if (cp >= 127995 && cp <= 127999) return true;
-    if (cp >= 917536 && cp <= 917631) return true;
-    return EXTENDING_MARK.test(String.fromCodePoint(cp));
-  }
-  __name(isExtendingCodePoint, "isExtendingCodePoint");
-  function codePointBefore(text, index) {
-    const low = text.charCodeAt(index - 1);
-    if (low >= 56320 && low <= 57343 && index >= 2) {
-      const high = text.charCodeAt(index - 2);
-      if (high >= 55296 && high <= 56319) {
-        return (high - 55296) * 1024 + (low - 56320) + 65536;
-      }
-    }
-    return low;
-  }
-  __name(codePointBefore, "codePointBefore");
-  function regionalIndicatorsBefore(text, index) {
-    let count2 = 0;
-    let cursor = index;
-    while (cursor >= 2) {
-      const pairStart = text.charCodeAt(cursor - 2);
-      const pairEnd = text.charCodeAt(cursor - 1);
-      if (pairStart < 55296 || pairStart > 56319 || pairEnd < 56320 || pairEnd > 57343) break;
-      const cp = (pairStart - 55296) * 1024 + (pairEnd - 56320) + 65536;
-      if (!isRegionalIndicator(cp)) break;
-      count2 += 1;
-      cursor -= 2;
-    }
-    return count2;
-  }
-  __name(regionalIndicatorsBefore, "regionalIndicatorsBefore");
-  function safeRevealIndex(text, index) {
-    const limit = text.length;
-    let cursor = Math.max(0, Math.min(index, limit));
-    while (cursor > 0 && cursor < limit) {
-      const previousCode = text.charCodeAt(cursor - 1);
-      if (previousCode >= 55296 && previousCode <= 56319) {
-        cursor += 1;
-        continue;
-      }
-      if (previousCode === ZWJ) {
-        cursor += codePointSize(text.codePointAt(cursor));
-        continue;
-      }
-      const nextCodePoint = text.codePointAt(cursor);
-      if (isExtendingCodePoint(nextCodePoint)) {
-        cursor += codePointSize(nextCodePoint);
-        continue;
-      }
-      const previousCodePoint = codePointBefore(text, cursor);
-      if (isRegionalIndicator(previousCodePoint) && isRegionalIndicator(nextCodePoint) && regionalIndicatorsBefore(text, cursor) % 2 === 1) {
-        cursor += codePointSize(nextCodePoint);
-        continue;
-      }
-      break;
-    }
-    return cursor;
-  }
-  __name(safeRevealIndex, "safeRevealIndex");
-  function resolveOptions(options) {
-    if (!options) return DEFAULT_OPTIONS;
-    return {
-      catchupMs: options.catchupMs ?? DEFAULT_OPTIONS.catchupMs,
-      velocityTauMs: options.velocityTauMs ?? DEFAULT_OPTIONS.velocityTauMs,
-      minCps: options.minCps ?? DEFAULT_OPTIONS.minCps,
-      maxCps: options.maxCps ?? DEFAULT_OPTIONS.maxCps,
-      burstBacklog: options.burstBacklog ?? DEFAULT_OPTIONS.burstBacklog,
-      burstCps: options.burstCps ?? DEFAULT_OPTIONS.burstCps,
-      snapBacklog: options.snapBacklog ?? DEFAULT_OPTIONS.snapBacklog,
-      maxFrameMs: options.maxFrameMs ?? DEFAULT_OPTIONS.maxFrameMs,
-      reducedMotion: options.reducedMotion ?? DEFAULT_OPTIONS.reducedMotion
-    };
-  }
-  __name(resolveOptions, "resolveOptions");
-  function createRevealModel(text = "") {
-    const target = String(text ?? "");
-    return { target, shown: target.length, velocity: 0, carry: 0, lastTickAt: 0 };
-  }
-  __name(createRevealModel, "createRevealModel");
-  function revealPush(model, text) {
-    const target = String(text ?? "");
-    if (target === model.target) return;
-    if (!target.startsWith(model.target)) {
-      model.target = target;
-      model.shown = target.length;
-      model.velocity = 0;
-      model.carry = 0;
-      return;
-    }
-    model.target = target;
-  }
-  __name(revealPush, "revealPush");
-  function revealBacklog(model) {
-    return Math.max(0, model.target.length - model.shown);
-  }
-  __name(revealBacklog, "revealBacklog");
-  function revealText(model) {
-    return model.target.slice(0, model.shown);
-  }
-  __name(revealText, "revealText");
-  function revealAdvance(model, now, options) {
-    const resolved = resolveOptions(options);
-    const backlog = revealBacklog(model);
-    if (backlog === 0) {
-      model.velocity = 0;
-      model.carry = 0;
-      model.lastTickAt = now;
-      return 0;
-    }
-    const frameMs = model.lastTickAt === 0 ? FIRST_FRAME_MS : now - model.lastTickAt;
-    model.lastTickAt = now;
-    if (resolved.reducedMotion || backlog >= resolved.snapBacklog) {
-      const reveal = model.target.length - model.shown;
-      model.shown = model.target.length;
-      model.velocity = 0;
-      model.carry = 0;
-      return reveal;
-    }
-    const dt = Math.max(0, Math.min(frameMs, resolved.maxFrameMs));
-    if (dt <= 0) return 0;
-    const backlogPerSecond = backlog / resolved.catchupMs * 1e3;
-    const ceiling = backlog >= resolved.burstBacklog ? resolved.burstCps : resolved.maxCps;
-    const targetVelocity = Math.max(resolved.minCps, Math.min(ceiling, backlogPerSecond));
-    model.velocity += (targetVelocity - model.velocity) * (1 - Math.exp(-dt / resolved.velocityTauMs));
-    model.carry += model.velocity * dt / 1e3;
-    const whole = Math.floor(model.carry);
-    if (whole <= 0) {
-      if (backlog >= 2) {
-        model.carry = 0;
-        const next2 = safeRevealIndex(model.target, model.shown + 1);
-        const advanced2 = next2 - model.shown;
-        model.shown = next2;
-        return advanced2;
-      }
-      return 0;
-    }
-    model.carry -= whole;
-    const next = safeRevealIndex(model.target, Math.min(model.target.length, model.shown + whole));
-    const advanced = next - model.shown;
-    model.shown = next;
-    return advanced;
-  }
-  __name(revealAdvance, "revealAdvance");
-  var revealEntries = /* @__PURE__ */ new Map();
-  var frameRequest = null;
-  var lastFrameNow = 0;
-  var MAX_REVEAL_ENTRIES = 256;
-  function prefersReducedMotion() {
-    return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches === true;
-  }
-  __name(prefersReducedMotion, "prefersReducedMotion");
-  function pageHidden() {
-    return typeof document !== "undefined" && document.hidden === true;
-  }
-  __name(pageHidden, "pageHidden");
-  function entryFor(scope) {
-    const existing = revealEntries.get(scope);
-    if (existing) return existing;
-    if (revealEntries.size >= MAX_REVEAL_ENTRIES) {
-      for (const [key, entry] of revealEntries) {
-        if (entry.subscribers.size > 0) continue;
-        revealEntries.delete(key);
-        if (revealEntries.size < MAX_REVEAL_ENTRIES) break;
-      }
-    }
-    const created = { model: createRevealModel(""), subscribers: /* @__PURE__ */ new Set() };
-    revealEntries.set(scope, created);
-    return created;
-  }
-  __name(entryFor, "entryFor");
-  function settle(entry) {
-    entry.model.shown = entry.model.target.length;
-    entry.model.velocity = 0;
-    entry.model.carry = 0;
-  }
-  __name(settle, "settle");
-  function hasWatchedBacklog(entry) {
-    return entry.subscribers.size > 0 && revealBacklog(entry.model) > 0;
-  }
-  __name(hasWatchedBacklog, "hasWatchedBacklog");
-  function scheduleRevealFrame() {
-    if (frameRequest !== null) return;
-    if (typeof requestAnimationFrame !== "function") return;
-    frameRequest = requestAnimationFrame((now) => {
-      frameRequest = null;
-      tickStreamReveal(now);
-    });
-  }
-  __name(scheduleRevealFrame, "scheduleRevealFrame");
-  function tickStreamReveal(now = Date.now()) {
-    const frameNow = now <= lastFrameNow ? lastFrameNow + FIRST_FRAME_MS : now;
-    lastFrameNow = frameNow;
-    for (const entry of revealEntries.values()) {
-      if (!hasWatchedBacklog(entry)) continue;
-      const advanced = revealAdvance(entry.model, frameNow, {
-        reducedMotion: prefersReducedMotion()
-      });
-      if (advanced === 0) continue;
-      for (const listener of [...entry.subscribers]) listener();
-    }
-    if (typeof requestAnimationFrame === "function") {
-      for (const entry of revealEntries.values()) {
-        if (hasWatchedBacklog(entry)) {
-          scheduleRevealFrame();
-          return;
-        }
-      }
-    }
-  }
-  __name(tickStreamReveal, "tickStreamReveal");
-  function pushStreamText(scope, text) {
-    if (!scope) return;
-    const entry = entryFor(scope);
-    const previous = entry.model.target;
-    revealPush(entry.model, text);
-    const replaced = !entry.model.target.startsWith(previous);
-    if (replaced || entry.subscribers.size === 0 || prefersReducedMotion() || pageHidden()) {
-      settle(entry);
-      return;
-    }
-    if (revealBacklog(entry.model) >= DEFAULT_OPTIONS.snapBacklog) {
-      settle(entry);
-      return;
-    }
-    scheduleRevealFrame();
-  }
-  __name(pushStreamText, "pushStreamText");
-  function seedStreamText(scope, text) {
-    if (!scope) return;
-    const raw = String(text ?? "");
-    const entry = entryFor(scope);
-    if (raw === entry.model.target) return;
-    if (!raw.startsWith(entry.model.target)) {
-      entry.model = createRevealModel(raw);
-      return;
-    }
-    entry.model.target = raw;
-    if (entry.subscribers.size === 0) {
-      settle(entry);
-    } else if (hasWatchedBacklog(entry)) {
-      scheduleRevealFrame();
-    }
-  }
-  __name(seedStreamText, "seedStreamText");
-  function readStreamText(scope) {
-    const entry = revealEntries.get(scope);
-    if (!entry) return "";
-    return revealText(entry.model);
-  }
-  __name(readStreamText, "readStreamText");
-  function streamBacklog(scope) {
-    const entry = revealEntries.get(scope);
-    return entry ? revealBacklog(entry.model) : 0;
-  }
-  __name(streamBacklog, "streamBacklog");
-  function subscribeStream(scope, listener) {
-    if (!scope) return () => void 0;
-    const entry = entryFor(scope);
-    entry.subscribers.add(listener);
-    if (hasWatchedBacklog(entry)) scheduleRevealFrame();
-    return () => {
-      entry.subscribers.delete(listener);
-      if (entry.subscribers.size === 0) {
-        settle(entry);
-      }
-    };
-  }
-  __name(subscribeStream, "subscribeStream");
-  function resetStreamReveal() {
-    revealEntries.clear();
-    lastFrameNow = 0;
-    if (frameRequest !== null && typeof cancelAnimationFrame === "function") {
-      cancelAnimationFrame(frameRequest);
-    }
-    frameRequest = null;
-  }
-  __name(resetStreamReveal, "resetStreamReveal");
-  var streamReveal = {
-    create: createRevealModel,
-    push: revealPush,
-    advance: revealAdvance,
-    text: revealText,
-    backlog: revealBacklog,
-    safeIndex: safeRevealIndex,
-    tick: tickStreamReveal,
-    pushText: pushStreamText,
-    seed: seedStreamText,
-    read: readStreamText,
-    streamBacklog,
-    subscribe: subscribeStream,
-    reset: resetStreamReveal
-  };
-
-  // packages/dsh-plugin-agent-mesh/ui/src/host.ts
-  var appCtx = null;
-  var injectedSessionsSvc = null;
-  var injectedWorkspacesSvc = null;
-  var injectedUiWorkspaceSvc = null;
-  var injectedLayoutSvc = null;
-  var injectedSidebarRightSvc = null;
-  var injectedBetterSidebarSvc = null;
-  function setAppCtx(ctx) {
-    appCtx = ctx;
-  }
-  __name(setAppCtx, "setAppCtx");
-  function setInjectedSessionsSvc(value) {
-    injectedSessionsSvc = value;
-  }
-  __name(setInjectedSessionsSvc, "setInjectedSessionsSvc");
-  function setInjectedWorkspacesSvc(value) {
-    injectedWorkspacesSvc = value;
-  }
-  __name(setInjectedWorkspacesSvc, "setInjectedWorkspacesSvc");
-  function setInjectedUiWorkspaceSvc(value) {
-    injectedUiWorkspaceSvc = value;
-  }
-  __name(setInjectedUiWorkspaceSvc, "setInjectedUiWorkspaceSvc");
-  function setInjectedLayoutSvc(value) {
-    injectedLayoutSvc = value;
-  }
-  __name(setInjectedLayoutSvc, "setInjectedLayoutSvc");
-  function setInjectedSidebarRightSvc(value) {
-    injectedSidebarRightSvc = value;
-  }
-  __name(setInjectedSidebarRightSvc, "setInjectedSidebarRightSvc");
-  function setInjectedBetterSidebarSvc(value) {
-    injectedBetterSidebarSvc = value;
-  }
-  __name(setInjectedBetterSidebarSvc, "setInjectedBetterSidebarSvc");
-  function readCtxService(target, id) {
-    if (!target) return void 0;
-    try {
-      return target.get?.(id);
-    } catch (error) {
-      console.warn(`[agent-mesh] host service lookup '${id}' failed:`, error);
-      return void 0;
-    }
-  }
-  __name(readCtxService, "readCtxService");
-  function getSessionsService(ctx) {
-    return readCtxService(ctx, "sessions") || ctx?.sessions || injectedSessionsSvc || readCtxService(appCtx, "sessions") || appCtx?.sessions || null;
-  }
-  __name(getSessionsService, "getSessionsService");
-  function getWorkspacesService(ctx) {
-    return readCtxService(ctx, "workspaces") || ctx?.workspaces || injectedWorkspacesSvc || readCtxService(appCtx, "workspaces") || appCtx?.workspaces || null;
-  }
-  __name(getWorkspacesService, "getWorkspacesService");
-  function getUiWorkspaceService(ctx) {
-    return readCtxService(ctx, "uiWorkspace") || ctx?.uiWorkspace || injectedUiWorkspaceSvc || readCtxService(appCtx, "uiWorkspace") || appCtx?.uiWorkspace || null;
-  }
-  __name(getUiWorkspaceService, "getUiWorkspaceService");
-  function getLayoutService(ctx) {
-    return readCtxService(ctx, "layout") || ctx?.layout || injectedLayoutSvc || readCtxService(appCtx, "layout") || appCtx?.layout || null;
-  }
-  __name(getLayoutService, "getLayoutService");
-  function getSidebarRightService(ctx) {
-    return readCtxService(ctx, "sidebarRight") || injectedSidebarRightSvc || readCtxService(appCtx, "sidebarRight") || null;
-  }
-  __name(getSidebarRightService, "getSidebarRightService");
-  function getBetterSidebarService(ctx) {
-    return readCtxService(ctx, "betterSidebar") || injectedBetterSidebarSvc || readCtxService(appCtx, "betterSidebar") || null;
-  }
-  __name(getBetterSidebarService, "getBetterSidebarService");
-
   // packages/dsh-plugin-agent-mesh/ui/src/marks.ts
   var DEEPSEEK_MARK = "M23.748 4.482c-.254-.124-.364.113-.512.234-.051.039-.094.09-.137.136-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.156-.708-.311-.955-.65-.172-.241-.219-.51-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.093.172.187.129.323-.082.28-.18.552-.266.833-.055.179-.137.217-.329.14a5.526 5.526 0 01-1.736-1.18c-.857-.828-1.631-1.742-2.597-2.458a11.365 11.365 0 00-.689-.471c-.985-.957.13-1.743.388-1.836.27-.098.093-.432-.779-.428-.872.004-1.67.295-2.687.684a3.055 3.055 0 01-.465.137 9.597 9.597 0 00-2.883-.102c-1.885.21-3.39 1.102-4.497 2.623C.082 8.606-.231 10.684.152 12.85c.403 2.284 1.569 4.175 3.36 5.653 1.858 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.133-.284 4.994-1.86.47.234.962.327 1.78.397.63.059 1.236-.03 1.705-.128.735-.156.684-.837.419-.961-2.155-1.004-1.682-.595-2.113-.926 1.096-1.296 2.746-2.642 3.392-7.003.05-.347.007-.565 0-.845-.004-.17.035-.237.23-.256a4.173 4.173 0 001.545-.475c1.396-.763 1.96-2.015 2.093-3.517.02-.23-.004-.467-.247-.588zM11.581 18c-2.089-1.642-3.102-2.183-3.52-2.16-.392.024-.321.471-.235.763.09.288.207.486.371.739.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.167-1.361-.802-2.5-1.86-3.301-3.307-.774-1.393-1.224-2.887-1.298-4.482-.02-.386.093-.522.477-.592a4.696 4.696 0 011.529-.039c2.132.312 3.946 1.265 5.468 2.774.868.86 1.525 1.887 2.202 2.891.72 1.066 1.494 2.082 2.48 2.914.348.292.625.514.891.677-.802.09-2.14.11-3.054-.614zm1-6.44a.306.306 0 01.415-.287.302.302 0 01.2.288.306.306 0 01-.31.307.303.303 0 01-.304-.308zm3.11 1.596c-.2.081-.399.151-.59.16a1.245 1.245 0 01-.798-.254c-.274-.23-.47-.358-.552-.758a1.73 1.73 0 01.016-.588c.07-.327-.008-.537-.239-.727-.187-.156-.426-.199-.688-.199a.559.559 0 01-.254-.078c-.11-.054-.2-.19-.114-.358.028-.054.16-.186.192-.21.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.391.451.462.576.685.914.176.265.336.537.445.848.067.195-.019.354-.25.452z";
+  var CLAUDE_MARK = "M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z";
+  var CODEX_MARK = "M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z";
   var ANTIGRAVITY_MARK = "M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z";
   var QODER_WEDGE = "M23.376 14.458v-4.056c0-2.304-1.003-4.154-2.748-5.075L11.612.574l-.046.086-.045.086c1.68.886 2.644 2.673 2.644 4.902v4.056a7.928 7.928 0 01-.014.454l-.005.061c-.005.081-.01.164-.018.245a4.897 4.897 0 01-.011.1l-.01.076c-.008.068-.015.135-.025.203l-.018.113-.01.058a9.99 9.99 0 01-.098.513l-.007.03a7.209 7.209 0 01-.074.294l-.024.086c-.027.099-.056.197-.087.296l-.027.085a9.592 9.592 0 01-.111.323l-.033.085-.018.046c-.032.082-.064.166-.098.248-.019.048-.04.096-.061.145l-.007.017a6 6 0 01-.084.187c-.024.056-.05.11-.077.165-.03.061-.058.122-.089.182a9.423 9.423 0 01-.176.332c-.03.056-.062.111-.094.167-.031.053-.062.108-.095.16-.033.055-.066.11-.101.164-.033.053-.065.104-.1.155-.034.055-.07.107-.111.169l-.099.144a15.193 15.193 0 01-.34.457c-.04.05-.08.102-.121.151l-.107.128-.007.008a6.987 6.987 0 01-.262.298l-.149.16-.116.12a9.562 9.562 0 01-.204.198l-.03.03-.072.069a9.05 9.05 0 01-.263.235l-.025.022-.029.026-.042.035a11.7 11.7 0 01-.22.18l-.07.055-.018.013a8.904 8.904 0 01-.194.146c-.029.02-.057.042-.086.063a7.7 7.7 0 01-.22.152l-.057.04a8.865 8.865 0 01-.293.185l-.062.037a10.424 10.424 0 01-.307.173l-.037.02-.196.103-.108.052-.012.006a6.196 6.196 0 01-.315.143c-.065.028-.13.054-.196.08l-.035.014-.086.034c-.07.026-.143.05-.215.075l-.039.014-.064.023a8.056 8.056 0 01-.323.097l-.63.173a7.285 7.285 0 01-.33.08l-.07.015c-.053.012-.104.023-.157.032l-.065.011-.085.015a2.332 2.332 0 01-.194.027l-.085.01a4.715 4.715 0 01-.16.018l-.034.003a4.861 4.861 0 01-.246.016h-.033a2.714 2.714 0 01-.155.005h-.106a3.384 3.384 0 01-.225-.007H4.86l-.15-.012-.066-.006a5.586 5.586 0 01-.187-.02l-.04-.005a5.14 5.14 0 01-.219-.035l-.054-.01a6.943 6.943 0 01-.347-.082l-.03-.008-.038-.01a5.034 5.034 0 01-.269-.086l-.063-.023a4.216 4.216 0 01-.188-.073l-.071-.031-.016-.007a4.959 4.959 0 01-.16-.074l-.026-.013a.164.164 0 00-.014-.007l-.671-.351.486.486h.016l8.995 4.742.093.048.03.014.02.01c.056.026.111.052.169.076l.016.008.073.032.195.076.022.008a.718.718 0 01.03.012l.014.004a4.693 4.693 0 00.323.1l.027.007c.073.02.147.038.22.055l.018.004.027.006.066.013.088.016c.075.014.15.026.226.038l.042.004c.064.009.128.016.193.022l.126.012.06.003.05.002.098.005c.046.002.094.002.14.003h.12c.05 0 .1-.002.161-.005h.033l.07-.004a6.17 6.17 0 00.184-.014l.033-.003a.753.753 0 00.058-.005l.108-.012.081-.01.08-.01.129-.021.082-.014.071-.012c.054-.01.107-.021.16-.033l.066-.013.059-.013c.096-.022.192-.046.287-.073l.63-.172a7.354 7.354 0 00.397-.122l.04-.015c.075-.025.149-.051.222-.078.032-.011.062-.024.093-.037l.03-.012c.067-.027.135-.054.2-.082l.128-.056.195-.09.021-.01.102-.05c.068-.034.135-.069.202-.105l.037-.02.073-.038c.08-.044.16-.092.24-.139l.026-.015a8.086 8.086 0 00.322-.2l.065-.045 1.98.902a1.748 1.748 0 002.472-1.59v-7.33l.004.004z";
   var QODER_RING = "M11.617.576a3.904 3.904 0 00-.093-.047c-.016-.009-.033-.016-.05-.024a5.854 5.854 0 00-.166-.077l-.09-.04a4.094 4.094 0 00-.194-.074c-.017-.006-.035-.015-.053-.02l-.013-.005a5.18 5.18 0 00-.277-.088l-.07-.019a4.034 4.034 0 00-.219-.053c-.015-.003-.03-.008-.044-.012L10.253.1l-.057-.011a5.177 5.177 0 00-.225-.036L9.928.047a5.972 5.972 0 00-.191-.022L9.669.02a1.33 1.33 0 00-.058-.005L9.515.009a4.058 4.058 0 00-.111-.005C9.354 0 9.304 0 9.254 0h-.109c-.052 0-.106.004-.16.004L8.884.01A5.32 5.32 0 008.7.022l-.083.006h-.008c-.05.005-.1.013-.15.019l-.12.014c-.056.008-.112.018-.169.028-.037.006-.074.011-.11.018a7.054 7.054 0 00-.572.133l-.63.172c-.111.031-.22.064-.33.1-.037.011-.072.025-.108.037a12.91 12.91 0 00-.345.126c-.067.027-.133.054-.2.083l-.128.055a11.916 11.916 0 00-.318.15 7.376 7.376 0 00-.311.163c-.082.045-.16.092-.24.14a9.424 9.424 0 00-.35.218l-.016.01-.06.04a9.242 9.242 0 00-.51.37 12.54 12.54 0 00-.315.254l-.043.034-.01.007-.045.041c-.09.078-.18.158-.268.24l-.106.101c-.07.067-.139.135-.207.204l-.056.054-.063.067-.153.164-.12.133-.148.17c-.024.03-.049.057-.073.086l-.043.053a5.96 5.96 0 00-.123.155l-.118.151c-.04.053-.08.106-.118.16l-.075.101-.038.056-.107.155-.11.164a9.91 9.91 0 00-.168.265c-.012.02-.023.043-.037.063a12.43 12.43 0 00-.192.335l-.09.168c-.019.034-.04.07-.057.105-.011.022-.02.043-.032.065l-.092.188-.08.167a19.15 19.15 0 00-.083.192c-.017.038-.035.076-.05.115-.008.016-.014.034-.021.051-.035.083-.067.167-.1.253l-.051.134c-.04.11-.077.22-.113.33l-.02.057c0 .002 0 .005-.002.007l-.008.026c-.032.1-.06.2-.09.301l-.023.089c-.027.1-.052.2-.075.301l-.007.03a7.63 7.63 0 00-.057.267l-.008.048c-.015.074-.026.148-.038.223L.082 8.4c-.011.078-.02.156-.029.234-.006.051-.013.103-.017.154a6.57 6.57 0 00-.02.26c-.003.044-.007.086-.009.13-.004.128-.007.257-.007.386v4.056c0 1.478.42 2.741 1.138 3.692A4.75 4.75 0 002.73 18.67l9.015 4.753c-1.656-.874-2.728-2.685-2.73-5.051v-4.056c0-.13.004-.26.01-.39.002-.043.006-.085.01-.128.005-.088.01-.174.019-.261l.017-.155c.01-.077.018-.155.029-.234l.026-.164c.013-.074.025-.15.039-.223.02-.105.04-.21.064-.313l.008-.031c.023-.1.048-.201.075-.301l.023-.088c.028-.1.058-.202.09-.302l.008-.025.021-.063c.036-.11.073-.22.113-.33l.052-.134c.031-.085.065-.169.1-.253.022-.056.047-.111.07-.166a13.856 13.856 0 01.164-.358c.03-.063.06-.126.092-.188l.088-.172a9.22 9.22 0 01.187-.338l.096-.164c.034-.057.069-.112.104-.168l.1-.159a10.49 10.49 0 01.567-.786l.123-.155.116-.139c.05-.057.098-.115.148-.171a14.092 14.092 0 01.272-.297 9.706 9.706 0 01.432-.425c.088-.083.177-.163.268-.241l.054-.048a10.08 10.08 0 01.553-.435l.092-.068c.075-.053.15-.105.226-.156.019-.013.038-.028.06-.04a9.18 9.18 0 01.362-.227c.08-.047.16-.094.241-.139l.11-.058a7.643 7.643 0 01.521-.256l.126-.056a7.509 7.509 0 01.546-.208l.107-.037c.11-.036.22-.069.33-.1l.63-.172c.095-.026.191-.05.287-.072l.097-.02c.062-.014.125-.029.187-.04l.114-.018c.055-.01.11-.02.166-.028.04-.006.08-.01.12-.014.053-.007.105-.014.157-.019l.083-.006c.061-.005.123-.01.184-.013.034-.003.067-.003.101-.004l.16-.006h.11a3.187 3.187 0 01.261.008l.153.01.067.007c.064.006.128.013.192.022l.043.005a5.232 5.232 0 01.281.047l.141.03c.073.016.146.035.218.053l.07.019c.094.026.187.055.278.087l.067.025a4.326 4.326 0 01.449.19l.143.072L11.617.576z";
@@ -1771,6 +2541,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
   );
   var MARKS = {
     dsh: { d: DEEPSEEK_MARK, fill: "#4D6BFE" },
+    claude: { d: CLAUDE_MARK, fill: "#D97757" },
+    codex: { d: CODEX_MARK, fill: "currentColor", evenodd: true },
     qoder: {
       paths: [
         { d: QODER_WEDGE, fill: "#2ADB5C" },
@@ -1793,7 +2565,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
     return h(
       "svg",
       { className: "am-logo", width: size, height: size, viewBox: "0 0 24 24", "aria-hidden": true, focusable: "false" },
-      mark.image ? h("image", { href: mark.image, width: 24, height: 24 }) : mark.paths ? mark.paths.map((part, index) => h("path", { key: index, d: part.d, fill: part.fill })) : h("path", { d: mark.d, fill: mark.fill })
+      mark.image ? h("image", { href: mark.image, width: 24, height: 24 }) : mark.paths ? mark.paths.map((part, index) => h("path", { key: index, d: part.d, fill: part.fill })) : h("path", {
+        d: mark.d,
+        fill: mark.fill,
+        fillRule: mark.evenodd ? "evenodd" : void 0
+      })
     );
   }
   __name(AgentLogo, "AgentLogo");
@@ -2141,6 +2917,74 @@ button.am-board-pill:hover{filter:brightness(.96)}
     );
   }
   __name(ShieldIcon, "ShieldIcon");
+  function SendIcon(props) {
+    const size = props && props.size || 16;
+    return h(
+      "svg",
+      {
+        width: size,
+        height: size,
+        viewBox: "0 0 16 16",
+        "aria-hidden": true
+      },
+      h("path", {
+        d: "M8.3125 0.980183C8.66767 1.0531 8.97902 1.20418 9.2627 1.43233C9.48724 1.61297 9.73029 1.85793 9.97949 2.10714L14.707 6.83468L13.293 8.24874L9 3.95577V15.0417H7V3.95577L2.70703 8.24874L1.29297 6.83468L6.02051 2.10714C6.26971 1.85793 6.51277 1.61297 6.7373 1.43233C6.97662 1.23986 7.28445 1.04402 7.6875 0.980183C7.8973 0.947006 8.1031 0.95516 8.3125 0.980183Z",
+        fill: "currentColor"
+      })
+    );
+  }
+  __name(SendIcon, "SendIcon");
+  function StopIcon(props) {
+    const size = props && props.size || 16;
+    return h(
+      "svg",
+      {
+        width: size,
+        height: size,
+        viewBox: "0 0 16 16",
+        "aria-hidden": true
+      },
+      h("rect", {
+        x: 3,
+        y: 3,
+        width: 10,
+        height: 10,
+        rx: 3,
+        fill: "currentColor"
+      })
+    );
+  }
+  __name(StopIcon, "StopIcon");
+  function SendSpinnerIcon(props) {
+    const size = props && props.size || 16;
+    return h(
+      "svg",
+      {
+        className: "am-send-spinner",
+        width: size,
+        height: size,
+        viewBox: "0 0 16 16",
+        "aria-hidden": true
+      },
+      h("circle", {
+        cx: 8,
+        cy: 8,
+        r: 6,
+        fill: "none",
+        stroke: "currentColor",
+        strokeOpacity: 0.35,
+        strokeWidth: 2
+      }),
+      h("path", {
+        d: "M8 2a6 6 0 0 1 6 6",
+        fill: "none",
+        stroke: "currentColor",
+        strokeWidth: 2,
+        strokeLinecap: "round"
+      })
+    );
+  }
+  __name(SendSpinnerIcon, "SendSpinnerIcon");
 
   // packages/dsh-plugin-agent-mesh/ui/src/skill-catalog-state.ts
   var CATALOG_RETRY_MS = 6e4;
@@ -2358,13 +3202,23 @@ button.am-board-pill:hover{filter:brightness(.96)}
   }
   __name(skillComposerCommands, "skillComposerCommands");
   var SKILL_CONFIDENCE_LABELS = {
-    confirmed: "已确认",
-    expected: "预计",
-    "scan-only": "仅目录"
+    get confirmed() {
+      return tr("skills.confidenceConfirmed");
+    },
+    get expected() {
+      return tr("skills.confidenceExpected");
+    },
+    get "scan-only"() {
+      return tr("skills.confidenceScanOnly");
+    }
   };
   var SKILL_SCOPE_LABELS = {
-    global: "全局",
-    project: "项目"
+    get global() {
+      return tr("skills.scopeGlobal");
+    },
+    get project() {
+      return tr("skills.scopeProject");
+    }
   };
   var CONFIDENCE_TONES = {
     confirmed: { color: "#15803d", border: "rgba(34,197,94,.45)", background: "rgba(34,197,94,.12)" },
@@ -2380,7 +3234,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       border: `0.5px solid ${tone.border}`,
       background: tone.background,
       color: tone.color,
-      fontSize: "11px",
+      fontSize: "var(--am-text-xs)",
       fontWeight: "600",
       lineHeight: "16px",
       flex: "none"
@@ -2389,14 +3243,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
   __name(skillTagStyle, "skillTagStyle");
   var SKILL_SCOPE_STYLE = {
     marginLeft: "4px",
-    fontSize: "11px",
-    color: "var(--dsw-alias-label-tertiary,#6b7280)",
-    flex: "none"
-  };
-  var RAW_NAME_STYLE = {
-    marginLeft: "6px",
-    fontSize: "11px",
-    fontFamily: "ui-monospace,SFMono-Regular,Consolas,monospace",
+    fontSize: "var(--am-text-xs)",
     color: "var(--dsw-alias-label-tertiary,#6b7280)",
     flex: "none"
   };
@@ -2407,7 +3254,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
   };
   var REFRESH_STYLE = {
     marginLeft: "auto",
-    fontSize: "11px"
+    fontSize: "var(--am-text-xs)"
   };
   function skillCatalogStatusNode(adapterId, cwd) {
     const entry = readSkillCatalog(adapterId, cwd);
@@ -2417,7 +3264,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return h(
         "div",
         { className: "am-pop-empty", style: STATUS_ROW_STYLE },
-        h("span", null, "未采集：尚未缓存该 CLI 的 Skill 清单"),
+        h("span", null, tr("skills.catalogNotCollected")),
         h(
           "button",
           {
@@ -2426,7 +3273,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
             style: REFRESH_STYLE,
             onClick: /* @__PURE__ */ __name(() => void refreshSkillCatalog(adapterId, cwd), "onClick")
           },
-          "刷新"
+          tr("common.refresh")
         )
       );
     }
@@ -2434,11 +3281,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return h(
         "div",
         { className: "am-pop-empty", style: STATUS_ROW_STYLE },
-        `该 CLI 不通告命令，仅目录扫描可列（${count2} 项）`
+        tr("skills.catalogScanOnly", { count: count2 })
       );
     }
     if (count2 === 0) {
-      return h("div", { className: "am-pop-empty", style: STATUS_ROW_STYLE }, "已确认：当前无可用 Skill");
+      return h("div", { className: "am-pop-empty", style: STATUS_ROW_STYLE }, tr("skills.catalogConfirmedEmpty"));
     }
     return null;
   }
@@ -2497,9 +3344,10 @@ button.am-board-pill:hover{filter:brightness(.96)}
           boundStore.notify();
         }
       }
+      boundStore?.clearErrors(tr("quota.sourceRefresh"));
       return res.quota ?? null;
     } catch (error) {
-      boundStore?.reportError(error, "刷新订阅额度失败");
+      boundStore?.reportError(tr("quota.sourceRefresh"), error, { retry: /* @__PURE__ */ __name(() => refreshAdapterQuota(adapterId), "retry") });
       return null;
     } finally {
       refreshingQuotaIds.delete(adapterId);
@@ -2524,8 +3372,9 @@ button.am-board-pill:hover{filter:brightness(.96)}
       if (boundStore && Array.isArray(res.adapters)) {
         boundStore.applySnapshot({ adapters: res.adapters });
       }
+      boundStore?.clearErrors(tr("quota.sourceRefreshAll"));
     } catch (error) {
-      boundStore?.reportError(error, "批量刷新订阅额度失败");
+      boundStore?.reportError(tr("quota.sourceRefreshAll"), error, { retry: /* @__PURE__ */ __name(() => refreshAllAdapterQuotas(), "retry") });
     } finally {
       refreshingAllQuotas = false;
       for (const id of targetIds) refreshingQuotaIds.delete(id);
@@ -2539,10 +3388,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
     return "ok";
   }
   __name(quotaTone, "quotaTone");
+  var WEEK_TOKEN = "weekly";
   function compactWindowToken(bucket) {
     if (bucket.window === "5h" || /5\s*小时|five\s*hour/i.test(bucket.label)) return "5h";
-    if (bucket.window === "weekly" || /周|weekly/i.test(bucket.label)) return "周";
-    return bucket.label.trim() || bucket.window || "窗口";
+    if (bucket.window === "weekly" || /周|weekly/i.test(bucket.label)) return WEEK_TOKEN;
+    return bucket.label.trim() || bucket.window || tr("quota.windowGeneric");
   }
   __name(compactWindowToken, "compactWindowToken");
   function compactGroupPrefix(groupName) {
@@ -2552,9 +3402,10 @@ button.am-board-pill:hover{filter:brightness(.96)}
   }
   __name(compactGroupPrefix, "compactGroupPrefix");
   function formatCompactBucketLabel(groupName, bucket, multiGroup) {
-    const win = compactWindowToken(bucket);
+    const token = compactWindowToken(bucket);
+    const win = token === WEEK_TOKEN ? tr("quota.weekShort") : token;
     if (!multiGroup) {
-      return win === "5h" || win === "周" ? `${win} 窗口` : win;
+      return token === "5h" || token === WEEK_TOKEN ? tr("quota.windowLabel", { win }) : win;
     }
     const prefix = compactGroupPrefix(groupName);
     return prefix ? `${prefix} · ${win}` : win;
@@ -2565,18 +3416,18 @@ button.am-board-pill:hover{filter:brightness(.96)}
     const targetMs = Date.parse(resetAt);
     if (!Number.isFinite(targetMs)) return "";
     const diffMs = targetMs - nowMs;
-    if (diffMs <= 6e4) return "即将重置";
+    if (diffMs <= 6e4) return tr("quota.resetSoon");
     const totalMins = Math.floor(diffMs / 6e4);
     const days = Math.floor(totalMins / (60 * 24));
     const hours = Math.floor(totalMins % (60 * 24) / 60);
     const mins = totalMins % 60;
     if (days > 0) {
-      return hours > 0 ? `${days} 天 ${hours} 小时后重置` : `${days} 天后重置`;
+      return hours > 0 ? tr("quota.resetInDaysHours", { days, hours }) : tr("quota.resetInDays", { days });
     }
     if (hours > 0) {
-      return mins > 0 ? `${hours} 小时 ${mins} 分后重置` : `${hours} 小时后重置`;
+      return mins > 0 ? tr("quota.resetInHoursMins", { hours, mins }) : tr("quota.resetInHours", { hours });
     }
-    return `${mins} 分钟后重置`;
+    return tr("quota.resetInMins", { mins });
   }
   __name(formatQuotaResetCountdown, "formatQuotaResetCountdown");
   function formatQuotaFetchedAgo(fetchedAt, nowMs = Date.now()) {
@@ -2584,15 +3435,335 @@ button.am-board-pill:hover{filter:brightness(.96)}
     const ms = Date.parse(fetchedAt);
     if (!Number.isFinite(ms)) return "";
     const diffSec = Math.max(0, Math.floor((nowMs - ms) / 1e3));
-    if (diffSec < 60) return "刚刚";
+    if (diffSec < 60) return tr("quota.justNow");
     const mins = Math.floor(diffSec / 60);
-    if (mins < 60) return `${mins} 分钟前`;
+    if (mins < 60) return tr("quota.minsAgo", { mins });
     const hours = Math.floor(mins / 60);
-    if (hours < 24) return `${hours} 小时前`;
+    if (hours < 24) return tr("quota.hoursAgo", { hours });
     const days = Math.floor(hours / 24);
-    return `${days} 天前`;
+    return tr("quota.daysAgo", { days });
   }
   __name(formatQuotaFetchedAgo, "formatQuotaFetchedAgo");
+
+  // packages/dsh-plugin-agent-mesh/ui/src/stream-reveal.ts
+  var DEFAULT_OPTIONS = {
+    catchupMs: 180,
+    velocityTauMs: 90,
+    minCps: 26,
+    maxCps: 260,
+    burstBacklog: 60,
+    burstCps: 520,
+    snapBacklog: 1200,
+    maxFrameMs: 64,
+    reducedMotion: false
+  };
+  var FIRST_FRAME_MS = 1e3 / 60;
+  var EXTENDING_MARK = /\p{M}/u;
+  var REGIONAL_INDICATOR_START = 127462;
+  var REGIONAL_INDICATOR_END = 127487;
+  var ZWJ = 8205;
+  function codePointSize(cp) {
+    return cp > 65535 ? 2 : 1;
+  }
+  __name(codePointSize, "codePointSize");
+  function isRegionalIndicator(cp) {
+    return cp >= REGIONAL_INDICATOR_START && cp <= REGIONAL_INDICATOR_END;
+  }
+  __name(isRegionalIndicator, "isRegionalIndicator");
+  function isExtendingCodePoint(cp) {
+    if (cp === ZWJ) return true;
+    if (cp >= 127995 && cp <= 127999) return true;
+    if (cp >= 917536 && cp <= 917631) return true;
+    return EXTENDING_MARK.test(String.fromCodePoint(cp));
+  }
+  __name(isExtendingCodePoint, "isExtendingCodePoint");
+  function codePointBefore(text, index) {
+    const low = text.charCodeAt(index - 1);
+    if (low >= 56320 && low <= 57343 && index >= 2) {
+      const high = text.charCodeAt(index - 2);
+      if (high >= 55296 && high <= 56319) {
+        return (high - 55296) * 1024 + (low - 56320) + 65536;
+      }
+    }
+    return low;
+  }
+  __name(codePointBefore, "codePointBefore");
+  function regionalIndicatorsBefore(text, index) {
+    let count2 = 0;
+    let cursor = index;
+    while (cursor >= 2) {
+      const pairStart = text.charCodeAt(cursor - 2);
+      const pairEnd = text.charCodeAt(cursor - 1);
+      if (pairStart < 55296 || pairStart > 56319 || pairEnd < 56320 || pairEnd > 57343) break;
+      const cp = (pairStart - 55296) * 1024 + (pairEnd - 56320) + 65536;
+      if (!isRegionalIndicator(cp)) break;
+      count2 += 1;
+      cursor -= 2;
+    }
+    return count2;
+  }
+  __name(regionalIndicatorsBefore, "regionalIndicatorsBefore");
+  function safeRevealIndex(text, index) {
+    const limit = text.length;
+    let cursor = Math.max(0, Math.min(index, limit));
+    while (cursor > 0 && cursor < limit) {
+      const previousCode = text.charCodeAt(cursor - 1);
+      if (previousCode >= 55296 && previousCode <= 56319) {
+        cursor += 1;
+        continue;
+      }
+      if (previousCode === ZWJ) {
+        cursor += codePointSize(text.codePointAt(cursor));
+        continue;
+      }
+      const nextCodePoint = text.codePointAt(cursor);
+      if (isExtendingCodePoint(nextCodePoint)) {
+        cursor += codePointSize(nextCodePoint);
+        continue;
+      }
+      const previousCodePoint = codePointBefore(text, cursor);
+      if (isRegionalIndicator(previousCodePoint) && isRegionalIndicator(nextCodePoint) && regionalIndicatorsBefore(text, cursor) % 2 === 1) {
+        cursor += codePointSize(nextCodePoint);
+        continue;
+      }
+      break;
+    }
+    return cursor;
+  }
+  __name(safeRevealIndex, "safeRevealIndex");
+  function resolveOptions(options) {
+    if (!options) return DEFAULT_OPTIONS;
+    return {
+      catchupMs: options.catchupMs ?? DEFAULT_OPTIONS.catchupMs,
+      velocityTauMs: options.velocityTauMs ?? DEFAULT_OPTIONS.velocityTauMs,
+      minCps: options.minCps ?? DEFAULT_OPTIONS.minCps,
+      maxCps: options.maxCps ?? DEFAULT_OPTIONS.maxCps,
+      burstBacklog: options.burstBacklog ?? DEFAULT_OPTIONS.burstBacklog,
+      burstCps: options.burstCps ?? DEFAULT_OPTIONS.burstCps,
+      snapBacklog: options.snapBacklog ?? DEFAULT_OPTIONS.snapBacklog,
+      maxFrameMs: options.maxFrameMs ?? DEFAULT_OPTIONS.maxFrameMs,
+      reducedMotion: options.reducedMotion ?? DEFAULT_OPTIONS.reducedMotion
+    };
+  }
+  __name(resolveOptions, "resolveOptions");
+  function createRevealModel(text = "") {
+    const target = String(text ?? "");
+    return { target, shown: target.length, velocity: 0, carry: 0, lastTickAt: 0 };
+  }
+  __name(createRevealModel, "createRevealModel");
+  function revealPush(model, text) {
+    const target = String(text ?? "");
+    if (target === model.target) return;
+    if (!target.startsWith(model.target)) {
+      model.target = target;
+      model.shown = target.length;
+      model.velocity = 0;
+      model.carry = 0;
+      return;
+    }
+    model.target = target;
+  }
+  __name(revealPush, "revealPush");
+  function revealBacklog(model) {
+    return Math.max(0, model.target.length - model.shown);
+  }
+  __name(revealBacklog, "revealBacklog");
+  function revealText(model) {
+    return model.target.slice(0, model.shown);
+  }
+  __name(revealText, "revealText");
+  function revealAdvance(model, now, options) {
+    const resolved = resolveOptions(options);
+    const backlog = revealBacklog(model);
+    if (backlog === 0) {
+      model.velocity = 0;
+      model.carry = 0;
+      model.lastTickAt = now;
+      return 0;
+    }
+    const frameMs = model.lastTickAt === 0 ? FIRST_FRAME_MS : now - model.lastTickAt;
+    model.lastTickAt = now;
+    if (resolved.reducedMotion || backlog >= resolved.snapBacklog) {
+      const reveal = model.target.length - model.shown;
+      model.shown = model.target.length;
+      model.velocity = 0;
+      model.carry = 0;
+      return reveal;
+    }
+    const dt = Math.max(0, Math.min(frameMs, resolved.maxFrameMs));
+    if (dt <= 0) return 0;
+    const backlogPerSecond = backlog / resolved.catchupMs * 1e3;
+    const ceiling = backlog >= resolved.burstBacklog ? resolved.burstCps : resolved.maxCps;
+    const targetVelocity = Math.max(resolved.minCps, Math.min(ceiling, backlogPerSecond));
+    model.velocity += (targetVelocity - model.velocity) * (1 - Math.exp(-dt / resolved.velocityTauMs));
+    model.carry += model.velocity * dt / 1e3;
+    const whole = Math.floor(model.carry);
+    if (whole <= 0) {
+      if (backlog >= 2) {
+        model.carry = 0;
+        const next2 = safeRevealIndex(model.target, model.shown + 1);
+        const advanced2 = next2 - model.shown;
+        model.shown = next2;
+        return advanced2;
+      }
+      return 0;
+    }
+    model.carry -= whole;
+    const next = safeRevealIndex(model.target, Math.min(model.target.length, model.shown + whole));
+    const advanced = next - model.shown;
+    model.shown = next;
+    return advanced;
+  }
+  __name(revealAdvance, "revealAdvance");
+  var revealEntries = /* @__PURE__ */ new Map();
+  var frameRequest = null;
+  var lastFrameNow = 0;
+  var MAX_REVEAL_ENTRIES = 256;
+  function prefersReducedMotion() {
+    return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches === true;
+  }
+  __name(prefersReducedMotion, "prefersReducedMotion");
+  function pageHidden() {
+    return typeof document !== "undefined" && document.hidden === true;
+  }
+  __name(pageHidden, "pageHidden");
+  function entryFor(scope) {
+    const existing = revealEntries.get(scope);
+    if (existing) return existing;
+    if (revealEntries.size >= MAX_REVEAL_ENTRIES) {
+      for (const [key, entry] of revealEntries) {
+        if (entry.subscribers.size > 0) continue;
+        revealEntries.delete(key);
+        if (revealEntries.size < MAX_REVEAL_ENTRIES) break;
+      }
+    }
+    const created = { model: createRevealModel(""), subscribers: /* @__PURE__ */ new Set() };
+    revealEntries.set(scope, created);
+    return created;
+  }
+  __name(entryFor, "entryFor");
+  function settle(entry) {
+    entry.model.shown = entry.model.target.length;
+    entry.model.velocity = 0;
+    entry.model.carry = 0;
+  }
+  __name(settle, "settle");
+  function hasWatchedBacklog(entry) {
+    return entry.subscribers.size > 0 && revealBacklog(entry.model) > 0;
+  }
+  __name(hasWatchedBacklog, "hasWatchedBacklog");
+  function scheduleRevealFrame() {
+    if (frameRequest !== null) return;
+    if (typeof requestAnimationFrame !== "function") return;
+    frameRequest = requestAnimationFrame((now) => {
+      frameRequest = null;
+      tickStreamReveal(now);
+    });
+  }
+  __name(scheduleRevealFrame, "scheduleRevealFrame");
+  function tickStreamReveal(now = Date.now()) {
+    const frameNow = now <= lastFrameNow ? lastFrameNow + FIRST_FRAME_MS : now;
+    lastFrameNow = frameNow;
+    for (const entry of revealEntries.values()) {
+      if (!hasWatchedBacklog(entry)) continue;
+      const advanced = revealAdvance(entry.model, frameNow, {
+        reducedMotion: prefersReducedMotion()
+      });
+      if (advanced === 0) continue;
+      for (const listener of [...entry.subscribers]) listener();
+    }
+    if (typeof requestAnimationFrame === "function") {
+      for (const entry of revealEntries.values()) {
+        if (hasWatchedBacklog(entry)) {
+          scheduleRevealFrame();
+          return;
+        }
+      }
+    }
+  }
+  __name(tickStreamReveal, "tickStreamReveal");
+  function pushStreamText(scope, text) {
+    if (!scope) return;
+    const entry = entryFor(scope);
+    const previous = entry.model.target;
+    revealPush(entry.model, text);
+    const replaced = !entry.model.target.startsWith(previous);
+    if (replaced || entry.subscribers.size === 0 || prefersReducedMotion() || pageHidden()) {
+      settle(entry);
+      return;
+    }
+    if (revealBacklog(entry.model) >= DEFAULT_OPTIONS.snapBacklog) {
+      settle(entry);
+      return;
+    }
+    scheduleRevealFrame();
+  }
+  __name(pushStreamText, "pushStreamText");
+  function seedStreamText(scope, text) {
+    if (!scope) return;
+    const raw = String(text ?? "");
+    const entry = entryFor(scope);
+    if (raw === entry.model.target) return;
+    if (!raw.startsWith(entry.model.target)) {
+      entry.model = createRevealModel(raw);
+      return;
+    }
+    entry.model.target = raw;
+    if (entry.subscribers.size === 0) {
+      settle(entry);
+    } else if (hasWatchedBacklog(entry)) {
+      scheduleRevealFrame();
+    }
+  }
+  __name(seedStreamText, "seedStreamText");
+  function readStreamText(scope) {
+    const entry = revealEntries.get(scope);
+    if (!entry) return "";
+    return revealText(entry.model);
+  }
+  __name(readStreamText, "readStreamText");
+  function streamBacklog(scope) {
+    const entry = revealEntries.get(scope);
+    return entry ? revealBacklog(entry.model) : 0;
+  }
+  __name(streamBacklog, "streamBacklog");
+  function subscribeStream(scope, listener) {
+    if (!scope) return () => void 0;
+    const entry = entryFor(scope);
+    entry.subscribers.add(listener);
+    if (hasWatchedBacklog(entry)) scheduleRevealFrame();
+    return () => {
+      entry.subscribers.delete(listener);
+      if (entry.subscribers.size === 0) {
+        settle(entry);
+      }
+    };
+  }
+  __name(subscribeStream, "subscribeStream");
+  function resetStreamReveal() {
+    revealEntries.clear();
+    lastFrameNow = 0;
+    if (frameRequest !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(frameRequest);
+    }
+    frameRequest = null;
+  }
+  __name(resetStreamReveal, "resetStreamReveal");
+  var streamReveal = {
+    create: createRevealModel,
+    push: revealPush,
+    advance: revealAdvance,
+    text: revealText,
+    backlog: revealBacklog,
+    safeIndex: safeRevealIndex,
+    tick: tickStreamReveal,
+    pushText: pushStreamText,
+    seed: seedStreamText,
+    read: readStreamText,
+    streamBacklog,
+    subscribe: subscribeStream,
+    reset: resetStreamReveal
+  };
 
   // packages/dsh-plugin-agent-mesh/ui/src/session-rewind.ts
   function attachCursorToLatestUserMessage(messages, cursorId, capabilities) {
@@ -2708,7 +3879,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
           role: "assistant",
           text: result.body,
           boardSource: {
-            label: `@${result.sender} · 看板结果 #${result.seq}`,
+            label: tr("swarm.boardResultLabel", { sender: result.sender, seq: result.seq }),
             adapterId: detail.members.find((member) => member.name === result.sender)?.adapterId
           }
         })));
@@ -2842,11 +4013,24 @@ button.am-board-pill:hover{filter:brightness(.96)}
   __name(mergeSavedTranscripts, "mergeSavedTranscripts");
 
   // packages/dsh-plugin-agent-mesh/ui/src/turn-tool-events.ts
-  var PERMISSION_PENDING_PREFIX = "等待授权：";
   var SYNTHETIC_PERMISSION_PREFIX = "perm:";
   var TERMINAL_TOOL_STATUSES = /* @__PURE__ */ new Set(["completed", "failed", "error"]);
+  var PENDING_PREFIX_KEY = "chat.permissionPendingPrefix";
+  function permissionPendingPrefix() {
+    return tr(PENDING_PREFIX_KEY);
+  }
+  __name(permissionPendingPrefix, "permissionPendingPrefix");
+  function pendingPrefixOf(text) {
+    for (const lang of ["zh", "en"]) {
+      const prefix = templateFor(lang, PENDING_PREFIX_KEY);
+      if (prefix && text.startsWith(prefix)) return prefix;
+    }
+    return null;
+  }
+  __name(pendingPrefixOf, "pendingPrefixOf");
   function stripPermissionPrefix(text) {
-    return text.startsWith(PERMISSION_PENDING_PREFIX) ? text.slice(PERMISSION_PENDING_PREFIX.length) : text;
+    const prefix = pendingPrefixOf(text);
+    return prefix ? text.slice(prefix.length) : text;
   }
   __name(stripPermissionPrefix, "stripPermissionPrefix");
   function classifyPermissionOutcome(outcome) {
@@ -2873,7 +4057,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
   function findLastPendingPermissionIndex(list) {
     for (let i = list.length - 1; i >= 0; i -= 1) {
       const row2 = list[i];
-      if (row2.role === "tool" && row2.status === "pending" && row2.text.startsWith(PERMISSION_PENDING_PREFIX)) {
+      if (row2.role === "tool" && row2.status === "pending" && pendingPrefixOf(row2.text) !== null) {
         return i;
       }
     }
@@ -2916,9 +4100,9 @@ button.am-board-pill:hover{filter:brightness(.96)}
       if (idx >= 0) {
         const prev = list[idx];
         const nextStatus = event.status ?? prev.status;
-        const keepPendingPrefix = prev.status === "pending" && prev.text.startsWith(PERMISSION_PENDING_PREFIX) && (!nextStatus || nextStatus === "pending");
-        const rawTitle = event.title || stripPermissionPrefix(prev.text) || event.kind || "工具调用";
-        const nextText = keepPendingPrefix ? `${PERMISSION_PENDING_PREFIX}${rawTitle}` : rawTitle;
+        const keepPendingPrefix = prev.status === "pending" && pendingPrefixOf(prev.text) !== null && (!nextStatus || nextStatus === "pending");
+        const rawTitle = event.title || stripPermissionPrefix(prev.text) || event.kind || tr("chat.toolCall");
+        const nextText = keepPendingPrefix ? `${permissionPendingPrefix()}${rawTitle}` : rawTitle;
         const next = [...list];
         next[idx] = {
           ...prev,
@@ -2935,7 +4119,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         {
           id,
           role: "tool",
-          text: event.title || event.kind || "工具调用",
+          text: event.title || event.kind || tr("chat.toolCall"),
           toolCallId: event.toolCallId || `tool:${id}`,
           ...event.status ? { status: event.status } : {},
           ...event.kind ? { kind: event.kind } : {},
@@ -2966,7 +4150,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         {
           id,
           role: "tool",
-          text: event.title || event.toolCallId || "工具调用",
+          text: event.title || event.toolCallId || tr("chat.toolCall"),
           toolCallId: event.toolCallId || `tool:${id}`,
           ...event.status ? { status: event.status } : {},
           ...event.content ? { content: event.content } : {}
@@ -2979,12 +4163,12 @@ button.am-board-pill:hover{filter:brightness(.96)}
       if (idx >= 0) {
         const prev = list[idx];
         const prevBase = stripPermissionPrefix(prev.text);
-        const baseTitle2 = prevBase && prevBase !== "工具调用" ? prevBase : event.title || prevBase || event.kind || "工具调用";
+        const baseTitle2 = prevBase && prevBase !== tr("chat.toolCall") ? prevBase : event.title || prevBase || event.kind || tr("chat.toolCall");
         const nextKind = prev.kind || event.kind;
         const next = [...list];
         next[idx] = {
           ...prev,
-          text: `${PERMISSION_PENDING_PREFIX}${baseTitle2}`,
+          text: `${permissionPendingPrefix()}${baseTitle2}`,
           status: "pending",
           ...nextKind ? { kind: nextKind } : {}
         };
@@ -2992,14 +4176,14 @@ button.am-board-pill:hover{filter:brightness(.96)}
       }
       const id = options.createId();
       const toolCallId = event.toolCallId || `${SYNTHETIC_PERMISSION_PREFIX}${id}`;
-      const baseTitle = event.title || event.kind || "工具调用";
+      const baseTitle = event.title || event.kind || tr("chat.toolCall");
       return appendRow(
         list,
         {
           id,
           role: "tool",
           toolCallId,
-          text: `${PERMISSION_PENDING_PREFIX}${baseTitle}`,
+          text: `${permissionPendingPrefix()}${baseTitle}`,
           status: "pending",
           kind: event.kind || "permission"
         },
@@ -3013,7 +4197,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       }
       if (idx < 0) return null;
       const prev = list[idx];
-      const baseTitle = stripPermissionPrefix(prev.text) || "工具调用";
+      const baseTitle = stripPermissionPrefix(prev.text) || tr("chat.toolCall");
       const decision = classifyPermissionOutcome(event.outcome);
       const next = [...list];
       if (decision === "allowed") {
@@ -3021,7 +4205,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         next[idx] = { ...prev, text: baseTitle, status: nextStatus };
         return next;
       }
-      const prefix = decision === "rejected" ? "已拒绝授权：" : decision === "cancelled" ? "已取消授权：" : "授权异常：";
+      const prefix = decision === "rejected" ? tr("chat.permissionRejectedPrefix") : decision === "cancelled" ? tr("chat.permissionCancelledPrefix") : tr("chat.permissionErrorPrefix");
       next[idx] = { ...prev, text: `${prefix}${baseTitle}`, status: "failed" };
       return next;
     }
@@ -3029,41 +4213,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
   }
   __name(applyToolTurnEvent, "applyToolTurnEvent");
 
-  // packages/dsh-plugin-agent-mesh/ui/src/store.ts
-  function memberVersionKey(swarmId, memberName) {
-    return `${swarmId}:${memberName}`;
-  }
-  __name(memberVersionKey, "memberVersionKey");
-  function memberVersionTranscriptKey(swarmId, memberName, version2) {
-    return `${memberVersionKey(swarmId, memberName)}:${version2}`;
-  }
-  __name(memberVersionTranscriptKey, "memberVersionTranscriptKey");
-  function findSwarmMember(swarms, swarmId, memberName) {
-    const detail = swarms.find((entry) => entry.swarm.id === swarmId);
-    return detail?.members.find((member) => member.name === memberName) ?? null;
-  }
-  __name(findSwarmMember, "findSwarmMember");
-  function findSwarmCoordinator(detail) {
-    return detail.members.find((member) => member.role === "coordinator") ?? detail.members.find((member) => member.name === SWARM_COORDINATOR) ?? null;
-  }
-  __name(findSwarmCoordinator, "findSwarmCoordinator");
-  function mergeSwarmMembers(existing, incoming) {
-    if (existing.length === 0) return incoming;
-    const byName = /* @__PURE__ */ new Map();
-    const order = [];
-    for (const member of incoming) {
-      if (!member?.name) continue;
-      byName.set(member.name, member);
-      order.push(member.name);
-    }
-    for (const member of existing) {
-      if (!member?.name || byName.has(member.name)) continue;
-      byName.set(member.name, member);
-      order.push(member.name);
-    }
-    return order.map((name) => byName.get(name));
-  }
-  __name(mergeSwarmMembers, "mergeSwarmMembers");
+  // packages/dsh-plugin-agent-mesh/ui/src/store-transcripts.ts
   var transcripts = new TranscriptLoader();
   var feedReads = /* @__PURE__ */ new Map();
   function releaseSession(store2, id) {
@@ -3077,533 +4227,12 @@ button.am-board-pill:hover{filter:brightness(.96)}
     }
   }
   __name(releaseSession, "releaseSession");
-  var store = {
-    adapters: [],
-    settings: null,
-    sessions: [],
-    pendingApprovals: [],
-    bindings: {},
-    targetBySession: /* @__PURE__ */ new Map(),
-    workspaceModeByKey: /* @__PURE__ */ new Map(),
-    boundSessionByPair: /* @__PURE__ */ new Map(),
-    messagesByPair: /* @__PURE__ */ new Map(),
-    selectedModelByPair: /* @__PURE__ */ new Map(),
-    selectedEffortByPair: /* @__PURE__ */ new Map(),
-    selectedModeByPair: /* @__PURE__ */ new Map(),
-    selectedPermissionByPair: /* @__PURE__ */ new Map(),
-    busyPairs: /* @__PURE__ */ new Set(),
-    diffByPair: /* @__PURE__ */ new Map(),
-    probingIds: /* @__PURE__ */ new Set(),
-    autoProbedOnce: /* @__PURE__ */ new Set(),
-    prewarmedAt: /* @__PURE__ */ new Map(),
-    nudgedIds: /* @__PURE__ */ new Set(),
-    seenInList: /* @__PURE__ */ new Set(),
-    recentlyCreatedDshIds: /* @__PURE__ */ new Map(),
-    closingSessionIds: /* @__PURE__ */ new Set(),
-    closingSwarmIds: /* @__PURE__ */ new Set(),
-    deletingBindingIds: /* @__PURE__ */ new Set(),
-    clearingBindingIds: /* @__PURE__ */ new Set(),
-    sessionsLoaded: false,
-    /**
-     * ACP session id -> commands (skills included). Keyed by session, not pair: an
-     * `available_commands_update` arrives right after `session/new`, before any DSH conversation
-     * is bound, so a pair-keyed store drops the frame and the `/` menu stays empty.
-     */
-    commandsBySession: /* @__PURE__ */ new Map(),
-    usageByPair: /* @__PURE__ */ new Map(),
-    tokenTotalsByPair: /* @__PURE__ */ new Map(),
-    planByPair: /* @__PURE__ */ new Map(),
-    noticesByPair: /* @__PURE__ */ new Map(),
-    queueByPair: /* @__PURE__ */ new Map(),
-    statsByPair: /* @__PURE__ */ new Map(),
-    splitSessionId: null,
-    rightPaneMode: "chat",
-    rightSwarmId: null,
-    rightSwarmTab: "graph",
-    rightInspectMember: null,
-    memberFocusBySession: /* @__PURE__ */ new Map(),
-    swarmDraftBySession: /* @__PURE__ */ new Map(),
-    composerDrafts: /* @__PURE__ */ new Map(),
-    heroAnchors: /* @__PURE__ */ new Map(),
-    sessionFeedBySessionId: /* @__PURE__ */ new Map(),
-    hydratedFeedSessions: /* @__PURE__ */ new Set(),
-    memberVersionSelection: /* @__PURE__ */ new Map(),
-    memberVersionTranscripts: /* @__PURE__ */ new Map(),
-    memberVersionLoading: /* @__PURE__ */ new Set(),
-    memberVersionErrors: /* @__PURE__ */ new Map(),
-    transcriptsLoaded: false,
-    transcriptsLoading: null,
-    swarms: [],
-    inbox: null,
-    recovered: [],
-    swarmWarnings: /* @__PURE__ */ new Map(),
-    activityBySession: /* @__PURE__ */ new Map(),
-    listeners: /* @__PURE__ */ new Set(),
-    refCount: 0,
-    es: null,
-    lastError: "",
-    sseState: "connecting",
-    notifyTimer: null,
-    notifyRaf: null,
-    notify() {
-      for (const fn of this.listeners) {
-        try {
-          fn();
-        } catch (error) {
-          this.lastError = describeError(error, "界面更新失败");
-          console.error("[agent-mesh] store listener failed:", error);
-        }
-      }
-    },
-    /** Coalesces SSE-driven updates to animation-frame cadence (60fps) for smooth streaming. */
-    scheduleNotify() {
-      if (this.notifyRaf || this.notifyTimer) return;
-      if (typeof requestAnimationFrame === "function") {
-        this.notifyRaf = requestAnimationFrame(() => {
-          this.notifyRaf = null;
-          this.notify();
-        });
-        return;
-      }
-      this.notifyTimer = setTimeout(() => {
-        this.notifyTimer = null;
-        this.notify();
-      }, 16);
-    },
-    prewarmAgent(adapterId, cwd) {
-      if (!adapterId || this.settings?.interactiveWarmMode === "economy") return;
-      const effectiveCwd = cwd || this.settings?.defaultCwd || "";
-      if (!effectiveCwd) return;
-      const adapter = this.adapters.find((a) => a.id === adapterId);
-      if (adapter && (!adapter.found || !adapter.enabled)) return;
-      const key = `${adapterId}:${effectiveCwd}`;
-      const last = this.prewarmedAt.get(key) || 0;
-      if (Date.now() - last < 15e3) return;
-      this.prewarmedAt.set(key, Date.now());
-      void apiJson("/agent-mesh/api/prewarm", {
-        method: "POST",
-        body: JSON.stringify({ adapterId, cwd: effectiveCwd })
-      }).catch(() => {
-      });
-    },
-    setError(text) {
-      if (this.lastError === text) return;
-      this.lastError = text;
-      this.notify();
-    },
-    reportError(error, fallback) {
-      this.setError(describeError(error, fallback));
-    },
-    /** Patches one session in place; false when the session is not in the current snapshot. */
-    patchSession(sessionId, patch) {
-      let hit = false;
-      this.sessions = this.sessions.map((view) => {
-        if (view.session?.id !== sessionId) return view;
-        hit = true;
-        return { ...view, session: { ...view.session, ...patch } };
-      });
-      return hit;
-    },
-    /** Replaces (or appends) one session view; the lifecycle events already carry it. */
-    mergeSessionView(view) {
-      if (!view?.session?.id) return false;
-      const index = this.sessions.findIndex((item) => item.session?.id === view.session.id);
-      if (index < 0) {
-        this.sessions = [...this.sessions, view];
-        return true;
-      }
-      const next = this.sessions.slice();
-      next[index] = view;
-      this.sessions = next;
-      return true;
-    },
-    /** The mesh session bound to a DSH session, preferring the adapter it currently targets. */
-    coordinatorDefault(dshSessionId) {
-      if (!dshSessionId) return "";
-      const target = this.targetBySession.get(dshSessionId);
-      if (target) {
-        const bound = this.boundSessionByPair.get(`${dshSessionId}:${target}`);
-        if (bound) return bound;
-      }
-      for (const [pair, sessionId] of this.boundSessionByPair.entries()) {
-        if (pair.startsWith(`${dshSessionId}:`)) return sessionId;
-      }
-      return "";
-    },
-    /** The newest prompt the user sent through Agent Mesh in this DSH session. */
-    lastUserPrompt(dshSessionId) {
-      if (!dshSessionId) return "";
-      const target = this.targetBySession.get(dshSessionId);
-      const pairs = [...this.messagesByPair.keys()].filter(
-        (pair) => pair.startsWith(`${dshSessionId}:`)
-      );
-      const preferred = target ? `${dshSessionId}:${target}` : "";
-      if (preferred && pairs.includes(preferred)) {
-        pairs.splice(pairs.indexOf(preferred), 1);
-        pairs.unshift(preferred);
-      }
-      for (const pair of pairs) {
-        const hit = (this.messagesByPair.get(pair) || []).filter((message) => message.role === "user" && message.text).pop();
-        if (hit) return hit.text;
-      }
-      return "";
-    },
-    /** Swarm start failures are written for the user; the sanitised hint would hide the reason. */
-    reportServerError(error, fallback) {
-      const raw = error instanceof Error ? error.message : String(error ?? "");
-      this.setError(raw ? `${fallback}：${raw}` : fallback);
-    },
-    subscribe(fn) {
-      this.listeners.add(fn);
-      this.retain();
-      return () => {
-        this.listeners.delete(fn);
-        this.release();
-      };
-    },
-    retain() {
-      this.refCount += 1;
-      if (this.refCount === 1) {
-        if (typeof EventSource !== "undefined") {
-          this.connectSse();
-        } else {
-          void this.refreshState();
-        }
-      }
-    },
-    release() {
-      this.refCount = Math.max(0, this.refCount - 1);
-      if (!this.refCount) {
-        feedReads.clear();
-        transcripts.cancelPending();
-      }
-      if (this.refCount === 0 && this.es) {
-        this.es.close();
-        this.es = null;
-      }
-      if (this.refCount === 0 && this.notifyTimer) {
-        clearTimeout(this.notifyTimer);
-        this.notifyTimer = null;
-      }
-      if (this.refCount === 0 && this.notifyRaf && typeof cancelAnimationFrame === "function") {
-        cancelAnimationFrame(this.notifyRaf);
-        this.notifyRaf = null;
-      }
-    },
-    applySnapshot(data) {
-      if (data.startup) setStartup(this, data.startup);
-      if (Array.isArray(data.adapters)) this.adapters = data.adapters;
-      if (data.settings) {
-        if (this.settings?.interactiveWarmMode !== data.settings.interactiveWarmMode) this.prewarmedAt.clear();
-        this.settings = data.settings;
-      }
-      if (Array.isArray(data.sessions)) {
-        const live = new Set(data.sessions.filter((v) => v.session.status !== "closed").map((v) => v.session.id));
-        for (const { session } of this.sessions) {
-          if (session.status !== "closed" && !live.has(session.id)) releaseSession(this, session.id);
-        }
-        this.sessions = data.sessions;
-        this.sessionsLoaded = true;
-      }
-      if (Array.isArray(data.pendingApprovals)) this.pendingApprovals = data.pendingApprovals;
-      if (data.inbox) this.inbox = data.inbox;
-      if (Array.isArray(data.recovered)) this.recovered = data.recovered;
-      if (data.bindings) {
-        transcripts.prune(data.bindings);
-        this.bindings = data.bindings;
-        for (const id of [...this.targetBySession.keys()]) {
-          if (!this.bindings[id]) this.targetBySession.delete(id);
-        }
-        for (const [dshId, b] of Object.entries(this.bindings)) {
-          if (b.adapterId) this.targetBySession.set(dshId, b.adapterId);
-          const pair = `${dshId}:${b.adapterId}`;
-          if (b.acpSessionId && !this.boundSessionByPair.has(pair)) {
-            const live = this.sessions.find(
-              (v) => v.session?.id === b.acpSessionId && v.session.status !== "closed"
-            );
-            if (live) this.boundSessionByPair.set(pair, b.acpSessionId);
-          }
-          if (b.modelId && !this.selectedModelByPair.has(pair)) {
-            this.selectedModelByPair.set(pair, b.modelId);
-          }
-          if (b.reasoningEffort && !this.selectedEffortByPair.has(pair)) {
-            this.selectedEffortByPair.set(pair, b.reasoningEffort);
-          }
-          if (b.modeId && !this.selectedModeByPair.has(pair)) {
-            this.selectedModeByPair.set(pair, b.modeId);
-          }
-          if (b.permissionPolicy && !this.selectedPermissionByPair.has(pair)) {
-            this.selectedPermissionByPair.set(pair, b.permissionPolicy);
-          }
-        }
-      }
-      syncTakeover();
-      keepRowsVisible();
-      pruneDeadBindings();
-      this.syncSessionDerived();
-      this.notify();
-    },
-    syncSessionDerived() {
-      for (const view of this.sessions) {
-        const session = view.session;
-        if (!session || session.status === "closed") continue;
-        if (Array.isArray(session.availableCommands)) {
-          this.commandsBySession.set(session.id, session.availableCommands);
-        }
-        const pair = this.findPairByBoundSession(session.id);
-        if (!pair) continue;
-        if (session.usage) this.usageByPair.set(pair, session.usage);
-        if (Array.isArray(session.plan)) this.planByPair.set(pair, session.plan);
-      }
-    },
-    enqueue(pair, item) {
-      const list = this.queueByPair.get(pair) || [];
-      this.queueByPair.set(pair, [...list, item]);
-      this.notify();
-    },
-    dequeue(pair, id) {
-      const list = this.queueByPair.get(pair) || [];
-      this.queueByPair.set(pair, list.filter((item) => item.id !== id));
-      this.notify();
-    },
-    dismissNotice(pair, id) {
-      const list = this.noticesByPair.get(pair) || [];
-      this.noticesByPair.set(
-        pair,
-        list.filter((item) => item.id !== id)
-      );
-      this.notify();
-    },
-    bumpStats(pair, patch) {
-      const prev = this.statsByPair.get(pair) || { turns: 0, sentChars: 0, recvChars: 0, lastMs: 0 };
-      this.statsByPair.set(pair, { ...prev, ...patch });
-      this.notify();
-    },
-    async refreshState() {
-      try {
-        this.applySnapshot(await apiJson("/agent-mesh/api/state?lite=1"));
-      } catch (error) {
-        this.reportError(error, "读取状态失败");
-      }
-    },
-    /** One request for every swarm; the detail is inlined, so there is no per-swarm follow-up. */
-    async refreshSwarms() {
-      try {
-        const data = await apiJson("/agent-mesh/api/swarms");
-        this.swarms = mergeObjectiveSnapshot(this.swarms, data.swarms || []);
-        this.recovered = data.recovered || [];
-        this.pruneSwarmFocus();
-        this.notify();
-      } catch (error) {
-        this.reportError(error, "读取协同失败");
-      }
-    },
-    /**
-     * One plain GET, never a poll: SSE pushes every later projection, this only primes a panel
-     * that was opened while no swarm event was flowing.
-     */
-    async refreshInbox() {
-      try {
-        this.inbox = await apiJson("/agent-mesh/api/inbox");
-        this.notify();
-      } catch (error) {
-        this.reportError(error, "读取注意力收件箱失败");
-      }
-    },
-    async startSwarm(input) {
-      const detail = await apiJson("/agent-mesh/api/swarms", {
-        method: "POST",
-        body: JSON.stringify(input)
-      });
-      this.upsertSwarm(detail);
-      this.notify();
-      return detail;
-    },
-    /**
-     * Explicit cold resume of one interrupted swarm. The POST is the only thing that mounts it:
-     * the scan itself never starts a process, and the returned detail replaces the recovered row.
-     */
-    async resumeRecoveredSwarm(swarmId) {
-      const detail = await apiJson(
-        `/agent-mesh/api/swarms/recovered/${encodeURIComponent(swarmId)}/resume`,
-        { method: "POST", body: JSON.stringify({}) }
-      );
-      this.recovered = this.recovered.filter((entry) => entry.swarmId !== swarmId);
-      this.upsertSwarm(detail);
-      this.setRightPaneState({ mode: "swarm", swarmId: detail.swarm.id, tab: "graph", memberName: null });
-      this.notify();
-      return detail;
-    },
-    async swarmAction(swarmId, suffix, payload) {
-      return apiJson(`/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}${suffix}`, {
-        method: "POST",
-        body: JSON.stringify(payload ?? {})
-      });
-    },
-    async spawnSwarmMember(swarmId, payload) {
-      const result = await apiJson(
-        `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/members`,
-        {
-          method: "POST",
-          body: JSON.stringify(payload)
-        }
-      );
-      if (this.sseState !== "open") await this.refreshSwarms();
-      return result;
-    },
-    /** Persists one operator edit of a proposed ghost card (#4). */
-    async updateSwarmProposal(swarmId, memberName, patch) {
-      const data = await apiJson(
-        `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/members/${encodeURIComponent(memberName)}/proposal`,
-        { method: "PATCH", body: JSON.stringify(patch) }
-      );
-      return data.member;
-    },
-    /** Single-card delete of one proposed ghost; the endpoint is proposed-only by design. */
-    async deleteSwarmProposal(swarmId, memberName) {
-      return apiJson(
-        `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/members/${encodeURIComponent(memberName)}/proposal`,
-        { method: "DELETE" }
-      );
-    },
-    getSwarmDraft(sessionId) {
-      return this.swarmDraftBySession.get(sessionId) || {
-        active: false,
-        permissionCeiling: "workspace_full",
-        autonomyMode: readStoredAutonomyMode("supervised"),
-        slots: []
-      };
-    },
-    setSwarmDraft(sessionId, patch) {
-      if (!sessionId) return;
-      if (patch.autonomyMode) {
-        writeStoredAutonomyMode(patch.autonomyMode);
-      }
-      const prev = this.getSwarmDraft(sessionId);
-      this.swarmDraftBySession.set(sessionId, { ...prev, ...patch });
-      this.notify();
-    },
-    addSwarmSlot(sessionId, adapterId, options = {}) {
-      if (!sessionId || !adapterId) return null;
-      const prev = this.getSwarmDraft(sessionId);
-      if (options.reuseExisting) {
-        const existing = prev.slots.find((slot2) => slot2.adapterId === adapterId);
-        if (existing) {
-          this.ensureProbed(adapterId);
-          return existing;
-        }
-      }
-      const ceiling = prev.permissionCeiling || "workspace_full";
-      const globalPermission = swarmPermissionFromPolicy(this.settings?.defaultPermissionPolicy);
-      const permission = ceiling === "read_only" || globalPermission === "read_only" ? "read_only" : "workspace_full";
-      const slot = {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        adapterId,
-        name: "",
-        model: "",
-        reasoningEffort: "",
-        permission,
-        workspaceMode: permission === "read_only" ? "inherit" : ""
-      };
-      this.swarmDraftBySession.set(sessionId, {
-        ...prev,
-        active: true,
-        slots: [...prev.slots, slot]
-      });
-      this.ensureProbed(adapterId);
-      this.notify();
-      return slot;
-    },
-    updateSwarmSlot(sessionId, slotId, patch) {
-      if (!sessionId) return;
-      const prev = this.getSwarmDraft(sessionId);
-      this.swarmDraftBySession.set(sessionId, {
-        ...prev,
-        slots: prev.slots.map((slot) => slot.id === slotId ? { ...slot, ...patch } : slot)
-      });
-      this.notify();
-    },
-    removeSwarmSlot(sessionId, slotId) {
-      if (!sessionId) return;
-      const prev = this.getSwarmDraft(sessionId);
-      this.swarmDraftBySession.set(sessionId, {
-        ...prev,
-        slots: prev.slots.filter((slot) => slot.id !== slotId)
-      });
-      this.notify();
-    },
-    findSwarmForSession(dshSessionId) {
-      if (!dshSessionId) return null;
-      const candidateIds = /* @__PURE__ */ new Set();
-      const target = this.targetBySession.get(dshSessionId);
-      if (target) {
-        const bound = this.boundSessionByPair.get(`${dshSessionId}:${target}`);
-        if (bound) candidateIds.add(bound);
-      }
-      for (const [pair, sid] of this.boundSessionByPair.entries()) {
-        if (pair.startsWith(`${dshSessionId}:`)) candidateIds.add(sid);
-      }
-      if (candidateIds.size === 0) return null;
-      return this.swarms.find(
-        (entry) => candidateIds.has(entry.coordinatorSessionId) || (entry.members || []).some((m) => m.sessionId && candidateIds.has(m.sessionId))
-      ) || null;
-    },
-    focusedSwarmMember(dshSessionId) {
-      const detail = this.findSwarmForSession(dshSessionId);
-      if (!detail) return null;
-      const coordinator = findSwarmCoordinator(detail);
-      const focus = this.memberFocusBySession.get(dshSessionId);
-      if (!focus || focus.swarmId !== detail.swarm.id) return coordinator;
-      const member = detail.members.find((item) => item.name === focus.memberName);
-      if (!member || member.role === "coordinator" || member.name === SWARM_COORDINATOR) {
-        return coordinator;
-      }
-      return member;
-    },
-    focusedMemberName(dshSessionId) {
-      return this.focusedSwarmMember(dshSessionId)?.name || "";
-    },
-    focusSwarmMember(dshSessionId, memberName) {
-      const detail = this.findSwarmForSession(dshSessionId);
-      if (!detail || !memberName) return false;
-      const member = detail.members.find((item) => item.name === memberName);
-      if (!member) return false;
-      const isCoordinator = member.role === "coordinator" || member.name === SWARM_COORDINATOR;
-      if (isCoordinator) {
-        this.memberFocusBySession.delete(dshSessionId);
-      } else {
-        this.memberFocusBySession.set(dshSessionId, {
-          swarmId: detail.swarm.id,
-          memberName: member.name
-        });
-      }
-      this.notify();
-      if (!isCoordinator && member.sessionId) void this.loadSessionHistory(member.sessionId);
-      return true;
-    },
-    clearSwarmFocus(dshSessionId) {
-      if (this.memberFocusBySession.delete(dshSessionId)) this.notify();
-    },
-    pruneSwarmFocus() {
-      let changed = false;
-      for (const [dshSessionId, focus] of [...this.memberFocusBySession.entries()]) {
-        const detail = this.swarms.find((entry) => entry.swarm.id === focus.swarmId);
-        const member = detail?.members.find((item) => item.name === focus.memberName);
-        if (!detail || !member || member.role === "coordinator" || member.name === SWARM_COORDINATOR) {
-          this.memberFocusBySession.delete(dshSessionId);
-          changed = true;
-        }
-      }
-      return changed;
-    },
-    setRightPaneState(patch) {
-      if (patch.mode) this.rightPaneMode = patch.mode;
-      if (patch.dshSessionId !== void 0) this.splitSessionId = patch.dshSessionId;
-      if (patch.swarmId !== void 0) this.rightSwarmId = patch.swarmId;
-      if (patch.tab) this.rightSwarmTab = patch.tab;
-      if (patch.memberName !== void 0) this.rightInspectMember = patch.memberName;
-      this.notify();
-    },
+  function cancelTranscriptReads() {
+    feedReads.clear();
+    transcripts.cancelPending();
+  }
+  __name(cancelTranscriptReads, "cancelTranscriptReads");
+  var transcriptSlice = {
     appendSessionFeed(sessionId, te) {
       if (!sessionId || !te) return;
       const list = this.sessionFeedBySessionId.get(sessionId) || [];
@@ -3686,69 +4315,6 @@ button.am-board-pill:hover{filter:brightness(.96)}
         if (feedReads.get(sessionId) === request) feedReads.delete(sessionId);
       }
     },
-    /** Selected historical version, or the member's active version when none is pinned. */
-    selectedMemberVersion(swarmId, memberName) {
-      const member = findSwarmMember(this.swarms, swarmId, memberName);
-      return this.memberVersionSelection.get(memberVersionKey(swarmId, memberName)) ?? member?.activeVersion ?? 1;
-    },
-    /**
-     * Pins the read-only view of one member to a historical version. Selecting the active version
-     * clears the pin and restores the live feed; no ACP call is ever made from this path.
-     */
-    selectMemberVersion(swarmId, memberName, version2) {
-      const member = findSwarmMember(this.swarms, swarmId, memberName);
-      if (!member || !Number.isInteger(version2) || version2 < 1) return;
-      const activeVersion = member.activeVersion ?? 1;
-      if (!(member.sessionHistory ?? []).some((entry) => entry.version === version2)) return;
-      const key = memberVersionKey(swarmId, memberName);
-      if (version2 === activeVersion) this.memberVersionSelection.delete(key);
-      else this.memberVersionSelection.set(key, version2);
-      this.notify();
-      if (version2 !== activeVersion) {
-        void this.loadMemberVersion(swarmId, memberName, version2);
-      } else if (member.sessionId) {
-        void this.loadSessionHistory(member.sessionId);
-      }
-    },
-    /** Read-only projection for the activity tab; null while the active (live) version is selected. */
-    memberHistoryView(swarmId, memberName) {
-      const member = findSwarmMember(this.swarms, swarmId, memberName);
-      if (!member) return null;
-      const selectedVersion = this.selectedMemberVersion(swarmId, memberName);
-      if (selectedVersion === (member.activeVersion ?? 1)) return null;
-      const meta = (member.sessionHistory ?? []).find((entry) => entry.version === selectedVersion);
-      if (!meta) return null;
-      const key = memberVersionTranscriptKey(swarmId, memberName, selectedVersion);
-      const transcript = this.memberVersionTranscripts.get(key);
-      return {
-        version: selectedVersion,
-        sessionId: transcript?.sessionId ?? meta.sessionId,
-        worktreeCommit: transcript?.worktreeCommit ?? meta.worktreeCommit,
-        reason: transcript?.reason ?? meta.reason,
-        createdAt: transcript?.createdAt ?? meta.createdAt,
-        loading: this.memberVersionLoading.has(key),
-        error: this.memberVersionErrors.get(key) || "",
-        events: transcript?.events ?? []
-      };
-    },
-    async loadMemberVersion(swarmId, memberName, version2) {
-      const key = memberVersionTranscriptKey(swarmId, memberName, version2);
-      if (this.memberVersionTranscripts.has(key) || this.memberVersionLoading.has(key)) return;
-      this.memberVersionLoading.add(key);
-      this.memberVersionErrors.delete(key);
-      this.notify();
-      try {
-        const data = await apiJson(
-          `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/members/${encodeURIComponent(memberName)}/versions/${version2}`
-        );
-        this.memberVersionTranscripts.set(key, data);
-      } catch (error) {
-        this.memberVersionErrors.set(key, describeError(error, "读取历史版本失败"));
-      } finally {
-        this.memberVersionLoading.delete(key);
-        this.notify();
-      }
-    },
     /** Full restore is retained for legacy snapshots without version metadata. */
     hydrateTranscripts() {
       if (this.transcriptsLoaded) return Promise.resolve();
@@ -3793,294 +4359,6 @@ button.am-board-pill:hover{filter:brightness(.96)}
       if (this.messagesByPair.get(pair)?.some((m) => m.role === "user")) return;
       if (binding.updatedAt) void transcripts.load(this, id);
       else void this.hydrateTranscripts();
-    },
-    upsertSwarm(detail) {
-      if (!detail?.swarm?.id) return;
-      const index = this.swarms.findIndex((entry) => entry.swarm.id === detail.swarm.id);
-      if (index < 0) {
-        this.swarms = [...this.swarms, detail];
-        return;
-      }
-      const next = this.swarms.slice();
-      next[index] = { ...detail, swarm: newerObjective(detail.swarm, next[index]?.swarm) };
-      this.swarms = next;
-    },
-    patchSwarm(swarmId, patch) {
-      const index = this.swarms.findIndex((entry) => entry.swarm.id === swarmId);
-      if (index < 0) return false;
-      const next = this.swarms.slice();
-      next[index] = { ...next[index], ...patch };
-      this.swarms = next;
-      return true;
-    },
-    patchSwarmMember(swarmId, member) {
-      const entry = this.swarms.find((item) => item.swarm.id === swarmId);
-      if (!entry || !member?.name) return false;
-      const index = entry.members.findIndex((item) => item.name === member.name);
-      const members = index < 0 ? [...entry.members, member] : entry.members.map((item, position) => position === index ? member : item);
-      return this.patchSwarm(swarmId, { members });
-    },
-    /** Merges a swarm event into the snapshot; false when the swarm is unknown. */
-    applySwarmEvent(ev) {
-      if (ev.type === "swarm_inbox") {
-        this.inbox = ev.inbox;
-        this.scheduleNotify();
-        return true;
-      }
-      const swarmId = ev.swarmId;
-      const entry = this.swarms.find((item) => item.swarm.id === swarmId);
-      if (ev.type === "swarm_started") {
-        const coldResume = ev.coldResume ?? entry?.coldResume;
-        const worktreeHealth = ev.worktreeHealth ?? entry?.worktreeHealth;
-        const mergedMembers = mergeSwarmMembers(entry?.members || [], ev.members || []);
-        this.upsertSwarm({
-          swarm: ev.swarm,
-          members: mergedMembers,
-          memberPhases: ev.memberPhases ?? entry?.memberPhases,
-          budget: ev.budget,
-          edges: entry?.edges || [],
-          board: entry?.board || [],
-          pendingRestores: entry?.pendingRestores || [],
-          joinGroups: entry?.joinGroups || [],
-          coordinatorSessionId: ev.coordinatorSessionId,
-          filePath: entry?.filePath || "",
-          ...coldResume ? { coldResume } : {},
-          ...worktreeHealth ? { worktreeHealth } : {}
-        });
-        this.scheduleNotify();
-        return true;
-      }
-      if (!entry) return false;
-      if (ev.type === "swarm_turn" && ev.phase !== "started") {
-        const sessionId = ev.sessionId ?? entry.members.find((m) => m.name === ev.memberName)?.sessionId;
-        if (sessionId) {
-          const feed = this.sessionFeedBySessionId.get(sessionId);
-          if (feed) this.sessionFeedBySessionId.set(sessionId, finishStream(feed));
-          const pair = this.findPairByBoundSession(sessionId);
-          const messages = pair && this.messagesByPair.get(pair);
-          if (pair && messages) this.messagesByPair.set(pair, finishStream(messages));
-        }
-      } else if (ev.type === "swarm_member_state") {
-        if (!this.patchSwarmMember(swarmId, ev.member)) return false;
-      } else if (ev.type === "swarm_member_rollover") {
-        if (!this.patchSwarmMember(swarmId, ev.member)) return false;
-        const key = memberVersionKey(swarmId, ev.member.name);
-        this.memberVersionSelection.delete(key);
-        for (const transcriptKey of Array.from(this.memberVersionTranscripts.keys())) {
-          if (transcriptKey.startsWith(`${key}:`)) this.memberVersionTranscripts.delete(transcriptKey);
-        }
-      } else if (ev.type === "swarm_board_posted") {
-        const seen = new Set(entry.board.map((post) => post.seq));
-        const added = [ev.message, ...ev.breakerMessages || []].filter(
-          (post) => post && !seen.has(post.seq)
-        );
-        this.patchSwarm(swarmId, {
-          board: [...entry.board, ...added],
-          swarm: { ...entry.swarm, boardHeadSeq: ev.boardHeadSeq ?? entry.swarm.boardHeadSeq }
-        });
-      } else if (ev.type === "swarm_goal") {
-        const swarm = newerObjective(entry.swarm, ev.swarm);
-        if (swarm === entry.swarm) return true;
-        this.patchSwarm(swarmId, { swarm });
-      } else if (ev.type === "swarm_autonomy") {
-        this.patchSwarm(swarmId, { swarm: newerObjective(ev.swarm, entry.swarm) });
-      } else if (ev.type === "swarm_budget") {
-        this.patchSwarm(swarmId, {
-          budget: ev.budget,
-          swarm: { ...entry.swarm, status: ev.status, attentionReason: ev.attentionReason }
-        });
-      } else if (ev.type === "swarm_restores") {
-        this.patchSwarm(swarmId, { pendingRestores: ev.pendingRestores || [] });
-      } else if (ev.type === "swarm_warning") {
-        const list = this.swarmWarnings.get(swarmId) || [];
-        this.swarmWarnings.set(swarmId, [...list, ev.message].slice(-3));
-      } else if (ev.type === "swarm_shutdown") {
-        this.swarms = this.swarms.filter((item) => item.swarm.id !== swarmId);
-        this.swarmWarnings.delete(swarmId);
-      }
-      this.pruneSwarmFocus();
-      this.scheduleNotify();
-      return true;
-    },
-    async refreshSkills(scope = "global", projectDir = "") {
-      try {
-        const params = new URLSearchParams({ scope });
-        if (projectDir) params.set("projectDir", projectDir);
-        this.skillsReport = await apiJson(
-          `/agent-mesh/api/skills/status?${params.toString()}`
-        );
-        this.notify();
-      } catch (error) {
-        this.reportError(error, "读取 Skill 状态失败");
-      }
-    },
-    async probeAdapter(adapterId, cwd = "") {
-      if (this.probingIds.has(adapterId)) return null;
-      this.probingIds.add(adapterId);
-      this.notify();
-      try {
-        const report = await apiJson(
-          `/agent-mesh/api/adapters/${encodeURIComponent(adapterId)}/probe`,
-          {
-            method: "POST",
-            body: JSON.stringify(cwd ? { cwd } : {})
-          }
-        );
-        await this.refreshState();
-        return report;
-      } catch (error) {
-        this.reportError(error, "探测失败");
-        return null;
-      } finally {
-        this.probingIds.delete(adapterId);
-        this.notify();
-      }
-    },
-    ensureProbed(adapterId) {
-      if (!adapterId) return;
-      const adapter = this.adapters.find((a) => a.id === adapterId);
-      if (!adapter || !adapter.found || !adapter.enabled) return;
-      if (adapter.capabilities || this.autoProbedOnce.has(adapterId)) return;
-      this.autoProbedOnce.add(adapterId);
-      void this.probeAdapter(adapterId);
-    },
-    connectSse() {
-      if (typeof EventSource === "undefined" || this.es) return;
-      const es = new EventSource("/agent-mesh/api/events?lite=1");
-      this.es = es;
-      this.sseState = "connecting";
-      es.onopen = () => {
-        this.sseState = "open";
-        if (this.lastError === SSE_DOWN_TEXT) this.setError("");
-        this.scheduleNotify();
-      };
-      es.onerror = () => {
-        this.sseState = "error";
-        this.setError(SSE_DOWN_TEXT);
-      };
-      es.onmessage = (msg) => {
-        let ev;
-        try {
-          ev = JSON.parse(msg.data);
-        } catch (error) {
-          this.reportError(error, "收到无法解析的实时事件");
-          return;
-        }
-        try {
-          if (ev.type === "snapshot") {
-            const hasInlineSwarms = Array.isArray(ev.swarms) && (ev.swarms.length === 0 || Array.isArray(ev.swarms[0]?.board));
-            if (hasInlineSwarms) {
-              this.swarms = mergeObjectiveSnapshot(this.swarms, ev.swarms);
-            }
-            const previous = this.bindings;
-            this.applySnapshot(ev);
-            const requests = [];
-            for (const [id, binding] of Object.entries(ev.bindings ?? {})) {
-              if (!previous[id] || previous[id].updatedAt === binding.updatedAt) continue;
-              const live = this.messagesByPair.get(`${id}:${binding.adapterId}`);
-              if (!live?.length) continue;
-              const swarm = binding.acpSessionId && this.swarms.some((d) => d.coordinatorSessionId === binding.acpSessionId);
-              if (swarm || !live.some((m) => m.role === "user")) requests.push(transcripts.load(this, id));
-            }
-            if (requests.length) {
-              const loading = Promise.all(requests).then(() => {
-                if (this.transcriptsLoading === loading) this.transcriptsLoading = null;
-              });
-              this.transcriptsLoading = loading;
-            }
-            if (!hasInlineSwarms) void this.refreshSwarms();
-            return;
-          }
-          if (ev.type === "capabilities_updated" && ev.adapterId && ev.capabilities) {
-            this.adapters = this.adapters.map(
-              (a) => a.id === ev.adapterId ? { ...a, capabilities: ev.capabilities } : a
-            );
-            this.scheduleNotify();
-            return;
-          }
-          if (handleQuotaSseEvent(ev, this)) return;
-          if (ev.type === "bindings_updated") {
-            this.applySnapshot({ bindings: ev.bindings || {} });
-            return;
-          }
-          if (handleRuntimeEvent(ev, this)) return;
-          if (ev.type === "ask_bound" && ev.requestKey && ev.sessionId) {
-            if (ev.view) this.mergeSessionView(ev.view);
-            this.clearBoundSession(ev.sessionId);
-            this.boundSessionByPair.set(ev.requestKey, ev.sessionId);
-            this.syncSessionDerived();
-            this.scheduleNotify();
-            return;
-          }
-          if (ev.type === "turn_event") {
-            this.appendTurnEvent(ev.sessionId, ev.event);
-            return;
-          }
-          if (ev.type === "swarm_inbox") {
-            this.inbox = ev.inbox ?? this.inbox;
-            this.scheduleNotify();
-            return;
-          }
-          if (typeof ev.type === "string" && ev.type.startsWith("swarm_")) {
-            if (!this.applySwarmEvent(ev)) void this.refreshSwarms();
-            return;
-          }
-          if (ev.type === "session_status" || ev.type === "session_closed" || ev.type === "session_spawned") {
-            if (ev.view && this.mergeSessionView(ev.view)) {
-              if (ev.type === "session_closed") {
-                releaseSession(this, ev.view.session.id);
-              }
-              this.syncSessionDerived();
-              this.scheduleNotify();
-              return;
-            }
-            if (ev.type === "session_spawned") {
-              void this.refreshState();
-              return;
-            }
-            const status = ev.type === "session_closed" ? "closed" : ev.status;
-            if (ev.type === "session_closed" && ev.sessionId) {
-              releaseSession(this, ev.sessionId);
-            }
-            if (this.patchSession(ev.sessionId, { status })) this.scheduleNotify();
-            else void this.refreshState();
-            return;
-          }
-          if (ev.type === "config_updated" && ev.settings) {
-            this.applySnapshot({ settings: ev.settings });
-            return;
-          }
-          if (ev.type === "session_merged" || ev.type === "config_updated") {
-            void this.refreshState();
-          }
-        } catch (error) {
-          this.reportError(error, "处理实时事件失败");
-        }
-      };
-    },
-    findPairByBoundSession(acpSessionId) {
-      for (const [pair, sid] of this.boundSessionByPair.entries()) {
-        if (sid === acpSessionId) return pair;
-      }
-      return null;
-    },
-    clearBoundSession(acpSessionId) {
-      if (!acpSessionId) return;
-      for (const [pair, sid] of [...this.boundSessionByPair.entries()]) {
-        if (sid === acpSessionId) this.boundSessionByPair.delete(pair);
-      }
-    },
-    findDshSessionByAcpSession(acpSessionId) {
-      if (!acpSessionId) return "";
-      for (const [dshId, binding] of Object.entries(this.bindings)) {
-        if (binding?.acpSessionId === acpSessionId) return dshId;
-      }
-      const pair = this.findPairByBoundSession(acpSessionId);
-      if (pair) {
-        const splitAt = pair.lastIndexOf(":");
-        if (splitAt > 0) return pair.slice(0, splitAt);
-      }
-      return "";
     },
     appendMessage(pair, item) {
       const list = this.messagesByPair.get(pair) || [];
@@ -4210,6 +4488,1186 @@ button.am-board-pill:hover{filter:brightness(.96)}
           this.scheduleNotify();
         }
       }
+    }
+  };
+
+  // packages/dsh-plugin-agent-mesh/ui/src/swarm-objective.ts
+  function newerObjective(base, other) {
+    if (!other || other.id !== base.id || other.objective.revision <= base.objective.revision) return base;
+    return { ...base, goal: other.goal, objective: other.objective };
+  }
+  __name(newerObjective, "newerObjective");
+  function mergeObjectiveSnapshot(current, incoming) {
+    const previous = new Map(current.map((entry) => [entry.swarm.id, entry.swarm]));
+    return incoming.map((entry) => {
+      const swarm3 = newerObjective(entry.swarm, previous.get(entry.swarm.id));
+      return swarm3 === entry.swarm ? entry : { ...entry, swarm: swarm3 };
+    });
+  }
+  __name(mergeObjectiveSnapshot, "mergeObjectiveSnapshot");
+  async function updateObjective(store2, id, input) {
+    const detail = await apiJson(`/agent-mesh/api/swarms/${encodeURIComponent(id)}/goal`, {
+      method: "POST",
+      body: JSON.stringify(input)
+    });
+    const current = store2.swarms.find((entry) => entry.swarm.id === id)?.swarm;
+    if (!current) return;
+    const swarm3 = newerObjective(current, detail.swarm);
+    if (swarm3 !== current && store2.patchSwarm(id, { swarm: swarm3 })) store2.notify();
+  }
+  __name(updateObjective, "updateObjective");
+
+  // packages/dsh-plugin-agent-mesh/ui/src/config.ts
+  function localizeOption(map, id, fallback) {
+    const key = String(id || "");
+    return map[key] || map[key.toLowerCase()] || fallback || key;
+  }
+  __name(localizeOption, "localizeOption");
+  function asPermissionPolicy(value) {
+    return value === "auto_allow" || value === "read_only" || value === "deny_all" || value === "ask_user" ? value : void 0;
+  }
+  __name(asPermissionPolicy, "asPermissionPolicy");
+  function swarmPermissionFromPolicy(policy) {
+    return policy === "read_only" || policy === "deny_all" ? "read_only" : "workspace_full";
+  }
+  __name(swarmPermissionFromPolicy, "swarmPermissionFromPolicy");
+  function acpPolicyFromSwarmPermission(permission) {
+    if (permission === "read_only") return "read_only";
+    if (permission === "workspace_full") return "auto_allow";
+    return "ask_user";
+  }
+  __name(acpPolicyFromSwarmPermission, "acpPolicyFromSwarmPermission");
+  function formatModelLabel(modelId, caps) {
+    const raw = String(modelId || "").trim();
+    if (!raw) return "";
+    const option = caps?.models?.options.find((opt) => opt.id === raw);
+    if (option?.label && !option.label.startsWith("[") && !option.label.startsWith("{")) {
+      return option.label;
+    }
+    if (raw.startsWith("[")) {
+      const tokens = raw.match(/"([^"]+)"/g);
+      if (tokens && tokens.length > 0) {
+        const last = tokens[tokens.length - 1].slice(1, -1).trim();
+        if (last) return last;
+      }
+    }
+    return raw;
+  }
+  __name(formatModelLabel, "formatModelLabel");
+  function flattenConfigOptions(rawOptions) {
+    if (!Array.isArray(rawOptions)) return [];
+    const out = [];
+    for (const entry of rawOptions) {
+      if (!entry || typeof entry !== "object") continue;
+      if (Array.isArray(entry.options)) {
+        const groupLabel = entry.name || entry.group || "";
+        for (const child of entry.options) {
+          if (!child || typeof child !== "object" || child.value === void 0) continue;
+          out.push({
+            id: String(child.value),
+            label: child.name || String(child.value),
+            ...groupLabel ? { group: groupLabel } : {},
+            ...child.description ? { description: child.description } : {}
+          });
+        }
+        continue;
+      }
+      if (entry.value === void 0) continue;
+      out.push({
+        id: String(entry.value),
+        label: entry.name || String(entry.value),
+        ...entry.description ? { description: entry.description } : {}
+      });
+    }
+    return out;
+  }
+  __name(flattenConfigOptions, "flattenConfigOptions");
+  function renderSelectOptions(options) {
+    const hasGroups = options.some((opt) => opt.group);
+    if (!hasGroups) {
+      return options.map(
+        (opt) => h("option", { key: opt.id, value: opt.id, title: opt.description || void 0 }, opt.label)
+      );
+    }
+    const groups = [];
+    const byGroup = /* @__PURE__ */ new Map();
+    for (const opt of options) {
+      const key = opt.group || "";
+      if (!byGroup.has(key)) {
+        const bucket = [];
+        byGroup.set(key, bucket);
+        groups.push([key, bucket]);
+      }
+      byGroup.get(key).push(opt);
+    }
+    return groups.map(
+      ([groupLabel, items]) => groupLabel ? h(
+        "optgroup",
+        { key: groupLabel, label: groupLabel },
+        ...items.map(
+          (opt) => h("option", { key: opt.id, value: opt.id, title: opt.description || void 0 }, opt.label)
+        )
+      ) : items.map(
+        (opt) => h("option", { key: opt.id, value: opt.id, title: opt.description || void 0 }, opt.label)
+      )
+    );
+  }
+  __name(renderSelectOptions, "renderSelectOptions");
+  function configOptionsOf(caps) {
+    return caps?.configOptions || [];
+  }
+  __name(configOptionsOf, "configOptionsOf");
+  function extractCaps(adapter, liveSession) {
+    const caps = liveSession ? {
+      models: liveSession.models,
+      modes: liveSession.modes,
+      configOptions: liveSession.configOptions
+    } : adapter?.capabilities;
+    if (!caps) return { models: null, efforts: null, modes: null };
+    let models = null;
+    const modelCfg = configOptionsOf(caps).find(
+      (o) => o.category === "model" || o.id === "model"
+    );
+    const modelCfgOptions = modelCfg ? flattenConfigOptions(modelCfg.options) : [];
+    if (modelCfg && modelCfgOptions.length > 0) {
+      models = {
+        source: "config",
+        configId: modelCfg.id,
+        currentId: String(modelCfg.currentValue || ""),
+        options: modelCfgOptions
+      };
+    } else if (caps.models?.availableModels?.length) {
+      models = {
+        source: "models",
+        currentId: caps.models.currentModelId || "",
+        options: caps.models.availableModels.map((m) => ({
+          id: m.modelId,
+          label: m.name || m.modelId,
+          ...m.description ? { description: m.description } : {}
+        }))
+      };
+    }
+    let efforts = null;
+    const effortCfg = configOptionsOf(caps).find(
+      (o) => o.category === "thought_level" || /reason|thought|effort/i.test(String(o.id || ""))
+    );
+    const effortCfgOptions = effortCfg ? flattenConfigOptions(effortCfg.options) : [];
+    if (effortCfg && effortCfgOptions.length > 0) {
+      efforts = {
+        configId: effortCfg.id,
+        label: effortCfg.name || tr("chat.effortConfigFallback"),
+        currentId: String(effortCfg.currentValue || ""),
+        options: effortCfgOptions
+      };
+    }
+    let modes = null;
+    if (caps.modes?.availableModes?.length) {
+      modes = {
+        currentId: caps.modes.currentModeId || "",
+        options: caps.modes.availableModes.map((m) => ({
+          id: m.id,
+          label: m.name || m.id,
+          ...m.description ? { description: m.description } : {}
+        }))
+      };
+    }
+    return { models, efforts, modes };
+  }
+  __name(extractCaps, "extractCaps");
+
+  // packages/dsh-plugin-agent-mesh/ui/src/swarm-shared.ts
+  var SWARM_COORDINATOR = "coordinator";
+  var AUTONOMY_STORAGE_KEY = "agent-mesh:swarm-autonomy-mode";
+  function depthLabel(depth) {
+    return depth === 0 ? tr("swarm.roleCoordinator") : depth === 1 ? tr("swarm.roleMember") : tr("swarm.roleSubAgent");
+  }
+  __name(depthLabel, "depthLabel");
+  var AUTONOMY_LABELS = {
+    get autonomous() {
+      return tr("swarm.autonomyAuto");
+    },
+    get supervised() {
+      return tr("swarm.autonomySupervised");
+    },
+    get manual_step() {
+      return tr("swarm.autonomySupervised");
+    }
+  };
+  var AUTONOMY_SHORT_LABELS = {
+    get supervised() {
+      return tr("swarm.autonomySupervised");
+    },
+    get autonomous() {
+      return tr("swarm.autonomyAuto");
+    }
+  };
+  function isSwarmAutonomyMode(value) {
+    return value === "autonomous" || value === "supervised" || value === "manual_step";
+  }
+  __name(isSwarmAutonomyMode, "isSwarmAutonomyMode");
+  function uiAutonomyMode(value, fallback = "supervised") {
+    if (value === "autonomous") return "autonomous";
+    if (value === "supervised" || value === "manual_step") return "supervised";
+    return fallback;
+  }
+  __name(uiAutonomyMode, "uiAutonomyMode");
+  function readStoredAutonomyMode(fallback) {
+    try {
+      if (typeof localStorage === "undefined") return fallback;
+      const raw = localStorage.getItem(AUTONOMY_STORAGE_KEY);
+      return isSwarmAutonomyMode(raw) ? uiAutonomyMode(raw, fallback) : fallback;
+    } catch (error) {
+      console.warn("[agent-mesh] failed to read saved autonomyMode", error);
+      return fallback;
+    }
+  }
+  __name(readStoredAutonomyMode, "readStoredAutonomyMode");
+  function writeStoredAutonomyMode(mode) {
+    try {
+      if (typeof localStorage === "undefined") return;
+      localStorage.setItem(AUTONOMY_STORAGE_KEY, mode);
+    } catch (error) {
+      console.warn("[agent-mesh] failed to persist autonomyMode", error);
+    }
+  }
+  __name(writeStoredAutonomyMode, "writeStoredAutonomyMode");
+  function autonomyLabel(mode) {
+    return AUTONOMY_LABELS[mode || "autonomous"] || AUTONOMY_LABELS.autonomous;
+  }
+  __name(autonomyLabel, "autonomyLabel");
+
+  // packages/dsh-plugin-agent-mesh/ui/src/store-swarm-view.ts
+  function memberVersionKey(swarmId, memberName) {
+    return `${swarmId}:${memberName}`;
+  }
+  __name(memberVersionKey, "memberVersionKey");
+  function memberVersionTranscriptKey(swarmId, memberName, version2) {
+    return `${memberVersionKey(swarmId, memberName)}:${version2}`;
+  }
+  __name(memberVersionTranscriptKey, "memberVersionTranscriptKey");
+  function findSwarmMember(swarms, swarmId, memberName) {
+    const detail = swarms.find((entry) => entry.swarm.id === swarmId);
+    return detail?.members.find((member) => member.name === memberName) ?? null;
+  }
+  __name(findSwarmMember, "findSwarmMember");
+  function findSwarmCoordinator(detail) {
+    return detail.members.find((member) => member.role === "coordinator") ?? detail.members.find((member) => member.name === SWARM_COORDINATOR) ?? null;
+  }
+  __name(findSwarmCoordinator, "findSwarmCoordinator");
+  var swarmViewSlice = {
+    getSwarmDraft(sessionId) {
+      return this.swarmDraftBySession.get(sessionId) || {
+        active: false,
+        permissionCeiling: "workspace_full",
+        autonomyMode: readStoredAutonomyMode("supervised"),
+        slots: []
+      };
+    },
+    setSwarmDraft(sessionId, patch) {
+      if (!sessionId) return;
+      if (patch.autonomyMode) {
+        writeStoredAutonomyMode(patch.autonomyMode);
+      }
+      const prev = this.getSwarmDraft(sessionId);
+      this.swarmDraftBySession.set(sessionId, { ...prev, ...patch });
+      this.notify();
+    },
+    addSwarmSlot(sessionId, adapterId, options = {}) {
+      if (!sessionId || !adapterId) return null;
+      const prev = this.getSwarmDraft(sessionId);
+      if (options.reuseExisting) {
+        const existing = prev.slots.find((slot2) => slot2.adapterId === adapterId);
+        if (existing) {
+          this.ensureProbed(adapterId);
+          return existing;
+        }
+      }
+      const ceiling = prev.permissionCeiling || "workspace_full";
+      const globalPermission = swarmPermissionFromPolicy(this.settings?.defaultPermissionPolicy);
+      const permission = ceiling === "read_only" || globalPermission === "read_only" ? "read_only" : "workspace_full";
+      const slot = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        adapterId,
+        name: "",
+        model: "",
+        reasoningEffort: "",
+        permission,
+        workspaceMode: permission === "read_only" ? "inherit" : ""
+      };
+      this.swarmDraftBySession.set(sessionId, {
+        ...prev,
+        active: true,
+        slots: [...prev.slots, slot]
+      });
+      this.ensureProbed(adapterId);
+      this.notify();
+      return slot;
+    },
+    updateSwarmSlot(sessionId, slotId, patch) {
+      if (!sessionId) return;
+      const prev = this.getSwarmDraft(sessionId);
+      this.swarmDraftBySession.set(sessionId, {
+        ...prev,
+        slots: prev.slots.map((slot) => slot.id === slotId ? { ...slot, ...patch } : slot)
+      });
+      this.notify();
+    },
+    removeSwarmSlot(sessionId, slotId) {
+      if (!sessionId) return;
+      const prev = this.getSwarmDraft(sessionId);
+      this.swarmDraftBySession.set(sessionId, {
+        ...prev,
+        slots: prev.slots.filter((slot) => slot.id !== slotId)
+      });
+      this.notify();
+    },
+    focusedSwarmMember(dshSessionId) {
+      const detail = this.findSwarmForSession(dshSessionId);
+      if (!detail) return null;
+      const coordinator = findSwarmCoordinator(detail);
+      const focus = this.memberFocusBySession.get(dshSessionId);
+      if (!focus || focus.swarmId !== detail.swarm.id) return coordinator;
+      const member = detail.members.find((item) => item.name === focus.memberName);
+      if (!member || member.role === "coordinator" || member.name === SWARM_COORDINATOR) {
+        return coordinator;
+      }
+      return member;
+    },
+    focusedMemberName(dshSessionId) {
+      return this.focusedSwarmMember(dshSessionId)?.name || "";
+    },
+    focusSwarmMember(dshSessionId, memberName) {
+      const detail = this.findSwarmForSession(dshSessionId);
+      if (!detail || !memberName) return false;
+      const member = detail.members.find((item) => item.name === memberName);
+      if (!member) return false;
+      const isCoordinator = member.role === "coordinator" || member.name === SWARM_COORDINATOR;
+      if (isCoordinator) {
+        this.memberFocusBySession.delete(dshSessionId);
+      } else {
+        this.memberFocusBySession.set(dshSessionId, {
+          swarmId: detail.swarm.id,
+          memberName: member.name
+        });
+      }
+      this.notify();
+      if (!isCoordinator && member.sessionId) void this.loadSessionHistory(member.sessionId);
+      return true;
+    },
+    clearSwarmFocus(dshSessionId) {
+      if (this.memberFocusBySession.delete(dshSessionId)) this.notify();
+    },
+    pruneSwarmFocus() {
+      let changed = false;
+      for (const [dshSessionId, focus] of [...this.memberFocusBySession.entries()]) {
+        const detail = this.swarms.find((entry) => entry.swarm.id === focus.swarmId);
+        const member = detail?.members.find((item) => item.name === focus.memberName);
+        if (!detail || !member || member.role === "coordinator" || member.name === SWARM_COORDINATOR) {
+          this.memberFocusBySession.delete(dshSessionId);
+          changed = true;
+        }
+      }
+      return changed;
+    },
+    setRightPaneState(patch) {
+      if (patch.mode) this.rightPaneMode = patch.mode;
+      if (patch.dshSessionId !== void 0) this.splitSessionId = patch.dshSessionId;
+      if (patch.swarmId !== void 0) this.rightSwarmId = patch.swarmId;
+      if (patch.tab) this.rightSwarmTab = patch.tab;
+      if (patch.memberName !== void 0) this.rightInspectMember = patch.memberName;
+      this.notify();
+    },
+    /** Selected historical version, or the member's active version when none is pinned. */
+    selectedMemberVersion(swarmId, memberName) {
+      const member = findSwarmMember(this.swarms, swarmId, memberName);
+      return this.memberVersionSelection.get(memberVersionKey(swarmId, memberName)) ?? member?.activeVersion ?? 1;
+    },
+    /**
+     * Pins the read-only view of one member to a historical version. Selecting the active version
+     * clears the pin and restores the live feed; no ACP call is ever made from this path.
+     */
+    selectMemberVersion(swarmId, memberName, version2) {
+      const member = findSwarmMember(this.swarms, swarmId, memberName);
+      if (!member || !Number.isInteger(version2) || version2 < 1) return;
+      const activeVersion = member.activeVersion ?? 1;
+      if (!(member.sessionHistory ?? []).some((entry) => entry.version === version2)) return;
+      const key = memberVersionKey(swarmId, memberName);
+      if (version2 === activeVersion) this.memberVersionSelection.delete(key);
+      else this.memberVersionSelection.set(key, version2);
+      this.notify();
+      if (version2 !== activeVersion) {
+        void this.loadMemberVersion(swarmId, memberName, version2);
+      } else if (member.sessionId) {
+        void this.loadSessionHistory(member.sessionId);
+      }
+    },
+    /** Read-only projection for the activity tab; null while the active (live) version is selected. */
+    memberHistoryView(swarmId, memberName) {
+      const member = findSwarmMember(this.swarms, swarmId, memberName);
+      if (!member) return null;
+      const selectedVersion = this.selectedMemberVersion(swarmId, memberName);
+      if (selectedVersion === (member.activeVersion ?? 1)) return null;
+      const meta = (member.sessionHistory ?? []).find((entry) => entry.version === selectedVersion);
+      if (!meta) return null;
+      const key = memberVersionTranscriptKey(swarmId, memberName, selectedVersion);
+      const transcript = this.memberVersionTranscripts.get(key);
+      return {
+        version: selectedVersion,
+        sessionId: transcript?.sessionId ?? meta.sessionId,
+        worktreeCommit: transcript?.worktreeCommit ?? meta.worktreeCommit,
+        reason: transcript?.reason ?? meta.reason,
+        createdAt: transcript?.createdAt ?? meta.createdAt,
+        loading: this.memberVersionLoading.has(key),
+        error: this.memberVersionErrors.get(key) || "",
+        events: transcript?.events ?? []
+      };
+    },
+    async loadMemberVersion(swarmId, memberName, version2) {
+      const key = memberVersionTranscriptKey(swarmId, memberName, version2);
+      if (this.memberVersionTranscripts.has(key) || this.memberVersionLoading.has(key)) return;
+      this.memberVersionLoading.add(key);
+      this.memberVersionErrors.delete(key);
+      this.notify();
+      try {
+        const data = await apiJson(
+          `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/members/${encodeURIComponent(memberName)}/versions/${version2}`
+        );
+        this.memberVersionTranscripts.set(key, data);
+      } catch (error) {
+        this.memberVersionErrors.set(key, describeError(error, tr("swarm.loadVersionFailed")));
+      } finally {
+        this.memberVersionLoading.delete(key);
+        this.notify();
+      }
+    }
+  };
+
+  // packages/dsh-plugin-agent-mesh/ui/src/store-swarm.ts
+  function mergeSwarmMembers(existing, incoming) {
+    if (existing.length === 0) return incoming;
+    const byName = /* @__PURE__ */ new Map();
+    const order = [];
+    for (const member of incoming) {
+      if (!member?.name) continue;
+      byName.set(member.name, member);
+      order.push(member.name);
+    }
+    for (const member of existing) {
+      if (!member?.name || byName.has(member.name)) continue;
+      byName.set(member.name, member);
+      order.push(member.name);
+    }
+    return order.map((name) => byName.get(name));
+  }
+  __name(mergeSwarmMembers, "mergeSwarmMembers");
+  function finishStream(rows) {
+    return rows.map((row2) => row2.streaming ? { ...row2, streaming: false } : row2);
+  }
+  __name(finishStream, "finishStream");
+  var swarmSlice = {
+    /** One request for every swarm; the detail is inlined, so there is no per-swarm follow-up. */
+    async refreshSwarms() {
+      try {
+        const data = await apiJson("/agent-mesh/api/swarms");
+        this.swarms = mergeObjectiveSnapshot(this.swarms, data.swarms || []);
+        this.recovered = data.recovered || [];
+        this.pruneSwarmFocus();
+        this.notify();
+        this.clearErrors(tr("swarm.sourceLoadSwarm"));
+      } catch (error) {
+        this.reportError(tr("swarm.sourceLoadSwarm"), error, { retry: /* @__PURE__ */ __name(() => this.refreshSwarms(), "retry") });
+      }
+    },
+    /**
+     * One plain GET, never a poll: SSE pushes every later projection, this only primes a panel
+     * that was opened while no swarm event was flowing.
+     */
+    async refreshInbox() {
+      try {
+        this.inbox = await apiJson("/agent-mesh/api/inbox");
+        this.notify();
+        this.clearErrors(tr("swarm.sourceLoadInbox"));
+      } catch (error) {
+        this.reportError(tr("swarm.sourceLoadInbox"), error, { retry: /* @__PURE__ */ __name(() => this.refreshInbox(), "retry") });
+      }
+    },
+    async startSwarm(input) {
+      const detail = await apiJson("/agent-mesh/api/swarms", {
+        method: "POST",
+        body: JSON.stringify(input)
+      });
+      this.upsertSwarm(detail);
+      this.notify();
+      return detail;
+    },
+    /**
+     * Explicit cold resume of one interrupted swarm. The POST is the only thing that mounts it:
+     * the scan itself never starts a process, and the returned detail replaces the recovered row.
+     */
+    async resumeRecoveredSwarm(swarmId) {
+      const detail = await apiJson(
+        `/agent-mesh/api/swarms/recovered/${encodeURIComponent(swarmId)}/resume`,
+        { method: "POST", body: JSON.stringify({}) }
+      );
+      this.recovered = this.recovered.filter((entry) => entry.swarmId !== swarmId);
+      this.upsertSwarm(detail);
+      this.setRightPaneState({ mode: "swarm", swarmId: detail.swarm.id, tab: "graph", memberName: null });
+      this.notify();
+      return detail;
+    },
+    async swarmAction(swarmId, suffix, payload) {
+      return apiJson(`/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}${suffix}`, {
+        method: "POST",
+        body: JSON.stringify(payload ?? {})
+      });
+    },
+    async spawnSwarmMember(swarmId, payload) {
+      const result = await apiJson(
+        `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/members`,
+        {
+          method: "POST",
+          body: JSON.stringify(payload)
+        }
+      );
+      if (this.sseState !== "open") await this.refreshSwarms();
+      return result;
+    },
+    /** Persists one operator edit of a proposed ghost card (#4). */
+    async updateSwarmProposal(swarmId, memberName, patch) {
+      const data = await apiJson(
+        `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/members/${encodeURIComponent(memberName)}/proposal`,
+        { method: "PATCH", body: JSON.stringify(patch) }
+      );
+      return data.member;
+    },
+    /** Single-card delete of one proposed ghost; the endpoint is proposed-only by design. */
+    async deleteSwarmProposal(swarmId, memberName) {
+      return apiJson(
+        `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/members/${encodeURIComponent(memberName)}/proposal`,
+        { method: "DELETE" }
+      );
+    },
+    findSwarmForSession(dshSessionId) {
+      if (!dshSessionId) return null;
+      const candidateIds = /* @__PURE__ */ new Set();
+      const target = this.targetBySession.get(dshSessionId);
+      if (target) {
+        const bound = this.boundSessionByPair.get(`${dshSessionId}:${target}`);
+        if (bound) candidateIds.add(bound);
+      }
+      for (const [pair, sid] of this.boundSessionByPair.entries()) {
+        if (pair.startsWith(`${dshSessionId}:`)) candidateIds.add(sid);
+      }
+      if (candidateIds.size === 0) return null;
+      return this.swarms.find(
+        (entry) => candidateIds.has(entry.coordinatorSessionId) || (entry.members || []).some((m) => m.sessionId && candidateIds.has(m.sessionId))
+      ) || null;
+    },
+    upsertSwarm(detail) {
+      if (!detail?.swarm?.id) return;
+      const index = this.swarms.findIndex((entry) => entry.swarm.id === detail.swarm.id);
+      if (index < 0) {
+        this.swarms = [...this.swarms, detail];
+        return;
+      }
+      const next = this.swarms.slice();
+      next[index] = { ...detail, swarm: newerObjective(detail.swarm, next[index]?.swarm) };
+      this.swarms = next;
+    },
+    patchSwarm(swarmId, patch) {
+      const index = this.swarms.findIndex((entry) => entry.swarm.id === swarmId);
+      if (index < 0) return false;
+      const next = this.swarms.slice();
+      next[index] = { ...next[index], ...patch };
+      this.swarms = next;
+      return true;
+    },
+    patchSwarmMember(swarmId, member) {
+      const entry = this.swarms.find((item) => item.swarm.id === swarmId);
+      if (!entry || !member?.name) return false;
+      const index = entry.members.findIndex((item) => item.name === member.name);
+      const members = index < 0 ? [...entry.members, member] : entry.members.map((item, position) => position === index ? member : item);
+      return this.patchSwarm(swarmId, { members });
+    },
+    /** Merges a swarm event into the snapshot; false when the swarm is unknown. */
+    applySwarmEvent(ev) {
+      if (ev.type === "swarm_inbox") {
+        this.inbox = ev.inbox;
+        this.scheduleNotify();
+        return true;
+      }
+      const swarmId = ev.swarmId;
+      const entry = this.swarms.find((item) => item.swarm.id === swarmId);
+      if (ev.type === "swarm_started") {
+        const coldResume = ev.coldResume ?? entry?.coldResume;
+        const worktreeHealth = ev.worktreeHealth ?? entry?.worktreeHealth;
+        const mergedMembers = mergeSwarmMembers(entry?.members || [], ev.members || []);
+        this.upsertSwarm({
+          swarm: ev.swarm,
+          members: mergedMembers,
+          memberPhases: ev.memberPhases ?? entry?.memberPhases,
+          budget: ev.budget,
+          edges: entry?.edges || [],
+          board: entry?.board || [],
+          pendingRestores: entry?.pendingRestores || [],
+          joinGroups: entry?.joinGroups || [],
+          coordinatorSessionId: ev.coordinatorSessionId,
+          filePath: entry?.filePath || "",
+          ...coldResume ? { coldResume } : {},
+          ...worktreeHealth ? { worktreeHealth } : {}
+        });
+        this.scheduleNotify();
+        return true;
+      }
+      if (!entry) return false;
+      if (ev.type === "swarm_turn" && ev.phase !== "started") {
+        const sessionId = ev.sessionId ?? entry.members.find((m) => m.name === ev.memberName)?.sessionId;
+        if (sessionId) {
+          const feed = this.sessionFeedBySessionId.get(sessionId);
+          if (feed) this.sessionFeedBySessionId.set(sessionId, finishStream(feed));
+          const pair = this.findPairByBoundSession(sessionId);
+          const messages = pair && this.messagesByPair.get(pair);
+          if (pair && messages) this.messagesByPair.set(pair, finishStream(messages));
+        }
+      } else if (ev.type === "swarm_member_state") {
+        if (!this.patchSwarmMember(swarmId, ev.member)) return false;
+      } else if (ev.type === "swarm_member_rollover") {
+        if (!this.patchSwarmMember(swarmId, ev.member)) return false;
+        const key = memberVersionKey(swarmId, ev.member.name);
+        this.memberVersionSelection.delete(key);
+        for (const transcriptKey of Array.from(this.memberVersionTranscripts.keys())) {
+          if (transcriptKey.startsWith(`${key}:`)) this.memberVersionTranscripts.delete(transcriptKey);
+        }
+      } else if (ev.type === "swarm_board_posted") {
+        const seen = new Set(entry.board.map((post) => post.seq));
+        const added = [ev.message, ...ev.breakerMessages || []].filter(
+          (post) => post && !seen.has(post.seq)
+        );
+        this.patchSwarm(swarmId, {
+          board: [...entry.board, ...added],
+          swarm: { ...entry.swarm, boardHeadSeq: ev.boardHeadSeq ?? entry.swarm.boardHeadSeq }
+        });
+      } else if (ev.type === "swarm_goal") {
+        const swarm3 = newerObjective(entry.swarm, ev.swarm);
+        if (swarm3 === entry.swarm) return true;
+        this.patchSwarm(swarmId, { swarm: swarm3 });
+      } else if (ev.type === "swarm_autonomy") {
+        this.patchSwarm(swarmId, { swarm: newerObjective(ev.swarm, entry.swarm) });
+      } else if (ev.type === "swarm_budget") {
+        this.patchSwarm(swarmId, {
+          budget: ev.budget,
+          swarm: { ...entry.swarm, status: ev.status, attentionReason: ev.attentionReason }
+        });
+      } else if (ev.type === "swarm_restores") {
+        this.patchSwarm(swarmId, { pendingRestores: ev.pendingRestores || [] });
+      } else if (ev.type === "swarm_warning") {
+        const list = this.swarmWarnings.get(swarmId) || [];
+        this.swarmWarnings.set(swarmId, [...list, ev.message].slice(-3));
+      } else if (ev.type === "swarm_shutdown") {
+        this.swarms = this.swarms.filter((item) => item.swarm.id !== swarmId);
+        this.swarmWarnings.delete(swarmId);
+      }
+      this.pruneSwarmFocus();
+      this.scheduleNotify();
+      return true;
+    }
+  };
+
+  // packages/dsh-plugin-agent-mesh/ui/src/store-sse.ts
+  var sseSlice = {
+    connectSse() {
+      if (typeof EventSource === "undefined" || this.es) return;
+      const es = new EventSource("/agent-mesh/api/events?lite=1");
+      this.es = es;
+      this.sseState = "connecting";
+      es.onopen = () => {
+        this.sseState = "open";
+        this.scheduleNotify();
+      };
+      es.onerror = () => {
+        if (this.sseState === "error") return;
+        this.sseState = "error";
+        this.notify();
+      };
+      es.onmessage = (msg) => {
+        let ev;
+        try {
+          ev = JSON.parse(msg.data);
+        } catch (error) {
+          this.reportError(tr("common.sourceLiveEvents"), error, { fallback: tr("common.liveEventUnparsable") });
+          return;
+        }
+        try {
+          if (ev.type === "snapshot") {
+            const hasInlineSwarms = Array.isArray(ev.swarms) && (ev.swarms.length === 0 || Array.isArray(ev.swarms[0]?.board));
+            if (hasInlineSwarms) {
+              this.swarms = mergeObjectiveSnapshot(this.swarms, ev.swarms);
+            }
+            const previous = this.bindings;
+            this.applySnapshot(ev);
+            const requests = [];
+            for (const [id, binding] of Object.entries(ev.bindings ?? {})) {
+              if (!previous[id] || previous[id].updatedAt === binding.updatedAt) continue;
+              const live = this.messagesByPair.get(`${id}:${binding.adapterId}`);
+              if (!live?.length) continue;
+              const swarm3 = binding.acpSessionId && this.swarms.some((d) => d.coordinatorSessionId === binding.acpSessionId);
+              if (swarm3 || !live.some((m) => m.role === "user")) requests.push(transcripts.load(this, id));
+            }
+            if (requests.length) {
+              const loading = Promise.all(requests).then(() => {
+                if (this.transcriptsLoading === loading) this.transcriptsLoading = null;
+              });
+              this.transcriptsLoading = loading;
+            }
+            if (!hasInlineSwarms) void this.refreshSwarms();
+            return;
+          }
+          if (ev.type === "capabilities_updated" && ev.adapterId && ev.capabilities) {
+            this.adapters = this.adapters.map(
+              (a) => a.id === ev.adapterId ? { ...a, capabilities: ev.capabilities } : a
+            );
+            this.scheduleNotify();
+            return;
+          }
+          if (handleQuotaSseEvent(ev, this)) return;
+          if (ev.type === "bindings_updated") {
+            this.applySnapshot({ bindings: ev.bindings || {} });
+            return;
+          }
+          if (handleRuntimeEvent(ev, this)) return;
+          if (ev.type === "ask_bound" && ev.requestKey && ev.sessionId) {
+            if (ev.view) this.mergeSessionView(ev.view);
+            this.clearBoundSession(ev.sessionId);
+            this.boundSessionByPair.set(ev.requestKey, ev.sessionId);
+            this.syncSessionDerived();
+            this.scheduleNotify();
+            return;
+          }
+          if (ev.type === "turn_event") {
+            this.appendTurnEvent(ev.sessionId, ev.event);
+            return;
+          }
+          if (ev.type === "swarm_inbox") {
+            this.inbox = ev.inbox ?? this.inbox;
+            this.scheduleNotify();
+            return;
+          }
+          if (typeof ev.type === "string" && ev.type.startsWith("swarm_")) {
+            if (!this.applySwarmEvent(ev)) void this.refreshSwarms();
+            return;
+          }
+          if (ev.type === "session_status" || ev.type === "session_closed" || ev.type === "session_spawned") {
+            if (ev.view && this.mergeSessionView(ev.view)) {
+              if (ev.type === "session_closed") {
+                releaseSession(this, ev.view.session.id);
+              }
+              this.syncSessionDerived();
+              this.scheduleNotify();
+              return;
+            }
+            if (ev.type === "session_spawned") {
+              void this.refreshState();
+              return;
+            }
+            const status = ev.type === "session_closed" ? "closed" : ev.status;
+            if (ev.type === "session_closed" && ev.sessionId) {
+              releaseSession(this, ev.sessionId);
+            }
+            if (this.patchSession(ev.sessionId, { status })) this.scheduleNotify();
+            else void this.refreshState();
+            return;
+          }
+          if (ev.type === "config_updated" && ev.settings) {
+            this.applySnapshot({ settings: ev.settings });
+            return;
+          }
+          if (ev.type === "session_merged" || ev.type === "config_updated") {
+            void this.refreshState();
+          }
+        } catch (error) {
+          this.reportError(tr("common.sourceLiveEvents"), error, { fallback: tr("common.liveEventFailed") });
+        }
+      };
+    }
+  };
+
+  // packages/dsh-plugin-agent-mesh/ui/src/store-notices.ts
+  var MAX_TOASTS = 5;
+  var toastSeq = 0;
+  function upsertToast(list, source, message, options = {}) {
+    const index = list.findIndex((toast) => toast.source === source && toast.message === message);
+    const previous = index >= 0 ? list[index] : null;
+    toastSeq += 1;
+    const entry = {
+      id: previous?.id ?? `toast-${toastSeq}`,
+      source,
+      message,
+      level: options.level ?? "error",
+      at: Date.now(),
+      count: (previous?.count ?? 0) + 1,
+      ...options.retry ? { retry: options.retry } : {}
+    };
+    const rest = index >= 0 ? list.filter((_, position) => position !== index) : list;
+    return [...rest, entry].slice(-MAX_TOASTS);
+  }
+  __name(upsertToast, "upsertToast");
+  var noticeSlice = {
+    showError(source, text, options) {
+      if (!text) {
+        this.clearErrors(source);
+        return;
+      }
+      this.toasts = upsertToast(this.toasts, source, text, options);
+      this.notify();
+    },
+    /** Plain-language failure: the server text is only kept when it maps to a known hint. */
+    reportError(source, error, options = {}) {
+      this.showError(source, describeError(error, options.fallback || tr("common.sourceFailed", { source })), options);
+    },
+    /** Swarm start failures are written for the user; the sanitised hint would hide the reason. */
+    reportServerError(source, error, options = {}) {
+      const lead = options.fallback || tr("common.sourceFailed", { source });
+      const raw = error instanceof Error ? error.message : String(error ?? "");
+      this.showError(source, raw ? tr("common.leadWithDetail", { lead, raw }) : lead, options);
+    },
+    clearErrors(source) {
+      const next = this.toasts.filter((toast) => toast.source !== source);
+      if (next.length === this.toasts.length) return;
+      this.toasts = next;
+      this.notify();
+    },
+    dismissToast(id) {
+      const next = this.toasts.filter((toast) => toast.id !== id);
+      if (next.length === this.toasts.length) return;
+      this.toasts = next;
+      this.notify();
+    },
+    /**
+     * Runs the failed operation again. The entry leaves the queue first: the operation reports its
+     * own failure, so a second failure comes back as a fresh entry and a success leaves nothing.
+     */
+    async retryToast(id) {
+      const toast = this.toasts.find((entry) => entry.id === id);
+      if (!toast?.retry) return;
+      this.dismissToast(id);
+      try {
+        await toast.retry();
+      } catch (error) {
+        this.reportError(toast.source, error, { retry: toast.retry, level: toast.level });
+      }
+    }
+  };
+
+  // packages/dsh-plugin-agent-mesh/ui/src/store.ts
+  var coreSlice = {
+    notify() {
+      for (const fn of this.listeners) {
+        try {
+          fn();
+        } catch (error) {
+          this.toasts = upsertToast(this.toasts, tr("common.sourceUiUpdate"), describeError(error, tr("common.uiUpdateFailed")));
+          console.error("[agent-mesh] store listener failed:", error);
+        }
+      }
+    },
+    /** Coalesces SSE-driven updates to animation-frame cadence (60fps) for smooth streaming. */
+    scheduleNotify() {
+      if (this.notifyRaf || this.notifyTimer) return;
+      if (typeof requestAnimationFrame === "function") {
+        this.notifyRaf = requestAnimationFrame(() => {
+          this.notifyRaf = null;
+          this.notify();
+        });
+        return;
+      }
+      this.notifyTimer = setTimeout(() => {
+        this.notifyTimer = null;
+        this.notify();
+      }, 16);
+    },
+    prewarmAgent(adapterId, cwd) {
+      if (!adapterId || this.settings?.interactiveWarmMode === "economy") return;
+      const effectiveCwd = cwd || this.settings?.defaultCwd || "";
+      if (!effectiveCwd) return;
+      const adapter = this.adapters.find((a) => a.id === adapterId);
+      if (adapter && (!adapter.found || !adapter.enabled)) return;
+      const key = `${adapterId}:${effectiveCwd}`;
+      const last = this.prewarmedAt.get(key) || 0;
+      if (Date.now() - last < 15e3) return;
+      this.prewarmedAt.set(key, Date.now());
+      void apiJson("/agent-mesh/api/prewarm", {
+        method: "POST",
+        body: JSON.stringify({ adapterId, cwd: effectiveCwd })
+      }).catch(() => {
+      });
+    },
+    /** Patches one session in place; false when the session is not in the current snapshot. */
+    patchSession(sessionId, patch) {
+      let hit = false;
+      this.sessions = this.sessions.map((view) => {
+        if (view.session?.id !== sessionId) return view;
+        hit = true;
+        return { ...view, session: { ...view.session, ...patch } };
+      });
+      return hit;
+    },
+    /** Replaces (or appends) one session view; the lifecycle events already carry it. */
+    mergeSessionView(view) {
+      if (!view?.session?.id) return false;
+      const index = this.sessions.findIndex((item) => item.session?.id === view.session.id);
+      if (index < 0) {
+        this.sessions = [...this.sessions, view];
+        return true;
+      }
+      const next = this.sessions.slice();
+      next[index] = view;
+      this.sessions = next;
+      return true;
+    },
+    /** The mesh session bound to a DSH session, preferring the adapter it currently targets. */
+    coordinatorDefault(dshSessionId) {
+      if (!dshSessionId) return "";
+      const target = this.targetBySession.get(dshSessionId);
+      if (target) {
+        const bound = this.boundSessionByPair.get(`${dshSessionId}:${target}`);
+        if (bound) return bound;
+      }
+      for (const [pair, sessionId] of this.boundSessionByPair.entries()) {
+        if (pair.startsWith(`${dshSessionId}:`)) return sessionId;
+      }
+      return "";
+    },
+    /** The newest prompt the user sent through Agent Mesh in this DSH session. */
+    lastUserPrompt(dshSessionId) {
+      if (!dshSessionId) return "";
+      const target = this.targetBySession.get(dshSessionId);
+      const pairs = [...this.messagesByPair.keys()].filter(
+        (pair) => pair.startsWith(`${dshSessionId}:`)
+      );
+      const preferred = target ? `${dshSessionId}:${target}` : "";
+      if (preferred && pairs.includes(preferred)) {
+        pairs.splice(pairs.indexOf(preferred), 1);
+        pairs.unshift(preferred);
+      }
+      for (const pair of pairs) {
+        const hit = (this.messagesByPair.get(pair) || []).filter((message) => message.role === "user" && message.text).pop();
+        if (hit) return hit.text;
+      }
+      return "";
+    },
+    subscribe(fn) {
+      this.listeners.add(fn);
+      this.retain();
+      return () => {
+        this.listeners.delete(fn);
+        this.release();
+      };
+    },
+    retain() {
+      this.refCount += 1;
+      if (this.refCount === 1) {
+        if (typeof EventSource !== "undefined") {
+          this.connectSse();
+        } else {
+          void this.refreshState();
+        }
+      }
+    },
+    release() {
+      this.refCount = Math.max(0, this.refCount - 1);
+      if (!this.refCount) cancelTranscriptReads();
+      if (this.refCount === 0 && this.es) {
+        this.es.close();
+        this.es = null;
+      }
+      if (this.refCount === 0 && this.notifyTimer) {
+        clearTimeout(this.notifyTimer);
+        this.notifyTimer = null;
+      }
+      if (this.refCount === 0 && this.notifyRaf && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(this.notifyRaf);
+        this.notifyRaf = null;
+      }
+    },
+    applySnapshot(data) {
+      if (data.startup) setStartup(this, data.startup);
+      if (Array.isArray(data.adapters)) this.adapters = data.adapters;
+      if (data.settings) {
+        if (this.settings?.interactiveWarmMode !== data.settings.interactiveWarmMode) this.prewarmedAt.clear();
+        this.settings = data.settings;
+      }
+      if (Array.isArray(data.sessions)) {
+        const live = new Set(data.sessions.filter((v) => v.session.status !== "closed").map((v) => v.session.id));
+        for (const { session } of this.sessions) {
+          if (session.status !== "closed" && !live.has(session.id)) releaseSession(this, session.id);
+        }
+        this.sessions = data.sessions;
+        this.sessionsLoaded = true;
+      }
+      if (Array.isArray(data.pendingApprovals)) this.pendingApprovals = data.pendingApprovals;
+      if (data.inbox) this.inbox = data.inbox;
+      if (Array.isArray(data.recovered)) this.recovered = data.recovered;
+      if (data.bindings) {
+        transcripts.prune(data.bindings);
+        this.bindings = data.bindings;
+        for (const id of [...this.targetBySession.keys()]) {
+          if (!this.bindings[id]) this.targetBySession.delete(id);
+        }
+        for (const [dshId, b] of Object.entries(this.bindings)) {
+          if (b.adapterId) this.targetBySession.set(dshId, b.adapterId);
+          const pair = `${dshId}:${b.adapterId}`;
+          if (b.acpSessionId && !this.boundSessionByPair.has(pair)) {
+            const live = this.sessions.find(
+              (v) => v.session?.id === b.acpSessionId && v.session.status !== "closed"
+            );
+            if (live) this.boundSessionByPair.set(pair, b.acpSessionId);
+          }
+          if (b.modelId && !this.selectedModelByPair.has(pair)) {
+            this.selectedModelByPair.set(pair, b.modelId);
+          }
+          if (b.reasoningEffort && !this.selectedEffortByPair.has(pair)) {
+            this.selectedEffortByPair.set(pair, b.reasoningEffort);
+          }
+          if (b.modeId && !this.selectedModeByPair.has(pair)) {
+            this.selectedModeByPair.set(pair, b.modeId);
+          }
+          if (b.permissionPolicy && !this.selectedPermissionByPair.has(pair)) {
+            this.selectedPermissionByPair.set(pair, b.permissionPolicy);
+          }
+        }
+      }
+      syncTakeover();
+      keepRowsVisible();
+      pruneDeadBindings();
+      this.syncSessionDerived();
+      this.notify();
+    },
+    syncSessionDerived() {
+      for (const view of this.sessions) {
+        const session = view.session;
+        if (!session || session.status === "closed") continue;
+        if (Array.isArray(session.availableCommands)) {
+          this.commandsBySession.set(session.id, session.availableCommands);
+        }
+        const pair = this.findPairByBoundSession(session.id);
+        if (!pair) continue;
+        if (session.usage) this.usageByPair.set(pair, session.usage);
+        if (Array.isArray(session.plan)) this.planByPair.set(pair, session.plan);
+      }
+    },
+    enqueue(pair, item) {
+      const list = this.queueByPair.get(pair) || [];
+      this.queueByPair.set(pair, [...list, item]);
+      this.notify();
+    },
+    dequeue(pair, id) {
+      const list = this.queueByPair.get(pair) || [];
+      this.queueByPair.set(pair, list.filter((item) => item.id !== id));
+      this.notify();
+    },
+    dismissNotice(pair, id) {
+      const list = this.noticesByPair.get(pair) || [];
+      this.noticesByPair.set(
+        pair,
+        list.filter((item) => item.id !== id)
+      );
+      this.notify();
+    },
+    bumpStats(pair, patch) {
+      const prev = this.statsByPair.get(pair) || { turns: 0, sentChars: 0, recvChars: 0, lastMs: 0 };
+      this.statsByPair.set(pair, { ...prev, ...patch });
+      this.notify();
+    },
+    async refreshState() {
+      try {
+        this.applySnapshot(await apiJson("/agent-mesh/api/state?lite=1"));
+        this.clearErrors(tr("common.sourceLoadState"));
+      } catch (error) {
+        this.reportError(tr("common.sourceLoadState"), error, { retry: /* @__PURE__ */ __name(() => this.refreshState(), "retry") });
+      }
+    },
+    /** Drops the server discovery cache, then re-reads state: a CLI installed a moment ago shows now. */
+    async rediscoverAdapters() {
+      const source = tr("settings.sourceRedetect");
+      try {
+        await apiJson("/agent-mesh/api/adapters/rediscover", { method: "POST" });
+        this.clearErrors(source);
+      } catch (error) {
+        this.reportError(source, error, { retry: /* @__PURE__ */ __name(() => this.rediscoverAdapters(), "retry") });
+        return;
+      }
+      await this.refreshState();
+    },
+    async refreshSkills(scope = "global", projectDir = "") {
+      try {
+        const params = new URLSearchParams({ scope });
+        if (projectDir) params.set("projectDir", projectDir);
+        this.skillsReport = await apiJson(
+          `/agent-mesh/api/skills/status?${params.toString()}`
+        );
+        this.notify();
+        this.clearErrors(tr("common.sourceLoadSkillState"));
+      } catch (error) {
+        this.reportError(tr("common.sourceLoadSkillState"), error, {
+          retry: /* @__PURE__ */ __name(() => this.refreshSkills(scope, projectDir), "retry")
+        });
+      }
+    },
+    async probeAdapter(adapterId, cwd = "") {
+      if (this.probingIds.has(adapterId)) return null;
+      this.probingIds.add(adapterId);
+      this.notify();
+      const source = tr("common.sourceProbe", { adapter: displayAdapterName(adapterId) });
+      try {
+        const report = await apiJson(
+          `/agent-mesh/api/adapters/${encodeURIComponent(adapterId)}/probe`,
+          {
+            method: "POST",
+            body: JSON.stringify(cwd ? { cwd } : {})
+          }
+        );
+        this.clearErrors(source);
+        await this.refreshState();
+        return report;
+      } catch (error) {
+        this.reportError(source, error, { retry: /* @__PURE__ */ __name(() => this.probeAdapter(adapterId, cwd), "retry") });
+        return null;
+      } finally {
+        this.probingIds.delete(adapterId);
+        this.notify();
+      }
+    },
+    ensureProbed(adapterId) {
+      if (!adapterId) return;
+      const adapter = this.adapters.find((a) => a.id === adapterId);
+      if (!adapter || !adapter.found || !adapter.enabled) return;
+      if (adapter.capabilities || this.autoProbedOnce.has(adapterId)) return;
+      this.autoProbedOnce.add(adapterId);
+      void this.probeAdapter(adapterId);
+    },
+    findPairByBoundSession(acpSessionId) {
+      for (const [pair, sid] of this.boundSessionByPair.entries()) {
+        if (sid === acpSessionId) return pair;
+      }
+      return null;
+    },
+    clearBoundSession(acpSessionId) {
+      if (!acpSessionId) return;
+      for (const [pair, sid] of [...this.boundSessionByPair.entries()]) {
+        if (sid === acpSessionId) this.boundSessionByPair.delete(pair);
+      }
+    },
+    findDshSessionByAcpSession(acpSessionId) {
+      if (!acpSessionId) return "";
+      for (const [dshId, binding] of Object.entries(this.bindings)) {
+        if (binding?.acpSessionId === acpSessionId) return dshId;
+      }
+      const pair = this.findPairByBoundSession(acpSessionId);
+      if (pair) {
+        const splitAt = pair.lastIndexOf(":");
+        if (splitAt > 0) return pair.slice(0, splitAt);
+      }
+      return "";
     },
     targetFor(sessionId) {
       return this.targetBySession.get(sessionId) || "dsh";
@@ -4252,13 +5710,13 @@ button.am-board-pill:hover{filter:brightness(.96)}
           if (!this.sessionsLoaded || view && view.session?.status !== "closed") {
             await closeAcpSessionSafe(acpId, {
               worktree: Boolean(view?.worktree) || binding?.workspaceMode === "worktree"
-            }).catch((error) => this.reportError(error, "关闭会话失败"));
+            }).catch((error) => this.reportError(tr("common.sourceCloseSession"), error));
           }
         }
         try {
           await deleteBinding(sessionId);
         } catch (error) {
-          this.reportError(error, "解除绑定失败");
+          this.reportError(tr("common.sourceUnbind"), error, { retry: /* @__PURE__ */ __name(() => deleteBinding(sessionId), "retry") });
         }
         if (this.sseState !== "open") await this.refreshState();
         return;
@@ -4277,12 +5735,83 @@ button.am-board-pill:hover{filter:brightness(.96)}
       if (this.sseState !== "open") await this.refreshState();
     }
   };
+  var store = {
+    adapters: [],
+    settings: null,
+    sessions: [],
+    pendingApprovals: [],
+    bindings: {},
+    targetBySession: /* @__PURE__ */ new Map(),
+    workspaceModeByKey: /* @__PURE__ */ new Map(),
+    boundSessionByPair: /* @__PURE__ */ new Map(),
+    messagesByPair: /* @__PURE__ */ new Map(),
+    selectedModelByPair: /* @__PURE__ */ new Map(),
+    selectedEffortByPair: /* @__PURE__ */ new Map(),
+    selectedModeByPair: /* @__PURE__ */ new Map(),
+    selectedPermissionByPair: /* @__PURE__ */ new Map(),
+    busyPairs: /* @__PURE__ */ new Set(),
+    diffByPair: /* @__PURE__ */ new Map(),
+    probingIds: /* @__PURE__ */ new Set(),
+    autoProbedOnce: /* @__PURE__ */ new Set(),
+    prewarmedAt: /* @__PURE__ */ new Map(),
+    nudgedIds: /* @__PURE__ */ new Set(),
+    seenInList: /* @__PURE__ */ new Set(),
+    recentlyCreatedDshIds: /* @__PURE__ */ new Map(),
+    closingSessionIds: /* @__PURE__ */ new Set(),
+    closingSwarmIds: /* @__PURE__ */ new Set(),
+    deletingBindingIds: /* @__PURE__ */ new Set(),
+    clearingBindingIds: /* @__PURE__ */ new Set(),
+    sessionsLoaded: false,
+    /**
+     * ACP session id -> commands (skills included). Keyed by session, not pair: an
+     * `available_commands_update` arrives right after `session/new`, before any DSH conversation
+     * is bound, so a pair-keyed store drops the frame and the `/` menu stays empty.
+     */
+    commandsBySession: /* @__PURE__ */ new Map(),
+    usageByPair: /* @__PURE__ */ new Map(),
+    tokenTotalsByPair: /* @__PURE__ */ new Map(),
+    planByPair: /* @__PURE__ */ new Map(),
+    noticesByPair: /* @__PURE__ */ new Map(),
+    queueByPair: /* @__PURE__ */ new Map(),
+    statsByPair: /* @__PURE__ */ new Map(),
+    splitSessionId: null,
+    rightPaneMode: "chat",
+    rightSwarmId: null,
+    rightSwarmTab: "graph",
+    rightInspectMember: null,
+    memberFocusBySession: /* @__PURE__ */ new Map(),
+    swarmDraftBySession: /* @__PURE__ */ new Map(),
+    composerDrafts: /* @__PURE__ */ new Map(),
+    heroAnchors: /* @__PURE__ */ new Map(),
+    sessionFeedBySessionId: /* @__PURE__ */ new Map(),
+    hydratedFeedSessions: /* @__PURE__ */ new Set(),
+    memberVersionSelection: /* @__PURE__ */ new Map(),
+    memberVersionTranscripts: /* @__PURE__ */ new Map(),
+    memberVersionLoading: /* @__PURE__ */ new Set(),
+    memberVersionErrors: /* @__PURE__ */ new Map(),
+    transcriptsLoaded: false,
+    transcriptsLoading: null,
+    swarms: [],
+    inbox: null,
+    recovered: [],
+    swarmWarnings: /* @__PURE__ */ new Map(),
+    activityBySession: /* @__PURE__ */ new Map(),
+    listeners: /* @__PURE__ */ new Set(),
+    refCount: 0,
+    es: null,
+    toasts: [],
+    sseState: "connecting",
+    notifyTimer: null,
+    notifyRaf: null,
+    ...coreSlice,
+    ...noticeSlice,
+    ...transcriptSlice,
+    ...swarmSlice,
+    ...swarmViewSlice,
+    ...sseSlice
+  };
   bindSkillCatalogNotifier(() => store.notify());
   bindQuotaStore(store);
-  function finishStream(rows) {
-    return rows.map((row2) => row2.streaming ? { ...row2, streaming: false } : row2);
-  }
-  __name(finishStream, "finishStream");
   function shallowEqual(a, b) {
     if (Object.is(a, b)) return true;
     if (Array.isArray(a) && Array.isArray(b)) {
@@ -4360,6 +5889,1006 @@ button.am-board-pill:hover{filter:brightness(.96)}
     selection.addRange(range);
   }
   __name(focusEditorAtEnd, "focusEditorAtEnd");
+
+  // packages/dsh-plugin-agent-mesh/ui/src/theme.ts
+  var STATUS_TONES = {
+    idle: "ok",
+    running: "warn",
+    error: "err",
+    closed: "muted",
+    active: "ok",
+    needs_attention: "warn",
+    stopped: "muted",
+    ready: "ok",
+    disabled: "warn",
+    missing: "warn",
+    paused: "warn",
+    spawning: "warn",
+    queued: "warn",
+    working: "warn",
+    waiting: "muted",
+    proposed: "muted",
+    failed: "err",
+    killed: "muted"
+  };
+  var STATUS_LABELS = {
+    get idle() {
+      return tr("common.statusIdle");
+    },
+    get running() {
+      return tr("common.statusRunning");
+    },
+    get error() {
+      return tr("common.statusError");
+    },
+    get closed() {
+      return tr("common.statusClosed");
+    },
+    get active() {
+      return tr("common.statusActive");
+    },
+    get needs_attention() {
+      return tr("common.statusNeedsAttention");
+    },
+    get stopped() {
+      return tr("common.statusStopped");
+    },
+    get ready() {
+      return tr("common.statusReady");
+    },
+    get disabled() {
+      return tr("common.statusDisabled");
+    },
+    get missing() {
+      return tr("common.statusMissing");
+    },
+    get paused() {
+      return tr("common.statusPaused");
+    },
+    get spawning() {
+      return tr("common.statusSpawning");
+    },
+    get queued() {
+      return tr("common.statusQueued");
+    },
+    get working() {
+      return tr("common.statusWorking");
+    },
+    get waiting() {
+      return tr("common.statusWaiting");
+    },
+    get proposed() {
+      return tr("common.statusProposed");
+    },
+    get failed() {
+      return tr("common.statusFailed");
+    },
+    get killed() {
+      return tr("common.statusKilled");
+    }
+  };
+  function sseDownText() {
+    return tr("common.sseDownLong");
+  }
+  __name(sseDownText, "sseDownText");
+  var RIGHT_TAB_ID = "agent-mesh-chat";
+  var BOARD_PANEL_KEY = "agent-mesh";
+  var MODE_LABELS = {
+    get default() {
+      return tr("common.modeDefault");
+    },
+    get auto() {
+      return tr("common.modeAuto");
+    },
+    get plan() {
+      return tr("common.modePlan");
+    },
+    get "accept-edits"() {
+      return tr("common.modeAcceptEdits");
+    },
+    get acceptedits() {
+      return tr("common.modeAcceptEdits");
+    },
+    get dontask() {
+      return tr("common.modeDontAsk");
+    },
+    get yolo() {
+      return tr("common.modeFullAccess");
+    },
+    get bypass() {
+      return tr("common.modeFullAccess");
+    },
+    get "bypass-permissions"() {
+      return tr("common.modeFullAccess");
+    },
+    get bypasspermissions() {
+      return tr("common.modeFullAccess");
+    },
+    get "full-access"() {
+      return tr("common.modeFullAccess");
+    },
+    get full_access() {
+      return tr("common.modeFullAccess");
+    },
+    get "read-only"() {
+      return tr("common.modeReadOnly");
+    },
+    get readonly() {
+      return tr("common.modeReadOnly");
+    },
+    get architect() {
+      return tr("common.modeArchitect");
+    },
+    get ask() {
+      return tr("common.modeAsk");
+    }
+  };
+  var PERMISSION_POLICY_OPTIONS = [
+    {
+      id: "auto_allow",
+      get label() {
+        return tr("common.modeFullAccess");
+      },
+      get shortLabel() {
+        return tr("common.policyAutoAllowShort");
+      },
+      get desc() {
+        return tr("common.policyAutoAllowDesc");
+      }
+    },
+    {
+      id: "ask_user",
+      get label() {
+        return tr("common.policyAskUser");
+      },
+      get shortLabel() {
+        return tr("common.modeAsk");
+      },
+      get desc() {
+        return tr("common.policyAskUserDesc");
+      }
+    },
+    {
+      id: "read_only",
+      get label() {
+        return tr("common.policyReadOnly");
+      },
+      get shortLabel() {
+        return tr("common.policyReadOnlyShort");
+      },
+      get desc() {
+        return tr("common.policyReadOnlyDesc");
+      }
+    },
+    {
+      id: "deny_all",
+      get label() {
+        return tr("common.policyDenyAll");
+      },
+      get shortLabel() {
+        return tr("common.policyDenyAll");
+      },
+      get desc() {
+        return tr("common.policyDenyAllDesc");
+      }
+    }
+  ];
+  var EFFORT_LABELS = {
+    get off() {
+      return tr("common.effortOff");
+    },
+    get none() {
+      return tr("common.effortOff");
+    },
+    get minimal() {
+      return tr("common.effortMinimal");
+    },
+    get low() {
+      return tr("common.effortLow");
+    },
+    get medium() {
+      return tr("common.effortMedium");
+    },
+    get high() {
+      return tr("common.effortHigh");
+    },
+    get max() {
+      return tr("common.effortMax");
+    },
+    get xhigh() {
+      return tr("common.effortXhigh");
+    }
+  };
+  function cssTemplate() {
+    const CSS = `
+:root,.am-root{--am-radius-xs:6px;--am-radius-sm:8px;--am-radius-md:12px;--am-radius-lg:16px;--am-radius-pill:999px;--am-space-1:4px;--am-space-2:6px;--am-space-3:8px;--am-space-4:10px;--am-space-5:12px;--am-space-6:16px;--am-space-7:20px}
+body,.am-root{--am-font-base:var(--dsh-content-font-size,14px);--am-font-delta:calc(var(--am-font-base) - 14px);--am-code-base:var(--dsh-code-font-size,11px);--am-code-delta:calc(var(--am-code-base) - 11px);--am-font-code:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,Consolas,monospace);--am-text-2xs:clamp(9px,calc(10px + var(--am-font-delta) * 0.5),14px);--am-text-xs:clamp(10px,calc(11px + var(--am-font-delta) * 0.75),17px);--am-text-sm:clamp(10px,calc(12px + var(--am-font-delta)),20px);--am-text-md:var(--dsh-content-font-size-secondary,clamp(10px,calc(13px + var(--am-font-delta)),20px));--am-text-lg:var(--am-font-base);--am-text-xl:calc(16px + var(--am-font-delta));--am-text-code:calc(12px + var(--am-code-delta));--am-text-code-block:var(--am-code-base)}
+.am-root{font-family:var(--dsw-font-family-sans,inherit);color:var(--dsw-alias-label-primary,#111827)}
+body .am-root{font-family:var(--dsw-font-family,var(--dsw-font-family-sans,inherit))}
+body{
+  --am-fill-subtle:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.14));
+  --am-fill-strong:var(--dsw-alias-interactive-bg-active,rgba(128,128,128,.2));
+  --am-accent:var(--dsw-alias-state-business-primary,#4d6bfe);
+  --am-accent-tint:var(--dsw-alias-state-business-tertiary,rgba(77,107,254,.12));
+  --am-ok:#15803d;
+  --am-ok-dot:var(--dsw-alias-state-success-primary,#22c55e);
+  --am-ok-tint:var(--dsw-alias-state-success-tertiary,rgba(34,197,94,.12));
+  --am-warn:#b45309;
+  --am-warn-dot:var(--dsw-alias-state-warn-primary,#f59e0b);
+  --am-warn-tint:var(--dsw-alias-state-warn-tertiary,rgba(245,158,11,.12));
+  --am-danger:var(--dsw-alias-state-error-primary,#dc2626);
+  --am-danger-dot:var(--dsw-alias-state-error-secondary,#ef4444);
+  --am-danger-tint:color-mix(in srgb,var(--am-danger) 12%,transparent);
+  --am-shadow-float:0 8px 28px var(--dsw-alias-bg-mask-2,rgba(0,0,0,.12));
+}
+body[data-ds-dark-theme]{
+  --am-ok:var(--dsw-static-green-400,#4ed17e);
+  --am-warn:var(--dsw-static-amber-400,#f7ad31);
+  --am-danger:var(--dsw-alias-state-error-primary,#f25a5a);
+}
+.am-root button,.am-root select,.am-root textarea,.am-root input,.am-inline-tools,.am-inline-tools button,.am-menu,.am-menu button,.am-cfg-card,.am-cfg-card button{font-family:inherit}
+.am-inline-tools{display:inline-flex;align-items:center;gap:2px;font-family:var(--dsw-font-family,var(--dsw-font-family-sans,inherit))}
+.am-logo{display:block;flex:none}
+.am-logo-fallback{display:inline-flex;align-items:center;justify-content:center;border-radius:var(--am-radius-pill);background:var(--am-fill-subtle);color:var(--dsw-alias-label-secondary,#4b5563);font-weight:600;flex:none}
+
+/* takeover: one transcript + one composer, replacing the resident composer */
+.am-mesh{box-sizing:border-box;display:flex;flex-direction:column;gap:var(--am-space-4);width:min(calc(var(--dsh-chat-content-width,720px) + 32px),calc(100% - 16px));margin:0 auto;height:calc(var(--dsh-conversation-viewport-height,70vh) - 20px);min-height:320px}
+/* The composer takeover is a whole conversation, not a composer card. Fill the
+   host scrollport from the top and scroll only the transcript; otherwise the
+   sticky composer seat keeps its content height, docks at the bottom, and
+   leaves the first message halfway down the column. The hero (blank) card is
+   excluded so picking an Agent still lands exactly on the resident composer.
+   DSH renders [data-slot="conversation.session"] with an inline
+   style="display: contents", so !important is required to take its
+   .viewArea (flex: 1 0 auto) out of the flex column; without it, the empty
+   native viewArea steals half the vertical space above the takeover. */
+[data-conversation-content] [data-conversation-scroll]:has(> [data-composer-seat] .am-mesh:not(.am-mesh-blank):not(.am-mesh-pane)){justify-content:flex-start;overflow-y:hidden}
+[data-conversation-content] [data-conversation-scroll] > [data-composer-seat]:has(.am-mesh:not(.am-mesh-blank):not(.am-mesh-pane)){position:relative;bottom:auto;flex:1 1 auto;min-height:0;margin-top:0;background:none}
+[data-conversation-content] [data-conversation-scroll] > [data-composer-seat]:has(.am-mesh:not(.am-mesh-blank):not(.am-mesh-pane)) .am-mesh:not(.am-mesh-blank):not(.am-mesh-pane){flex:1 1 auto;height:auto;min-height:0;margin-top:0;padding-top:12px;padding-bottom:0}
+.am-mesh-focus > .am-empty-card{margin:auto 0}
+.am-focus-empty{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;justify-content:center}
+[data-conversation-content]:has(.am-mesh:not(.am-mesh-blank):not(.am-mesh-pane)) [data-slot="conversation.session"]{display:none !important}
+ /* A blank conversation is the composer alone, so switching Agent never moves the box. */
+ .am-mesh-blank{height:auto;min-height:0;gap:0;width:min(var(--dsh-composer-card-max-width,912px),100%)}
+ .am-mesh-blank > *:not(.am-composer){display:none}
+   /* The host hides its own composer bar behind data-chain-overlay-fallback while a takeover is
+      elected. A blank conversation keeps that hero chrome (logo, workspace row, plugin options)
+      and drops only the input card, so the takeover composer sits exactly where the card was.
+      The bar stays mounted (it keeps the draft), merely hidden; the stack keeps its 32px foot
+      padding, so the card is pulled back by the 24px the missing bar left behind. */
+  [data-conversation-content]:has(.am-mesh-blank) [data-chain-overlay-fallback="conversation.composer"]{display:contents !important}
+  [data-conversation-content]:has(.am-mesh-blank) [data-slot="conversation.composer.bar"]{display:none !important}
+  [data-conversation-content][data-content-phase="hero"]:has(.am-mesh-blank) .am-mesh-blank{margin-top:-24px;padding-bottom:32px;width:min(calc(var(--dsh-composer-card-max-width,912px) + 2 * var(--dsh-composer-side-clearance,8px)),100%)}
+.am-mesh-head{display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-4);padding:0 var(--am-space-1);min-height:26px}
+.am-mesh-id{display:inline-flex;align-items:center;gap:7px;min-width:0;font-size:var(--am-text-sm);font-weight:600;color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-mesh-id .am-dim{font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* left main conversation focused on one swarm member */
+.am-focus-bar{display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-4);flex-wrap:wrap;padding:8px 11px;border-radius:var(--am-radius-md);border:0.5px solid color-mix(in srgb,var(--am-accent) 38%,transparent);background:var(--am-accent-tint);font-size:var(--am-text-sm);color:var(--dsw-alias-label-primary,#111827);flex:none}
+.am-focus-main{display:flex;align-items:center;gap:var(--am-space-3);min-width:0;flex:1 1 220px}
+.am-focus-face{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;flex:none;border-radius:var(--am-radius-pill);background:var(--dsw-alias-bg-base,#fff);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));overflow:hidden}
+.am-focus-text{display:flex;flex-direction:column;gap:2px;min-width:0}
+.am-focus-title{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:600;min-width:0}
+.am-focus-meta{font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-focus-composer{flex:none;margin-top:auto}
+.am-focus-composer-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 14px 5px;border-bottom:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16));min-width:0}
+.am-focus-composer-route{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto;overflow:hidden}
+.am-focus-input{min-height:44px;font-family:inherit}
+.am-focus-input:disabled{opacity:.65;cursor:not-allowed}
+.am-focus-bar-left{min-width:0;flex:1 1 auto}
+.am-focus-route-pill{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px 0 6px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-xs);font-weight:500;white-space:nowrap;flex:none}
+.am-focus-route-pill[data-gate="blocked"]{border-color:color-mix(in srgb,var(--am-danger) 45%,transparent);color:var(--am-danger)}
+.am-focus-feedback{font-size:var(--am-text-xs);line-height:1.4;color:var(--dsw-alias-label-tertiary,#6b7280);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.am-focus-feedback[data-gate="queued"]{color:var(--am-accent)}
+.am-focus-feedback[data-gate="blocked"]{color:var(--am-danger)}
+.am-skill-project-bar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+.am-skill-project-bar .am-select,.am-skill-project-bar .am-input{flex:1 1 220px;min-width:180px}
+.am-skill-sync-card{display:flex;flex-direction:column;gap:10px;min-width:0;padding:12px 14px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));border-radius:var(--am-radius-md);background:var(--dsw-alias-bg-layer-1,transparent)}
+.am-skill-sync-strip{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+.am-skill-sync-pill{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.26));background:var(--am-fill-subtle);color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-xs);font-weight:500;white-space:nowrap}
+.am-skill-sync-pill[data-tone="ok"]{color:var(--am-ok);background:var(--am-ok-tint);border-color:color-mix(in srgb,var(--am-ok-dot) 32%,transparent)}
+.am-skill-sync-pill[data-tone="warn"]{color:var(--am-warn);background:var(--am-warn-tint);border-color:color-mix(in srgb,var(--am-warn) 35%,transparent)}
+.am-skill-sync-pill[data-tone="err"]{color:var(--am-danger);background:var(--am-danger-tint);border-color:color-mix(in srgb,var(--am-danger) 35%,transparent)}
+.am-skill-sync-alerts{display:flex;flex-direction:column;gap:3px;padding:7px 10px;border-radius:var(--am-radius-sm);border:0.5px solid color-mix(in srgb,var(--am-warn) 38%,transparent);background:var(--am-warn-tint);font-size:var(--am-text-xs);color:var(--am-warn);min-width:0}
+.am-skill-sync-entry{white-space:nowrap}
+.am-skill-sync-entry[data-state="conflict"]{color:var(--am-danger);font-weight:600}
+.am-skill-sync-entry[data-state="missing"],.am-skill-sync-entry[data-state="dangling"]{color:var(--am-warn);font-weight:500}
+.am-skill-sync-entry[data-state="redundant"]{color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-skill-agent-tabs{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
+.am-skill-agent-tab{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 11px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-sm);font-weight:500;cursor:pointer;white-space:nowrap;transition:background .12s,border-color .12s,color .12s}
+.am-skill-agent-tab:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08));color:var(--dsw-alias-label-primary,#111827)}
+.am-skill-agent-tab[data-active="true"]{background:var(--am-accent-tint);border-color:color-mix(in srgb,var(--am-accent) 45%,transparent);color:var(--dsw-alias-label-primary,#111827);font-weight:600}
+.am-skill-count{font-size:var(--am-text-xs);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary,#6b7280);padding:0 5px;border-radius:var(--am-radius-pill);background:var(--am-fill-subtle)}
+.am-skill-agent-tab[data-active="true"] .am-skill-count{background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#111827)}
+.am-skill-panel{display:flex;flex-direction:column;gap:12px;min-width:0;overflow:hidden;padding:12px 14px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));border-radius:var(--am-radius-md);background:var(--dsw-alias-bg-elevated,rgba(127,127,127,.03))}
+.am-skill-panel-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;min-width:0}
+.am-skill-panel-id{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;flex:1 1 260px}
+.am-skill-search-wrap{display:inline-flex;align-items:center;gap:6px;flex:0 1 280px;min-width:180px}
+.am-skill-search{width:100%;min-width:0}
+.am-skill-cat-bar{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
+.am-skill-cat-pill{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.26));background:transparent;color:var(--dsw-alias-label-tertiary,#6b7280);font-size:var(--am-text-xs);font-weight:500;cursor:pointer;white-space:nowrap}
+.am-skill-cat-pill:hover{background:var(--am-fill-subtle);color:var(--dsw-alias-label-primary,#111827)}
+.am-skill-cat-pill[data-active="true"]{background:var(--dsw-alias-label-primary,#111827);border-color:transparent;color:var(--dsw-alias-bg-base,#fff)}
+.am-skill-groups{display:flex;flex-direction:column;gap:14px;min-width:0}
+.am-skill-group{display:flex;flex-direction:column;gap:6px;min-width:0}
+.am-skill-group-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;min-width:0;padding:0 2px}
+.am-skill-group-title{font-size:var(--am-text-sm);font-weight:600;color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-skill-group-hint{font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-skill-list{width:100%;min-width:0;border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));border-radius:var(--am-radius-sm);overflow:hidden;background:var(--dsw-alias-bg-base,transparent)}
+.am-skill-row{display:flex;align-items:center;gap:10px;min-width:0;padding:7px 10px;border-top:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.14))}
+.am-skill-row:first-child{border-top:0}
+.am-skill-row:hover{background:var(--am-fill-subtle)}
+.am-skill-name{font-family:var(--am-font-code);font-size:var(--am-text-sm);font-weight:500;color:var(--dsw-alias-label-primary,#111827);flex:0 1 260px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-skill-ns{color:var(--dsw-alias-label-tertiary,#6b7280);font-weight:400}
+.am-skill-desc{font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563);flex:1 1 240px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-skill-meta{display:inline-flex;align-items:center;gap:6px;flex:none}
+/* folded system prompt wrappers: compact summary by default, original text on demand */
+.am-sys-wrap{display:flex;flex-direction:column;margin:6px 0;border-radius:var(--am-radius-md);border:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.34));background:var(--am-fill-subtle);overflow:hidden}
+.am-sys-wrap-head{display:flex;align-items:center;min-width:0}
+.am-sys-wrap-toggle{display:flex;align-items:center;gap:6px;width:100%;min-width:0;padding:6px 10px;border:0;background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-family:inherit;font-size:var(--am-text-xs);line-height:1.4;text-align:left;cursor:pointer}
+.am-sys-wrap-toggle:hover{background:var(--am-fill-strong)}
+.am-sys-wrap-caret{flex:none}
+.am-sys-wrap-title{font-weight:600;white-space:nowrap}
+.am-sys-wrap-meta{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary,#6b7280);font-weight:400}
+.am-sys-wrap-action{margin-left:auto;flex:none;text-decoration:underline}
+.am-sys-wrap-raw{margin:0;padding:8px 10px 10px;max-height:240px;overflow:auto;white-space:pre-wrap;word-break:break-word;border-top:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.3));color:var(--dsw-alias-label-secondary,#4b5563);font-family:var(--am-font-code);font-size:var(--am-text-code-block);line-height:1.5}
+.am-sys-wrap-text{white-space:pre-wrap}
+.am-mesh-body{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;overscroll-behavior:contain;display:flex;flex-direction:column;gap:var(--am-space-7);padding:4px 6px 10px;scrollbar-width:thin;scrollbar-color:var(--dsw-alias-border-l2,rgba(128,128,128,.26)) transparent}
+.am-mesh-body::-webkit-scrollbar{width:8px;height:8px}
+.am-mesh-body::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:content-box;border-radius:var(--am-radius-pill);background-color:var(--dsw-alias-border-l2,rgba(128,128,128,.26))}
+.am-mesh-body::-webkit-scrollbar-thumb:hover{background-color:var(--dsw-alias-label-tertiary,rgba(128,128,128,.42))}
+.am-empty-state{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--am-space-3);margin:auto;padding:36px 20px;text-align:center;animation:am-fade-in .3s ease-out}
+.am-empty-face{display:inline-flex;align-items:center;justify-content:center;width:56px;height:56px;margin-bottom:2px;border-radius:var(--am-radius-pill);background:var(--am-fill-subtle)}
+.am-empty-title{font-size:var(--am-text-lg);font-weight:600;color:var(--dsw-alias-label-primary,#111827)}
+.am-empty-hint{max-width:340px;font-size:var(--am-text-sm);line-height:1.6;color:var(--dsw-alias-label-tertiary,#6b7280)}
+
+.am-msg{font-size:var(--am-text-lg);line-height:1.65;word-break:break-word}
+.am-msg.user{position:relative;align-self:flex-end;max-width:min(76%,560px);padding:9px 14px;border-radius:16px 16px 5px 16px;background:rgba(128,128,128,.14);background:var(--am-fill-subtle);color:var(--dsw-alias-label-primary,#111827);white-space:pre-wrap;transition:background .16s ease}
+.am-msg.user:hover{background:rgba(128,128,128,.22);background:color-mix(in srgb,var(--dsw-alias-label-primary,#111827) 10%,transparent)}
+.am-msg-actions{display:flex;justify-content:flex-end;gap:4px;margin-top:4px;opacity:0;transition:opacity .12s}
+.am-msg.user:hover .am-msg-actions,.am-msg.user:focus-within .am-msg-actions{opacity:1}
+.am-msg-action-btn{border:0;background:transparent;padding:1px 6px;border-radius:var(--am-radius-xs);color:var(--dsw-alias-label-tertiary,#6b7280);font-family:inherit;font-size:var(--am-text-2xs);font-weight:500;cursor:pointer}
+.am-msg-action-btn:hover{background:var(--am-fill-strong);color:var(--dsw-alias-label-primary,#111827)}
+.am-msg.assistant{position:relative;max-width:100%;color:var(--dsw-alias-label-primary,#111827);display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:var(--am-space-4);align-items:start}
+.am-msg.error{font-size:var(--am-text-sm);color:var(--am-danger);padding:2px 4px}
+.am-md p{margin:0 0 9px}
+.am-md p:last-child{margin-bottom:0}
+.am-md h1,.am-md h2,.am-md h3,.am-md h4,.am-md h5,.am-md h6{margin:12px 0 6px;font-weight:600;line-height:1.35}
+.am-md h1{font-size:1.25em}
+.am-md h2{font-size:1.12em}
+.am-md h3{font-size:1.04em}
+.am-md h1:first-child,.am-md h2:first-child,.am-md h3:first-child{margin-top:0}
+.am-md hr{margin:10px 0;border:0;border-top:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28))}
+.am-md ul,.am-md ol{margin:0 0 9px;padding-left:20px}
+.am-md ul:last-child,.am-md ol:last-child{margin-bottom:0}
+.am-md li{margin:2px 0}
+.am-md blockquote{margin:0 0 9px;padding:2px 0 2px 10px;border-left:2px solid var(--dsw-alias-border-l2,rgba(128,128,128,.35));color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-md strong{font-weight:600}
+.am-md code{padding:1px 5px;border-radius:var(--am-radius-xs);background:var(--am-fill-subtle);font-family:var(--am-font-code);font-size:var(--am-text-code);line-height:1.45}
+.am-md pre{margin:0;padding:var(--am-space-4) var(--am-space-5);border-radius:var(--am-radius-md);background:var(--am-fill-subtle);overflow:auto}
+.am-md pre code{padding:0;background:transparent;font-family:var(--am-font-code);font-size:var(--am-text-code-block);line-height:1.55}
+.am-md a{color:inherit;text-decoration:underline}
+.am-md-host{min-width:0;overflow-wrap:anywhere;white-space:normal}
+.am-msg.assistant .am-md-host{overflow-wrap:anywhere}
+.am-think{font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-think-toggle{border:0;background:transparent;padding:0;color:inherit;font-weight:500;font-size:var(--am-text-sm);cursor:pointer;display:inline-flex;align-items:center;gap:var(--am-space-1)}
+.am-think-body{margin-top:4px;padding:var(--am-space-2) var(--am-space-4);border-left:1.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));white-space:pre-wrap;font-size:var(--am-text-sm)}
+.am-tool{display:flex;align-items:center;flex-wrap:wrap;gap:var(--am-space-2);font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);font-family:var(--am-font-code);padding:1px 2px}
+.am-tool[data-status="failed"],.am-tool[data-status="error"]{color:var(--am-danger)}
+
+.am-composer,.am-composer *,.am-status-row{box-sizing:border-box}
+.am-page,.am-page *,.am-board,.am-board *{box-sizing:border-box}
+.am-composer{position:relative;container-type:inline-size;container-name:am-composer;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));border-radius:28px;background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.04));padding:8px 0 0;display:flex;flex-direction:column;gap:12px;box-shadow:0 2px 12px rgba(0,0,0,.04)}
+.am-composer > .am-attach-row,.am-composer > .am-queue,.am-composer > .am-error-inline{padding:0 14px}
+.am-textarea{width:100%;border:0;background:transparent;color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-lg);line-height:calc(24px + var(--am-font-delta,0px));resize:none;outline:none;min-height:36px;max-height:var(--dsh-composer-text-max-height,336px);padding:4px 14px 0;overflow-y:auto}
+.am-bar{display:flex;align-items:center;gap:var(--am-space-3);flex-wrap:nowrap;padding:0 var(--am-space-5) var(--am-space-3);min-height:42px}
+.am-bar > .am-ctrl-group{flex-wrap:nowrap;min-width:0;flex:1 1 0}
+.am-bar > .am-ctrl-group:last-child{flex:none;margin-left:auto}
+[data-role="model-switch"]{min-width:0;flex:0 1 auto}
+[data-role="model-trigger"]{min-width:0;max-width:100%;overflow:hidden}
+.am-model-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-status-row{display:flex;align-items:center;justify-content:center;gap:var(--am-space-5);min-height:24px;padding:0 var(--am-space-6) var(--am-space-1);margin-top:-4px}
+.am-ctrl-group{display:flex;align-items:center;flex-wrap:wrap;gap:var(--am-space-1)}
+.am-ghost-select{height:26px;max-width:144px;min-width:0;flex:0 1 auto;padding:0 var(--am-space-2);border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-weight:500;font-size:var(--am-text-sm);cursor:pointer;outline:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-ghost-select:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08));color:var(--dsw-alias-label-primary,#111827)}
+.am-ghost-input{height:26px;width:150px;flex:0 1 auto;padding:0 var(--am-space-2);border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-sm);outline:none}
+.am-ghost-input::placeholder{color:var(--dsw-alias-label-tertiary,#9ca3af)}
+.am-send-circle{width:32px;height:32px;border-radius:var(--am-radius-pill);corner-shape:round;border:0;background:var(--dsw-alias-button-info-fill,#4d6bfe);color:var(--dsw-alias-label-on-color,#fff);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none;transition:background-color 100ms ease}
+.am-send-circle:hover:not(:disabled){background:var(--dsw-alias-button-info-hover,#3b5bfc)}
+.am-send-circle:disabled{opacity:.4;cursor:default}
+.am-send-circle[data-sending="true"]:disabled{opacity:1;cursor:progress}
+.am-send-spinner{animation:am-spin 800ms linear infinite}
+
+.am-btn{height:28px;padding:0 11px;border-radius:var(--am-radius-sm);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:transparent;color:var(--dsw-alias-label-primary,#111827);font-family:inherit;font-weight:500;font-size:var(--am-text-sm);line-height:1;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;flex:none}
+.am-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08))}
+.am-btn:disabled{opacity:.45;cursor:not-allowed}
+.am-btn[data-on="true"]{background:var(--am-fill-strong);border-color:var(--dsw-alias-label-secondary,#4b5563);color:var(--dsw-alias-label-primary,#111827)}
+.am-btn.primary{background:var(--dsw-alias-label-primary,#111827);border-color:transparent;color:var(--dsw-alias-bg-base,#ffffff)}
+.am-btn.primary:hover:not(:disabled){opacity:.88;background:var(--dsw-alias-label-primary,#111827)}
+.am-btn.tiny{height:24px;padding:0 var(--am-space-3);font-size:var(--am-text-sm);border-radius:var(--am-radius-xs)}
+.am-btn.danger{color:var(--am-danger);border-color:color-mix(in srgb,var(--am-danger) 35%,transparent)}
+.am-tool-btn{height:26px;padding:0 8px;border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-family:inherit;font-weight:500;font-size:var(--am-text-sm);line-height:1;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;flex:none;transition:background .12s,color .12s}
+.am-tool-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08));color:var(--dsw-alias-label-primary,#111827)}
+.am-tool-btn[data-on="true"]{background:var(--am-fill-strong);color:var(--dsw-alias-label-primary,#111827)}
+.am-tool-btn:disabled{opacity:.45;cursor:not-allowed}
+.am-tool-btn.icon-only{width:26px;padding:0;justify-content:center}
+.am-cfg-trigger-effort{color:var(--dsw-alias-label-tertiary,#6b7280);font-weight:400}
+.am-cfg-card{position:absolute;left:0;bottom:calc(100% + 8px);z-index:42;min-width:252px;width:max-content;max-width:320px;padding:6px;border-radius:14px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));background:var(--dsw-alias-bg-base,#fff);box-shadow:0 10px 30px rgba(0,0,0,.14);display:flex;flex-direction:column;gap:2px}
+.am-cfg-card[data-open="down"]{bottom:auto;top:calc(100% + 8px)}
+.am-cfg-row{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;min-height:36px;padding:6px 10px;border:0;border-radius:10px;background:transparent;color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-md);font-weight:500;cursor:pointer;text-align:left;white-space:nowrap}
+.am-cfg-row:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08))}
+.am-cfg-val{display:inline-flex;align-items:center;gap:5px;color:var(--dsw-alias-label-tertiary,#6b7280);font-weight:400;font-size:var(--am-text-sm);max-width:168px;overflow:hidden;text-overflow:ellipsis}
+.am-cfg-subhead{display:flex;align-items:center;gap:6px;padding:3px 4px 6px;border-bottom:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16));margin-bottom:2px;font-size:var(--am-text-sm);font-weight:600;color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-cfg-back{display:inline-flex;align-items:center;gap:3px;border:0;background:transparent;padding:2px 6px;border-radius:var(--am-radius-xs);color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-sm);cursor:pointer}
+.am-cfg-back:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08));color:var(--dsw-alias-label-primary,#111827)}
+.am-cfg-list{display:flex;flex-direction:column;gap:1px;max-height:240px;overflow-y:auto}
+.am-cfg-group{padding:6px 10px 2px;font-size:var(--am-text-xs);font-weight:600;color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-cfg-opt{display:flex;align-items:flex-start;gap:8px;width:100%;padding:7px 10px;border:0;border-radius:10px;background:transparent;color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-sm);cursor:pointer;text-align:left}
+.am-cfg-opt:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08))}
+.am-cfg-opt[data-active="true"]{background:var(--am-fill-strong)}
+.am-cfg-opt:disabled{opacity:.45;cursor:not-allowed}
+.am-cfg-opt:disabled:hover{background:transparent}
+.am-cfg-opt-icon{margin-top:2px;color:var(--dsw-alias-label-secondary,#4b5563);flex:none}
+.am-cfg-opt-body{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.am-cfg-opt-title{font-weight:500;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.am-cfg-opt-desc{font-size:var(--am-text-xs);font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280);line-height:1.35;white-space:normal}
+.am-dot{width:7px;height:7px;border-radius:var(--am-radius-pill);display:inline-block;flex:none;background:var(--dsw-alias-label-tertiary,#9ca3af)}
+.am-dot.ok{background:var(--am-ok-dot)}
+.am-dot.warn{background:var(--am-warn-dot)}
+.am-dot.err{background:var(--am-danger-dot)}
+.am-notice{font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-empty-card{width:100%;padding:28px 20px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));border-radius:var(--am-radius-md);background:var(--dsw-alias-bg-layer-1,transparent);text-align:center;font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-mono{font-family:var(--am-font-code);font-size:var(--am-text-code);color:var(--dsw-alias-label-tertiary,#6b7280);word-break:break-all;overflow-wrap:anywhere}
+
+/* single agent switcher (composer tool row) */
+.am-switch-wrap{position:relative;display:inline-flex;flex:none}
+.am-switch{height:26px;padding:0 var(--am-space-3);border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-family:inherit;font-weight:500;font-size:var(--am-text-sm);line-height:1;cursor:pointer;display:inline-flex;align-items:center;gap:var(--am-space-2);white-space:nowrap;flex:none}
+.am-switch:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08));color:var(--dsw-alias-label-primary,#111827)}
+.am-switch-caret{font-size:var(--am-text-xs);opacity:.6}
+.am-menu{position:absolute;left:0;bottom:calc(100% + 6px);z-index:40;min-width:200px;width:max-content;max-width:280px;padding:var(--am-space-2);border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,#fff);box-shadow:0 12px 32px rgba(0,0,0,.16);display:flex;flex-direction:column;gap:2px}
+.am-menu[data-open="down"]{bottom:auto;top:calc(100% + 6px)}
+.am-menu-item{display:flex;align-items:center;gap:var(--am-space-3);width:100%;height:34px;padding:0 10px;border:0;border-radius:var(--am-radius-sm);background:transparent;color:var(--dsw-alias-label-primary,#111827);font-weight:500;font-size:var(--am-text-sm);cursor:pointer;text-align:left;white-space:nowrap;transition:background .1s}
+.am-menu-item:hover{background:rgba(128,128,128,.11)}
+.am-menu-item[data-active="true"]{background:var(--am-accent-tint);box-shadow:inset 2px 0 0 var(--am-accent)}
+.am-menu-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-menu-check{margin-left:auto;font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563);flex:none}
+.am-menu-danger{color:var(--am-danger)}
+.am-menu-item .am-menu-hint{margin-left:auto;font-size:var(--am-text-xs);font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280);white-space:nowrap;flex:none}
+.am-pop-item .am-menu-hint{margin-left:auto;flex:1 1 auto;min-width:0;font-size:var(--am-text-xs);font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
+.am-pop-cmd-name{flex:0 0 auto;max-width:48%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:inherit;font-size:inherit;line-height:1.45;font-weight:400}
+.am-pop-cmd-arg{flex:none;white-space:nowrap;font-family:inherit;font-size:var(--am-text-sm);font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-pop-cmd-hint{flex:1 1 auto;min-width:0;font-size:var(--am-text-sm);line-height:1.4;font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.am-pop-mention-label{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-interject-btn{height:28px;padding:0 10px;border-radius:var(--am-radius-pill);border:0.5px solid color-mix(in srgb,var(--am-accent) 42%,transparent);background:var(--am-accent-tint);color:var(--am-accent);font-family:inherit;font-size:var(--am-text-xs);font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;flex:none;transition:background .12s,border-color .12s}
+.am-interject-btn:hover:not(:disabled){background:color-mix(in srgb,var(--am-accent) 18%,transparent);border-color:var(--am-accent)}
+.am-interject-btn:disabled{opacity:.45;cursor:not-allowed}
+.am-menu-sep{height:0.5px;margin:4px 2px;background:var(--dsw-alias-border-l1,rgba(128,128,128,.18))}
+.am-check{display:flex;align-items:center;gap:var(--am-space-2);padding:5px 8px;font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563);cursor:pointer;user-select:none;white-space:nowrap}
+
+.am-approval-list{display:flex;flex-direction:column;gap:6px}
+.am-approval-row{border:0.5px solid color-mix(in srgb,var(--am-warn) 55%,transparent);border-radius:var(--am-radius-md);padding:var(--am-space-3) var(--am-space-4);background:var(--am-warn-tint);display:flex;flex-direction:column;gap:6px;font-size:var(--am-text-sm);min-width:0}
+.am-approval-head{display:flex;align-items:center;gap:6px;min-width:0}
+.am-approval-agent{font-weight:600;white-space:nowrap;flex:none}
+.am-approval-kind{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:var(--am-radius-xs);background:color-mix(in srgb,var(--am-warn) 16%,transparent);color:var(--am-warn);font-size:var(--am-text-2xs);font-weight:600;white-space:nowrap;flex:none}
+.am-approval-summary{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary,#111827)}
+.am-approval-toggle{border:0;background:transparent;padding:2px 4px;color:var(--am-warn);font-size:var(--am-text-xs);font-weight:600;cursor:pointer;white-space:nowrap;flex:none}
+.am-approval-toggle:hover{text-decoration:underline}
+.am-approval-detail{margin:0;padding:8px 10px;border-radius:var(--am-radius-sm);border:0.5px solid color-mix(in srgb,var(--am-warn) 35%,transparent);background:var(--dsw-alias-bg-base,#fff);font-family:var(--am-font-code);font-size:var(--am-text-code-block);line-height:1.45;max-height:160px;overflow:auto;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-primary,#111827)}
+.am-approval-actions{justify-content:flex-end}
+.am-diff-box{margin:0;padding:var(--am-space-4) var(--am-space-5);border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));background:var(--am-fill-subtle);font-family:var(--am-font-code);font-size:var(--am-text-code-block);line-height:1.45;max-height:220px;overflow:auto;white-space:pre-wrap}
+
+/* board / settings */
+.am-page{width:100%;max-width:780px;min-width:0;padding:8px 0 36px;display:flex;flex-direction:column;gap:18px;color:var(--dsw-alias-label-primary,#111827)}
+.am-board-scroll{width:100%;height:100%;max-height:100vh;flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--dsw-alias-border-l2,rgba(128,128,128,.26)) transparent}
+.am-board-scroll::-webkit-scrollbar{width:8px;height:8px}
+.am-board-scroll::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:content-box;border-radius:var(--am-radius-pill);background-color:var(--dsw-alias-border-l2,rgba(128,128,128,.26))}
+.am-board-scroll::-webkit-scrollbar-thumb:hover{background-color:var(--dsw-alias-label-tertiary,rgba(128,128,128,.42))}
+.am-board{width:100%;max-width:1080px;min-width:0;margin:0 auto;padding:24px 28px 48px;display:flex;flex-direction:column;gap:18px;color:var(--dsw-alias-label-primary,#111827)}
+.am-page > *,.am-board > *{width:100%;min-width:0}
+.am-head-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--am-space-4);width:100%;min-width:0}
+.am-head-row > div:first-child{min-width:0;flex:1 1 220px}
+.am-h1{margin:0;font-size:var(--am-text-xl);font-weight:600;line-height:1.4}
+.am-sub{margin:4px 0 0;font-size:var(--am-text-md);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-tabs{display:flex;flex-wrap:wrap;gap:22px;width:100%;border-bottom:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));margin-top:2px}
+.am-tab{position:relative;border:0;background:transparent;padding:7px 1px 9px;font-weight:500;font-size:var(--am-text-md);line-height:1.45;color:var(--dsw-alias-label-tertiary,#6b7280);cursor:pointer;white-space:nowrap}
+.am-tab:hover{color:var(--dsw-alias-label-primary,#111827)}
+.am-tab[data-active=true]{color:var(--dsw-alias-label-primary,#111827);font-weight:600}
+.am-tab[data-active=true]::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;border-radius:var(--am-radius-xs) var(--am-radius-xs) 0 0;background:var(--dsw-alias-label-primary,#111827)}
+.am-group-title{margin:0 0 8px;font-size:var(--am-text-sm);font-weight:600;color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-list{width:100%;min-width:0;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));border-radius:var(--am-radius-md);overflow:hidden;background:var(--dsw-alias-bg-layer-1,transparent)}
+.am-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--am-space-4);padding:12px 14px;border-top:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
+.am-row:first-child{border-top:0}
+.am-row-main{display:flex;align-items:center;gap:var(--am-space-4);min-width:0;flex:1 1 200px}
+.am-row-text{min-width:0;flex:1 1 180px}
+.am-row-title{display:flex;align-items:center;gap:var(--am-space-2);font-size:var(--am-text-md);font-weight:500;color:var(--dsw-alias-label-primary,#111827)}
+.am-row-hint{font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-row-actions{display:flex;align-items:center;flex-wrap:wrap;gap:var(--am-space-3);flex:none}
+.am-row > .am-select,.am-row > .am-input{width:220px;max-width:100%;flex:none}
+.am-switch-toggle{position:relative;width:32px;height:18px;border-radius:var(--am-radius-pill);border:0;background:var(--dsw-alias-border-l2,rgba(128,128,128,.35));cursor:pointer;padding:2px;transition:background .15s;flex:none}
+.am-switch-toggle[data-on=true]{background:var(--dsw-alias-label-primary,#111827)}
+.am-switch-knob{display:block;width:14px;height:14px;border-radius:var(--am-radius-pill);background:var(--dsw-alias-bg-base,#fff);transition:transform .15s}
+.am-switch-toggle[data-on=true] .am-switch-knob{transform:translateX(14px)}
+.am-footer-bar{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:var(--am-space-3);width:100%}
+
+/* agent gallery & profile drawer */
+.am-roster{display:flex;flex-direction:column;gap:14px;width:100%;min-width:0}
+.am-agent-toolbar{display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-4);flex-wrap:wrap;width:100%}
+.am-discovery{display:flex;flex-direction:column;gap:10px;width:100%;padding:14px 16px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));border-radius:var(--am-radius-md);background:var(--dsw-alias-bg-layer-1,transparent);font-size:var(--am-text-sm)}
+.am-discovery p{margin:0}
+.am-discovery-list{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none}
+.am-discovery-item{display:flex;align-items:center;flex-wrap:wrap;gap:var(--am-space-2);min-width:0}
+.am-discovery-name{font-weight:600}
+.am-discovery-note{flex:1 1 220px;min-width:0;color:var(--dsw-alias-label-tertiary,#6b7280);overflow-wrap:anywhere}
+.am-mono-inline{font-family:var(--am-font-code);font-size:var(--am-text-code);padding:0 4px;border-radius:var(--am-radius-xs);background:var(--am-fill-subtle);overflow-wrap:anywhere}
+.am-agent-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(228px,1fr));gap:12px;width:100%;min-width:0}
+.am-agent-card{display:flex;flex-direction:column;gap:10px;min-width:0;padding:14px;border-radius:var(--am-radius-lg);border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22));background:var(--dsw-alias-bg-base,#fff);cursor:pointer;transition:border-color .15s,box-shadow .15s,transform .15s,opacity .15s}
+.am-agent-card:hover{border-color:var(--dsw-alias-label-tertiary,rgba(128,128,128,.48));box-shadow:0 4px 14px rgba(0,0,0,.05)}
+.am-agent-card[data-selected="true"]{border-color:var(--am-accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--am-accent) 15%,transparent)}
+.am-agent-card[data-disabled="true"]{opacity:.68}
+.am-agent-card-top{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+.am-agent-card-id{display:flex;align-items:center;gap:10px;min-width:0;flex:1 1 auto}
+.am-agent-avatar{width:40px;height:40px;border-radius:var(--am-radius-pill);border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.04));box-shadow:0 2px 6px rgba(0,0,0,.05);display:inline-flex;align-items:center;justify-content:center;flex:none}
+.am-agent-card-title{font-size:var(--am-text-md);font-weight:600;color:var(--dsw-alias-label-primary,#111827);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-agent-card-sub{display:flex;align-items:center;gap:6px;margin-top:3px;min-width:0}
+.am-agent-summary{font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563);padding:6px 9px;border-radius:var(--am-radius-sm);background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.05));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-agent-caps{display:flex;align-items:center;flex-wrap:wrap;gap:5px}
+.am-agent-card-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:auto;padding-top:4px;border-top:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.14))}
+.am-agent-more-btn{display:inline-flex;align-items:center;gap:6px;border:0;background:transparent;padding:4px 2px;font-size:var(--am-text-sm);font-weight:500;color:var(--dsw-alias-label-tertiary,#6b7280);cursor:pointer}
+.am-agent-more-btn:hover{color:var(--dsw-alias-label-primary,#111827)}
+.am-profile{width:100%;min-width:0;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));border-radius:var(--am-radius-lg);padding:18px;display:flex;flex-direction:column;gap:16px;background:var(--dsw-alias-bg-base,#fff);box-shadow:0 4px 18px rgba(0,0,0,.04)}
+.am-profile-head{display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-5);flex-wrap:wrap}
+.am-profile-id{display:flex;align-items:center;gap:12px;min-width:0;flex:1 1 auto}
+.am-profile-id > div{min-width:0}
+.am-profile-name{margin:0;font-size:var(--am-text-xl);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-profile-meta{display:flex;align-items:center;gap:var(--am-space-3);flex-wrap:wrap;margin-top:3px;font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-profile-section{display:flex;flex-direction:column;gap:12px}
+.am-profile .am-mono{padding:8px 10px;border-radius:var(--am-radius-sm);background:var(--am-fill-subtle);font-size:var(--am-text-xs);line-height:1.45;min-width:0}
+.am-adv-box{border-top:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));padding-top:10px;display:flex;flex-direction:column;gap:10px}
+.am-adv-toggle{display:inline-flex;align-items:center;gap:6px;border:0;background:transparent;padding:2px 0;font-size:var(--am-text-sm);font-weight:500;color:var(--dsw-alias-label-tertiary,#6b7280);cursor:pointer;align-self:flex-start}
+.am-adv-toggle:hover{color:var(--dsw-alias-label-primary,#111827)}
+.am-adv-row{display:flex;align-items:center;gap:8px;width:100%}
+.am-adv-row .am-input{flex:1 1 auto}
+.am-save-badge{font-size:var(--am-text-xs);color:var(--am-ok);font-weight:500}
+.am-pill{display:inline-flex;align-items:center;gap:var(--am-space-1);padding:2px 8px;border-radius:var(--am-radius-pill);font-size:var(--am-text-xs);font-weight:500;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));color:var(--dsw-alias-label-tertiary,#6b7280);white-space:nowrap;flex:none}
+.am-pill.ok{color:var(--am-ok);border-color:color-mix(in srgb,var(--am-ok) 35%,transparent)}
+.am-pill.warn{color:var(--am-warn);border-color:color-mix(in srgb,var(--am-warn) 35%,transparent)}
+.am-pill.err{color:var(--am-danger);border-color:color-mix(in srgb,var(--am-danger) 35%,transparent)}
+.am-defaults{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--am-space-4);width:100%}
+@media (max-width:560px){.am-defaults{grid-template-columns:1fr}}
+.am-field{display:flex;flex-direction:column;gap:var(--am-space-1);min-width:0;width:100%;font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-input,.am-select{height:30px;padding:0 9px;border-radius:var(--am-radius-sm);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,transparent);color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-sm);outline:none;min-width:0}
+.am-field > .am-input,.am-field > .am-select{width:100%;max-width:100%}
+.am-input:disabled,.am-select:disabled{opacity:.6;cursor:not-allowed}
+.am-input:focus,.am-select:focus{border-color:var(--dsw-alias-label-primary,#111827)}
+.am-kv{display:grid;grid-template-columns:110px minmax(0,1fr);gap:var(--am-space-2) var(--am-space-5);font-size:var(--am-text-sm)}
+.am-kv dt{color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-kv dd{margin:0;color:var(--dsw-alias-label-secondary,#4b5563);word-break:break-all}
+.am-row-logo{display:inline-flex;align-items:center;justify-content:center;margin-right:5px;flex:none;vertical-align:middle}
+
+/* pixel mascot: which agent is answering */
+.am-mascot{display:inline-block;flex:none;background-repeat:no-repeat;background-size:100% 100%;image-rendering:pixelated}
+.am-composer-top{position:absolute;left:12px;top:-12px;display:inline-flex;align-items:center;gap:var(--am-space-2);height:24px;padding:0 9px 0 3px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,#fff);font-size:var(--am-text-xs);font-weight:500;color:var(--dsw-alias-label-secondary,#4b5563);max-width:72%}
+.am-composer-top .am-dim{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400}
+.am-msg.assistant .am-msg-body{flex:1;min-width:0;padding-top:1px}
+.am-msg.assistant .am-md{overflow-wrap:anywhere}
+.am-msg.user .am-attach-row{justify-content:flex-end;margin-top:6px}
+
+/* attachments, mention/command menus, queue */
+.am-attach-row{display:flex;flex-wrap:wrap;gap:var(--am-space-2)}
+.am-chip{display:inline-flex;align-items:center;gap:var(--am-space-2);max-width:230px;height:24px;padding:0 5px 0 8px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-chip img{width:16px;height:16px;border-radius:var(--am-radius-xs);object-fit:cover;flex:none}
+.am-chip-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-chip-x{border:0;background:transparent;color:inherit;cursor:pointer;font-size:var(--am-text-sm);line-height:1;padding:0 2px}
+.am-drop{outline:1.5px dashed var(--dsw-alias-label-tertiary,#9ca3af);outline-offset:3px}
+.am-pop{position:absolute;left:8px;right:8px;bottom:calc(100% + 6px);z-index:46;max-height:230px;overflow-y:auto;overflow-x:hidden;padding:4px;border-radius:var(--am-radius-lg);border:0;background:var(--dsw-alias-bg-base,#fff);box-shadow:var(--dsw-elevation-prominent,0 0 0 .5px rgba(0,0,0,.04),0 3px 8px rgba(0,0,0,.04),0 12px 32px rgba(0,0,0,.12));display:flex;flex-direction:column;gap:0;font-family:var(--dsw-font-family,var(--dsw-font-family-sans,inherit))}
+.am-pop-item{display:flex;align-items:center;gap:6px;width:100%;min-width:0;overflow:hidden;padding:6px 8px;min-height:34px;border:0;border-radius:var(--am-radius-md);background:transparent;color:var(--dsw-alias-label-primary,#111827);font-family:inherit;font-weight:400;font-size:var(--am-text-md);line-height:1.45;cursor:pointer;text-align:left;transition:background .1s}
+.am-pop-item:hover{background:rgba(128,128,128,.11)}
+.am-pop-item[data-active="true"]{background:var(--am-fill-subtle)}
+.am-editor{position:relative;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;cursor:text}
+.am-editor[data-empty="true"]::before{content:attr(data-placeholder);color:var(--dsw-alias-label-tertiary,#9ca3af);pointer-events:none;position:absolute;left:14px;right:14px;top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.am-mention-pill{display:inline-flex;align-items:center;gap:4px;min-height:22px;height:auto;padding:0 7px 0 6px;margin:0 2px;border-radius:var(--am-radius-pill);border:1px solid color-mix(in srgb,var(--am-accent) 30%,transparent);background:var(--am-accent-tint);color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-md);font-weight:500;line-height:1.4;vertical-align:middle;user-select:none;cursor:pointer;white-space:nowrap;transition:background .12s,border-color .12s,box-shadow .12s}
+.am-mention-pill:hover{background:color-mix(in srgb,var(--am-accent) 16%,transparent);border-color:color-mix(in srgb,var(--am-accent) 46%,transparent)}
+.am-mention-pill[data-open="true"]{border-color:var(--am-accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--am-accent) 18%,transparent)}
+.am-mention-pill[data-adapter="qoder"]{border-color:rgba(42,219,92,.36);background:rgba(42,219,92,.10)}
+.am-mention-pill[data-adapter="qoder"]:hover{background:rgba(42,219,92,.17);border-color:rgba(42,219,92,.52)}
+.am-mention-pill[data-adapter="qoder"][data-open="true"]{border-color:#22c55e;box-shadow:0 0 0 2px rgba(42,219,92,.20)}
+.am-mention-pill[data-adapter="antigravity"]{border-color:rgba(49,134,255,.34);background:rgba(49,134,255,.10)}
+.am-mention-pill[data-adapter="antigravity"]:hover{background:rgba(49,134,255,.16);border-color:rgba(49,134,255,.50)}
+.am-mention-pill[data-adapter="antigravity"][data-open="true"]{border-color:#3186FF;box-shadow:0 0 0 2px rgba(49,134,255,.20)}
+.am-mention-pill[data-adapter="minimax"]{border-color:rgba(235,44,107,.34);background:rgba(235,44,107,.10)}
+.am-mention-pill[data-adapter="minimax"]:hover{background:rgba(235,44,107,.16);border-color:rgba(235,44,107,.50)}
+.am-mention-pill[data-adapter="minimax"][data-open="true"]{border-color:#eb2c6b;box-shadow:0 0 0 2px rgba(235,44,107,.20)}
+.am-mention-pill[data-kind="member"]{border-color:var(--dsw-alias-border-l2,rgba(128,128,128,.34));background:var(--am-fill-subtle);cursor:default}
+.am-mention-pill.in-msg{min-height:20px;height:auto;padding:0 6px 0 5px;font-size:var(--am-text-sm);line-height:1.35;vertical-align:middle;cursor:default}
+.am-mention-meta{font-size:var(--am-text-xs);font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280);max-width:110px;overflow:hidden;text-overflow:ellipsis}
+.am-mention-caret{font-size:var(--am-text-2xs);opacity:.65;margin-left:1px}
+.am-pop-empty{padding:var(--am-space-2) var(--am-space-3);font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-queue{display:flex;flex-direction:column;gap:var(--am-space-1)}
+.am-queue-row{display:flex;align-items:center;gap:var(--am-space-3);padding:5px 8px;border-radius:var(--am-radius-md);border:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.32));font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-queue-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* plan, notices, tool details, usage meter */
+.am-plan{border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));border-radius:var(--am-radius-md);padding:var(--am-space-3) var(--am-space-4);font-size:var(--am-text-sm);display:flex;flex-direction:column;gap:5px}
+.am-plan-head{display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-3);width:100%;border:0;background:transparent;padding:0;font-weight:600;font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563);cursor:pointer;text-align:left}
+.am-plan-item{display:flex;align-items:flex-start;gap:var(--am-space-2);color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-plan-item[data-status="completed"]{color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-notice-row{display:flex;align-items:flex-start;gap:var(--am-space-3);padding:6px 9px;border-radius:var(--am-radius-md);font-size:var(--am-text-sm);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-notice-row[data-severity="error"]{border-color:color-mix(in srgb,var(--am-danger) 45%,transparent);color:var(--am-danger)}
+.am-notice-row[data-severity="warning"]{border-color:color-mix(in srgb,var(--am-warn) 50%,transparent);color:var(--am-warn)}
+.am-notice-body{flex:1;min-width:0}
+.am-tool-main{display:flex;align-items:center;gap:var(--am-space-2);min-width:0}
+.am-tool-toggle{border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;padding:0 2px;text-decoration:underline}
+.am-tool-detail{width:100%;margin:2px 0 0 14px;padding:var(--am-space-2) var(--am-space-3);border-radius:var(--am-radius-sm);background:var(--am-fill-subtle);font-family:var(--am-font-code);font-size:var(--am-text-code-block);white-space:pre-wrap;max-height:190px;overflow:auto}
+/* execution log: the single collapsible area for raw tool calls and thinking */
+.am-exec-log{border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));border-radius:var(--am-radius-md);padding:var(--am-space-2) var(--am-space-3);font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-exec-log[data-failed="true"]{border-color:color-mix(in srgb,var(--am-danger) 40%,transparent)}
+.am-exec-log-head{display:flex;align-items:center;gap:var(--am-space-2);width:100%;border:0;background:transparent;padding:0;color:inherit;font:inherit;font-size:var(--am-text-sm);cursor:pointer;text-align:left}
+.am-exec-log-head:hover .am-exec-log-title{color:var(--dsw-alias-label-primary,#111827)}
+.am-exec-log-caret{width:12px;flex:none}
+.am-exec-log-title{font-weight:600;color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-exec-log-meta{font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-exec-log-alert{font-weight:600;color:var(--am-danger)}
+.am-exec-log-running{display:inline-flex;align-items:center;gap:5px;color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-exec-log-body{margin-top:var(--am-space-2);padding-top:var(--am-space-2);border-top:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16));display:flex;flex-direction:column;gap:var(--am-space-2);max-height:360px;overflow:auto}
+.am-exec-log-body .am-tool{padding:1px 0}
+/* transcript turns: spacing carries the hierarchy, one prompt plus its records is one turn */
+.am-turn{display:flex;flex-direction:column;gap:var(--am-space-3);min-width:0;animation:am-rise .22s ease-out both}
+.am-msg-face{flex:none;display:inline-flex}
+.am-typing-label{color:var(--dsw-alias-label-secondary,#4b5563);font-weight:500}
+.am-typing-dots{display:inline-flex;align-items:center;gap:3px}
+.am-typing-dots span{width:5px;height:5px;border-radius:50%;background:currentColor;opacity:.35;animation:am-bounce 1.25s ease-in-out infinite}
+.am-typing-dots span:nth-child(2){animation-delay:.15s}
+.am-typing-dots span:nth-child(3){animation-delay:.3s}
+.am-turn-status{display:flex;align-items:center;gap:var(--am-space-2);min-height:20px;margin-left:calc(22px + var(--am-space-4));font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);animation:am-fade-in .18s ease-out}
+.am-turn-status-phase{font-weight:500;color:var(--dsw-alias-label-secondary,#4b5563);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-turn-status-time{font-size:var(--am-text-xs);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-turn-done{display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-height:20px;margin-left:calc(22px + var(--am-space-4));font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280);opacity:.82;transition:opacity .15s ease;animation:am-fade-in .22s ease-out}
+.am-turn-done:hover{opacity:1}
+.am-turn-done-mark{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;flex:none;border-radius:50%;background:var(--am-ok-tint);color:var(--am-ok);font-size:9px;font-weight:700}
+.am-turn-done-title{font-weight:600;color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-turn-done[data-state="failed"]{color:var(--am-danger);opacity:.95}
+.am-turn-done[data-state="failed"] .am-turn-done-title{color:var(--am-danger)}
+.am-turn-done[data-state="failed"] .am-turn-done-mark{background:var(--am-danger-tint);color:var(--am-danger)}
+.am-turn-done-sep{opacity:.45}
+.am-turn-done-time{font-variant-numeric:tabular-nums}
+.am-stream-caret{display:inline-block;width:2px;height:1em;margin-left:2px;vertical-align:-2px;border-radius:1px;background:currentColor;animation:am-caret 1.05s steps(1,end) infinite}
+@keyframes am-rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@keyframes am-fade-in{from{opacity:0}to{opacity:1}}
+@keyframes am-spin{to{transform:rotate(360deg)}}
+@keyframes am-bounce{0%,60%,100%{transform:translateY(0);opacity:.35}30%{transform:translateY(-3px);opacity:.9}}
+@keyframes am-caret{0%,45%{opacity:.15}50%,100%{opacity:.8}}
+.am-meter{display:inline-flex;align-items:center;gap:var(--am-space-2);font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-meter-bar{width:54px;height:4px;border-radius:var(--am-radius-xs);background:var(--am-fill-subtle);overflow:hidden;flex:none}
+.am-meter-fill{height:100%;background:var(--dsw-alias-label-secondary,#4b5563)}
+.am-mesh-pane{height:100%;min-height:0;width:100%}
+.am-error-inline{font-size:var(--am-text-sm);color:var(--am-danger)}
+.am-toasts{display:flex;flex-direction:column;align-items:stretch;gap:var(--am-space-1);min-width:0;flex:1 1 auto;max-width:100%}
+.am-toast{display:flex;align-items:center;gap:var(--am-space-2);min-width:0;padding:3px 4px 3px 8px;border-radius:var(--am-radius-sm);border:0.5px solid color-mix(in srgb,var(--am-danger) 35%,transparent)}
+.am-toast[data-level="warning"]{color:var(--am-warn);border-color:color-mix(in srgb,var(--am-warn) 40%,transparent)}
+.am-toast[data-level="info"]{color:var(--dsw-alias-label-secondary,#4b5563);border-color:var(--dsw-alias-border-l2,rgba(128,128,128,.28))}
+.am-toast-source{flex:none;font-weight:600;white-space:nowrap}
+.am-toast-msg{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+.am-toast-count,.am-toast-time{flex:none;font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280);font-variant-numeric:tabular-nums}
+.am-conn{display:inline-flex;align-self:center;max-width:100%}
+.am-dim{font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280)}
+
+/* swarm */
+.am-swarm{display:flex;flex-direction:column;gap:16px;width:100%;min-width:0}
+.am-swarm-start{display:flex;flex-direction:column;gap:12px;width:100%;min-width:0;padding:14px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));border-radius:var(--am-radius-lg);background:var(--dsw-alias-bg-layer-1,transparent)}
+.am-swarm-goal{height:auto;min-height:60px;padding:8px 9px;line-height:1.5;resize:vertical}
+.am-chip-toggle{height:26px;padding:0 10px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:transparent;color:var(--dsw-alias-label-tertiary,#6b7280);font-size:var(--am-text-sm);font-weight:500;cursor:pointer;white-space:nowrap}
+.am-chip-toggle[data-on=true]{background:var(--dsw-alias-label-primary,#111827);border-color:transparent;color:var(--dsw-alias-bg-base,#ffffff)}
+.am-swarm-card{display:flex;flex-direction:column;gap:12px;width:100%;min-width:0;padding:14px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));border-radius:var(--am-radius-lg);background:var(--dsw-alias-bg-layer-1,transparent)}
+.am-swarm-head{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--am-space-5);flex-wrap:wrap}
+.am-swarm-members{display:flex;flex-direction:column;gap:8px}
+.am-member{padding:8px 10px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
+.am-member-head{display:flex;align-items:flex-start;gap:var(--am-space-4)}
+.am-line{font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-line[data-kind=blocked]{color:var(--am-warn)}
+.am-line[data-kind=waiting]{color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-workgraph-card{padding:12px 10px;background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.03))}
+.am-topo-viewport{width:100%;overflow-x:auto;overflow-y:visible;padding:2px 0 4px}
+.am-topo-canvas{position:relative;margin:0 auto;min-height:124px}
+.am-topo{color:var(--dsw-alias-label-tertiary,#6b7280);display:block;overflow:visible}
+.am-topo-layer{position:absolute;inset:0;pointer-events:none}
+.am-topo-node{position:absolute;display:flex;flex-direction:column;gap:5px;padding:8px 9px 7px 12px;border-radius:var(--am-radius-md);border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.26));background:var(--dsw-alias-bg-base,#ffffff);box-shadow:0 2px 8px rgba(0,0,0,.05);transition:border-color .14s,box-shadow .14s,transform .14s,opacity .14s;overflow:hidden;text-align:left}
+.am-topo-node[data-clickable="true"]{cursor:pointer}
+.am-topo-node[data-clickable="true"]:hover{border-color:var(--dsw-alias-label-secondary,#4b5563);box-shadow:0 4px 14px rgba(0,0,0,.09);transform:translateY(-1px)}
+.am-topo-node[data-selected="true"]{border-color:var(--dsw-alias-label-primary,#111827);box-shadow:0 0 0 1.5px var(--dsw-alias-label-primary,#111827),0 4px 14px rgba(0,0,0,.09)}
+.am-topo-node[data-state=working]{border-color:color-mix(in srgb,var(--am-warn-dot) 55%,transparent)}
+.am-topo-node[data-state=failed]{border-color:color-mix(in srgb,var(--am-danger-dot) 60%,transparent)}
+.am-topo-node[data-state=killed]{opacity:.52}
+.am-topo-node[data-state=proposed]{border:1.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.55));background:var(--am-fill-subtle);opacity:.92}
+.am-topo-node[data-paused="true"]{border:1.5px dashed color-mix(in srgb,var(--am-warn) 55%,transparent);background:var(--am-warn-tint)}
+.am-topo-node[data-gate="passed"]{border-color:color-mix(in srgb,var(--am-ok-dot) 55%,transparent)}
+.am-topo-node[data-health="missing"],.am-topo-node[data-health="invalid"]{border:1.5px dashed var(--am-danger)}
+.am-topo-spine{position:absolute;left:0;top:0;bottom:0;width:3.5px}
+.am-topo-card-head{display:flex;align-items:center;gap:6px;min-width:0}
+.am-topo-avatar-bg{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;flex:none;background:var(--am-fill-subtle);border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.22))}
+.am-topo-node[data-state=proposed] .am-topo-avatar-bg{border:1px dashed rgba(156,163,175,.8)}
+.am-topo-card-id{display:flex;flex-direction:column;min-width:0;flex:1}
+.am-topo-mascot{image-rendering:pixelated}
+.am-topo-name{color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-sm);font-weight:600;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-topo-meta{color:var(--dsw-alias-label-tertiary,#6b7280);font-size:var(--am-text-2xs);line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-topo-ver-pill{display:inline-flex;align-items:center;height:18px;padding:0 5px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--am-fill-subtle);color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-2xs);font-weight:600;cursor:pointer;flex:none;line-height:1}
+.am-topo-ver-pill:hover{border-color:var(--dsw-alias-label-primary,#111827);color:var(--dsw-alias-label-primary,#111827)}
+.am-topo-status-pill{display:inline-flex;align-items:center;gap:4px;flex:none}
+.am-topo-status-dot{width:6px;height:6px;border-radius:50%;flex:none}
+.am-topo-status{color:var(--dsw-alias-label-tertiary,#6b7280);font-size:var(--am-text-2xs);font-weight:500;white-space:nowrap}
+.am-topo-card-summary{display:flex;align-items:center;gap:5px;min-width:0;font-size:var(--am-text-xs);line-height:1.35;color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-topo-card-summary[data-kind="blocked"]{color:var(--am-danger)}
+.am-topo-card-summary[data-kind="paused"]{color:var(--am-warn)}
+.am-topo-card-summary-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
+.am-topo-card-scope{font-size:var(--am-text-2xs);line-height:1.3;color:var(--dsw-alias-label-tertiary,#6b7280);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-topo-actions{display:flex;align-items:center;flex-wrap:nowrap;gap:4px;margin-top:auto;padding-top:2px;min-width:0;overflow-x:auto;scrollbar-width:none}
+.am-topo-actions::-webkit-scrollbar{display:none}
+.am-topo-actions .am-btn.tiny{height:21px;padding:0 6px;font-size:var(--am-text-2xs);white-space:nowrap;flex:none}
+.am-topo-actions .am-btn.tiny.danger{margin-left:auto}
+.am-topo-edge{fill:none;stroke:rgba(128,128,128,.45);stroke-width:1.5;stroke-linecap:round}
+.am-topo-edge.peer{stroke-dasharray:3 3;stroke:rgba(128,128,128,.35)}
+.am-topo-edge.paused{stroke:var(--am-danger-dot);stroke-dasharray:4 3}
+.am-topo-edge.latest{stroke:var(--am-accent,#2563eb);stroke-dasharray:none;opacity:1}
+.am-topo-node.am-topo-fold{border:1px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.48));background:var(--am-fill-subtle)}
+.am-topo-fold-bar{display:flex;justify-content:center;padding:6px 0 2px}
+.am-replay-banner{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border-radius:var(--am-radius-sm);border:0.5px solid color-mix(in srgb,var(--am-accent) 45%,transparent);background:var(--am-accent-tint);color:var(--am-accent);font-size:var(--am-text-xs);font-weight:500}
+.am-topo-spawn{fill:none;stroke:rgba(128,128,128,.36);stroke-width:1.5;stroke-linecap:round;stroke-dasharray:4 3}
+.am-topo-spawn.proposed{stroke:rgba(156,163,175,.65);stroke-dasharray:5 4}
+.am-graph-drawer{display:flex;flex-direction:column;gap:8px;padding:10px 11px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.04))}
+.am-graph-drawer-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.am-diff-drawer{border-color:color-mix(in srgb,var(--am-ok-dot) 45%,transparent)}
+.am-autonomy-toggle{display:inline-flex;align-items:center;gap:5px}
+.am-autonomy-toggle[data-on="true"]{border-color:color-mix(in srgb,var(--am-warn) 48%,transparent);background:var(--am-warn-tint);color:var(--am-warn)}
+.am-autonomy-dot{width:6px;height:6px;border-radius:50%;flex:none;background:var(--am-ok-dot)}
+.am-autonomy-dot[data-mode="supervised"]{background:var(--am-warn-dot)}
+.am-topo-overview{display:flex;flex-direction:column;gap:10px;padding:11px 12px;border-radius:var(--am-radius-lg);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.04))}
+.am-topo-section{display:flex;flex-direction:column;gap:4px;min-width:0}
+.am-topo-section-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.am-topo-label{font-size:var(--am-text-xs);font-weight:600;color:var(--dsw-alias-label-tertiary,#6b7280);letter-spacing:.02em}
+.am-topo-goal-text{font-size:var(--am-text-sm);color:var(--dsw-alias-label-primary,#111827);line-height:1.5;white-space:pre-wrap;word-break:break-word}
+.am-topo-goal-text[data-clamped="true"]{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.am-goal{gap:6px;font-size:var(--am-text-xs);line-height:1.5;overflow-wrap:anywhere}
+.am-goal-row{display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-width:0}
+.am-goal-row>.am-topo-label:first-child,.am-goal-meta{margin-right:auto}
+.am-goal-meta{color:var(--dsw-alias-label-tertiary,#6b7280);font-size:var(--am-text-xs)}
+.am-goal-row .am-btn.tiny{height:22px;padding:0 6px;font-size:var(--am-text-xs)}
+.am-goal-focus,.am-goal-result{border-left:2px solid var(--am-accent);padding-left:8px;color:var(--dsw-alias-label-secondary,#4b5563);white-space:pre-wrap}
+.am-goal-result{border-color:var(--dsw-alias-label-tertiary,#6b7280);max-height:9em;overflow:auto}
+.am-goal-focus strong,.am-goal-result strong{margin-right:6px;color:var(--dsw-alias-label-primary,#111827);font-weight:600}
+.am-goal-versions{max-height:240px;overflow:auto;overscroll-behavior:contain}
+.am-goal-version,.am-goal-editor{display:flex;flex-direction:column;gap:6px;padding:8px;border-radius:var(--am-radius-sm);background:var(--am-fill-subtle)}
+.am-goal-version+.am-goal-version{margin-top:6px}
+.am-goal-copy{white-space:pre-wrap}
+.am-goal-warning{color:var(--am-warn)}
+.am-goal-editor textarea.am-input{height:auto;resize:vertical;min-height:64px;padding:6px 9px;line-height:1.5;font:inherit}
+.am-topo-charter-text{font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563);line-height:1.45;white-space:pre-wrap;word-break:break-word;padding:6px 8px;border-radius:var(--am-radius-sm);background:var(--am-fill-subtle);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
+.am-topo-chips{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.am-topo-chip{display:inline-flex;align-items:center;gap:4px;height:21px;padding:0 7px;border-radius:var(--am-radius-pill);font-size:var(--am-text-xs);font-weight:500;background:var(--am-fill-subtle);color:var(--dsw-alias-label-secondary,#4b5563);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
+.am-topo-chip[data-tone="warn"]{background:var(--am-warn-tint);color:var(--am-warn);border-color:color-mix(in srgb,var(--am-warn) 32%,transparent)}
+.am-topo-chip[data-tone="danger"]{background:var(--am-danger-tint);color:var(--am-danger);border-color:color-mix(in srgb,var(--am-danger) 30%,transparent)}
+.am-topo-chip[data-tone="ok"]{background:var(--am-ok-tint);color:var(--am-ok);border-color:color-mix(in srgb,var(--am-ok-dot) 28%,transparent)}
+.am-topo-roster{display:flex;flex-direction:column;gap:5px;padding-top:8px;border-top:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
+.am-topo-roster-item{display:flex;align-items:flex-start;gap:8px;width:100%;padding:6px 8px;border-radius:var(--am-radius-sm);border:0.5px solid transparent;background:transparent;text-align:left;cursor:pointer;transition:background .12s,border-color .12s}
+.am-topo-roster-item:hover{background:var(--am-fill-subtle);border-color:var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
+.am-topo-roster-item[data-selected="true"]{background:var(--am-fill-strong);border-color:var(--dsw-alias-border-l2,rgba(128,128,128,.28))}
+.am-topo-roster-item[data-proposed="true"]{border:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.5));opacity:.85}
+.am-proposal-panel{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.42));border-radius:var(--am-radius-md);background:var(--am-fill-subtle)}
+.am-proposal-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.am-proposal-card{display:flex;flex-direction:column;gap:5px;padding:7px 9px;border:1px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.45));border-radius:var(--am-radius-sm);background:transparent}
+.am-proposal-card[data-editing="true"]{border-color:var(--dsw-alias-label-primary,#111827);background:var(--am-fill-subtle)}
+.am-proposal-card-head{display:flex;flex-direction:column;gap:5px;cursor:pointer;border-radius:var(--am-radius-xs)}
+.am-proposal-card-head:hover{background:var(--am-fill-subtle)}
+.am-proposal-editor{display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.38))}
+.am-recovered-card{display:flex;flex-direction:column;gap:5px;padding:8px 9px;border:0.5px dashed var(--am-warn);border-radius:var(--am-radius-sm);background:transparent}
+.am-topo-roster-item[data-health="missing"],.am-topo-roster-item[data-health="invalid"]{border:0.5px dashed var(--am-danger)}
+.am-proposal-brief{font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563);overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;white-space:pre-wrap}
+.am-tree-row[data-proposed="true"]{border:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.48));background:var(--am-fill-subtle);opacity:.88}
+.am-topo-roster-dot{width:7px;height:7px;border-radius:50%;margin-top:5px;flex:none}
+.am-topo-roster-main{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.am-topo-roster-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:var(--am-text-xs)}
+.am-topo-roster-name{font-weight:600;color:var(--dsw-alias-label-primary,#111827)}
+.am-topo-roster-meta{color:var(--dsw-alias-label-tertiary,#6b7280);font-size:var(--am-text-xs)}
+.am-topo-roster-scope{font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-swarm-board{display:flex;flex-direction:column;gap:8px}
+.am-post{padding:10px 12px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22));background:var(--dsw-alias-bg-base,#fff);box-shadow:0 1px 3px rgba(0,0,0,.03);font-size:var(--am-text-sm);display:flex;flex-direction:column;gap:7px}
+.am-post[data-kind="result"]{border-left:2.5px solid var(--am-ok-dot)}
+.am-post[data-kind="question"]{border-left:2.5px solid var(--am-warn-dot)}
+.am-post[data-kind="blocker"]{border-left:2.5px solid var(--am-danger-dot)}
+.am-post[data-kind="brief"],.am-post[data-kind="directive"]{border-left:2.5px solid var(--am-accent)}
+.am-post[data-urgent=true]{border-color:color-mix(in srgb,var(--am-danger) 50%,transparent);background:var(--am-danger-tint)}
+.am-post[data-undelivered=true]{border-color:color-mix(in srgb,var(--am-danger) 42%,transparent)}
+.am-post-delivery{display:flex;align-items:center;flex-wrap:wrap;gap:5px}
+.am-delivery-pill{display:inline-flex;align-items:center;height:19px;padding:0 7px;border-radius:var(--am-radius-pill);font-size:var(--am-text-2xs);font-weight:500}
+.am-delivery-pill[data-tone="err"]{background:var(--am-danger-tint);color:var(--am-danger);border:0.5px solid color-mix(in srgb,var(--am-danger) 35%,transparent)}
+.am-delivery-pill[data-tone="warn"]{background:var(--am-warn-tint);color:var(--am-warn);border:0.5px solid color-mix(in srgb,var(--am-warn) 35%,transparent)}
+.am-timeline-bar{display:flex;align-items:center;gap:8px;padding:4px 8px;border-radius:var(--am-radius-sm);background:var(--am-fill-subtle);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));flex:none}
+.am-timeline-label{font-size:var(--am-text-xs);font-weight:500;color:var(--dsw-alias-label-secondary,#4b5563);white-space:nowrap}
+.am-timeline-range{flex:1;min-width:80px;accent-color:var(--am-accent,#2563eb);cursor:pointer}
+.am-post-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:var(--dsw-alias-label-tertiary,#6b7280);font-size:var(--am-text-xs)}
+.am-post-seq{font-family:var(--am-font-code);font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#9ca3af)}
+.am-post-meta-right{margin-left:auto;display:inline-flex;align-items:center;gap:5px;flex:none}
+.am-board-pill{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px 0 5px;border-radius:var(--am-radius-pill);border:1px solid rgba(128,128,128,.24);background:rgba(128,128,128,.08);color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-xs);font-weight:500;line-height:1;white-space:nowrap;transition:background .12s,border-color .12s}
+button.am-board-pill{cursor:pointer}
+button.am-board-pill:hover{filter:brightness(.96)}
+.am-board-pill[data-adapter="dsh"]{border-color:color-mix(in srgb,var(--am-accent) 30%,transparent);background:var(--am-accent-tint)}
+.am-board-pill[data-adapter="qoder"]{border-color:rgba(42,219,92,.36);background:rgba(42,219,92,.11)}
+.am-board-pill[data-adapter="antigravity"]{border-color:rgba(49,134,255,.32);background:rgba(49,134,255,.10)}
+.am-board-pill[data-adapter="claude"]{border-color:rgba(201,106,75,.34);background:rgba(201,106,75,.10)}
+.am-board-pill[data-adapter="codex"]{border-color:rgba(132,102,246,.34);background:rgba(132,102,246,.10)}
+.am-board-pill[data-role="host"]{border-color:var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--am-fill-subtle);padding:0 8px}
+.am-board-pill[data-role="all"]{border-color:rgba(99,102,241,.3);background:rgba(99,102,241,.09);padding:0 8px}
+.am-post-kind{display:inline-flex;align-items:center;height:19px;padding:0 6px;border-radius:var(--am-radius-xs);background:var(--am-fill-subtle);color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-2xs);font-weight:500;white-space:nowrap}
+.am-post-kind[data-kind="result"]{background:var(--am-ok-tint);color:var(--am-ok)}
+.am-post-kind[data-kind="question"]{background:var(--am-warn-tint);color:var(--am-warn)}
+.am-post-kind[data-kind="blocker"]{background:var(--am-danger-tint);color:var(--am-danger)}
+.am-post-kind[data-kind="brief"],.am-post-kind[data-kind="directive"]{background:var(--am-accent-tint);color:var(--am-accent)}
+.am-arrow{opacity:.55;font-size:var(--am-text-xs)}
+.am-post-body{white-space:pre-wrap;word-break:break-word;line-height:1.55;color:var(--dsw-alias-label-primary,#111827)}
+.am-restores{padding:8px 10px;border-radius:var(--am-radius-md);border:0.5px solid color-mix(in srgb,var(--am-warn) 50%,transparent);background:var(--am-warn-tint);font-size:var(--am-text-sm);color:var(--am-warn);display:flex;flex-direction:column;gap:2px}
+
+/* swarm composer bar, @Agent slot capsules & popover */
+.am-swarm-strip{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--am-space-3);padding:7px 11px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.05));font-size:var(--am-text-sm);flex:none}
+.am-swarm-strip-main{display:flex;align-items:center;gap:var(--am-space-2);min-width:0;flex-wrap:wrap}
+.am-swarm-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;padding:6px 14px 5px;border-bottom:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}
+.am-swarm-bar-right{margin-left:auto}
+.am-slot-row{display:flex;align-items:center;flex-wrap:wrap;gap:var(--am-space-2)}
+.am-slot-chip{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 6px 0 7px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.32));background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-xs);font-weight:500;max-width:100%}
+.am-slot-chip[data-open="true"]{border-color:var(--dsw-alias-label-primary,#111827)}
+.am-slot-btn{display:inline-flex;align-items:center;gap:5px;border:0;background:transparent;padding:0;color:inherit;font:inherit;cursor:pointer;white-space:nowrap}
+.am-slot-meta{color:var(--dsw-alias-label-tertiary,#6b7280);font-weight:400;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-slot-pop{position:absolute;left:12px;right:12px;bottom:calc(100% + 6px);z-index:45;padding:12px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.32));background:var(--dsw-alias-bg-base,#fff);box-shadow:0 14px 36px rgba(0,0,0,.18);display:flex;flex-direction:column;gap:10px}
+.am-slot-pop-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:var(--am-text-sm);font-weight:600}
+.am-slot-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%}
+.am-effort-pills{display:flex;flex-wrap:wrap;gap:4px}
+.am-pop-section{padding:4px 8px 2px;font-size:var(--am-text-xs);font-weight:600;color:var(--dsw-alias-label-tertiary,#6b7280)}
+
+/* right-side swarm dock */
+.am-dock{display:flex;flex-direction:column;height:100%;min-height:0;width:100%;padding:10px 12px 12px;gap:10px;box-sizing:border-box}
+.am-dock *{box-sizing:border-box}
+.am-dock-modebar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none}
+.am-seg{display:inline-flex;padding:2px;border-radius:var(--am-radius-sm);background:var(--am-fill-subtle);gap:2px}
+.am-seg-btn{height:24px;padding:0 10px;border:0;border-radius:var(--am-radius-xs);background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-xs);font-weight:500;cursor:pointer;white-space:nowrap}
+.am-seg-btn[data-active="true"]{background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#111827);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.am-dock-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex:none}
+.am-dock-body{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding-right:2px}
+.am-dock-tabs{display:flex;gap:14px;border-bottom:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));flex:none}
+.am-dock-tabs .am-tab{padding:5px 1px 7px;font-size:var(--am-text-sm)}
+.am-eff-toggle{margin-left:auto;align-self:center;border:0;border-radius:var(--am-radius-xs);padding:4px 6px;background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-sm);cursor:pointer;white-space:nowrap}
+.am-eff-toggle::after{content:'';display:inline-block;vertical-align:3px;width:5px;height:5px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 2px 0 7px}
+.am-eff-toggle:hover{background:var(--am-fill-subtle)}
+.am-eff-toggle[aria-expanded=true]{background:var(--am-accent-tint);color:var(--am-accent)}
+.am-eff-toggle[aria-expanded=true]::after{transform:rotate(225deg);vertical-align:0}
+.am-eff{flex:0 1 auto;min-height:0;max-height:min(46vh,480px);overflow:auto;overscroll-behavior:contain;padding:0 10px 10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));border-radius:var(--am-radius-md);font-size:var(--am-text-sm);line-height:1.55;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.am-eff-line,.am-eff-title{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.am-eff-line{padding:8px 0 4px}
+.am-eff-title{margin-top:12px;padding:8px 0 4px;border-top:1px solid var(--am-fill-subtle);font-size:var(--am-text-md);font-weight:600}
+.am-eff-note,.am-eff dt,.am-eff-line span,.am-eff-title span,.am-eff thead th,.am-eff small{font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563);font-weight:400}
+.am-eff-warning{color:var(--am-warn)}
+.am-eff-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:8px;margin:6px 0;border-radius:var(--am-radius-sm);background:var(--am-fill-subtle)}
+.am-eff dd{margin:0;font-size:var(--am-text-xl);font-weight:600}
+.am-eff table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:inherit;color:inherit}
+.am-eff th,.am-eff td{font-weight:400;text-align:right;padding:5px 2px;vertical-align:top}
+.am-eff th:first-child{text-align:left;width:30%}
+.am-eff th:nth-child(2){width:13%}
+.am-eff tbody tr{border-top:1px solid var(--am-fill-subtle)}
+.am-eff small{display:block}
+.am-eff-track{height:4px;margin:4px 0 7px;border-radius:4px;background:var(--am-fill-subtle);overflow:hidden}
+.am-eff-track>div{height:100%;background:var(--am-accent);border-radius:inherit}
+.am-eff td .am-eff-track{height:3px;margin-bottom:0}
+.am-eff td .am-eff-track>div{margin-left:auto}
+.am-tree-row{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));background:var(--dsw-alias-bg-layer-1,transparent)}
+.am-tree-row[data-depth="1"]{margin-left:14px;border-left:2px solid var(--dsw-alias-border-l2,rgba(128,128,128,.35))}
+.am-tree-row[data-depth="2"]{margin-left:28px;border-left:2px solid rgba(59,130,246,.45)}
+.am-tree-row[data-selected="true"]{border-color:var(--dsw-alias-label-primary,#111827)}
+.am-tree-row[data-clickable="true"]{cursor:pointer;transition:background .12s,border-color .12s}
+.am-tree-row[data-clickable="true"]:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.06));border-color:var(--dsw-alias-border-l2,rgba(128,128,128,.36))}
+.am-tree-row-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.am-tree-row-actions{display:inline-flex;align-items:center;gap:4px;flex:none}
+.am-member-strip{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;flex:none}
+.am-member-pill{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 9px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-xs);font-weight:500;cursor:pointer;white-space:nowrap;flex:none}
+.am-member-pill[data-active="true"]{background:var(--dsw-alias-label-primary,#111827);border-color:transparent;color:var(--dsw-alias-bg-base,#fff)}
+.am-board-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:none}
+.am-tag{display:inline-flex;align-items:center;padding:1px 6px;border-radius:var(--am-radius-xs);background:var(--am-fill-subtle);color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-2xs);font-weight:500;white-space:nowrap}
+.am-code-wrap{position:relative;margin:0 0 8px}
+.am-code-wrap pre{margin:0}
+.am-code-copy{position:absolute;top:6px;right:6px;height:22px;padding:0 7px;border-radius:var(--am-radius-xs);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-xs);cursor:pointer;opacity:.75;transition:opacity .12s}
+.am-code-copy:hover{opacity:1;color:var(--dsw-alias-label-primary,#111827)}
+/* #5 direct-manipulation work graph: green gate badge, in-place node cards, full-canvas reuse */
+.am-gate-badge{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:var(--am-radius-pill);border:0.5px solid color-mix(in srgb,var(--am-ok-dot) 55%,transparent);background:var(--am-ok-tint);color:var(--am-ok);font-size:var(--am-text-2xs);font-weight:600;white-space:nowrap}
+.am-tree-row[data-paused="true"]{border-style:dashed;border-color:color-mix(in srgb,var(--am-warn) 45%,transparent);background:var(--am-warn-tint)}
+.am-line[data-kind="paused"]{color:var(--am-warn)}
+.am-node-cards{display:flex;flex-direction:column;gap:6px}
+/* #6 unified attention inbox: top-of-workbench triage bar + collapsible drawer */
+.am-inbox{display:flex;flex-direction:column;gap:6px;flex:none;border:0.5px solid color-mix(in srgb,var(--am-warn) 42%,transparent);border-radius:var(--am-radius-md);background:var(--am-warn-tint);padding:6px 8px}
+.am-inbox[data-empty="true"]{background:transparent;border-color:var(--dsw-alias-border-l1,rgba(128,128,128,.2));padding:3px 8px;opacity:.75}
+.am-inbox[data-empty="true"]:hover{opacity:1}
+.am-inbox[data-empty="true"][data-open="false"] .am-inbox-chip[data-empty="true"]{display:none}
+.am-inbox-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.am-inbox-toggle{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;border:0;background:transparent;padding:2px 0;color:var(--dsw-alias-label-primary,#111827);cursor:pointer;font:inherit;text-align:left}
+.am-inbox-badge{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:var(--am-radius-pill);background:var(--dsw-alias-label-primary,#111827);color:var(--dsw-alias-bg-base,#fff);font-size:var(--am-text-xs);font-weight:700}
+.am-inbox-badge[data-empty="true"]{background:var(--am-fill-subtle);color:var(--dsw-alias-label-tertiary,#6b7280);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.32))}
+.am-inbox-title{font-size:var(--am-text-sm);font-weight:600}
+.am-inbox-chip{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-2xs);font-weight:500;white-space:nowrap}
+.am-inbox-chip[data-kind="permission"]{color:#b91c1c;border-color:rgba(185,28,28,.35)}
+.am-inbox-chip[data-kind="blocker"]{color:#b45309;border-color:rgba(180,83,9,.35)}
+.am-inbox-chip[data-kind="deliverable"]{color:#15803d;border-color:rgba(21,128,61,.3)}
+.am-inbox-chip[data-empty="true"]{opacity:.55}
+.am-inbox-hint{font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-inbox-drawer{display:none;flex-direction:column;gap:6px;max-height:300px;overflow-y:auto;padding:2px 1px 0}
+.am-inbox[data-open="true"] .am-inbox-drawer{display:flex}
+.am-inbox-empty{padding:8px 4px;font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-inbox-item{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:var(--am-radius-sm);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.2));background:var(--dsw-alias-bg-base,#fff)}
+.am-inbox-item-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.am-inbox-subject{font-size:var(--am-text-sm);font-weight:600}
+.am-inbox-vendor{font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-inbox-kind{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:var(--am-radius-xs);font-size:var(--am-text-2xs);font-weight:600;background:var(--am-fill-subtle);color:var(--dsw-alias-label-secondary,#4b5563);white-space:nowrap}
+.am-inbox-kind[data-tone="err"]{color:#b91c1c;background:rgba(185,28,28,.1)}
+.am-inbox-kind[data-tone="warn"]{color:#b45309;background:rgba(180,83,9,.12)}
+.am-inbox-kind[data-tone="ok"]{color:#15803d;background:rgba(21,128,61,.1)}
+.am-inbox-requester,.am-inbox-time{font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280);white-space:nowrap}
+.am-inbox-time{margin-left:auto}
+.am-inbox-item-title{font-size:var(--am-text-sm);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-inbox-item-summary{font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+.am-inbox-actions{display:flex;flex-wrap:wrap;gap:4px}
+.am-inbox-host-dot{width:14px;height:14px;border-radius:50%;background:var(--dsw-alias-border-l2,rgba(128,128,128,.4));flex:none}
+.am-workbench-full{height:auto;min-height:560px;max-height:calc(100vh - 180px)}
+.am-workbench-full .am-dock-body{max-height:calc(100vh - 280px)}
+.am-workbench-full-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(320px,1fr);gap:14px;flex:1;min-height:0;align-items:stretch}
+.am-workbench-graph-col{display:flex;flex-direction:column;min-width:0;min-height:0}
+.am-workbench-side-col{display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0;padding-left:14px;border-left:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24))}
+@media (max-width:920px){.am-workbench-full-grid{grid-template-columns:minmax(0,1fr)}.am-workbench-side-col{padding-left:0;padding-top:10px;border-left:0;border-top:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24))}}
+.am-scroll-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
+.am-scroll-bottom{position:absolute;left:50%;bottom:10px;z-index:10;transform:translateX(-50%);display:inline-flex;align-items:center;height:28px;padding:0 12px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-xs);font-weight:500;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.08);transition:transform .15s ease,background .15s ease}
+.am-scroll-bottom:hover{transform:translateX(-50%) translateY(-1px);background:var(--am-fill-subtle)}
+.am-typing{display:inline-flex;align-items:center;gap:7px;min-height:20px;font-size:var(--am-text-sm);color:var(--dsw-alias-label-tertiary,#6b7280);padding:0}
+.am-typing-pulse{display:inline-block;width:9px;height:9px;flex:none;border-radius:var(--am-radius-pill);border:1.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.38));border-top-color:var(--dsw-alias-label-secondary,#4b5563);animation:am-spin .9s linear infinite}
+.am-turn-status[data-waiting-approval="true"]{color:var(--am-warn);font-weight:600}
+.am-turn-status-wait-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--am-warn);flex:none}
+@media (prefers-reduced-motion:reduce){.am-turn,.am-turn-done,.am-turn-status{animation:none}.am-typing-pulse{animation-duration:2.6s}.am-send-spinner{animation-duration:2400ms}.am-stream-caret{animation:none;opacity:.65}.am-scroll-bottom{transition:none}}
+@media (max-width:720px){.am-mesh{gap:var(--am-space-2)}.am-mesh-body{gap:18px;padding:4px 2px 8px}.am-msg.user{max-width:88%}.am-msg.assistant{column-gap:var(--am-space-3)}.am-turn{gap:var(--am-space-2)}}
+@media (max-width:640px){.am-skill-row{flex-wrap:wrap;gap:4px 8px}.am-skill-name{flex:1 1 100%}.am-skill-desc{flex:1 1 100%}.am-skill-search-wrap{flex:1 1 100%}}
+@media (max-width:560px){.am-bar{flex-wrap:wrap;row-gap:6px;padding:0 var(--am-space-3) var(--am-space-2);min-height:36px}.am-bar > .am-ctrl-group{flex:1 1 auto}.am-bar > .am-ctrl-group:last-child{flex:none;margin-left:auto}.am-bar .am-tool-btn,.am-bar .am-switch{padding:0 6px}.am-code-copy{display:none}}
+@media (max-width:480px){.am-msg.user{max-width:92%;padding:8px 12px;border-radius:14px 14px 5px 14px}.am-msg.assistant{grid-template-columns:minmax(0,1fr)}.am-msg.assistant .am-msg-face{display:none}.am-turn-status,.am-turn-done{margin-left:0}.am-turn-done{font-size:var(--am-text-2xs);gap:4px}}
+@container am-composer (max-width:560px){.am-bar{gap:6px;padding:0 var(--am-space-4) var(--am-space-3)}.am-bar .am-switch,.am-bar .am-tool-btn{padding:0 6px;gap:4px}.am-switch-label,.am-ws-label{display:none}.am-swarm-bar{padding:5px 12px 4px;gap:4px}}
+@container am-composer (max-width:460px){.am-cfg-trigger-effort,.am-swarm-toggle-label{display:none}}
+@container am-composer (max-width:360px){.am-perm-label,.am-swarm-bar-count,.am-switch .am-switch-caret,.am-tool-btn[data-permission] .am-switch-caret,[data-role="ws-toggle"] .am-switch-caret{display:none}}
+/* subscription quota cards and details */
+.am-quota-card{display:flex;flex-direction:column;gap:6px;padding:7px 9px;border-radius:var(--am-radius-sm);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.04));font-size:var(--am-text-xs)}
+.am-quota-card[data-state="limited"]{border-color:color-mix(in srgb,var(--am-danger) 42%,transparent);background:var(--am-danger-tint)}
+.am-quota-card[data-state="unauthenticated"]{border-color:color-mix(in srgb,var(--am-warn) 42%,transparent);background:var(--am-warn-tint)}
+.am-quota-head{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
+.am-quota-head-left{display:flex;align-items:center;gap:5px;min-width:0;flex:1 1 auto;flex-wrap:wrap}
+.am-quota-plan{display:inline-flex;align-items:center;padding:1px 7px;border-radius:var(--am-radius-pill);border:0.5px solid color-mix(in srgb,var(--am-accent) 32%,transparent);background:var(--am-accent-tint);color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-2xs);font-weight:600;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.am-quota-time{font-size:var(--am-text-2xs);color:var(--dsw-alias-label-tertiary,#6b7280);white-space:nowrap;flex:none}
+.am-quota-bars{display:flex;flex-direction:column;gap:5px}
+.am-quota-row{display:grid;grid-template-columns:minmax(0,1fr) 54px auto;align-items:center;gap:6px}
+.am-quota-row-label{color:var(--dsw-alias-label-secondary,#4b5563);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-quota-bar{height:5px;border-radius:var(--am-radius-pill);background:var(--am-fill-subtle);overflow:hidden}
+.am-quota-bar.wide{width:100%;height:6px}
+.am-quota-bar-fill{display:block;height:100%;border-radius:var(--am-radius-pill);background:var(--am-ok-dot);transition:width .18s ease}
+.am-quota-bar-fill[data-tone="warn"]{background:var(--am-warn-dot)}
+.am-quota-bar-fill[data-tone="err"]{background:var(--am-danger-dot)}
+.am-quota-pct{font-variant-numeric:tabular-nums;font-weight:600;color:var(--am-ok);white-space:nowrap}
+.am-quota-pct[data-tone="warn"]{color:var(--am-warn)}
+.am-quota-pct[data-tone="err"]{color:var(--am-danger)}
+.am-quota-note{font-size:var(--am-text-xs);line-height:1.45;color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-quota-note[data-tone="warn"]{color:var(--am-warn)}
+.am-quota-note[data-tone="err"]{color:var(--am-danger)}
+.am-quota-credits{font-size:var(--am-text-2xs);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-quota-detail{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22));background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.04))}
+.am-quota-detail-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.am-quota-detail-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.am-quota-detail-meta{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-quota-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+.am-quota-group{display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:var(--am-radius-sm);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));background:var(--dsw-alias-bg-base,#fff)}
+.am-quota-group-head{display:flex;flex-direction:column;gap:2px;font-size:var(--am-text-sm)}
+.am-quota-group-desc{font-size:var(--am-text-2xs);color:var(--dsw-alias-label-tertiary,#6b7280);line-height:1.4}
+.am-quota-group-rows{display:flex;flex-direction:column;gap:8px}
+.am-quota-detail-row{display:flex;flex-direction:column;gap:4px}
+.am-quota-detail-row-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563)}
+.am-quota-reset{font-size:var(--am-text-2xs);color:var(--dsw-alias-label-tertiary,#6b7280)}
+`;
+    return CSS;
+  }
+  __name(cssTemplate, "cssTemplate");
 
   // packages/dsh-plugin-agent-mesh/ui/src/components/editor.ts
   function matchMentionTrigger(beforeText) {
@@ -4440,7 +6969,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
     if (slot.reasoningEffort) {
       parts.push(localizeOption(EFFORT_LABELS, slot.reasoningEffort, slot.reasoningEffort));
     }
-    if (slot.permission === "read_only") parts.push("只读");
+    if (slot.permission === "read_only") parts.push(tr("common.modeReadOnly"));
     return parts.join(" · ");
   }
   __name(buildSlotMetaSummary, "buildSlotMetaSummary");
@@ -4481,6 +7010,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       const p = document.createElementNS(SVG_NS, "path");
       p.setAttribute("d", mark.d);
       p.setAttribute("fill", mark.fill);
+      if (mark.evenodd) p.setAttribute("fill-rule", "evenodd");
       svg.appendChild(p);
     }
     return svg;
@@ -4496,7 +7026,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
     if (opts.slotId) span.setAttribute("data-slot-id", opts.slotId);
     if (opts.memberName) span.setAttribute("data-member-name", opts.memberName);
     span.setAttribute("data-open", String(Boolean(opts.open)));
-    span.title = opts.title || (opts.kind === "member" ? `已选协同成员：@${opts.memberName || opts.label}` : `已选智能体：${opts.label}（点击配置模型、推理强度与权限）`);
+    span.title = opts.title || (opts.kind === "member" ? tr("chat.chipMemberTitle", { member: opts.memberName || opts.label }) : tr("chat.chipAgentTitle", { label: opts.label }));
     const logo = createLogoDomElement(opts.adapterId || "dsh", 14);
     if (logo) span.appendChild(logo);
     const labelEl = document.createElement("span");
@@ -4705,23 +7235,133 @@ button.am-board-pill:hover{filter:brightness(.96)}
   }
   __name(sortMembersTree, "sortMembersTree");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/components/agent-discovery.ts
+  function RediscoverButton(props) {
+    const [pending, setPending] = React.useState(false);
+    const label = props.label || tr("settings.redetect");
+    return h(
+      "button",
+      {
+        type: "button",
+        className: "am-btn tiny",
+        "data-role": "rediscover-agents",
+        disabled: pending,
+        "aria-busy": pending ? "true" : void 0,
+        title: tr("settings.redetectTitle"),
+        onClick: /* @__PURE__ */ __name(async () => {
+          setPending(true);
+          try {
+            await store.rediscoverAdapters();
+          } finally {
+            setPending(false);
+          }
+        }, "onClick")
+      },
+      pending ? tr("settings.detecting") : label
+    );
+  }
+  __name(RediscoverButton, "RediscoverButton");
+  function ProbeHint() {
+    return h(
+      "p",
+      { className: "am-notice" },
+      tr("settings.discoveryCacheHintBefore"),
+      h("code", { className: "am-mono-inline" }, "pnpm probe"),
+      tr("settings.discoveryCacheHintAfter")
+    );
+  }
+  __name(ProbeHint, "ProbeHint");
+  function SupportedAgentRow(props) {
+    const adapter = props.adapter;
+    return h(
+      "li",
+      { className: "am-discovery-item" },
+      h(AgentLogo, { adapterId: adapter.id, size: 14 }),
+      h("span", { className: "am-discovery-name" }, displayAdapterName(adapter.id, adapter.title)),
+      adapter.command ? h("code", { className: "am-mono-inline", title: tr("settings.discoveryCommandTitle") }, adapter.command) : null,
+      adapter.notes ? h("span", { className: "am-discovery-note" }, adapter.notes) : null
+    );
+  }
+  __name(SupportedAgentRow, "SupportedAgentRow");
+  function AgentDiscoveryGuide(props) {
+    const missing = props.adapters.filter((adapter) => !adapter.found);
+    const loaded = props.adapters.length > 0;
+    return h(
+      "section",
+      { className: "am-discovery", "aria-label": tr("settings.discoveryAria"), "data-role": "agent-discovery" },
+      h(
+        "div",
+        { className: "am-agent-toolbar" },
+        h(
+          "strong",
+          null,
+          loaded ? tr("settings.discoveryNoneUsable") : tr("settings.discoveryNoneFound")
+        ),
+        h(RediscoverButton, {})
+      ),
+      h(
+        "p",
+        { className: "am-notice" },
+        loaded ? tr("settings.discoveryInstallHint") : tr("settings.discoveryNoList")
+      ),
+      missing.length > 0 ? h(
+        "ul",
+        { className: "am-discovery-list", "aria-label": tr("settings.supportedAgentsAria") },
+        ...missing.map((adapter) => h(SupportedAgentRow, { key: adapter.id, adapter }))
+      ) : null,
+      h(ProbeHint)
+    );
+  }
+  __name(AgentDiscoveryGuide, "AgentDiscoveryGuide");
+  function MissingAgentsHint() {
+    return h(
+      "div",
+      { className: "am-agent-toolbar", "data-role": "missing-agents-hint" },
+      h(
+        "span",
+        { className: "am-notice" },
+        tr("settings.discoveryCardHint")
+      ),
+      h(RediscoverButton, {})
+    );
+  }
+  __name(MissingAgentsHint, "MissingAgentsHint");
+
   // packages/dsh-plugin-agent-mesh/ui/src/components/board.ts
   var POST_KIND_LABELS = {
-    brief: "任务书",
-    directive: "指令",
-    handoff: "交接",
-    question: "提问",
-    blocker: "阻塞",
-    review_request: "请求评审",
-    result: "结果",
-    ack: "确认",
-    status_update: "进展"
+    get brief() {
+      return tr("swarm.postBrief");
+    },
+    get directive() {
+      return tr("swarm.postDirective");
+    },
+    get handoff() {
+      return tr("swarm.postHandoff");
+    },
+    get question() {
+      return tr("swarm.postQuestion");
+    },
+    get blocker() {
+      return tr("swarm.postBlocker");
+    },
+    get review_request() {
+      return tr("swarm.postReviewRequest");
+    },
+    get result() {
+      return tr("swarm.postResult");
+    },
+    get ack() {
+      return tr("swarm.postAck");
+    },
+    get status_update() {
+      return tr("swarm.postStatusUpdate");
+    }
   };
   function BoardAgentCapsule(props) {
     const { name, adapterId, onClick } = props;
     const isHost = !name;
     const isAll = name === "all";
-    const label = isHost ? "你" : `@${name}`;
+    const label = isHost ? tr("swarm.senderYou") : `@${name}`;
     const tag = onClick ? "button" : "span";
     return h(
       tag,
@@ -4730,7 +7370,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         className: "am-board-pill",
         "data-adapter": !isHost && !isAll ? adapterId || "" : "",
         "data-role": isHost ? "host" : isAll ? "all" : "member",
-        title: onClick ? `点击筛选 ${label} 的相关留言` : adapterId ? `${label} · ${displayAdapterName(adapterId)}` : label
+        title: onClick ? tr("swarm.filterByMemberTitle", { label }) : adapterId ? `${label} · ${displayAdapterName(adapterId)}` : label
       },
       !isHost && !isAll && adapterId ? h(AgentFace, { adapterId, size: 14 }) : null,
       h("span", null, label)
@@ -4780,7 +7420,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         await s.startSwarm(payload);
         setDraftGoal("");
       } catch (error) {
-        s.reportServerError(error, "发起协同失败");
+        s.reportServerError(tr("swarm.startSwarm"), error);
       } finally {
         setPending(false);
       }
@@ -4789,7 +7429,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return h(
         "div",
         { className: "am-empty-card" },
-        "尚未检测到可用的 Agent CLI，请先在「智能体」中检查配置。"
+        h("div", null, tr("swarm.noAgentForSwarm")),
+        h("div", { style: { marginTop: "10px" } }, h(RediscoverButton, {}))
       );
     }
     return h(
@@ -4798,27 +7439,27 @@ button.am-board-pill:hover{filter:brightness(.96)}
       h(
         "label",
         { className: "am-field" },
-        "协调者",
+        tr("swarm.roleCoordinator"),
         h(
           "select",
           {
             className: "am-select",
             value: coordinatorChoice,
-            title: "统筹这次协同的会话或新建 Agent",
+            title: tr("swarm.coordinatorPickerTitle"),
             onChange: /* @__PURE__ */ __name((event) => setPicked(event.target.value), "onChange")
           },
           ...sessions.map(
             (view) => h(
               "option",
               { key: view.session.id, value: view.session.id },
-              `${displayAdapterName(view.session.adapterId)} · ${view.session.id.slice(0, 8)}${view.session.id === preferred ? " · 当前会话" : ""}`
+              `${displayAdapterName(view.session.adapterId)} · ${view.session.id.slice(0, 8)}${view.session.id === preferred ? tr("swarm.currentSessionSuffix") : ""}`
             )
           ),
           ...adapters.map(
             (adapter) => h(
               "option",
               { key: `adapter:${adapter.id}`, value: `adapter:${adapter.id}` },
-              `新建 · ${displayAdapterName(adapter.id, adapter.title)}`
+              tr("swarm.newAgentOption", { agent: displayAdapterName(adapter.id, adapter.title) })
             )
           )
         )
@@ -4826,24 +7467,24 @@ button.am-board-pill:hover{filter:brightness(.96)}
       h(
         "label",
         { className: "am-field" },
-        "自主度",
+        tr("swarm.autonomy"),
         h(
           "select",
           {
             className: "am-select",
             "data-role": "autonomy",
             value: autonomyMode,
-            title: "决定成员派发是直接开工，还是先落成需要你审查的灰色提案",
+            title: tr("swarm.autonomyTitle"),
             onChange: /* @__PURE__ */ __name((event) => pickAutonomy(event.target.value), "onChange")
           },
-          h("option", { value: "autonomous" }, `${AUTONOMY_LABELS.autonomous}（直接开工）`),
-          h("option", { value: "supervised" }, `${AUTONOMY_LABELS.supervised}（先审提案）`)
+          h("option", { value: "autonomous" }, tr("swarm.autonomyAutoOption", { label: AUTONOMY_LABELS.autonomous })),
+          h("option", { value: "supervised" }, tr("swarm.autonomySupervisedOption", { label: AUTONOMY_LABELS.supervised }))
         )
       ),
       h(
         "div",
         { className: "am-field" },
-        "允许参与",
+        tr("swarm.allowedAgents"),
         h(
           "div",
           { className: "am-ctrl-group" },
@@ -4868,12 +7509,12 @@ button.am-board-pill:hover{filter:brightness(.96)}
       h(
         "label",
         { className: "am-field" },
-        "目标",
+        tr("swarm.objective"),
         h("textarea", {
           className: "am-input am-swarm-goal",
           rows: 3,
           value: goal,
-          placeholder: "这次协同要完成什么",
+          placeholder: tr("swarm.objectivePlaceholder"),
           onChange: /* @__PURE__ */ __name((event) => setDraftGoal(event.target.value), "onChange")
         })
       ),
@@ -4886,10 +7527,10 @@ button.am-board-pill:hover{filter:brightness(.96)}
             type: "button",
             className: "am-btn primary",
             disabled: !coordinatorChoice || !goal.trim() || allowed.length === 0 || Boolean(pending),
-            title: "默认允许成员在各自工作区内读写文件与执行命令",
+            title: tr("swarm.startSwarmTitle"),
             onClick: /* @__PURE__ */ __name(() => void submit(), "onClick")
           },
-          pending ? "发起中…" : "发起协同"
+          pending ? tr("swarm.starting") : tr("swarm.startSwarm")
         )
       )
     );
@@ -4933,7 +7574,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
             {
               type: "button",
               className: "am-chip-x",
-              title: "忽略",
+              title: tr("common.dismiss"),
               onClick: /* @__PURE__ */ __name(() => props.onDismiss(notice.id), "onClick")
             },
             "×"
@@ -4951,14 +7592,14 @@ button.am-board-pill:hover{filter:brightness(.96)}
     const usage2 = props.usage;
     const totals = props.totals;
     const stats = props.stats;
-    const totalText = totals ? ` · 累计 ${fmt(totals.totalTokens)} tokens（入 ${fmt(totals.inputTokens)} / 出 ${fmt(totals.outputTokens)}）` : "";
+    const totalText = totals ? tr("common.usageTotals", { total: fmt(totals.totalTokens), input: fmt(totals.inputTokens), output: fmt(totals.outputTokens) }) : "";
     if (usage2 && usage2.size > 0) {
       const pct = Math.min(100, Math.round(usage2.used / usage2.size * 100));
       return h(
         "span",
         {
           className: "am-meter",
-          title: `上下文 ${usage2.used} / ${usage2.size} tokens${usage2.cost ? ` · ${usage2.cost.amount} ${usage2.cost.currency}` : ""}${totalText}`
+          title: tr("common.contextUsageTitle", { used: usage2.used, size: usage2.size, cost: usage2.cost ? ` · ${usage2.cost.amount} ${usage2.cost.currency}` : "", totalText })
         },
         h(
           "span",
@@ -4969,14 +7610,14 @@ button.am-board-pill:hover{filter:brightness(.96)}
       );
     }
     const parts = [];
-    if (stats?.turns) parts.push(`${stats.turns} 轮`);
-    if (stats?.sentChars) parts.push(`发 ${fmt(stats.sentChars)} 字`);
-    if (stats?.recvChars) parts.push(`收 ${fmt(stats.recvChars)} 字`);
+    if (stats?.turns) parts.push(tr("common.statTurns", { turns: stats.turns }));
+    if (stats?.sentChars) parts.push(tr("common.statSent", { chars: fmt(stats.sentChars) }));
+    if (stats?.recvChars) parts.push(tr("common.statRecv", { chars: fmt(stats.recvChars) }));
     if (parts.length === 0 && !totals) return null;
     return h(
       "span",
-      { className: "am-meter", title: `该 Agent 未上报上下文用量${totalText}` },
-      h("span", null, parts.length ? `用量未上报 · ${parts.join(" · ")}` : "用量未上报")
+      { className: "am-meter", title: tr("common.usageNotReportedTitle", { totalText }) },
+      h("span", null, parts.length ? tr("common.usageNotReportedWith", { parts: parts.join(" · ") }) : tr("common.usageNotReported"))
     );
   }
   __name(UsageMeter, "UsageMeter");
@@ -5002,21 +7643,70 @@ button.am-board-pill:hover{filter:brightness(.96)}
     const text = String(value ?? "");
     return text.length > max ? `${text.slice(0, max - 1)}…` : text;
   }, "shorten");
-  function ErrorRow() {
-    const lastError = useMeshStore((s) => s.lastError);
-    if (!lastError) return null;
+  var clock = /* @__PURE__ */ __name((at) => {
+    const d = new Date(at);
+    const pad = /* @__PURE__ */ __name((n) => String(n).padStart(2, "0"), "pad");
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }, "clock");
+  function ConnectionIndicator() {
+    const sseState = useMeshStore((s) => s.sseState);
+    if (sseState !== "error") return null;
+    return h(
+      "span",
+      { className: "am-conn", role: "status" },
+      h(StatusPill, { tone: "warn", label: tr("common.sseDownShort"), title: sseDownText() })
+    );
+  }
+  __name(ConnectionIndicator, "ConnectionIndicator");
+  function ToastItem(props) {
+    const toast = props.toast;
     return h(
       "div",
-      { className: "am-error-inline", role: "alert" },
-      lastError,
+      {
+        className: "am-toast am-error-inline",
+        "data-level": toast.level,
+        role: toast.level === "error" ? "alert" : "status"
+      },
+      h("span", { className: "am-toast-source" }, toast.source),
+      h("span", { className: "am-toast-msg" }, toast.message),
+      toast.count > 1 ? h("span", { className: "am-toast-count", title: tr("common.toastCount", { count: toast.count }) }, `×${toast.count}`) : null,
+      h("time", { className: "am-toast-time", dateTime: new Date(toast.at).toISOString() }, clock(toast.at)),
+      toast.retry ? h(
+        "button",
+        {
+          type: "button",
+          className: "am-btn tiny",
+          title: tr("common.retryTitle", { source: toast.source }),
+          "aria-label": tr("common.retryAria", { source: toast.source }),
+          onClick: /* @__PURE__ */ __name(() => void store.retryToast(toast.id), "onClick")
+        },
+        tr("common.retry")
+      ) : null,
       h(
         "button",
-        { type: "button", className: "am-chip-x", title: "关闭", onClick: /* @__PURE__ */ __name(() => store.setError(""), "onClick") },
+        {
+          type: "button",
+          className: "am-chip-x",
+          title: tr("common.close"),
+          "aria-label": tr("common.closeToastAria", { source: toast.source }),
+          onClick: /* @__PURE__ */ __name(() => store.dismissToast(toast.id), "onClick")
+        },
         "×"
       )
     );
   }
-  __name(ErrorRow, "ErrorRow");
+  __name(ToastItem, "ToastItem");
+  function ToastStack() {
+    const [toasts, sseState] = useMeshStore((s) => [s.toasts, s.sseState]);
+    if (toasts.length === 0 && sseState !== "error") return null;
+    return h(
+      "div",
+      { className: "am-toasts", "aria-label": tr("common.toastRegionAria") },
+      h(ConnectionIndicator),
+      ...toasts.map((toast) => h(ToastItem, { key: toast.id, toast }))
+    );
+  }
+  __name(ToastStack, "ToastStack");
 
   // packages/dsh-plugin-agent-mesh/ui/src/components/switches.ts
   function WorktreeToggle(props) {
@@ -5027,14 +7717,14 @@ button.am-board-pill:hover{filter:brightness(.96)}
     const options = [
       {
         id: "inherit",
-        title: "当前目录",
-        desc: "直接在当前工作区读写文件，不新建分支",
+        title: tr("chat.wsInheritTitle"),
+        desc: tr("chat.wsInheritDesc"),
         icon: h(FolderIcon, { size: 14 })
       },
       {
         id: "worktree",
-        title: "独立工作树",
-        desc: "创建隔离 Git 分支与工作树，完成后可 Diff / 合并",
+        title: tr("chat.wsIsolatedTitle"),
+        desc: tr("chat.wsIsolatedDesc"),
         icon: h(BranchIcon, { size: 14 })
       }
     ];
@@ -5048,11 +7738,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
           className: "am-tool-btn",
           "data-role": "ws-toggle",
           "data-on": String(on),
-          title: on ? "新会话使用独立 Git 工作树（仅作用于当前会话，不改变 Swarm 成员）" : "新会话直接使用当前目录（仅作用于当前会话，不改变 Swarm 成员）",
+          title: on ? tr("chat.wsIsolatedHint") : tr("chat.wsInheritHint"),
           onClick: /* @__PURE__ */ __name(() => setOpen((v) => !v), "onClick")
         },
         on ? h(BranchIcon, { size: 14 }) : h(FolderIcon, { size: 14 }),
-        h("span", { className: "am-ws-label" }, on ? "独立工作树" : "当前目录"),
+        h("span", { className: "am-ws-label" }, on ? tr("chat.wsIsolatedTitle") : tr("chat.wsInheritTitle")),
         h("span", { className: "am-switch-caret" }, open ? "▴" : "▾")
       ),
       open ? h(
@@ -5108,12 +7798,12 @@ button.am-board-pill:hover{filter:brightness(.96)}
     const hasEfforts = Boolean(caps?.efforts && caps.efforts.options.length > 0);
     const hasModes = Boolean(caps?.modes && caps.modes.options.length > 0);
     if (!hasModels && !hasEfforts && !hasModes) {
-      return isProbing ? h("span", { className: "am-notice" }, "读取模型中…") : null;
+      return isProbing ? h("span", { className: "am-notice" }, tr("chat.loadingModels")) : null;
     }
     const activeModelOpt = hasModels ? caps.models.options.find((o) => o.id === currentModelId) || caps.models.options[0] : null;
     const activeEffortOpt = hasEfforts ? caps.efforts.options.find((o) => o.id === currentEffortId) || caps.efforts.options[0] : null;
     const activeModeOpt = hasModes ? caps.modes.options.find((o) => o.id === currentModeId) || caps.modes.options[0] : null;
-    const modelLabel = activeModelOpt ? activeModelOpt.label || activeModelOpt.id : "默认模型";
+    const modelLabel = activeModelOpt ? activeModelOpt.label || activeModelOpt.id : tr("chat.defaultModel");
     const effortLabel = activeEffortOpt ? localizeOption(EFFORT_LABELS, activeEffortOpt.id, activeEffortOpt.label) : "";
     const modeLabel = activeModeOpt ? localizeOption(MODE_LABELS, activeModeOpt.id, activeModeOpt.label) : "";
     const toggleOpen = /* @__PURE__ */ __name(() => {
@@ -5174,20 +7864,20 @@ button.am-board-pill:hover{filter:brightness(.96)}
           className: "am-tool-btn",
           "data-role": "model-trigger",
           disabled: Boolean(disabled),
-          title: title || "模型与推理设置（仅作用于当前会话，不改变 Swarm 成员）",
+          title: title || tr("chat.modelSettingsTitle"),
           onClick: toggleOpen
         },
         h(
           "span",
           { className: "am-model-label" },
-          hasModels ? shorten(modelLabel, 24) : hasModes ? modeLabel : "配置"
+          hasModels ? shorten(modelLabel, 24) : hasModes ? modeLabel : tr("chat.configure")
         ),
         hasEfforts && effortLabel ? h("span", { className: "am-cfg-trigger-effort" }, effortLabel) : null,
         h("span", { className: "am-switch-caret" }, open && !disabled ? "▾" : "⌃")
       ),
       open && !disabled ? h(
         "div",
-        { className: "am-cfg-card", role: "menu", "aria-label": "模型与推理设置" },
+        { className: "am-cfg-card", role: "menu", "aria-label": tr("chat.modelSettingsAria") },
         view === "root" ? h(
           React.Fragment,
           null,
@@ -5198,7 +7888,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
               className: "am-cfg-row",
               onClick: /* @__PURE__ */ __name(() => setView("model"), "onClick")
             },
-            h("span", null, "模型"),
+            h("span", null, tr("chat.model")),
             h(
               "span",
               { className: "am-cfg-val" },
@@ -5213,7 +7903,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
               className: "am-cfg-row",
               onClick: /* @__PURE__ */ __name(() => setView("effort"), "onClick")
             },
-            h("span", null, "推理等级"),
+            h("span", null, tr("chat.reasoningLevel")),
             h(
               "span",
               { className: "am-cfg-val" },
@@ -5228,7 +7918,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
               className: "am-cfg-row",
               onClick: /* @__PURE__ */ __name(() => setView("mode"), "onClick")
             },
-            h("span", null, "运行模式"),
+            h("span", null, tr("chat.runMode")),
             h(
               "span",
               { className: "am-cfg-val" },
@@ -5248,7 +7938,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
               { type: "button", className: "am-cfg-back", onClick: /* @__PURE__ */ __name(() => setView("root"), "onClick") },
               "‹"
             ),
-            h("span", null, "选择模型")
+            h("span", null, tr("chat.selectModel"))
           ),
           h("div", { className: "am-cfg-list" }, ...renderModelOptions())
         ) : null,
@@ -5263,7 +7953,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
               { type: "button", className: "am-cfg-back", onClick: /* @__PURE__ */ __name(() => setView("root"), "onClick") },
               "‹"
             ),
-            h("span", null, "推理等级")
+            h("span", null, tr("chat.reasoningLevel"))
           ),
           h(
             "div",
@@ -5310,7 +8000,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
               { type: "button", className: "am-cfg-back", onClick: /* @__PURE__ */ __name(() => setView("root"), "onClick") },
               "‹"
             ),
-            h("span", null, "运行模式")
+            h("span", null, tr("chat.runMode"))
           ),
           h(
             "div",
@@ -5365,7 +8055,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
           className: "am-tool-btn",
           "data-permission": current.id,
           disabled: Boolean(props.disabled),
-          title: props.title || `工具执行权限：${current.label}（仅作用于当前会话，不改变 Swarm 成员）`,
+          title: props.title || tr("chat.toolPermissionTitle", { label: current.label }),
           onClick: /* @__PURE__ */ __name(() => {
             if (!props.disabled) setOpen((v) => !v);
           }, "onClick")
@@ -5376,7 +8066,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       ),
       open && !props.disabled ? h(
         "div",
-        { className: "am-cfg-card", role: "menu", "aria-label": "工具执行权限" },
+        { className: "am-cfg-card", role: "menu", "aria-label": tr("chat.toolPermissionAria") },
         ...PERMISSION_POLICY_OPTIONS.map((p) => {
           const optDisabled = Boolean(props.disabledPolicies?.includes(p.id));
           return h(
@@ -5387,7 +8077,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
               role: "menuitem",
               className: "am-cfg-opt",
               disabled: optDisabled,
-              title: optDisabled ? props.disabledReason || "受当前协同权限上限限制" : void 0,
+              title: optDisabled ? props.disabledReason || tr("chat.cappedBySwarm") : void 0,
               "data-active": String(p.id === current.id),
               "data-value": p.id,
               onClick: /* @__PURE__ */ __name(() => {
@@ -5443,7 +8133,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         {
           type: "button",
           className: "am-switch",
-          title: `切换对话的 Agent（当前：${displayAdapterName(current)}）`,
+          title: tr("chat.switchAgentTitle", { agent: displayAdapterName(current) }),
           onClick: /* @__PURE__ */ __name(() => setOpen((v) => !v), "onClick")
         },
         h(AgentFace, { adapterId: current, size: 16 }),
@@ -5482,13 +8172,13 @@ button.am-board-pill:hover{filter:brightness(.96)}
               type: "button",
               role: "menuitem",
               className: "am-menu-item am-menu-danger",
-              title: "关闭外部进程并清理工作树",
+              title: tr("chat.endExternalTitle"),
               onClick: /* @__PURE__ */ __name(() => {
                 setOpen(false);
                 props.onEnd();
               }, "onClick")
             },
-            h("span", { className: "am-menu-label" }, "结束外部会话")
+            h("span", { className: "am-menu-label" }, tr("chat.endExternalSession"))
           )
         ) : null
       ) : null
@@ -5498,23 +8188,43 @@ button.am-board-pill:hover{filter:brightness(.96)}
 
   // packages/dsh-plugin-agent-mesh/ui/src/components/runtime-phase.ts
   var labels = {
-    ready: "会话就绪",
-    running: "执行中",
-    awaiting_approval: "等待审批",
-    initializing: "初始化中",
-    closed: "会话已关闭",
-    error: "会话异常",
-    missing: "会话失联",
-    unbound: "未绑定会话",
-    parked: "等待恢复",
-    starting: "启动中"
+    get ready() {
+      return tr("chat.phaseReady");
+    },
+    get running() {
+      return tr("chat.phaseRunning");
+    },
+    get awaiting_approval() {
+      return tr("chat.phaseAwaitingApproval");
+    },
+    get initializing() {
+      return tr("chat.phaseInitializing");
+    },
+    get closed() {
+      return tr("chat.phaseClosed");
+    },
+    get error() {
+      return tr("chat.phaseError");
+    },
+    get missing() {
+      return tr("chat.phaseMissing");
+    },
+    get unbound() {
+      return tr("chat.phaseUnbound");
+    },
+    get parked() {
+      return tr("chat.phaseParked");
+    },
+    get starting() {
+      return tr("common.statusSpawning");
+    }
   };
   function sessionPill(view, fallback) {
     const status = view?.session.status;
     const phase = status === "closed" || status === "error" ? status : view?.phase ?? fallback;
     if (!phase || !labels[phase]) return status ? h(StatusPill, { status }) : null;
     const tone = phase === "missing" ? "err" : phase === "awaiting_approval" || phase === "initializing" || phase === "starting" ? "warn" : void 0;
-    return h(StatusPill, { status: phase, tone, label: labels[phase], title: `会话状态：${labels[phase]}` });
+    return h(StatusPill, { status: phase, tone, label: labels[phase], title: tr("chat.phaseTitle", { label: labels[phase] }) });
   }
   __name(sessionPill, "sessionPill");
   function recoveryNode(detail, member) {
@@ -5532,7 +8242,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
     if (member.state === "proposed" || member.state === "killed") return null;
     const view = member.sessionId ? s?.sessions?.find((v) => v.session.id === member.sessionId) : void 0;
     const job = memberStartup(s, detail?.swarm.id, member.name);
-    if (job && "blockedBy" in job) return h(StatusPill, { status: "queued", label: job.blockedBy === "adapter_limit" ? "排队 · 同类启动已满" : "排队 · 全局启动已满" });
+    if (job && "blockedBy" in job) return h(StatusPill, { status: "queued", label: job.blockedBy === "adapter_limit" ? tr("chat.queuedAdapterFull") : tr("chat.queuedGlobalFull") });
     const fallback = job ? "starting" : detail?.memberPhases?.[member.name];
     if (fallback === "starting" && member.state === "spawning") return null;
     return sessionPill(view, member.sessionId && fallback === "parked" ? void 0 : fallback);
@@ -5541,22 +8251,23 @@ button.am-board-pill:hover{filter:brightness(.96)}
 
   // packages/dsh-plugin-agent-mesh/ui/src/components/approval-card.ts
   var APPROVAL_SUMMARY_MAX_CHARS = 96;
-  var PERMISSION_KIND_LABELS = {
-    execute: "执行命令",
-    edit: "修改文件",
-    delete: "删除文件",
-    read: "读取文件",
-    search: "搜索",
-    fetch: "网络请求",
-    move: "移动文件"
+  var PERMISSION_KIND_KEYS = {
+    execute: "chat.permKindExecute",
+    edit: "chat.permKindEdit",
+    delete: "chat.permKindDelete",
+    read: "chat.permKindRead",
+    search: "chat.permKindSearch",
+    fetch: "chat.permKindFetch",
+    move: "chat.permKindMove"
   };
   function permissionKindLabel(kind) {
     const key = String(kind || "").trim().toLowerCase();
-    return PERMISSION_KIND_LABELS[key] || "工具授权";
+    const labelKey = PERMISSION_KIND_KEYS[key];
+    return labelKey ? tr(labelKey) : tr("chat.permKindFallback");
   }
   __name(permissionKindLabel, "permissionKindLabel");
   function summarizeApprovalTitle(title) {
-    const raw = String(title || "").trim() || "权限请求";
+    const raw = String(title || "").trim() || tr("chat.permissionRequest");
     const singleLine = raw.replace(/\s+/g, " ");
     if (raw.includes("\n") || singleLine.length > APPROVAL_SUMMARY_MAX_CHARS) {
       return {
@@ -5607,7 +8318,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
             "aria-expanded": String(expanded),
             onClick: /* @__PURE__ */ __name(() => setExpanded((value) => !value), "onClick")
           },
-          expanded ? "收起命令" : "查看完整内容"
+          expanded ? tr("chat.collapseCommand") : tr("chat.showFullContent")
         ) : null
       ),
       expanded && detail ? h("pre", { className: "am-approval-detail" }, detail) : null,
@@ -5637,7 +8348,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
             disabled: props.busy,
             onClick: /* @__PURE__ */ __name(() => props.onDecide(ap.id, { outcome: "cancelled" }), "onClick")
           },
-          "取消"
+          tr("common.cancel")
         )
       )
     );
@@ -5651,8 +8362,9 @@ button.am-board-pill:hover{filter:brightness(.96)}
       setSubmittingId(approvalId);
       try {
         await decideApproval(approvalId, payload);
+        store.clearErrors(tr("chat.submitApproval"));
       } catch (error) {
-        store.reportError(error, "提交审批失败");
+        store.reportError(tr("chat.submitApproval"), error, { retry: /* @__PURE__ */ __name(() => decide(approvalId, payload), "retry") });
       } finally {
         setSubmittingId((current) => current === approvalId ? "" : current);
       }
@@ -5733,12 +8445,22 @@ button.am-board-pill:hover{filter:brightness(.96)}
   var markdownBlocksCache = /* @__PURE__ */ new Map();
   var HOST_MARKDOWN_LABELS = {
     code: {
-      copyLabel: "复制",
-      copiedLabel: "已复制",
+      get copyLabel() {
+        return tr("chat.copy");
+      },
+      get copiedLabel() {
+        return tr("chat.copied");
+      },
       toolbarLabels: {
-        codeLabel: "代码",
-        wrapLabel: "自动换行",
-        unwrapLabel: "取消换行"
+        get codeLabel() {
+          return tr("chat.code");
+        },
+        get wrapLabel() {
+          return tr("chat.wrapLines");
+        },
+        get unwrapLabel() {
+          return tr("chat.unwrapLines");
+        }
       }
     },
     footnotes: ""
@@ -5945,8 +8667,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
     }, "copy");
     return h(
       "button",
-      { type: "button", className: "am-code-copy", title: "复制代码", onClick: copy },
-      copied ? "已复制" : "复制"
+      { type: "button", className: "am-code-copy", title: tr("chat.copyCode"), onClick: copy },
+      copied ? tr("chat.copied") : tr("chat.copy")
     );
   }
   __name(CopyCodeButton, "CopyCodeButton");
@@ -6065,7 +8787,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
   __name(getMarkdown, "getMarkdown");
   var ThoughtBlockInner = /* @__PURE__ */ __name(function ThoughtBlock(props) {
     const [open, setOpen] = React.useState(Boolean(props.defaultOpen));
-    const label = props.streaming ? open ? "▾ 正在思考…" : "▸ 正在思考…" : open ? "▾ 收起思考过程" : "▸ 已思考";
+    const label = props.streaming ? open ? tr("chat.thinkingOpen") : tr("chat.thinkingClosed") : open ? tr("chat.thinkingCollapse") : tr("chat.thinkingDone");
     return h(
       "div",
       { className: "am-think" },
@@ -6095,7 +8817,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
   function readFileAsBase64(file) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
-      reader.onerror = () => reject(new Error(`读取文件失败：${file.name}`));
+      reader.onerror = () => reject(new Error(tr("chat.readFileFailed", { name: file.name })));
       reader.onload = () => {
         const result = String(reader.result || "");
         const comma = result.indexOf(",");
@@ -6142,7 +8864,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       const data = await apiJson(`/agent-mesh/api/files?${params.toString()}`);
       return { files: Array.isArray(data.files) ? data.files : [] };
     } catch (error) {
-      return { files: [], error: describeError(error, "搜索项目文件失败") };
+      return { files: [], error: describeError(error, tr("chat.searchFilesFailed")) };
     }
   }
   __name(searchProjectFiles, "searchProjectFiles");
@@ -6152,7 +8874,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
     for (const item of attachments) {
       if (item.kind === "image") {
         if (promptCaps && promptCaps.image !== true) {
-          return { error: "该 Agent 未声明支持图片（promptCapabilities.image ≠ true），请移除图片后再发送。" };
+          return { error: tr("chat.imageUnsupported") };
         }
         blocks.push({ type: "image", data: item.data, mimeType: item.mimeType });
         continue;
@@ -6180,7 +8902,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         continue;
       }
       return {
-        error: `无法附加「${item.name}」：浏览器端没有本机路径，且该 Agent 未声明支持内嵌上下文。请改用 @ 引用项目内文件。`
+        error: tr("chat.attachUnsupported", { name: item.name })
       };
     }
     return { blocks, mentions };
@@ -6196,18 +8918,18 @@ button.am-board-pill:hover{filter:brightness(.96)}
         const oldText = typeof item.oldText === "string" ? item.oldText : "";
         const newText = typeof item.newText === "string" ? item.newText : "";
         const delta = newText.split("\n").length - (oldText ? oldText.split("\n").length : 0);
-        summaries.push(`${shortPath(item.path)} ${oldText ? `${delta >= 0 ? "+" : ""}${delta} 行` : "新文件"}`);
+        summaries.push(`${shortPath(item.path)} ${oldText ? tr("chat.diffLines", { sign: delta >= 0 ? "+" : "", delta }) : tr("chat.newFile")}`);
         parts.push(`--- ${item.path}
 ${newText.slice(0, 4e3)}`);
       } else if (item.type === "content" && item.content?.type === "text") {
-        summaries.push("输出");
+        summaries.push(tr("chat.toolOutput"));
         parts.push(String(item.content.text || "").slice(0, 4e3));
       } else if (item.type === "terminal") {
-        summaries.push(`终端 ${item.terminalId}`);
+        summaries.push(tr("chat.terminalLabel", { id: item.terminalId }));
       }
     }
     if (summaries.length === 0) return null;
-    return { summary: summaries.join(" · "), body: parts.join("\n\n") || "(无文本内容)" };
+    return { summary: summaries.join(" · "), body: parts.join("\n\n") || tr("chat.noTextContent") };
   }
   __name(describeToolContent, "describeToolContent");
 
@@ -6257,15 +8979,33 @@ ${newText.slice(0, 4e3)}`);
   }
   __name(splitSystemWrappers, "splitSystemWrappers");
   var SYSTEM_WRAPPER_LABELS = {
-    swarm_protocol: "协作协议",
-    swarm_charter: "共享契约",
-    swarm_objective: "协同目标",
-    swarm_board_delta: "看板增量",
-    swarm_board_pointer: "看板指针",
-    protocol_supplement: "协议补充",
-    role_instructions: "角色说明",
-    review_contract: "评审契约",
-    rollover_handoff: "会话交接"
+    get swarm_protocol() {
+      return tr("swarm.wrapperProtocol");
+    },
+    get swarm_charter() {
+      return tr("swarm.wrapperCharter");
+    },
+    get swarm_objective() {
+      return tr("swarm.wrapperObjective");
+    },
+    get swarm_board_delta() {
+      return tr("swarm.wrapperBoardDelta");
+    },
+    get swarm_board_pointer() {
+      return tr("swarm.wrapperBoardPointer");
+    },
+    get protocol_supplement() {
+      return tr("swarm.wrapperProtocolSupplement");
+    },
+    get role_instructions() {
+      return tr("swarm.wrapperRoleInstructions");
+    },
+    get review_contract() {
+      return tr("swarm.wrapperReviewContract");
+    },
+    get rollover_handoff() {
+      return tr("swarm.wrapperRolloverHandoff");
+    }
   };
   function systemWrapperLabel(tag) {
     return SYSTEM_WRAPPER_LABELS[tag] || tag;
@@ -6281,7 +9021,7 @@ ${newText.slice(0, 4e3)}`);
     const subject = attributeValue(attrs, "name") || attributeValue(attrs, "member") || attributeValue(attrs, "role");
     const range = tag === "swarm_board_delta" ? ` #${attributeValue(attrs, "from_seq")}-#${attributeValue(attrs, "to_seq")}` : "";
     const lines = body.split("\n").filter((line) => line.trim().length > 0).length;
-    return `${label}${subject ? ` · ${subject}` : ""}${range} · ${lines} 行`;
+    return tr("swarm.wrapperSummary", { label, subject: subject ? ` · ${subject}` : "", range, lines });
   }
   __name(summarizeSystemWrapper, "summarizeSystemWrapper");
   function SystemWrapperCard(props) {
@@ -6304,17 +9044,17 @@ ${newText.slice(0, 4e3)}`);
             type: "button",
             className: "am-sys-wrap-toggle",
             "aria-expanded": String(open),
-            title: open ? "收起系统包装原文" : "展开系统包装原文（只读展示，不改动原始数据）",
+            title: open ? tr("swarm.wrapperCollapseRaw") : tr("swarm.wrapperExpandRaw"),
             onClick: /* @__PURE__ */ __name(() => setOpen((value) => !value), "onClick")
           },
           h("span", { className: "am-sys-wrap-caret" }, open ? "▾" : "▸"),
-          h("span", { className: "am-sys-wrap-title" }, `系统注入 · ${label}`),
+          h("span", { className: "am-sys-wrap-title" }, tr("swarm.wrapperInjected", { label })),
           h(
             "span",
             { className: "am-sys-wrap-meta" },
             summarizeSystemWrapper(props.tag, props.attrs || "", props.body)
           ),
-          h("span", { className: "am-sys-wrap-action" }, open ? "收起原文" : "展开原文")
+          h("span", { className: "am-sys-wrap-action" }, open ? tr("swarm.collapseRaw") : tr("swarm.expandRaw"))
         )
       ),
       open ? h("pre", { className: "am-sys-wrap-raw" }, props.raw) : null
@@ -6364,7 +9104,7 @@ ${newText.slice(0, 4e3)}`);
       h(
         "button",
         { type: "button", className: "am-plan-head", onClick: /* @__PURE__ */ __name(() => setOpen((value) => !value), "onClick") },
-        h("span", null, `计划 ${done}/${entries.length}`),
+        h("span", null, tr("chat.planProgress", { done, total: entries.length })),
         h("span", null, open ? "▾" : "▸")
       ),
       open ? entries.map(
@@ -6492,18 +9232,18 @@ ${newText.slice(0, 4e3)}`);
   function describeLivePhase(turn) {
     const last = turn.items[turn.items.length - 1];
     const record = last?.kind === "log" ? last.entries[last.entries.length - 1] : last?.kind === "message" ? last.message : null;
-    if (!record) return "正在思考…";
+    if (!record) return tr("chat.thinking");
     if (record.role === "assistant") {
-      return record.streaming ? "正在输出回复…" : "正在整理结果…";
+      return record.streaming ? tr("chat.streamingReply") : tr("chat.wrappingUp");
     }
     if (record.role === "tool") {
       if (record.status === "pending" || record.status === "in_progress") {
-        return `正在执行 · ${clip(record.text, 40)}`;
+        return tr("chat.executing", { text: clip(record.text, 40) });
       }
-      return "正在处理结果…";
+      return tr("chat.processingResult");
     }
-    if (record.role === "thought") return "正在思考…";
-    return "正在生成回复…";
+    if (record.role === "thought") return tr("chat.thinking");
+    return tr("chat.generatingReply");
   }
   __name(describeLivePhase, "describeLivePhase");
   function turnTimerKey(turn) {
@@ -6547,16 +9287,16 @@ ${newText.slice(0, 4e3)}`);
     const failed = props.summary.errored || props.summary.failed > 0;
     const parts = [
       h("span", { className: "am-turn-done-mark", "aria-hidden": "true" }, failed ? "!" : "✓"),
-      h("span", { className: "am-turn-done-title" }, failed ? "执行失败" : "完成")
+      h("span", { className: "am-turn-done-title" }, failed ? tr("chat.runFailed") : tr("chat.runDone"))
     ];
     const append = /* @__PURE__ */ __name((text) => {
       parts.push(h("span", { className: "am-turn-done-sep", "aria-hidden": "true" }, "·"));
       parts.push(h("span", null, text));
     }, "append");
-    if (props.durationMs && props.durationMs > 0) append(`用时 ${formatDuration(props.durationMs)}`);
-    if (props.summary.tools > 0) append(`工具 ${props.summary.tools} 次`);
-    if (props.summary.failed > 0) append(`${props.summary.failed} 项失败`);
-    if (props.summary.chars > 0) append(`回复 ${formatChars(props.summary.chars)} 字`);
+    if (props.durationMs && props.durationMs > 0) append(tr("chat.elapsed", { duration: formatDuration(props.durationMs) }));
+    if (props.summary.tools > 0) append(tr("chat.toolCount", { count: props.summary.tools }));
+    if (props.summary.failed > 0) append(tr("chat.failedCount", { count: props.summary.failed }));
+    if (props.summary.chars > 0) append(tr("chat.replyChars", { chars: formatChars(props.summary.chars) }));
     return h(
       "div",
       {
@@ -6577,7 +9317,7 @@ ${newText.slice(0, 4e3)}`);
     }, [props.startedAt]);
     const liveMs = props.startedAt === void 0 ? 0 : Math.max(0, Date.now() - props.startedAt);
     const waitingApproval = Boolean(props.waitingApproval);
-    const phase = props.phase || (waitingApproval ? "等待你的授权" : describeLivePhase(props.turn));
+    const phase = props.phase || (waitingApproval ? tr("chat.awaitingYourApproval") : describeLivePhase(props.turn));
     if (waitingApproval) {
       return h(
         "div",
@@ -6729,7 +9469,7 @@ ${newText.slice(0, 4e3)}`);
                 className: "am-mention-pill in-msg",
                 "data-kind": seg.type === "member" ? "member" : "adapter",
                 "data-adapter": seg.adapterId || "",
-                title: seg.type === "agent" ? `智能体：${seg.label}${seg.meta ? ` (${seg.meta})` : ""}` : `协同成员：@${seg.memberName || seg.label}`
+                title: seg.type === "agent" ? tr("chat.agentSegmentTitle", { label: seg.label, meta: seg.meta ? ` (${seg.meta})` : "" }) : tr("chat.memberSegmentTitle", { member: seg.memberName || seg.label })
               },
               h(AgentLogo, { adapterId: seg.adapterId || "dsh", size: 13 }),
               h("span", null, seg.label),
@@ -6756,10 +9496,10 @@ ${newText.slice(0, 4e3)}`);
               {
                 type: "button",
                 className: "am-msg-action-btn",
-                title: "回退到此消息前并重新编辑",
+                title: tr("chat.rewindTitle"),
                 onClick: /* @__PURE__ */ __name(() => props.onRewind?.(m), "onClick")
               },
-              "↺ 回退到此"
+              tr("chat.rewindHere")
             )
           ) : null
         );
@@ -6860,7 +9600,7 @@ ${newText.slice(0, 4e3)}`);
             }
           }, "onClick")
         },
-        "↓ 回到底部"
+        tr("chat.backToBottom")
       ) : null
     );
   }
@@ -6885,10 +9625,10 @@ ${newText.slice(0, 4e3)}`);
           {
             type: "button",
             className: "am-tool-toggle",
-            title: open ? "收起工具返回结果" : `展开工具返回结果：${detail.summary}`,
+            title: open ? tr("chat.collapseToolResult") : tr("chat.expandToolResult", { summary: detail.summary }),
             onClick: /* @__PURE__ */ __name(() => setOpen((value) => !value), "onClick")
           },
-          open ? "收起结果" : detail.summary
+          open ? tr("chat.collapseResult") : detail.summary
         ) : null
       ),
       open && detail ? h("pre", { className: "am-tool-detail" }, detail.body) : null
@@ -6931,26 +9671,26 @@ ${newText.slice(0, 4e3)}`);
           type: "button",
           className: "am-exec-log-head",
           "aria-expanded": String(open),
-          title: open ? "收起执行日志" : "展开执行日志，查看完整工具调用与思考记录（不影响 Agent 执行）",
+          title: open ? tr("chat.collapseExecLog") : tr("chat.expandExecLog"),
           onClick: /* @__PURE__ */ __name(() => setOpen((prev) => !prev), "onClick")
         },
         h("span", { className: "am-exec-log-caret" }, open ? "▾" : "▸"),
-        h("span", { className: "am-exec-log-title" }, "执行日志"),
-        h("span", { className: "am-exec-log-meta" }, `· ${count2} 条`),
+        h("span", { className: "am-exec-log-title" }, tr("chat.execLog")),
+        h("span", { className: "am-exec-log-meta" }, tr("chat.execLogCount", { count: count2 })),
         failed > 0 ? h(
           "span",
           {
             className: "am-exec-log-alert",
             role: "alert",
-            title: `${failed} 条工具调用失败，展开可查看错误详情`
+            title: tr("chat.execLogFailedTitle", { failed })
           },
-          `⚠ ${failed} 项失败`
+          tr("chat.execLogFailed", { failed })
         ) : null,
         running ? h(
           "span",
           { className: "am-exec-log-running" },
           h("span", { className: "am-typing-pulse" }),
-          "运行中"
+          tr("common.statusRunning")
         ) : null
       ),
       open ? h(
@@ -6986,7 +9726,7 @@ ${newText.slice(0, 4e3)}`);
     const isProbing = s.probingIds.has(slot.adapterId);
     const headerLabel = slotLabel || slot.name || displayAdapterName(slot.adapterId, adapter?.title);
     const globalWorkspaceMode = adapter?.workspaceMode || s.settings?.defaultWorkspaceMode || "inherit";
-    const workspaceModeLabel = globalWorkspaceMode === "worktree" ? "独立工作树" : "当前目录";
+    const workspaceModeLabel = globalWorkspaceMode === "worktree" ? tr("chat.wsIsolatedTitle") : tr("chat.wsInheritTitle");
     const globalEffortId = adapter?.defaultReasoningEffort || caps.efforts?.currentId || "";
     const globalEffortOption = (caps.efforts?.options || []).find((o) => o.id === globalEffortId);
     const globalEffortLabel = globalEffortId ? localizeOption(EFFORT_LABELS, globalEffortId, globalEffortOption?.label || globalEffortId) : "";
@@ -6998,7 +9738,7 @@ ${newText.slice(0, 4e3)}`);
     }, [slot.adapterId]);
     return h(
       "div",
-      { className: "am-slot-pop", role: "dialog", "aria-label": "配置协同 Agent 参数" },
+      { className: "am-slot-pop", role: "dialog", "aria-label": tr("swarm.slotConfigAria") },
       h(
         "div",
         { className: "am-slot-pop-head" },
@@ -7007,11 +9747,11 @@ ${newText.slice(0, 4e3)}`);
           { style: { display: "inline-flex", alignItems: "center", gap: "6px" } },
           h(AgentFace, { adapterId: slot.adapterId, size: 18 }),
           headerLabel,
-          isProbing ? h("span", { className: "am-notice" }, "读取模型中…") : null
+          isProbing ? h("span", { className: "am-notice" }, tr("chat.loadingModels")) : null
         ),
         h(
           "button",
-          { type: "button", className: "am-chip-x", title: "关闭", onClick: onClose },
+          { type: "button", className: "am-chip-x", title: tr("common.close"), onClick: onClose },
           "×"
         )
       ),
@@ -7021,7 +9761,7 @@ ${newText.slice(0, 4e3)}`);
         h(
           "label",
           { className: "am-field" },
-          "模型",
+          tr("chat.model"),
           caps.models && caps.models.options.length > 0 ? h(
             "select",
             {
@@ -7032,24 +9772,24 @@ ${newText.slice(0, 4e3)}`);
             h(
               "option",
               { value: "" },
-              globalModelLabel ? `跟随全局模型（${globalModelLabel}）` : "跟随全局模型"
+              globalModelLabel ? tr("swarm.followGlobalModelWith", { label: globalModelLabel }) : tr("swarm.followGlobalModel")
             ),
             ...renderSelectOptions(caps.models.options)
           ) : h("input", {
             className: "am-input",
             value: slot.model || "",
-            placeholder: isProbing ? "探测中…" : "模型 ID（留空用默认）",
+            placeholder: isProbing ? tr("swarm.probing") : tr("swarm.modelIdPlaceholder"),
             onChange: /* @__PURE__ */ __name((e) => onUpdate({ model: e.target.value }), "onChange")
           })
         ),
         h(
           "label",
           { className: "am-field" },
-          "成员名称（同步到胶囊与协作图）",
+          tr("swarm.memberNameLabel"),
           h("input", {
             className: "am-input",
             value: slot.name || "",
-            placeholder: `如 ${suggestedName || `${slot.adapterId}-1`}（留空自动命名，回车完成）`,
+            placeholder: tr("swarm.memberNameInputPlaceholder", { example: suggestedName || `${slot.adapterId}-1` }),
             onChange: /* @__PURE__ */ __name((e) => onUpdate({ name: e.target.value }), "onChange"),
             onKeyDown: /* @__PURE__ */ __name((e) => {
               if (e.key === "Enter" && !e.nativeEvent?.isComposing) {
@@ -7065,12 +9805,12 @@ ${newText.slice(0, 4e3)}`);
         h(
           "label",
           { className: "am-field" },
-          "权限",
+          tr("swarm.permission"),
           h(
             "select",
             {
               className: "am-select",
-              title: "默认继承本次协同的权限上限",
+              title: tr("swarm.slotPermissionTitle"),
               value: slot.permission || "workspace_full",
               onChange: /* @__PURE__ */ __name((e) => {
                 const nextPermission = e.target.value;
@@ -7079,14 +9819,14 @@ ${newText.slice(0, 4e3)}`);
                 );
               }, "onChange")
             },
-            h("option", { value: "workspace_full" }, "完全访问权限（可读写）"),
-            h("option", { value: "read_only" }, "仅只读（适合审查/调研）")
+            h("option", { value: "workspace_full" }, tr("swarm.fullAccessReadWrite")),
+            h("option", { value: "read_only" }, tr("swarm.readOnlyReview"))
           )
         ),
         h(
           "label",
           { className: "am-field" },
-          "工作区",
+          tr("swarm.workspace"),
           h(
             "select",
             {
@@ -7094,16 +9834,16 @@ ${newText.slice(0, 4e3)}`);
               value: slot.workspaceMode || "",
               onChange: /* @__PURE__ */ __name((e) => onUpdate({ workspaceMode: e.target.value }), "onChange")
             },
-            h("option", { value: "" }, `跟随全局（${workspaceModeLabel}）`),
-            h("option", { value: "worktree" }, "独立工作树（推荐）"),
-            h("option", { value: "inherit" }, "共享当前目录")
+            h("option", { value: "" }, tr("swarm.followGlobalWith", { label: workspaceModeLabel })),
+            h("option", { value: "worktree" }, tr("swarm.isolatedRecommended")),
+            h("option", { value: "inherit" }, tr("swarm.sharedCurrentDir"))
           )
         )
       ),
       caps.efforts && caps.efforts.options.length > 0 ? h(
         "div",
         { className: "am-field" },
-        "推理 / 思考强度",
+        tr("swarm.reasoningThinkingEffort"),
         h(
           "div",
           { className: "am-effort-pills" },
@@ -7113,10 +9853,10 @@ ${newText.slice(0, 4e3)}`);
               type: "button",
               className: "am-chip-toggle",
               "data-on": String(!slot.reasoningEffort),
-              title: "跟随适配器全局默认（设置 → 该智能体 → 默认思考强度）",
+              title: tr("swarm.effortFollowAdapterTitle"),
               onClick: /* @__PURE__ */ __name(() => onUpdate({ reasoningEffort: "" }), "onClick")
             },
-            globalEffortLabel ? `跟随全局（${globalEffortLabel}）` : "跟随全局"
+            globalEffortLabel ? tr("swarm.followGlobalWith", { label: globalEffortLabel }) : tr("swarm.followGlobal")
           ),
           ...caps.efforts.options.map(
             (opt) => h(
@@ -7136,7 +9876,7 @@ ${newText.slice(0, 4e3)}`);
       h(
         "div",
         { className: "am-row-hint" },
-        "只作用于这个 Swarm 成员；当前会话自己的模型 / 权限 / 工作区由下方输入框的选择器控制，两者互不覆盖。"
+        tr("swarm.slotScopeHint")
       ),
       h(
         "div",
@@ -7144,12 +9884,12 @@ ${newText.slice(0, 4e3)}`);
         h(
           "button",
           { type: "button", className: "am-btn tiny danger", onClick: onRemove },
-          "移除成员"
+          tr("swarm.removeMember")
         ),
         h(
           "button",
           { type: "button", className: "am-btn tiny primary", onClick: onClose },
-          "完成"
+          tr("chat.runDone")
         )
       )
     );
@@ -7220,7 +9960,7 @@ ${newText.slice(0, 4e3)}`);
               {
                 type: "button",
                 className: "am-slot-btn",
-                title: "点击调整该 Agent 的模型、推理强度与工作区",
+                title: tr("swarm.slotChipTitle"),
                 onClick: /* @__PURE__ */ __name(() => onEditSlot(editingSlotId === slot.id ? null : slot.id), "onClick")
               },
               h(AgentLogo, { adapterId: slot.adapterId, size: 14 }),
@@ -7233,7 +9973,7 @@ ${newText.slice(0, 4e3)}`);
               {
                 type: "button",
                 className: "am-chip-x",
-                title: "移除",
+                title: tr("swarm.remove"),
                 onClick: /* @__PURE__ */ __name(() => {
                   if (editingSlotId === slot.id) onEditSlot(null);
                   s.removeSwarmSlot(sessionId, slot.id);
@@ -7253,10 +9993,10 @@ ${newText.slice(0, 4e3)}`);
               className: "am-btn tiny",
               "aria-haspopup": "menu",
               "aria-expanded": String(pickerOpen),
-              title: "添加指定 Agent 并配置模型与推理强度（支持输入 @ 或 ↑↓ 回车选择）",
+              title: tr("swarm.addAgentTitle"),
               onClick: /* @__PURE__ */ __name(() => setPickerOpen((v) => !v), "onClick")
             },
-            "＋ @Agent"
+            tr("swarm.addAgentButton")
           ),
           pickerOpen ? h(
             "div",
@@ -7294,7 +10034,7 @@ ${newText.slice(0, 4e3)}`);
             "data-role": "draft-autonomy",
             "data-mode": currentMode,
             "data-on": String(currentMode === "supervised"),
-            title: currentMode === "supervised" ? "当前：协调者派发新 Agent 前先在工作图出灰卡等你批准；点击切换为「自动派发」" : "当前：协调者派发新 Agent 时直接创建工作树并启动；点击切换为「派发需审批」",
+            title: currentMode === "supervised" ? tr("swarm.autonomySupervisedToggleTitle") : tr("swarm.autonomyAutoToggleTitle"),
             onClick: /* @__PURE__ */ __name(() => s.setSwarmDraft(sessionId, { autonomyMode: nextMode }), "onClick")
           },
           h("span", { className: "am-autonomy-dot", "data-mode": currentMode }),
@@ -7305,12 +10045,12 @@ ${newText.slice(0, 4e3)}`);
           h(
             "span",
             { className: "am-dim am-swarm-bar-count", style: { fontSize: "var(--am-text-xs)" } },
-            `${(activeSwarm.members || []).length} 成员 · ${activeSwarm.budget?.used ?? 0}/${activeSwarm.budget?.limit ?? 0}`
+            tr("swarm.swarmChipMeta", { count: (activeSwarm.members || []).length, used: activeSwarm.budget?.used ?? 0, limit: activeSwarm.budget?.limit ?? 0 })
           ),
           h(
             "button",
             { type: "button", className: "am-btn tiny", onClick: onOpenDock },
-            "右侧工作图"
+            tr("swarm.rightWorkGraph")
           )
         )
       )
@@ -7358,6 +10098,7 @@ ${newText.slice(0, 4e3)}`);
     };
     const editingSlot = (swarmDraft.slots || []).find((slot) => slot.id === editingSlotId) || null;
     const canMentionAgents = Boolean(swarmMode || props.onSwarmSend);
+    const showStop = Boolean(busy || props.canStop);
     const clearEditorDom = /* @__PURE__ */ __name(() => {
       const el = editorRef.current;
       if (el) el.textContent = "";
@@ -7454,7 +10195,7 @@ ${newText.slice(0, 4e3)}`);
           label,
           meta,
           open: editingSlotId === sid,
-          title: `已选智能体：${label}${meta ? `（${meta}）` : ""}，点击重命名或配置模型/推理强度`
+          title: tr("chat.pillTitle", { label, meta: meta ? tr("chat.pillMeta", { meta }) : "" })
         });
       }
       if (mutated || pills.length > 0) {
@@ -7475,7 +10216,7 @@ ${newText.slice(0, 4e3)}`);
       const next = [];
       for (const file of Array.from(fileList || [])) {
         if (file.size > MAX_ATTACHMENT_BYTES) {
-          setError(`「${file.name}」超过 8 MB 上限，未附加。`);
+          setError(tr("chat.fileTooLarge", { name: file.name }));
           continue;
         }
         if (file.type.startsWith("image/")) {
@@ -7516,7 +10257,7 @@ ${newText.slice(0, 4e3)}`);
           });
           continue;
         }
-        setError(`「${file.name}」无法附加：浏览器端没有本机路径，且不是可内嵌的文本文件。`);
+        setError(tr("chat.fileNotAttachable", { name: file.name }));
       }
       if (next.length > 0) setAttachments((prev) => [...prev, ...next]);
     }, "addFiles");
@@ -7525,13 +10266,13 @@ ${newText.slice(0, 4e3)}`);
       const items = [];
       if (canMentionAgents) {
         if (activeSwarm) {
-          if (!q || "all".startsWith(q) || "全体".includes(q)) {
+          if (!q || "all".startsWith(q) || ["zh", "en"].some((lang) => templateFor(lang, "chat.mentionAllAlias")?.toLowerCase().includes(q))) {
             items.push({
               entryKind: "member",
               key: "member:all",
               name: "all",
               label: "@all",
-              hint: "唤醒全部成员",
+              hint: tr("chat.wakeAllMembers"),
               adapterId
             });
           }
@@ -7559,7 +10300,7 @@ ${newText.slice(0, 4e3)}`);
               key: `adapter:${adapter.id}`,
               adapter,
               label: `@${label}`,
-              hint: swarmMode ? "指派此 Agent（可点击胶囊调模型）" : "选择此 Agent（自动开启协同）"
+              hint: swarmMode ? tr("chat.assignAgentHint") : tr("chat.pickAgentHint")
             });
           }
         }
@@ -7594,7 +10335,7 @@ ${newText.slice(0, 4e3)}`);
           key: `file:${file.path}`,
           path: file.path,
           label: file.path,
-          hint: "项目文件"
+          hint: tr("chat.projectFile")
         }));
         setMenu((prev) => {
           if (!prev || prev.kind !== "mention" || prev.query !== query) return prev;
@@ -7617,7 +10358,7 @@ ${newText.slice(0, 4e3)}`);
           displayName: "swarm",
           kind: "command",
           source: "plugin",
-          description: activeSwarm ? "向当前协同发送任务（支持 @ 成员与模型配置）" : "启动 Swarm 多 Agent 协同模式"
+          description: activeSwarm ? tr("chat.sendToSwarmDesc") : tr("chat.startSwarmDesc")
         }
       ];
       if (props.supportsFork && props.hasBoundSession && !cliNames.has("fork")) {
@@ -7626,7 +10367,7 @@ ${newText.slice(0, 4e3)}`);
           displayName: "fork",
           kind: "command",
           source: "plugin",
-          description: "从当前对话分叉出独立新会话"
+          description: tr("chat.cmdForkDesc")
         });
       }
       if (props.hasRewindableCursor && props.hasBoundSession && !cliNames.has("rewind")) {
@@ -7635,16 +10376,16 @@ ${newText.slice(0, 4e3)}`);
           displayName: "rewind",
           kind: "command",
           source: "plugin",
-          description: "回退到上一条用户消息并重新编辑"
+          description: tr("chat.cmdRewindDesc")
         });
       }
-      if (busy && !cliNames.has("stop")) {
+      if (showStop && !cliNames.has("stop")) {
         builtIn.push({
           name: "stop",
           displayName: "stop",
           kind: "command",
           source: "plugin",
-          description: "停止当前正在运行的回合"
+          description: tr("chat.cmdStopDesc")
         });
       }
       if (props.hasBoundSession && !cliNames.has("new")) {
@@ -7653,7 +10394,7 @@ ${newText.slice(0, 4e3)}`);
           displayName: "new",
           kind: "command",
           source: "plugin",
-          description: "结束当前外部会话并开始新对话"
+          description: tr("chat.cmdNewDesc")
         });
       }
       if (props.hasWorktree && !cliNames.has("diff")) {
@@ -7662,7 +10403,7 @@ ${newText.slice(0, 4e3)}`);
           displayName: "diff",
           kind: "command",
           source: "plugin",
-          description: "查看当前隔离工作树的代码变更"
+          description: tr("chat.cmdDiffDesc")
         });
       }
       const builtInNames = new Set(builtIn.map((entry) => entry.name.toLowerCase()));
@@ -7817,7 +10558,7 @@ ${newText.slice(0, 4e3)}`);
         props.onRewindLatest();
         return true;
       }
-      if (name === "stop" && busy) {
+      if (name === "stop" && showStop) {
         props.onCancel();
         return true;
       }
@@ -7949,7 +10690,7 @@ ${newText.slice(0, 4e3)}`);
         const current = currentInput.current;
         if (current.sessionId !== sessionId || current.adapterId !== adapterId || current.attachments !== attachments || editorRef.current !== editor || editor?.textContent !== previous || s.busyPairs.has(`${sessionId}:${adapterId}`)) return;
         if (!ready) {
-          setError("历史消息恢复失败，已保留输入，请重试。");
+          setError(tr("chat.historyRestoreFailed"));
           return;
         }
       }
@@ -8005,14 +10746,14 @@ ${newText.slice(0, 4e3)}`);
         }
       }
       if (event.key === "Enter" && !isComposing) {
-        if (busy && (event.ctrlKey || event.metaKey) && props.onInterject) {
+        if (!swarmMode && busy && (event.ctrlKey || event.metaKey) && props.onInterject) {
           event.preventDefault();
           submitAsInterject();
           return;
         }
         if (!event.shiftKey) {
           event.preventDefault();
-          if (busy && props.supportsNativeSteering && props.onInterject) {
+          if (!swarmMode && busy && props.supportsNativeSteering && props.onInterject) {
             submitAsInterject();
           } else {
             submit();
@@ -8075,11 +10816,16 @@ ${newText.slice(0, 4e3)}`);
       if (menu.kind === "command") {
         return h(
           "div",
-          { className: "am-pop", ref: popRef, role: "listbox", "aria-label": "可用命令" },
+          { className: "am-pop", ref: popRef, role: "listbox", "aria-label": tr("chat.commandsAria") },
           skillCatalogStatusNode(adapterId, cwd),
-          menu.items.length === 0 ? h("div", { className: "am-pop-empty" }, "没有可用命令") : menu.items.map((item, index) => {
+          menu.items.length === 0 ? h("div", { className: "am-pop-empty" }, tr("chat.noCommands")) : menu.items.map((item, index) => {
             const argHint = item.inputHint || item.input?.hint || "";
             const desc = item.description || "";
+            const label = commandLabel(item);
+            const scope = item.originScope ? SKILL_SCOPE_LABELS[item.originScope] : "";
+            const confidence = item.confidence ? SKILL_CONFIDENCE_LABELS[item.confidence] : "";
+            const detail = [scope, desc].filter(Boolean).join(" · ");
+            const rawDiff = item.rawName && item.rawName !== label ? tr("chat.insertCommand", { name: item.rawName }) : "";
             return h(
               "button",
               {
@@ -8087,34 +10833,24 @@ ${newText.slice(0, 4e3)}`);
                 type: "button",
                 role: "option",
                 className: "am-pop-item",
+                title: [label, [confidence, scope].filter(Boolean).join(" · "), rawDiff, desc].filter(Boolean).join("\n"),
                 "data-active": String(index === menu.index),
                 "aria-selected": String(index === menu.index),
                 onMouseDown: /* @__PURE__ */ __name((e) => e.preventDefault(), "onMouseDown"),
                 onMouseEnter: /* @__PURE__ */ __name(() => setMenu((prev) => prev ? { ...prev, index } : prev), "onMouseEnter"),
                 onClick: /* @__PURE__ */ __name(() => applyCommand(item, menu.rangeInfo || null), "onClick")
               },
-              h("span", { className: "am-pop-cmd-name" }, commandLabel(item)),
+              h("span", { className: "am-pop-cmd-name" }, label),
               argHint ? h("span", { className: "am-pop-cmd-arg" }, argHint) : null,
-              item.rawName && item.rawName !== commandLabel(item) ? h("span", { className: "am-cmd-raw", style: RAW_NAME_STYLE }, item.rawName) : null,
-              item.confidence ? h(
-                "span",
-                { className: "am-cmd-badge", style: skillTagStyle(item.confidence) },
-                SKILL_CONFIDENCE_LABELS[item.confidence]
-              ) : null,
-              item.originScope ? h(
-                "span",
-                { className: "am-cmd-scope", style: SKILL_SCOPE_STYLE },
-                SKILL_SCOPE_LABELS[item.originScope]
-              ) : null,
-              desc ? h("span", { className: "am-pop-cmd-hint", title: desc }, desc) : null
+              detail ? h("span", { className: "am-pop-cmd-hint" }, detail) : null
             );
           })
         );
       }
       const sectionLabel = {
-        member: "当前协同成员（↑↓ 选择，Enter / Tab 插入）",
-        adapter: swarmMode ? "本机智能体（↑↓ 选择，Enter / Tab 插入胶囊，可多次 @ 同类型）" : "本机智能体（↑↓ 选择，自动进入协同模式）",
-        file: "项目文件"
+        member: tr("chat.menuMembers"),
+        adapter: swarmMode ? tr("chat.menuAgentsMulti") : tr("chat.menuAgentsSwarm"),
+        file: tr("chat.projectFile")
       };
       let lastKind = "";
       const rows = [];
@@ -8148,7 +10884,7 @@ ${newText.slice(0, 4e3)}`);
         );
       });
       if (menu.loading) {
-        rows.push(h("div", { key: "loading", className: "am-pop-empty" }, "搜索项目文件…"));
+        rows.push(h("div", { key: "loading", className: "am-pop-empty" }, tr("chat.searchProjectFiles")));
       } else if (menu.fileError) {
         rows.push(h("div", { key: "file-error", className: "am-pop-empty" }, menu.fileError));
       } else if (rows.length === 0) {
@@ -8156,13 +10892,13 @@ ${newText.slice(0, 4e3)}`);
           h(
             "div",
             { key: "empty", className: "am-pop-empty" },
-            cwd ? "没有匹配的智能体、成员或项目文件" : "当前会话没有工作目录"
+            cwd ? tr("chat.noMenuMatches") : tr("chat.noWorkDir")
           )
         );
       }
-      return h("div", { className: "am-pop", ref: popRef, role: "listbox", "aria-label": "选择智能体或文件" }, ...rows);
+      return h("div", { className: "am-pop", ref: popRef, role: "listbox", "aria-label": tr("chat.menuAria") }, ...rows);
     }, "renderMenu");
-    const placeholderText = swarmMode ? activeSwarm ? "输入协同指令，@成员 或 @智能体 派发任务（↑↓ 回车选择）…" : "输入协同目标，@ 选择智能体（↑↓ 回车确认），Enter 启动 Swarm" : busy ? props.supportsNativeSteering ? "Agent 处理中：Enter 原生插话，Shift+Enter 换行" : "Agent 处理中：Enter 入队，Ctrl+Enter 插话，Shift+Enter 换行" : `向 ${displayAdapterName(adapterId, props.adapterTitle)} 发送消息（@ 智能体或文件，/ 命令，$ Skill）`;
+    const placeholderText = swarmMode ? activeSwarm ? tr("chat.swarmComposerPlaceholder") : tr("chat.swarmStartPlaceholder") : busy ? props.supportsNativeSteering ? tr("chat.busyNativeSteerPlaceholder") : tr("chat.busyQueuePlaceholder") : tr("chat.composerPlaceholder", { agent: displayAdapterName(adapterId, props.adapterTitle) });
     return h(
       React.Fragment,
       null,
@@ -8226,7 +10962,7 @@ ${newText.slice(0, 4e3)}`);
                 {
                   type: "button",
                   className: "am-chip-x",
-                  title: "移除",
+                  title: tr("swarm.remove"),
                   onClick: /* @__PURE__ */ __name(() => setAttachments((prev) => prev.filter((entry) => entry.id !== item.id)), "onClick")
                 },
                 "×"
@@ -8241,12 +10977,12 @@ ${newText.slice(0, 4e3)}`);
             (item) => h(
               "div",
               { key: item.id, className: "am-queue-row" },
-              h("span", null, "排队"),
-              h("span", { className: "am-queue-text", title: item.text }, item.text || "(附件)"),
+              h("span", null, tr("settings.phaseQueued")),
+              h("span", { className: "am-queue-text", title: item.text }, item.text || tr("chat.attachmentOnly")),
               h(
                 "button",
                 { type: "button", className: "am-btn tiny", onClick: /* @__PURE__ */ __name(() => props.onSteer(item.id), "onClick") },
-                "插队"
+                tr("chat.steerNow")
               ),
               h(
                 "button",
@@ -8255,7 +10991,7 @@ ${newText.slice(0, 4e3)}`);
                   className: "am-btn tiny danger",
                   onClick: /* @__PURE__ */ __name(() => props.onDequeue(item.id), "onClick")
                 },
-                "移除"
+                tr("swarm.remove")
               )
             )
           )
@@ -8297,10 +11033,10 @@ ${newText.slice(0, 4e3)}`);
               {
                 type: "button",
                 className: "am-tool-btn icon-only",
-                title: "附加图片或文件",
+                title: tr("chat.attachTitle"),
                 onClick: /* @__PURE__ */ __name(() => fileInputRef.current?.click(), "onClick")
               },
-              "＋"
+              tr("chat.attachButton")
             ),
             h("input", {
               ref: fileInputRef,
@@ -8314,48 +11050,341 @@ ${newText.slice(0, 4e3)}`);
             }),
             props.controls || null
           ),
-          h(
-            "div",
-            { className: "am-ctrl-group" },
-            busy && (draft.trim() || attachments.length > 0) && props.onInterject ? h(
-              "button",
-              {
-                type: "button",
-                className: "am-interject-btn",
-                title: props.supportsNativeSteering ? "原生插话：直接注入当前回合，不中断生成" : "插话：中断当前回合并立即发送",
-                disabled: Boolean(props.stopping),
-                onClick: submitAsInterject
-              },
-              "插话"
-            ) : null,
-            busy ? h(
-              "button",
-              {
-                type: "button",
-                className: "am-send-circle",
-                title: props.stopping ? "正在中断…" : "停止当前回合",
-                disabled: Boolean(props.stopping),
-                onClick: /* @__PURE__ */ __name(() => props.onCancel(), "onClick")
-              },
-              props.stopping ? "…" : "■"
-            ) : h(
-              "button",
-              {
-                type: "button",
-                className: "am-send-circle",
-                title: "发送",
-                disabled: !draft.trim() && attachments.length === 0,
-                onClick: submit
-              },
-              "↑"
-            )
-          )
+          (() => {
+            const hasDraft = Boolean(draft.trim() || attachments.length > 0);
+            const isSending = Boolean(props.sending);
+            const isStopping = Boolean(props.stopping);
+            return h(
+              "div",
+              { className: "am-ctrl-group" },
+              !swarmMode && busy && hasDraft && props.onInterject ? h(
+                "button",
+                {
+                  type: "button",
+                  className: "am-interject-btn",
+                  title: props.supportsNativeSteering ? tr("chat.nativeSteerTitle") : tr("chat.steerTitle"),
+                  disabled: isStopping,
+                  onClick: submitAsInterject
+                },
+                tr("chat.steer")
+              ) : null,
+              isSending ? h(
+                "button",
+                {
+                  type: "button",
+                  className: "am-send-circle",
+                  "data-action": "sending",
+                  "data-sending": "true",
+                  "aria-label": tr("chat.sending"),
+                  "aria-busy": "true",
+                  title: tr("chat.sending"),
+                  disabled: true
+                },
+                h(SendSpinnerIcon)
+              ) : showStop ? h(
+                React.Fragment,
+                null,
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "am-send-circle",
+                    "data-action": "stop",
+                    ...isStopping ? { "data-sending": "true", "aria-busy": "true" } : {},
+                    "aria-label": isStopping ? tr("chat.interrupting") : tr("chat.stop"),
+                    title: isStopping ? tr("chat.interrupting") : tr("chat.stopTurn"),
+                    disabled: isStopping,
+                    onClick: /* @__PURE__ */ __name(() => props.onCancel(), "onClick")
+                  },
+                  isStopping ? h(SendSpinnerIcon) : h(StopIcon)
+                ),
+                swarmMode && hasDraft ? h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "am-send-circle",
+                    "data-action": "send",
+                    "aria-label": tr("common.send"),
+                    title: tr("chat.sendSwarmInstruction"),
+                    onClick: submit
+                  },
+                  h(SendIcon)
+                ) : null
+              ) : h(
+                "button",
+                {
+                  type: "button",
+                  className: "am-send-circle",
+                  "data-action": "send",
+                  "aria-label": tr("common.send"),
+                  title: tr("common.send"),
+                  disabled: !hasDraft,
+                  onClick: submit
+                },
+                h(SendIcon)
+              )
+            );
+          })()
         )
       ),
-      h("div", { className: "am-status-row" }, props.meter || null, h(ErrorRow))
+      h("div", { className: "am-status-row" }, props.meter || null, h(ToastStack))
     );
   }
   __name(MeshComposer, "MeshComposer");
+
+  // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-archive.ts
+  var STATUS = {
+    get closed() {
+      return tr("swarm.archiveClosed");
+    },
+    get sleeping() {
+      return tr("swarm.archiveSleeping");
+    },
+    get interrupted() {
+      return tr("swarm.interruptedPill");
+    }
+  };
+  var PAGE_SIZE = 10;
+  var ROOT = "/agent-mesh/api/swarms";
+  var textStyle = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" };
+  var timestamp = /* @__PURE__ */ __name((value) => value ? new Date(value).toLocaleString() : "", "timestamp");
+  function button(label, onClick, disabled = false) {
+    return h("button", { type: "button", className: "am-btn tiny", disabled, onClick }, label);
+  }
+  __name(button, "button");
+  function usePage(url) {
+    const [page, setPage] = React.useState(null);
+    const [attempt, retry] = React.useState(0);
+    React.useEffect(() => {
+      if (!url) return;
+      const controller = new AbortController();
+      const { signal } = controller;
+      void apiJson(url, { signal }).then(
+        (value) => {
+          if (!signal.aborted) setPage({ url, value });
+        },
+        (error) => {
+          if (!signal.aborted) setPage({ url, error: describeError(error, tr("swarm.historyLoadFailedShort")) });
+        }
+      );
+      return () => controller.abort();
+    }, [url, attempt]);
+    const current = page?.url === url ? page : null;
+    const notice = current?.error ? h("div", { role: "alert" }, current.error, button(tr("common.retry"), () => retry(attempt + 1))) : h("div", { role: "status", className: "am-dim" }, tr("swarm.loadingHistoryShort"));
+    return { data: current?.value, notice };
+  }
+  __name(usePage, "usePage");
+  function SwarmArchive(props) {
+    const [projectId, setProject] = React.useState(props.projectId);
+    const [draft, setDraft] = React.useState("");
+    const [query, setQuery] = React.useState("");
+    const [offset, setOffset] = React.useState(0);
+    const [selected, select] = React.useState("");
+    const params = new URLSearchParams({ offset: String(offset), limit: String(PAGE_SIZE) });
+    if (projectId) params.set("projectId", projectId);
+    if (query) params.set("q", query);
+    const { data, notice } = usePage(`${ROOT}/history?${params}`);
+    const switchProject = /* @__PURE__ */ __name((id) => {
+      setProject(id);
+      setOffset(0);
+    }, "switchProject");
+    if (selected) {
+      return h(ArchiveDetail, { ...props, key: selected, swarmId: selected, onBack: /* @__PURE__ */ __name(() => select(""), "onBack") });
+    }
+    return h(
+      React.Fragment,
+      null,
+      h(
+        "div",
+        { className: "am-dock-head" },
+        h("strong", null, tr("swarm.swarmHistory")),
+        button(tr("swarm.backToWorkbench"), props.onBack)
+      ),
+      h(
+        "form",
+        { className: "am-ctrl-group", onSubmit: /* @__PURE__ */ __name((event) => {
+          event.preventDefault();
+          setOffset(0);
+          setQuery(draft.trim());
+        }, "onSubmit") },
+        h("input", {
+          className: "am-input",
+          type: "search",
+          value: draft,
+          placeholder: tr("swarm.searchHistoryPlaceholder"),
+          "aria-label": tr("swarm.searchHistoryAria"),
+          onChange: /* @__PURE__ */ __name((event) => setDraft(event.target.value), "onChange")
+        }),
+        h("button", { type: "submit", className: "am-btn tiny" }, tr("swarm.search")),
+        projectId ? button(tr("swarm.allProjects"), () => switchProject("")) : null,
+        props.projectId && projectId !== props.projectId ? button(tr("swarm.currentProject"), () => switchProject(props.projectId)) : null
+      ),
+      h("div", { className: "am-row-hint", title: projectId }, projectId || tr("swarm.allProjects")),
+      !data ? notice : h(
+        "div",
+        { className: "am-dock-body", key: params.toString() },
+        h(
+          "div",
+          { className: "am-ctrl-group" },
+          button(tr("swarm.prevPage"), () => setOffset(offset - PAGE_SIZE), !offset),
+          tr("swarm.pageInfo", { page: 1 + offset / PAGE_SIZE, total: data.total }),
+          button(tr("swarm.nextPage"), () => setOffset(offset + PAGE_SIZE), offset + PAGE_SIZE >= data.total)
+        ),
+        !data.items.length ? h("div", { className: "am-dim" }, tr("swarm.noMatchingHistory")) : null,
+        ...data.items.map((item) => h(
+          "div",
+          { key: item.swarmId, className: "am-row" },
+          h(
+            "div",
+            { className: "am-row-text", title: item.swarmId },
+            h("div", { className: "am-row-title" }, shorten(item.title || item.goal || item.swarmId, 60)),
+            h("div", { className: "am-dim" }, tr("swarm.archiveRowMeta", { status: STATUS[item.displayStatus], members: item.memberCount, seq: item.boardHeadSeq, time: timestamp(item.updatedAt) })),
+            !projectId ? h("button", {
+              type: "button",
+              className: "am-btn tiny",
+              title: item.projectId,
+              style: { maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis" },
+              onClick: /* @__PURE__ */ __name(() => switchProject(item.projectId), "onClick")
+            }, tr("swarm.filterProject", { project: item.projectId })) : null
+          ),
+          button(tr("swarm.viewRecord"), () => select(item.swarmId))
+        ))
+      )
+    );
+  }
+  __name(SwarmArchive, "SwarmArchive");
+  function ArchiveDetail(props) {
+    const [pages, setPages] = React.useState([]);
+    const [name, setName] = React.useState("");
+    const [version2, setVersion] = React.useState(0);
+    const base = `${ROOT}/${encodeURIComponent(props.swarmId)}/history`;
+    const before = pages.at(-1);
+    const { data, notice } = usePage(`${base}?limit=30${before ? `&beforeSeq=${before}` : ""}`);
+    const header = h(
+      "div",
+      { className: "am-dock-head" },
+      button(tr("swarm.backToHistoryList"), props.onBack, Boolean(props.pending)),
+      h("span", { className: "am-dim" }, tr("swarm.archiveReadOnly")),
+      data && (data.displayStatus === "sleeping" || data.displayStatus === "interrupted") ? h("button", {
+        type: "button",
+        className: "am-btn tiny primary",
+        "data-action": "resume-history",
+        disabled: Boolean(props.pending),
+        title: tr("swarm.archiveRestoreTitle"),
+        onClick: /* @__PURE__ */ __name(() => props.onResume(props.swarmId), "onClick")
+      }, props.pending || tr("swarm.restoreToGraph")) : null
+    );
+    if (!data) return h(React.Fragment, null, header, notice);
+    const { swarm: swarm3, members } = data.snapshot;
+    const member = members.find((m) => m.name === name);
+    const versions = new Set((member?.sessionHistory || []).map((item) => item.version));
+    if (member?.activeVersion) versions.add(member.activeVersion);
+    if (!versions.size) versions.add(1);
+    const choices = [...versions].sort((a, b) => b - a);
+    const selected = version2 || member?.activeVersion || choices[0] || 1;
+    const oldest = Math.min(...data.messages.map((post) => post.seq));
+    return h(
+      React.Fragment,
+      null,
+      header,
+      h(
+        "div",
+        { className: "am-row-title", title: swarm3.projectId },
+        STATUS[data.displayStatus],
+        " · ",
+        shorten(swarm3.title || swarm3.goal || swarm3.id, 50)
+      ),
+      h(
+        "div",
+        { className: "am-ctrl-group" },
+        h(
+          "select",
+          {
+            className: "am-select",
+            "aria-label": tr("swarm.archiveTabsAria"),
+            value: name,
+            onChange: /* @__PURE__ */ __name((event) => {
+              setName(event.target.value);
+              setVersion(0);
+            }, "onChange")
+          },
+          h("option", { value: "" }, tr("swarm.archiveBoardTab", { count: members.length })),
+          ...members.map((m) => h("option", { key: m.name, value: m.name }, tr("swarm.archiveMemberTab", { name: m.name, adapter: m.adapterId })))
+        ),
+        member ? h(
+          "select",
+          {
+            className: "am-select",
+            "aria-label": tr("swarm.conversationVersionsAria"),
+            value: selected,
+            onChange: /* @__PURE__ */ __name((event) => setVersion(Number(event.target.value)), "onChange")
+          },
+          ...choices.map((v) => h("option", { key: v, value: v }, `v${v}`))
+        ) : null
+      ),
+      member ? h(ArchiveTranscript, { key: `${name}:${selected}`, base, name, version: selected }) : h(
+        "div",
+        { className: "am-dock-body", key: before || "latest" },
+        swarm3.goal ? h("div", { style: textStyle }, tr("swarm.goalLine", { goal: swarm3.goal })) : null,
+        swarm3.objective?.focus ? h("div", { style: textStyle }, tr("swarm.currentFocusLine", { focus: swarm3.objective.focus })) : null,
+        swarm3.objective?.result ? h("div", { style: textStyle }, tr("swarm.resultLine", { result: swarm3.objective.result })) : null,
+        h(
+          "details",
+          null,
+          h("summary", null, tr("swarm.memberProgress", { count: members.length })),
+          ...members.map((m) => h(
+            "div",
+            { key: m.name, style: textStyle },
+            `@${m.name} · ${STATUS_LABELS[m.state] || m.state} · ${m.lastSummary || m.scopeSummary || tr("swarm.noProgressSummary")}`
+          ))
+        ),
+        h(
+          "div",
+          { className: "am-ctrl-group" },
+          button(tr("swarm.olderPosts"), () => setPages([...pages, oldest]), !data.hasMore || !Number.isFinite(oldest)),
+          button(tr("swarm.newerPosts"), () => setPages(pages.slice(0, -1)), !pages.length)
+        ),
+        !data.messages.length ? h("div", { className: "am-dim" }, tr("swarm.noPosts")) : null,
+        ...data.messages.map((post) => h(
+          "div",
+          { key: post.seq },
+          h("div", { className: "am-dim" }, `#${post.seq} · ${post.sender || tr("swarm.actorUser")} · ${POST_KIND_LABELS[post.kind] || post.kind} · ${timestamp(post.createdAt)}`),
+          h("div", { style: textStyle }, post.body)
+        ))
+      )
+    );
+  }
+  __name(ArchiveDetail, "ArchiveDetail");
+  function ArchiveTranscript({ base, name, version: version2 }) {
+    const [pages, setPages] = React.useState([]);
+    const params = new URLSearchParams({ member: name, version: String(version2), limit: "30" });
+    const before = pages.at(-1);
+    if (before) params.set("before", before);
+    const { data, notice } = usePage(`${base}/transcript?${params}`);
+    if (!data) return notice;
+    const next = data.nextBefore;
+    return h(
+      "div",
+      { className: "am-dock-body", key: before || "latest" },
+      data.partial ? h("div", { className: "am-notice-row", "data-severity": "warning" }, tr("swarm.archiveIncomplete")) : null,
+      h(
+        "div",
+        { className: "am-ctrl-group" },
+        button(tr("swarm.olderConversation"), () => {
+          if (next) setPages([...pages, next]);
+        }, !next),
+        button(tr("swarm.newerConversation"), () => setPages(pages.slice(0, -1)), !pages.length)
+      ),
+      !data.items.length ? h("div", { className: "am-dim" }, tr("swarm.versionNoSavedConversation")) : null,
+      ...data.items.map((item, i) => h(
+        "div",
+        { key: i },
+        h("div", { className: "am-dim" }, `${item.role} · ${timestamp(item.timestamp)}`),
+        h("div", { style: textStyle }, item.text)
+      ))
+    );
+  }
+  __name(ArchiveTranscript, "ArchiveTranscript");
 
   // packages/dsh-plugin-agent-mesh/ui/src/swarm-history.ts
   function buildHistoryFeed(events, sessionId) {
@@ -8397,7 +11426,7 @@ ${newText.slice(0, 4e3)}`);
   }
   __name(buildHistoryFeed, "buildHistoryFeed");
   function shortCommit(commit) {
-    return commit ? commit.slice(0, 12) : "未捕获";
+    return commit ? commit.slice(0, 12) : tr("swarm.commitNotCaptured");
   }
   __name(shortCommit, "shortCommit");
 
@@ -8442,7 +11471,7 @@ ${newText.slice(0, 4e3)}`);
             },
             h(AgentFace, { adapterId: member.adapterId, size: 14 }),
             h("span", null, `@${member.name}`),
-            member.depth >= 2 ? h("span", { className: "am-tag" }, "子") : null,
+            member.depth >= 2 ? h("span", { className: "am-tag" }, tr("swarm.subAgentTag")) : null,
             h(StatusPill, { status: member.state, dotOnly: true })
           )
         )
@@ -8463,7 +11492,7 @@ ${newText.slice(0, 4e3)}`);
               `@${inspectedMember.name}`,
               h("span", { className: "am-tag" }, depthLabel(inspectedMember.depth)),
               h(StatusPill, { status: inspectedMember.state }),
-              history ? h("span", { className: "am-tag" }, `只读 v${history.version}`) : null
+              history ? h("span", { className: "am-tag" }, tr("swarm.readOnlyVersion", { version: history.version })) : null
             ),
             h(
               "div",
@@ -8473,7 +11502,7 @@ ${newText.slice(0, 4e3)}`);
                 {
                   className: "am-select am-version-select",
                   style: { maxWidth: "150px" },
-                  title: "切换会话版本：历史版本只读回看，不触发任何 ACP 调用",
+                  title: tr("swarm.versionSwitchTitle"),
                   value: String(viewedVersion),
                   onChange: /* @__PURE__ */ __name((e) => onSelectVersion(inspectedMember.name, Number(e.target.value)), "onChange")
                 },
@@ -8481,7 +11510,7 @@ ${newText.slice(0, 4e3)}`);
                   (entry) => h(
                     "option",
                     { key: entry.version, value: String(entry.version) },
-                    `v${entry.version}${entry.version === activeVersion ? " · 当前" : " · 只读"}`
+                    `v${entry.version}${entry.version === activeVersion ? tr("swarm.versionCurrentSuffix") : tr("swarm.versionReadOnlySuffix")}`
                   )
                 )
               ) : null,
@@ -8502,9 +11531,9 @@ ${newText.slice(0, 4e3)}`);
             [
               displayAdapterName(inspectedMember.adapterId),
               inspectedMember.model || null,
-              inspectedMember.reasoningEffort ? `推理:${localizeOption(EFFORT_LABELS, inspectedMember.reasoningEffort, inspectedMember.reasoningEffort)}` : null,
-              inspectedMember.spawnedBy ? `由 @${inspectedMember.spawnedBy} 分发` : null,
-              inspectedMember.branch ? `工作树 ${inspectedMember.branch}` : null
+              inspectedMember.reasoningEffort ? tr("swarm.effortChip", { effort: localizeOption(EFFORT_LABELS, inspectedMember.reasoningEffort, inspectedMember.reasoningEffort) }) : null,
+              inspectedMember.spawnedBy ? tr("swarm.dispatchedBy", { member: inspectedMember.spawnedBy }) : null,
+              inspectedMember.branch ? tr("swarm.worktreeChip", { branch: inspectedMember.branch }) : null
             ].filter(Boolean).join(" · ")
           )
         ),
@@ -8514,16 +11543,16 @@ ${newText.slice(0, 4e3)}`);
           h(
             "div",
             { className: "am-history-banner", style: { padding: "6px 8px" } },
-            `只读回看 v${history.version} · commit ${shortCommit(history.worktreeCommit)}`,
-            history.reason ? ` · 原因：${history.reason}` : "",
+            tr("swarm.readOnlyReplay", { version: history.version, commit: shortCommit(history.worktreeCommit) }),
+            history.reason ? tr("swarm.replayReason", { reason: history.reason }) : "",
             ` · ${history.createdAt}`
           ),
-          history.loading ? h("div", { className: "am-empty-card" }, "正在读取历史对话记录…") : history.error ? h("div", { className: "am-empty-card" }, `无法读取历史记录：${history.error}`) : versionFeed.length > 0 ? h(TranscriptView, {
+          history.loading ? h("div", { className: "am-empty-card" }, tr("swarm.loadingHistory")) : history.error ? h("div", { className: "am-empty-card" }, tr("swarm.historyLoadFailed", { error: history.error })) : versionFeed.length > 0 ? h(TranscriptView, {
             messages: versionFeed,
             adapterId: inspectedMember.adapterId,
             pair: `history:${history.sessionId}`,
             className: "am-mesh-body"
-          }) : h("div", { className: "am-empty-card" }, "该版本没有已保存的对话记录。")
+          }) : h("div", { className: "am-empty-card" }, tr("swarm.versionNoTranscript"))
         ) : h(
           React.Fragment,
           null,
@@ -8538,7 +11567,7 @@ ${newText.slice(0, 4e3)}`);
           }) : h(
             "div",
             { className: "am-empty-card" },
-            inspectedMember.sessionId ? "暂无实时输出记录，成员开始工作后会在这里实时流式展示工具调用与回复。" : "该成员尚未建立活动会话。"
+            inspectedMember.sessionId ? tr("swarm.noLiveOutput") : tr("swarm.noActiveSession")
           ),
           h(
             "div",
@@ -8547,7 +11576,7 @@ ${newText.slice(0, 4e3)}`);
               className: "am-input",
               style: { flex: "1", minWidth: "100px", height: "28px" },
               value: postText,
-              placeholder: `直接 @${inspectedMember.name} 追加指令…`,
+              placeholder: tr("swarm.directInstructPlaceholder", { name: inspectedMember.name }),
               onChange: /* @__PURE__ */ __name((e) => setPostText(e.target.value), "onChange"),
               onKeyDown: /* @__PURE__ */ __name((e) => {
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent?.isComposing) {
@@ -8564,7 +11593,7 @@ ${newText.slice(0, 4e3)}`);
                 disabled: Boolean(pending) || !postText.trim(),
                 onClick: /* @__PURE__ */ __name(() => void sendPost(inspectedMember.name), "onClick")
               },
-              "发送"
+              tr("common.send")
             )
           )
         )
@@ -8574,6 +11603,45 @@ ${newText.slice(0, 4e3)}`);
   __name(SwarmActivityTab, "SwarmActivityTab");
 
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-board-tab.ts
+  var SKIP_WAKE_LABELS = {
+    get killed() {
+      return tr("swarm.skipKilled");
+    },
+    get edge_paused() {
+      return tr("swarm.skipEdgePaused");
+    },
+    get rate_limited() {
+      return tr("swarm.skipRateLimited");
+    },
+    get epoch_budget() {
+      return tr("swarm.skipEpochBudget");
+    },
+    get pair_hard_cap() {
+      return tr("swarm.skipPairHardCap");
+    },
+    get text_only_hard_pause() {
+      return tr("swarm.skipTextOnlyPause");
+    },
+    get review_round_cap() {
+      return tr("swarm.skipReviewRoundCap");
+    },
+    get join_barrier() {
+      return tr("swarm.skipJoinBarrier");
+    },
+    get proposed() {
+      return tr("swarm.skipProposed");
+    }
+  };
+  function isDeliveryFailureReason(reason) {
+    return reason !== "join_barrier" && reason !== "proposed" && reason !== "non_waking_kind";
+  }
+  __name(isDeliveryFailureReason, "isDeliveryFailureReason");
+  function deliveryIssues(post) {
+    const skipped = (post.skippedWakes || []).filter((item) => item.reason !== "non_waking_kind");
+    const hasDeliveryFailure = Boolean(post.reviewUndelivered) || skipped.some((item) => isDeliveryFailureReason(item.reason));
+    return { skipped, hasDeliveryFailure };
+  }
+  __name(deliveryIssues, "deliveryIssues");
   function SwarmBoardTab(props) {
     const {
       detail,
@@ -8590,11 +11658,19 @@ ${newText.slice(0, 4e3)}`);
       postTarget,
       setPostTarget,
       pending,
-      sendPost
+      sendPost,
+      replaySeq = null,
+      setReplaySeq,
+      allBoardPosts
     } = props;
+    const timelinePosts = allBoardPosts ?? detail.board ?? [];
+    const minSeq = timelinePosts[0]?.seq ?? 0;
+    const maxSeq = timelinePosts[timelinePosts.length - 1]?.seq ?? 0;
+    const showTimeline = Boolean(setReplaySeq && timelinePosts.length >= 2 && maxSeq > minSeq);
     const filteredPosts = (detail.board || []).filter((post) => {
       if (boardFilter === "attention") {
-        const important = post.priority === "urgent" || post.kind === "blocker" || post.kind === "question" || post.kind === "review_request";
+        const { hasDeliveryFailure } = deliveryIssues(post);
+        const important = post.priority === "urgent" || post.kind === "blocker" || post.kind === "question" || post.kind === "review_request" || hasDeliveryFailure;
         if (!important) return false;
       }
       if (boardMember) {
@@ -8622,7 +11698,7 @@ ${newText.slice(0, 4e3)}`);
             "data-on": String(boardFilter === "all"),
             onClick: /* @__PURE__ */ __name(() => setBoardFilter("all"), "onClick")
           },
-          "全部"
+          tr("swarm.filterAll")
         ),
         h(
           "button",
@@ -8632,7 +11708,7 @@ ${newText.slice(0, 4e3)}`);
             "data-on": String(boardFilter === "attention"),
             onClick: /* @__PURE__ */ __name(() => setBoardFilter("attention"), "onClick")
           },
-          "需关注"
+          tr("swarm.filterAttention")
         ),
         boardMember ? (() => {
           const filterMember = memberByName.get(boardMember);
@@ -8655,22 +11731,57 @@ ${newText.slice(0, 4e3)}`);
           className: "am-input",
           style: { flex: "1", minWidth: "110px", height: "24px" },
           value: boardQuery,
-          placeholder: "搜索留言…",
+          placeholder: tr("swarm.searchPostsPlaceholder"),
           onChange: /* @__PURE__ */ __name((e) => setBoardQuery(e.target.value), "onChange")
         })
       ),
-      filteredPosts.length === 0 ? h("div", { className: "am-empty-card" }, "没有匹配的留言。") : h(
+      showTimeline ? h(
+        "div",
+        { className: "am-timeline-bar", "data-role": "timeline-scrubber" },
+        h(
+          "span",
+          { className: "am-timeline-label" },
+          replaySeq === null ? tr("swarm.replayLive") : tr("swarm.replayPosition", { seq: replaySeq, max: maxSeq })
+        ),
+        h("input", {
+          type: "range",
+          className: "am-timeline-range",
+          min: minSeq,
+          max: maxSeq,
+          step: 1,
+          value: replaySeq ?? maxSeq,
+          "aria-label": tr("swarm.replayAria"),
+          onChange: /* @__PURE__ */ __name((e) => {
+            const next = Number(e.target.value);
+            if (!Number.isFinite(next)) return;
+            setReplaySeq?.(next >= maxSeq ? null : next);
+          }, "onChange")
+        }),
+        replaySeq !== null ? h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            "data-action": "exit-replay",
+            onClick: /* @__PURE__ */ __name(() => setReplaySeq?.(null), "onClick")
+          },
+          tr("swarm.backToLive")
+        ) : null
+      ) : null,
+      filteredPosts.length === 0 ? h("div", { className: "am-empty-card" }, tr("swarm.noMatchingPosts")) : h(
         "div",
         { className: "am-swarm-board" },
         ...filteredPosts.map((post) => {
           const senderMember = post.sender ? memberByName.get(post.sender) : null;
+          const { skipped, hasDeliveryFailure } = deliveryIssues(post);
           return h(
             "div",
             {
               key: post.seq,
               className: "am-post",
               "data-kind": post.kind || "",
-              "data-urgent": String(post.priority === "urgent")
+              "data-urgent": String(post.priority === "urgent"),
+              "data-undelivered": String(hasDeliveryFailure)
             },
             h(
               "div",
@@ -8699,9 +11810,31 @@ ${newText.slice(0, 4e3)}`);
                   { className: "am-post-kind", "data-kind": post.kind || "" },
                   POST_KIND_LABELS[post.kind] || post.kind
                 ),
-                post.priority === "urgent" ? h(StatusPill, { tone: "err", label: "紧急" }) : null
+                post.priority === "urgent" ? h(StatusPill, { tone: "err", label: tr("swarm.urgent") }) : null
               )
             ),
+            post.reviewUndelivered || skipped.length > 0 ? h(
+              "div",
+              { className: "am-post-delivery" },
+              post.reviewUndelivered ? h(
+                "span",
+                { className: "am-delivery-pill", "data-tone": "err" },
+                tr("swarm.reviewUndelivered")
+              ) : null,
+              ...skipped.map((item) => {
+                const failed = isDeliveryFailureReason(item.reason);
+                const reasonLabel = SKIP_WAKE_LABELS[item.reason] || item.reason;
+                return h(
+                  "span",
+                  {
+                    key: `${item.memberName}:${item.reason}`,
+                    className: "am-delivery-pill",
+                    "data-tone": failed ? "err" : "warn"
+                  },
+                  `${failed ? tr("swarm.undelivered") : tr("swarm.deferred")} @${item.memberName} · ${reasonLabel}`
+                );
+              })
+            ) : null,
             h("div", { className: "am-post-body" }, h(getMarkdown(), { text: post.body }))
           );
         })
@@ -8725,7 +11858,7 @@ ${newText.slice(0, 4e3)}`);
           className: "am-input",
           style: { flex: "1", minWidth: "80px", height: "28px" },
           value: postText,
-          placeholder: "发消息到看板（支持 @成员名）…",
+          placeholder: tr("swarm.boardComposerPlaceholder"),
           onChange: /* @__PURE__ */ __name((e) => setPostText(e.target.value), "onChange"),
           onKeyDown: /* @__PURE__ */ __name((e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent?.isComposing) {
@@ -8742,7 +11875,7 @@ ${newText.slice(0, 4e3)}`);
             disabled: Boolean(pending) || !postText.trim(),
             onClick: /* @__PURE__ */ __name(() => void sendPost(), "onClick")
           },
-          "发送"
+          tr("common.send")
         )
       )
     );
@@ -8750,11 +11883,11 @@ ${newText.slice(0, 4e3)}`);
   __name(SwarmBoardTab, "SwarmBoardTab");
 
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-efficiency.ts
-  var count = /* @__PURE__ */ __name((value) => value.toLocaleString("zh-CN"), "count");
+  var count = /* @__PURE__ */ __name((value) => value.toLocaleString(intlLocale()), "count");
   function usage(row2) {
-    if (!row2.reportedUsage) return row2.zeroUsageTurns ? "用量未知" : "未上报";
+    if (!row2.reportedUsage) return row2.zeroUsageTurns ? tr("swarm.usageUnknown") : tr("swarm.usageNotReported");
     const total = count(row2.reportedUsage.totalTokens);
-    return row2.usageTurns < row2.attempts ? `${total}（${row2.usageTurns}/${row2.attempts} 回合）` : total;
+    return row2.usageTurns < row2.attempts ? tr("swarm.usageWithTurns", { total, turns: row2.usageTurns, attempts: row2.attempts }) : total;
   }
   __name(usage, "usage");
   function stat(label, value) {
@@ -8762,16 +11895,16 @@ ${newText.slice(0, 4e3)}`);
   }
   __name(stat, "stat");
   function timing(t) {
-    const average = /* @__PURE__ */ __name((ms, n) => n ? `${count(Math.round(ms / n))} ms（${n} 次）` : "暂无样本", "average");
+    const average = /* @__PURE__ */ __name((ms, n) => n ? tr("swarm.averageMs", { ms: count(Math.round(ms / n)), n }) : tr("settings.noSamples"), "average");
     return h(
       "details",
       { className: "am-eff-note" },
-      h("summary", null, "分阶段耗时 · 平均值"),
-      h("div", null, `会话获取：${average(t.startupMs, t.startups)}`),
-      h("div", null, `调度到发送：${average(t.dispatchMs, t.dispatches)}`),
-      h("div", null, `发送到首事件：${average(t.firstEventMs, t.firstEvents)}`),
-      h("div", null, `工具占用：${average(t.toolBusyMs, t.toolTurns)}`),
-      h("div", null, "首事件含思考、文字或工具活动。工具按有调用的回合计，回合内重叠时间只算一次。各项不可相加。")
+      h("summary", null, tr("swarm.timingHeader")),
+      h("div", null, tr("swarm.timingSession", { value: average(t.startupMs, t.startups) })),
+      h("div", null, tr("swarm.timingDispatch", { value: average(t.dispatchMs, t.dispatches) })),
+      h("div", null, tr("swarm.timingFirstEvent", { value: average(t.firstEventMs, t.firstEvents) })),
+      h("div", null, tr("swarm.timingTool", { value: average(t.toolBusyMs, t.toolTurns) })),
+      h("div", null, tr("swarm.timingNote"))
     );
   }
   __name(timing, "timing");
@@ -8779,38 +11912,38 @@ ${newText.slice(0, 4e3)}`);
     const { totals: t } = runtime;
     const posts = t.posts + t.foldedPosts;
     const folded = posts ? t.foldedPosts / posts : 0;
-    const started = new Date(runtime.startedAt).toLocaleString("zh-CN", { hour12: false });
+    const started = new Date(runtime.startedAt).toLocaleString(intlLocale(), { hour12: false });
     const members = [...runtime.members].sort((a, b) => b.promptChars - a.promptChars);
     return h(
       React.Fragment,
       null,
-      h("div", { className: "am-eff-note" }, `本次运行自 ${started} 起，冷恢复后重新计数。`),
+      h("div", { className: "am-eff-note" }, tr("swarm.runSince", { started })),
       h(
         "dl",
         { className: "am-eff-stats" },
-        stat("执行回合", count(t.attempts)),
-        stat("提示字符", count(t.promptChars)),
-        stat("单轮峰值", count(t.peakPromptChars))
+        stat(tr("swarm.statAttempts"), count(t.attempts)),
+        stat(tr("swarm.statPromptChars"), count(t.promptChars)),
+        stat(tr("swarm.statPeak"), count(t.peakPromptChars))
       ),
-      h("div", null, `回合返回 ${t.completed} · 进行中 ${t.inFlight} · 取消 ${t.cancelled} · 失败 ${t.failed}`),
+      h("div", null, tr("swarm.turnOutcomes", { completed: t.completed, inFlight: t.inFlight, cancelled: t.cancelled, failed: t.failed })),
       t.failedToolCalls ? h(
         "div",
         { className: "am-eff-warning" },
-        `工具调用失败 ${count(t.failedToolCalls)} 次。回合返回不代表任务成功，请查看执行日志。`
+        tr("swarm.toolFailures", { count: count(t.failedToolCalls) })
       ) : null,
       timing(t),
       t.attempts ? h(
         React.Fragment,
         null,
-        h("div", { className: "am-eff-title" }, "成员开销", h("span", null, "按提示字符降序")),
+        h("div", { className: "am-eff-title" }, tr("swarm.memberCost"), h("span", null, tr("swarm.sortedByPromptChars"))),
         h(
           "table",
-          { "aria-label": "成员开销" },
-          h("thead", null, h("tr", null, ...["成员", "回合", "提示字符", "Token"].map((label) => h("th", { key: label, scope: "col" }, label)))),
+          { "aria-label": tr("swarm.memberCost") },
+          h("thead", null, h("tr", null, ...[tr("swarm.roleMember"), tr("swarm.colTurns"), tr("swarm.statPromptChars"), "Token"].map((label) => h("th", { key: label, scope: "col" }, label)))),
           h("tbody", null, ...members.map((m) => h(
             "tr",
             { key: m.name },
-            h("th", { scope: "row" }, m.name, m.role === "coordinator" ? h("small", null, "协调者") : null),
+            h("th", { scope: "row" }, m.name, m.role === "coordinator" ? h("small", null, tr("swarm.roleCoordinator")) : null),
             h("td", null, count(m.attempts)),
             h(
               "td",
@@ -8825,35 +11958,35 @@ ${newText.slice(0, 4e3)}`);
             h("td", null, usage(m))
           )))
         ),
-        h("div", { className: "am-eff-note" }, t.reportedUsage ? `已上报 ${usage(t)} Token · 输入 ${count(t.reportedUsage.inputTokens)} / 输出 ${count(t.reportedUsage.outputTokens)}` : t.zeroUsageTurns ? "没有可用的 Token 统计。" : "Token 未上报，提示字符数不代表用量。"),
+        h("div", { className: "am-eff-note" }, t.reportedUsage ? tr("swarm.tokensReported", { total: usage(t), input: count(t.reportedUsage.inputTokens), output: count(t.reportedUsage.outputTokens) }) : t.zeroUsageTurns ? tr("swarm.noTokenStats") : tr("swarm.tokensNotReported")),
         t.zeroUsageTurns ? h(
           "div",
           { className: "am-eff-note" },
-          `${count(t.zeroUsageTurns)} 个回合返回全零用量，未计入统计，不代表免费。`
+          tr("swarm.zeroUsageTurns", { count: count(t.zeroUsageTurns) })
         ) : null,
-        h("div", { className: "am-eff-title" }, "看板消息", h("span", null, posts ? `折叠 ${Math.round(folded * 100)}%` : "暂无消息")),
+        h("div", { className: "am-eff-title" }, tr("swarm.boardMessages"), h("span", null, posts ? tr("swarm.foldedPercent", { percent: Math.round(folded * 100) }) : tr("swarm.noMessages"))),
         posts ? h(
           "div",
           { className: "am-eff-track", "aria-hidden": true },
           h("div", { style: { width: `${100 * folded}%` } })
         ) : null,
-        posts ? h("div", null, `投递 ${count(t.posts)} 条 · 折叠 ${count(t.foldedPosts)} 条（${count(t.foldedBodyChars)} 字符）`) : null
-      ) : h("div", { className: "am-eff-note" }, "本次运行还没有执行回合。"),
-      h("div", { className: "am-eff-title" }, "任务验收", h("span", null, "看板历史")),
-      !reviews.completeHistory ? h("div", { className: "am-eff-warning" }, "看板历史不完整，以下仅统计可读记录。") : null,
+        posts ? h("div", null, tr("swarm.postsDelivered", { posts: count(t.posts), folded: count(t.foldedPosts), chars: count(t.foldedBodyChars) })) : null
+      ) : h("div", { className: "am-eff-note" }, tr("swarm.noTurnsYet")),
+      h("div", { className: "am-eff-title" }, tr("swarm.taskReviews"), h("span", null, tr("swarm.boardHistory"))),
+      !reviews.completeHistory ? h("div", { className: "am-eff-warning" }, tr("swarm.boardHistoryIncomplete")) : null,
       reviews.assigned ? h(
         React.Fragment,
         null,
         h(
           "dl",
           { className: "am-eff-stats" },
-          stat("通过 / 分配", `${reviews.passed} / ${reviews.assigned}`),
-          stat("待完成", count(reviews.pending)),
-          stat("退回次数", count(reviews.returned))
+          stat(tr("swarm.passedAssigned"), `${reviews.passed} / ${reviews.assigned}`),
+          stat(tr("swarm.pendingCount"), count(reviews.pending)),
+          stat(tr("swarm.returnedCount"), count(reviews.returned))
         ),
-        h("div", null, `送审 ${reviews.submitted} 次 · 首次通过 ${reviews.firstPass} 项 · 返工后通过 ${reviews.passedAfterRework} 项`)
-      ) : h("div", { className: "am-eff-note" }, "暂无正式验收任务。"),
-      reviews.undelivered ? h("div", { className: "am-eff-warning" }, `有 ${reviews.undelivered} 次交接未送达`) : null
+        h("div", null, tr("swarm.reviewSummary", { submitted: reviews.submitted, firstPass: reviews.firstPass, afterRework: reviews.passedAfterRework }))
+      ) : h("div", { className: "am-eff-note" }, tr("swarm.noFormalReviews")),
+      reviews.undelivered ? h("div", { className: "am-eff-warning" }, tr("swarm.undeliveredHandoffs", { count: reviews.undelivered })) : null
     );
   }
   __name(snapshot, "snapshot");
@@ -8873,10 +12006,10 @@ ${newText.slice(0, 4e3)}`);
           if (data?.swarmId !== swarmId || !data.runtime?.totals || !Array.isArray(data.runtime.members) || !data.reviews) {
             throw new Error("Invalid metrics response");
           }
-          setState({ data, updated: (/* @__PURE__ */ new Date()).toLocaleTimeString("zh-CN", { hour12: false }), busy: false });
+          setState({ data, updated: (/* @__PURE__ */ new Date()).toLocaleTimeString(intlLocale(), { hour12: false }), busy: false });
         } catch (error) {
           if (signal.aborted) return;
-          const message = describeError(error, "无法读取协作效率");
+          const message = describeError(error, tr("swarm.metricsLoadFailed"));
           setState((prev) => ({ ...prev, busy: false, error: message }));
         }
       }, "load");
@@ -8885,11 +12018,11 @@ ${newText.slice(0, 4e3)}`);
     }, [swarmId, refresh]);
     return h(
       "section",
-      { className: "am-eff", "aria-label": "协作效率", "aria-busy": state.busy },
+      { className: "am-eff", "aria-label": tr("swarm.efficiency"), "aria-busy": state.busy },
       h(
         "div",
         { className: "am-eff-line" },
-        h("span", { role: "status" }, state.updated ? `上次更新 ${state.updated}` : state.busy ? "正在读取统计…" : "协作效率"),
+        h("span", { role: "status" }, state.updated ? tr("swarm.lastUpdated", { time: state.updated }) : state.busy ? tr("swarm.loadingStats") : tr("swarm.efficiency")),
         h("button", {
           type: "button",
           className: "am-btn tiny",
@@ -8898,13 +12031,13 @@ ${newText.slice(0, 4e3)}`);
             setState((prev) => ({ ...prev, busy: true, error: void 0 }));
             setRefresh((n) => n + 1);
           }, "onClick")
-        }, state.busy ? "读取中…" : state.error ? "重试" : "刷新")
+        }, state.busy ? tr("swarm.loadingEllipsis") : state.error ? tr("common.retry") : tr("common.refresh"))
       ),
       state.error ? h(
         "div",
         { role: "alert", className: "am-eff-warning" },
         state.error,
-        state.data ? "，仍显示上次结果。" : ""
+        state.data ? tr("swarm.stillShowingLast") : ""
       ) : null,
       state.data ? snapshot(state.data) : null
     );
@@ -8924,14 +12057,14 @@ ${newText.slice(0, 4e3)}`);
       h(
         "div",
         { className: "am-dock-tabs" },
-        full ? tabButton("activity", "实时过程") : tabButton("graph", "工作图"),
-        tabButton("board", `看板 (${boardCount})`),
+        full ? tabButton("activity", tr("swarm.liveActivity")) : tabButton("graph", tr("swarm.workGraph")),
+        tabButton("board", tr("swarm.boardTab", { count: boardCount })),
         h("button", {
           type: "button",
           className: "am-eff-toggle",
           "aria-expanded": open,
           onClick: /* @__PURE__ */ __name(() => setOpen((value) => !value), "onClick")
-        }, "协作效率")
+        }, tr("swarm.efficiency"))
       ),
       open ? h(EfficiencyPanel, { key: swarmId, swarmId }) : null
     );
@@ -8953,8 +12086,8 @@ ${newText.slice(0, 4e3)}`);
     return {
       doing: activity?.lastTool?.title || "",
       plan: planEntry?.content || "",
-      blocked: approval ? `等待审批：${approval.title}` : asksCoordinator ? "等协调者回复" : "",
-      waitingFor: lastUndelivered ? lastUndelivered.sender || "你" : ""
+      blocked: approval ? tr("swarm.signalAwaitingApproval", { title: approval.title }) : asksCoordinator ? tr("swarm.signalAwaitingCoordinator") : "",
+      waitingFor: lastUndelivered ? lastUndelivered.sender || tr("swarm.senderYou") : ""
     };
   }
   __name(memberSignals, "memberSignals");
@@ -8963,6 +12096,19 @@ ${newText.slice(0, 4e3)}`);
     const members = new Map(
       (detail.members || []).map((member) => [member.name, member])
     );
+    const latestPairs = /* @__PURE__ */ new Set();
+    for (let index = board.length - 1; index >= 0; index -= 1) {
+      const post = board[index];
+      if (!post.sender) continue;
+      const targets = (post.mentions || []).filter(
+        (name) => name && name !== "all" && name !== post.sender && members.has(name)
+      );
+      if (targets.length === 0) continue;
+      for (const target of targets) {
+        latestPairs.add([post.sender, target].sort().join("|"));
+      }
+      break;
+    }
     const result = [];
     for (const edge of detail.edges || []) {
       const [a, b] = String(edge.pairKey || "").split("|");
@@ -8990,7 +12136,8 @@ ${newText.slice(0, 4e3)}`);
         directed: Boolean(from),
         hops: edge.totalHops || 0,
         paused: Boolean(edge.paused),
-        pauseReason: edge.pauseReason || ""
+        pauseReason: edge.pauseReason || "",
+        latest: latestPairs.has(edge.pairKey)
       });
     }
     return result;
@@ -9005,15 +12152,55 @@ ${newText.slice(0, 4e3)}`);
   var TOPO_PAD_X = 12;
   var TOPO_PAD_Y = 12;
   var TOPO_STATUS_META = {
-    working: { label: "工作中", color: "#f59e0b" },
-    waiting: { label: "待命中", color: "#22c55e" },
-    queued: { label: "等待中", color: "#6b7280" },
-    spawning: { label: "启动中", color: "#f59e0b" },
-    proposed: { label: "提案待审", color: "#9ca3af" },
-    stopped: { label: "已暂停", color: "#f59e0b" },
-    failed: { label: "失败", color: "#dc2626" },
-    killed: { label: "已终止", color: "#9ca3af" }
+    working: { get label() {
+      return tr("swarm.topoWorking");
+    }, color: "#f59e0b" },
+    waiting: { get label() {
+      return tr("swarm.topoStandby");
+    }, color: "#22c55e" },
+    queued: { get label() {
+      return tr("swarm.topoWaiting");
+    }, color: "#6b7280" },
+    spawning: { get label() {
+      return tr("swarm.topoStarting");
+    }, color: "#f59e0b" },
+    proposed: { get label() {
+      return tr("common.statusProposed");
+    }, color: "#9ca3af" },
+    stopped: { get label() {
+      return tr("common.statusPaused");
+    }, color: "#f59e0b" },
+    failed: { get label() {
+      return tr("common.statusFailed");
+    }, color: "#dc2626" },
+    killed: { get label() {
+      return tr("common.statusKilled");
+    }, color: "#9ca3af" }
   };
+  var IDLE_FOLD_THRESHOLD = 3;
+  function isFoldableIdleMember(member, detail, postedSenders, edgePeers, selectedName) {
+    if (!detail) return false;
+    if (member.role === "coordinator") return false;
+    if (member.state !== "waiting" || !member.sessionId) return false;
+    if (member.name === selectedName || Boolean(member.lastError)) return false;
+    if ((Number(member.sessionTurnCount) || 0) > 0) return false;
+    if (postedSenders.has(member.name) || edgePeers.has(member.name)) return false;
+    const gate = detail.gates?.[member.name];
+    if (gate?.passed && gate.unmerged) return false;
+    const health = detail.worktreeHealth?.[member.name];
+    if (health && health.state !== "ok") return false;
+    return true;
+  }
+  __name(isFoldableIdleMember, "isFoldableIdleMember");
+  function formatFoldAdapterSummary(members) {
+    const counts = /* @__PURE__ */ new Map();
+    for (const member of members) {
+      const label = displayAdapterName(member.adapterId);
+      counts.set(label, (counts.get(label) || 0) + 1);
+    }
+    return Array.from(counts.entries()).map(([label, count2]) => `${count2} ${label}`).join(" · ");
+  }
+  __name(formatFoldAdapterSummary, "formatFoldAdapterSummary");
   function stopClick(event, action) {
     event?.stopPropagation?.();
     action();
@@ -9021,33 +12208,45 @@ ${newText.slice(0, 4e3)}`);
   __name(stopClick, "stopClick");
   function nodeSummary(member, detail, s) {
     if (member.state === "proposed") {
-      return { kind: "plan", text: member.brief || member.scopeSummary || "待审提案（点击编辑）" };
+      return { kind: "plan", text: member.brief || member.scopeSummary || tr("swarm.proposalClickToEdit") };
     }
     const health = detail?.worktreeHealth?.[member.name];
     if (health && health.state !== "ok") {
       return {
         kind: "blocked",
-        text: `工作树${health.state === "missing" ? "缺失" : "无效"}：${health.message || "请检查目录"}`
+        text: tr("swarm.topoWorktreeHealth", {
+          problem: health.state === "missing" ? tr("swarm.worktreeMissing") : tr("swarm.worktreeInvalid"),
+          detail: health.message || tr("swarm.topoCheckDirectory")
+        })
       };
     }
-    if (member.lastError) return { kind: "blocked", text: `错误：${member.lastError}` };
-    if (member.state === "stopped") return { kind: "paused", text: "已暂停 · 唤醒已屏蔽" };
+    if (member.lastError) return { kind: "blocked", text: tr("swarm.signalError", { error: member.lastError }) };
+    if (member.state === "stopped") return { kind: "paused", text: tr("swarm.pausedWakeBlocked") };
     if (detail && s) {
       const signals = memberSignals(member, detail, s);
       if (signals.blocked) return { kind: "blocked", text: signals.blocked };
       if (signals.doing) return { kind: "doing", text: signals.doing };
-      if (signals.waitingFor) return { kind: "waiting", text: `等待 @${signals.waitingFor}` };
+      if (signals.waitingFor) return { kind: "waiting", text: tr("swarm.waitingForMember", { member: signals.waitingFor }) };
       if (signals.plan) return { kind: "plan", text: signals.plan };
     }
     if (member.lastSummary) return { kind: "doing", text: member.lastSummary };
-    if (member.role === "coordinator") return { kind: "scope", text: "统筹拆解、派发与合流" };
-    return { kind: "scope", text: member.scopeSummary || member.brief || "已就绪" };
+    if (member.role === "coordinator") return { kind: "scope", text: tr("swarm.coordinatorRole") };
+    return { kind: "scope", text: member.scopeSummary || member.brief || tr("swarm.ready") };
   }
   __name(nodeSummary, "nodeSummary");
   var SwarmTopologyInner = /* @__PURE__ */ __name(function SwarmTopology(props) {
     const members = props.members || [];
     const edges = props.edges || [];
     if (members.length === 0) return null;
+    const postedSenders = /* @__PURE__ */ new Set();
+    for (const post of props.detail?.board || []) {
+      if (post.sender) postedSenders.add(post.sender);
+    }
+    const edgePeers = /* @__PURE__ */ new Set();
+    for (const edge of edges) {
+      if (edge.from) edgePeers.add(edge.from);
+      if (edge.to) edgePeers.add(edge.to);
+    }
     const rows = [];
     for (const member of members) {
       const depth = Number(member.depth) || 0;
@@ -9055,25 +12254,56 @@ ${newText.slice(0, 4e3)}`);
       rows[depth].push(member);
     }
     const levels = rows.filter(Boolean).map((row2) => row2.slice().sort((a, b) => a.name.localeCompare(b.name)));
+    let totalFoldable = 0;
+    const rowLayouts = levels.map((row2, rowIndex) => {
+      const foldable = row2.filter(
+        (member) => isFoldableIdleMember(member, props.detail, postedSenders, edgePeers, props.selectedName)
+      );
+      if (foldable.length >= IDLE_FOLD_THRESHOLD) {
+        totalFoldable += foldable.length;
+      }
+      if (!props.idleFoldExpanded && foldable.length >= IDLE_FOLD_THRESHOLD) {
+        const foldedSet = new Set(foldable.map((m) => m.name));
+        const visible = row2.filter((m) => !foldedSet.has(m.name));
+        return { visible, folded: foldable, rowIndex };
+      }
+      return { visible: row2, folded: [], rowIndex };
+    });
+    const slotCountOf = /* @__PURE__ */ __name((layout) => layout.visible.length + (layout.folded.length > 0 ? 1 : 0), "slotCountOf");
     const innerWidth = Math.max(
       TOPO_NODE_W,
-      ...levels.map((row2) => row2.length * TOPO_NODE_W + (row2.length - 1) * TOPO_GAP_X)
+      ...rowLayouts.map((layout) => {
+        const count2 = slotCountOf(layout);
+        return count2 > 0 ? count2 * TOPO_NODE_W + (count2 - 1) * TOPO_GAP_X : TOPO_NODE_W;
+      })
     );
     const width = innerWidth + TOPO_PAD_X * 2;
-    const height = levels.length * TOPO_NODE_H + (levels.length - 1) * TOPO_GAP_Y + TOPO_PAD_Y * 2;
+    const height = rowLayouts.length * TOPO_NODE_H + (rowLayouts.length - 1) * TOPO_GAP_Y + TOPO_PAD_Y * 2;
     const boxes = /* @__PURE__ */ new Map();
-    levels.forEach((row2, rowIndex) => {
-      const rowWidth = row2.length * TOPO_NODE_W + (row2.length - 1) * TOPO_GAP_X;
+    const foldBoxes = [];
+    rowLayouts.forEach((layout) => {
+      const count2 = slotCountOf(layout);
+      const rowWidth = count2 * TOPO_NODE_W + Math.max(0, count2 - 1) * TOPO_GAP_X;
       const left = TOPO_PAD_X + (innerWidth - rowWidth) / 2;
-      row2.forEach((member, index) => {
+      const y = TOPO_PAD_Y + layout.rowIndex * (TOPO_NODE_H + TOPO_GAP_Y);
+      layout.visible.forEach((member, index) => {
         boxes.set(member.name, {
           x: left + index * (TOPO_NODE_W + TOPO_GAP_X),
-          y: TOPO_PAD_Y + rowIndex * (TOPO_NODE_H + TOPO_GAP_Y),
+          y,
           member
         });
       });
+      if (layout.folded.length > 0) {
+        foldBoxes.push({
+          id: `idle-fold-${layout.rowIndex}`,
+          x: left + layout.visible.length * (TOPO_NODE_W + TOPO_GAP_X),
+          y,
+          members: layout.folded
+        });
+      }
     });
     const markerId = `am-arrow-${props.id || "swarm"}`;
+    const latestMarkerId = `${markerId}-latest`;
     const lines = edges.filter((edge) => boxes.has(edge.from) && boxes.has(edge.to));
     const existingPairs = new Set(lines.map((edge) => edge.pairKey));
     const spawnLinks = members.filter((member) => {
@@ -9087,6 +12317,18 @@ ${newText.slice(0, 4e3)}`);
       to: member.name,
       proposed: member.state === "proposed"
     }));
+    const foldSpawnLinks = [];
+    for (const foldBox of foldBoxes) {
+      const seenParents = /* @__PURE__ */ new Set();
+      for (const member of foldBox.members) {
+        const parentName = member.spawnedBy;
+        if (!parentName || seenParents.has(parentName)) continue;
+        const parentBox = boxes.get(parentName);
+        if (!parentBox) continue;
+        seenParents.add(parentName);
+        foldSpawnLinks.push({ from: parentBox, to: foldBox, parentName });
+      }
+    }
     const buildConnectorPath = /* @__PURE__ */ __name((from, to) => {
       const sameRow = from.y === to.y;
       if (sameRow) {
@@ -9111,7 +12353,7 @@ ${newText.slice(0, 4e3)}`);
       {
         className: "am-topo-viewport",
         role: "region",
-        "aria-label": "成员信号流拓扑"
+        "aria-label": tr("swarm.topologyAria")
       },
       h(
         "div",
@@ -9143,6 +12385,19 @@ ${newText.slice(0, 4e3)}`);
                 orient: "auto-start-reverse"
               },
               h("path", { d: "M0 0L10 5L0 10z", fill: "currentColor" })
+            ),
+            h(
+              "marker",
+              {
+                id: latestMarkerId,
+                viewBox: "0 0 10 10",
+                refX: 8,
+                refY: 5,
+                markerWidth: 6,
+                markerHeight: 6,
+                orient: "auto-start-reverse"
+              },
+              h("path", { d: "M0 0L10 5L0 10z", fill: "var(--am-accent, #2563eb)" })
             )
           ),
           ...spawnLinks.map((link) => {
@@ -9156,26 +12411,50 @@ ${newText.slice(0, 4e3)}`);
                 className: `am-topo-spawn${link.proposed ? " proposed" : ""}`,
                 d
               },
-              h("title", null, `${link.from} 分发了 ${link.to}`)
+              h("title", null, tr("swarm.dispatchedLink", { from: link.from, to: link.to }))
+            );
+          }),
+          ...foldSpawnLinks.map((link) => {
+            const { d } = buildConnectorPath(link.from, link.to);
+            return h(
+              "path",
+              {
+                key: `spawn-fold:${link.parentName}->${link.to.id}`,
+                className: "am-topo-spawn",
+                d
+              },
+              h("title", null, tr("swarm.dispatchedStandby", { parent: link.parentName, count: link.to.members.length }))
             );
           }),
           ...lines.map((edge) => {
             const from = boxes.get(edge.from);
             const to = boxes.get(edge.to);
             const { d, sameRow } = buildConnectorPath(from, to);
+            const isLatest = Boolean(edge.latest && !edge.paused);
+            const strokeWidth = Number(
+              Math.min(4, 1.4 + Math.log2(Math.max(1, edge.hops || 1)) * 0.75).toFixed(2)
+            );
             return h(
               "path",
               {
                 key: edge.pairKey,
-                className: `am-topo-edge${sameRow ? " peer" : ""}${edge.paused ? " paused" : ""}`,
+                className: `am-topo-edge${sameRow ? " peer" : ""}${edge.paused ? " paused" : ""}${isLatest ? " latest" : ""}`,
                 d,
+                strokeWidth,
                 "data-pair": edge.pairKey,
-                markerEnd: edge.directed ? `url(#${markerId})` : void 0
+                markerEnd: edge.directed ? `url(#${isLatest ? latestMarkerId : markerId})` : void 0
               },
               h(
                 "title",
                 null,
-                `${edge.from} ${edge.directed ? "→" : "↔"} ${edge.to} · ${edge.hops} 次往返${edge.paused ? ` · 已暂停：${edge.pauseReason || "未知原因"}` : ""}`
+                tr("swarm.edgeTitle", {
+                  from: edge.from,
+                  arrow: edge.directed ? "→" : "↔",
+                  to: edge.to,
+                  hops: edge.hops,
+                  latest: isLatest ? tr("swarm.edgeLatestSuffix") : "",
+                  paused: edge.paused ? tr("swarm.edgePausedSuffix", { reason: edge.pauseReason || tr("swarm.edgeUnknownReason") }) : ""
+                })
               )
             );
           })
@@ -9202,8 +12481,8 @@ ${newText.slice(0, 4e3)}`);
           const metaParts = [
             displayAdapterName(member.adapterId),
             member.model ? shorten(member.model, 16) : null,
-            turns > 0 && turns < 8 ? `${turns} 轮` : null,
-            member.permission === "read_only" ? "只读" : null
+            turns > 0 && turns < 8 ? tr("common.statTurns", { turns }) : null,
+            member.permission === "read_only" ? tr("common.modeReadOnly") : null
           ].filter(Boolean);
           const scopeLine = member.scopeSummary && member.scopeSummary !== summary.text ? member.scopeSummary : null;
           const actions = [];
@@ -9220,7 +12499,7 @@ ${newText.slice(0, 4e3)}`);
                     disabled,
                     onClick: /* @__PURE__ */ __name((e) => stopClick(e, () => props.onApproveProposal?.(member.name, "start")), "onClick")
                   },
-                  "批准"
+                  tr("swarm.approve")
                 )
               );
             }
@@ -9236,7 +12515,7 @@ ${newText.slice(0, 4e3)}`);
                     disabled,
                     onClick: /* @__PURE__ */ __name((e) => stopClick(e, () => props.onEditProposal?.(member.name)), "onClick")
                   },
-                  "编辑"
+                  tr("common.edit")
                 )
               );
             }
@@ -9252,7 +12531,7 @@ ${newText.slice(0, 4e3)}`);
                     disabled,
                     onClick: /* @__PURE__ */ __name((e) => stopClick(e, () => props.onDeleteProposal?.(member.name)), "onClick")
                   },
-                  "删"
+                  tr("swarm.deleteShort")
                 )
               );
             }
@@ -9269,7 +12548,7 @@ ${newText.slice(0, 4e3)}`);
                     disabled: disabled || Boolean(memberStartup(props.s, props.detail?.swarm.id, member.name)) || props.detail?.memberPhases?.[member.name] === "starting",
                     onClick: /* @__PURE__ */ __name((e) => stopClick(e, () => props.onResume?.(member.name)), "onClick")
                   },
-                  "继续"
+                  tr("swarm.continue")
                 )
               );
             } else if (props.onStartParked) {
@@ -9284,7 +12563,7 @@ ${newText.slice(0, 4e3)}`);
                     disabled,
                     onClick: /* @__PURE__ */ __name((e) => stopClick(e, () => props.onStartParked?.(member.name)), "onClick")
                   },
-                  "启动"
+                  tr("swarm.start")
                 )
               );
             }
@@ -9299,13 +12578,13 @@ ${newText.slice(0, 4e3)}`);
                     className: isPaused ? "am-btn tiny primary" : "am-btn tiny",
                     "data-role": isPaused ? "resume" : "pause",
                     disabled,
-                    title: isPaused ? "恢复待命并续推挂起消息" : "暂停该成员并取消当前回合",
+                    title: isPaused ? tr("swarm.resumeShortTitle") : tr("swarm.pauseShortTitle"),
                     onClick: /* @__PURE__ */ __name((e) => stopClick(
                       e,
                       () => isPaused ? props.onResume?.(member.name) : props.onPause?.(member.name)
                     ), "onClick")
                   },
-                  isPaused ? "继续" : "暂停"
+                  isPaused ? tr("swarm.continue") : tr("swarm.pause")
                 )
               );
             }
@@ -9319,10 +12598,10 @@ ${newText.slice(0, 4e3)}`);
                     className: "am-btn tiny",
                     "data-role": "add-child",
                     disabled,
-                    title: `以 @${member.name} 为上级新增子节点`,
+                    title: tr("swarm.addChildShortTitle", { member: member.name }),
                     onClick: /* @__PURE__ */ __name((e) => stopClick(e, () => props.onAddChild?.(member.name)), "onClick")
                   },
-                  "+ 子节点"
+                  tr("swarm.addChild")
                 )
               );
             }
@@ -9336,10 +12615,10 @@ ${newText.slice(0, 4e3)}`);
                     className: "am-btn tiny primary",
                     "data-role": "diff-merge",
                     disabled,
-                    title: "查看 Diff 并执行安全合并预检",
+                    title: tr("swarm.diffMergeShortTitle"),
                     onClick: /* @__PURE__ */ __name((e) => stopClick(e, () => props.onDiffMerge?.(member)), "onClick")
                   },
-                  "Diff & 合并"
+                  tr("swarm.diffMerge")
                 )
               );
             } else if (props.selectedName === member.name && member.branch && member.sessionId && props.onOpenDiff) {
@@ -9352,7 +12631,7 @@ ${newText.slice(0, 4e3)}`);
                     className: "am-btn tiny",
                     "data-role": "open-diff",
                     disabled,
-                    title: "查看该成员工作树 Diff",
+                    title: tr("swarm.memberDiffTitle"),
                     onClick: /* @__PURE__ */ __name((e) => stopClick(e, () => props.onOpenDiff?.(member)), "onClick")
                   },
                   "Diff"
@@ -9370,10 +12649,10 @@ ${newText.slice(0, 4e3)}`);
                       className: "am-btn tiny",
                       "data-role": "rollover",
                       disabled,
-                      title: "开启新上下文会话（保留工作树与改动，旧会话存档可回看）",
+                      title: tr("swarm.rolloverTitle"),
                       onClick: /* @__PURE__ */ __name((e) => stopClick(e, () => props.onRollover?.(member.name)), "onClick")
                     },
-                    "新会话"
+                    tr("swarm.newSession")
                   )
                 );
               }
@@ -9387,10 +12666,10 @@ ${newText.slice(0, 4e3)}`);
                       className: "am-btn tiny danger",
                       "data-role": "retire",
                       disabled,
-                      title: "停止该成员及其子 Agent（保留工作树）",
+                      title: tr("swarm.stopMemberShortTitle"),
                       onClick: /* @__PURE__ */ __name((e) => stopClick(e, () => props.onRetire?.(member.name)), "onClick")
                     },
-                    "移除"
+                    tr("swarm.remove")
                   )
                 );
               }
@@ -9419,9 +12698,7 @@ ${newText.slice(0, 4e3)}`);
               "data-paused": String(isPaused),
               "data-gate": showGreenGate ? "passed" : gate ? "failed" : void 0,
               ...health && health.state !== "ok" ? { "data-health": health.state } : {},
-              title: `@${member.name} · d${member.depth} · ${displayAdapterName(member.adapterId)}${member.model ? ` · ${member.model}` : ""} · ${st.label}${turns > 0 ? ` · ${turns} 轮` : ""}${member.scopeSummary ? `
-分工：${member.scopeSummary}` : ""}${member.branch ? `
-分支：${member.branch}` : ""}`,
+              title: `@${member.name} · d${member.depth} · ${displayAdapterName(member.adapterId)}${member.model ? ` · ${member.model}` : ""} · ${st.label}${turns > 0 ? tr("swarm.turnsSuffix", { turns }) : ""}${member.scopeSummary ? tr("swarm.scopeLine", { scope: member.scopeSummary }) : ""}${member.branch ? tr("swarm.branchLine", { branch: member.branch }) : ""}`,
               onClick: props.onSelectMember ? () => props.onSelectMember?.(member.name) : void 0,
               onKeyDown: props.onSelectMember ? (e) => {
                 if (e.key === "Enter" || e.key === " ") {
@@ -9452,7 +12729,7 @@ ${newText.slice(0, 4e3)}`);
                   type: "button",
                   className: "am-topo-ver-pill",
                   "data-role": "open-versions",
-                  title: `共 ${versions.length} 个会话版本，点击查看历史`,
+                  title: tr("swarm.versionsTitle", { count: versions.length }),
                   onClick: /* @__PURE__ */ __name((e) => stopClick(e, () => props.onInspectActivity?.(member.name)), "onClick")
                 },
                 `v${member.activeVersion ?? versions.length}`
@@ -9472,11 +12749,11 @@ ${newText.slice(0, 4e3)}`);
                 title: summary.text
               },
               memberPill(props.s, props.detail, member),
-              showGreenGate ? h("span", { className: "am-gate-badge", "data-role": "gate" }, "门禁通过") : null,
+              showGreenGate ? h("span", { className: "am-gate-badge", "data-role": "gate" }, tr("swarm.gatePassedBadge")) : null,
               turns >= 8 ? h(
                 "span",
                 { className: "am-topo-chip", "data-tone": "warn" },
-                `${turns} 轮·建议新会话`
+                tr("swarm.turnsSuggestRollover", { turns })
               ) : null,
               h("span", { className: "am-topo-card-summary-text" }, summary.text)
             ),
@@ -9487,8 +12764,70 @@ ${newText.slice(0, 4e3)}`);
             ) : null,
             actions.length > 0 ? h("div", { className: "am-topo-actions" }, ...actions) : null
           );
+        }),
+        ...foldBoxes.map((foldBox) => {
+          const namesPreview = foldBox.members.map((m) => `@${m.name}`).join(", ");
+          return h(
+            "div",
+            {
+              key: foldBox.id,
+              className: "am-topo-node am-topo-fold",
+              "data-role": "idle-fold",
+              style: {
+                left: `${foldBox.x}px`,
+                top: `${foldBox.y}px`,
+                width: `${TOPO_NODE_W}px`,
+                height: `${TOPO_NODE_H}px`
+              },
+              title: tr("swarm.foldedTitle", { count: foldBox.members.length, names: namesPreview })
+            },
+            h("span", { className: "am-topo-spine", style: { background: "#22c55e" } }),
+            h(
+              "div",
+              { className: "am-topo-card-head" },
+              h(
+                "div",
+                { className: "am-topo-card-id" },
+                h("span", { className: "am-topo-name" }, tr("swarm.foldedLabel", { count: foldBox.members.length })),
+                h("span", { className: "am-topo-meta" }, formatFoldAdapterSummary(foldBox.members))
+              )
+            ),
+            h(
+              "div",
+              { className: "am-topo-card-scope", title: namesPreview },
+              shorten(namesPreview, 36)
+            ),
+            props.onToggleIdleFold ? h(
+              "div",
+              { className: "am-topo-actions" },
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: "am-btn tiny",
+                  "data-action": "expand-idle-fold",
+                  onClick: /* @__PURE__ */ __name((e) => stopClick(e, () => props.onToggleIdleFold?.()), "onClick")
+                },
+                tr("swarm.expandCount", { count: foldBox.members.length })
+              )
+            ) : null
+          );
         })
-      )
+      ),
+      props.idleFoldExpanded && totalFoldable >= IDLE_FOLD_THRESHOLD && props.onToggleIdleFold ? h(
+        "div",
+        { className: "am-topo-fold-bar" },
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            "data-action": "collapse-idle-fold",
+            onClick: /* @__PURE__ */ __name(() => props.onToggleIdleFold?.(), "onClick")
+          },
+          tr("swarm.foldMembers", { count: totalFoldable })
+        )
+      ) : null
     );
   }, "SwarmTopology");
   var swarmTopologyMemo = null;
@@ -9575,7 +12914,7 @@ ${newText.slice(0, 4e3)}`);
           role: "button",
           tabIndex: 0,
           "data-role": "proposal-edit-toggle",
-          title: editing ? "收起内联编辑" : "点击灰卡展开内联编辑",
+          title: editing ? tr("swarm.collapseInlineEdit") : tr("swarm.clickToInlineEdit"),
           onClick: openEditor,
           onKeyDown: /* @__PURE__ */ __name((event) => {
             if (event.key === "Enter" || event.key === " ") {
@@ -9596,21 +12935,21 @@ ${newText.slice(0, 4e3)}`);
             [
               displayAdapterName(member.adapterId),
               member.model,
-              member.reasoningEffort ? `推理:${localizeOption(EFFORT_LABELS, member.reasoningEffort, member.reasoningEffort)}` : null,
-              member.permission === "read_only" ? "只读" : null,
-              member.workspaceMode === "worktree" ? "独立工作树" : null
+              member.reasoningEffort ? tr("swarm.effortChip", { effort: localizeOption(EFFORT_LABELS, member.reasoningEffort, member.reasoningEffort) }) : null,
+              member.permission === "read_only" ? tr("common.modeReadOnly") : null,
+              member.workspaceMode === "worktree" ? tr("chat.wsIsolatedTitle") : null
             ].filter(Boolean).join(" · ")
           )
         ),
         h(
           "div",
           { className: "am-proposal-brief" },
-          member.brief || member.scopeSummary || "（无任务说明）"
+          member.brief || member.scopeSummary || tr("swarm.noTaskBrief")
         ),
         h(
           "div",
           { className: "am-dim", "data-role": "proposal-edit-hint" },
-          editing ? "▲ 收起内联编辑" : "▾ 点击展开内联编辑（适配器 / 模型 / 思考档位 / 权限 / 工作区 / 任务简报）"
+          editing ? tr("swarm.collapseInlineEditArrow") : tr("swarm.expandInlineEditArrow")
         )
       ),
       h(
@@ -9625,7 +12964,7 @@ ${newText.slice(0, 4e3)}`);
             disabled,
             onClick: /* @__PURE__ */ __name(() => props.onApprove(member.name, "start"), "onClick")
           },
-          "批准启动"
+          tr("swarm.approveStart")
         ),
         h(
           "button",
@@ -9636,7 +12975,7 @@ ${newText.slice(0, 4e3)}`);
             disabled,
             onClick: /* @__PURE__ */ __name(() => props.onApprove(member.name, "waiting"), "onClick")
           },
-          "停驻"
+          tr("swarm.park")
         ),
         h(
           "button",
@@ -9647,7 +12986,7 @@ ${newText.slice(0, 4e3)}`);
             disabled,
             onClick: openEditor
           },
-          editing ? "收起" : "就地编辑"
+          editing ? tr("common.collapse") : tr("swarm.editInPlace")
         ),
         h(
           "button",
@@ -9656,10 +12995,10 @@ ${newText.slice(0, 4e3)}`);
             className: "am-btn tiny danger",
             "data-action": "delete-proposal",
             disabled,
-            title: "只删除这一张待审灰卡，不影响同批其他提案",
+            title: tr("swarm.deleteProposalTitle"),
             onClick: /* @__PURE__ */ __name(() => props.onDelete(member.name), "onClick")
           },
-          "删除"
+          tr("common.delete")
         )
       ),
       editing ? h(
@@ -9671,7 +13010,7 @@ ${newText.slice(0, 4e3)}`);
           h(
             "label",
             { className: "am-field" },
-            "适配器",
+            tr("swarm.adapter"),
             h(
               "select",
               {
@@ -9688,7 +13027,7 @@ ${newText.slice(0, 4e3)}`);
           h(
             "label",
             { className: "am-field" },
-            "模型",
+            tr("chat.model"),
             modelOptions.length > 0 ? h(
               "select",
               {
@@ -9697,20 +13036,20 @@ ${newText.slice(0, 4e3)}`);
                 value: draft.model,
                 onChange: /* @__PURE__ */ __name((event) => update({ model: event.target.value }), "onChange")
               },
-              h("option", { value: "" }, "跟随默认模型"),
+              h("option", { value: "" }, tr("swarm.followDefaultModel")),
               ...renderSelectOptions(modelOptions)
             ) : h("input", {
               className: "am-input",
               "data-field": "model",
               value: draft.model,
-              placeholder: "留空跟随默认模型",
+              placeholder: tr("swarm.followDefaultModelPlaceholder"),
               onChange: /* @__PURE__ */ __name((event) => update({ model: event.target.value }), "onChange")
             })
           ),
           h(
             "label",
             { className: "am-field" },
-            "思考档位",
+            tr("swarm.reasoningTier"),
             effortOptions.length > 0 ? h(
               "select",
               {
@@ -9719,7 +13058,7 @@ ${newText.slice(0, 4e3)}`);
                 value: draft.reasoningEffort,
                 onChange: /* @__PURE__ */ __name((event) => update({ reasoningEffort: event.target.value }), "onChange")
               },
-              h("option", { value: "" }, "跟随默认"),
+              h("option", { value: "" }, tr("swarm.followDefault")),
               ...effortOptions.map(
                 (option) => h(
                   "option",
@@ -9731,14 +13070,14 @@ ${newText.slice(0, 4e3)}`);
               className: "am-input",
               "data-field": "reasoningEffort",
               value: draft.reasoningEffort,
-              placeholder: "如 high（留空跟随默认）",
+              placeholder: tr("swarm.effortPlaceholder"),
               onChange: /* @__PURE__ */ __name((event) => update({ reasoningEffort: event.target.value }), "onChange")
             })
           ),
           h(
             "label",
             { className: "am-field" },
-            "权限",
+            tr("swarm.permission"),
             h(
               "select",
               {
@@ -9747,14 +13086,14 @@ ${newText.slice(0, 4e3)}`);
                 value: draft.permission,
                 onChange: /* @__PURE__ */ __name((event) => update({ permission: event.target.value }), "onChange")
               },
-              h("option", { value: "workspace_full" }, "完全访问权限"),
-              h("option", { value: "read_only" }, "仅只读")
+              h("option", { value: "workspace_full" }, tr("common.modeFullAccess")),
+              h("option", { value: "read_only" }, tr("common.policyReadOnlyShort"))
             )
           ),
           h(
             "label",
             { className: "am-field" },
-            "工作区",
+            tr("swarm.workspace"),
             h(
               "select",
               {
@@ -9763,21 +13102,21 @@ ${newText.slice(0, 4e3)}`);
                 value: draft.workspaceMode,
                 onChange: /* @__PURE__ */ __name((event) => update({ workspaceMode: event.target.value }), "onChange")
               },
-              h("option", { value: "worktree" }, "独立工作树"),
-              h("option", { value: "inherit" }, "当前目录")
+              h("option", { value: "worktree" }, tr("chat.wsIsolatedTitle")),
+              h("option", { value: "inherit" }, tr("chat.wsInheritTitle"))
             )
           )
         ),
         h(
           "label",
           { className: "am-field" },
-          "任务简报",
+          tr("swarm.taskBrief"),
           h("textarea", {
             className: "am-input am-swarm-goal",
             "data-field": "brief",
             rows: 3,
             value: draft.brief,
-            placeholder: "该成员负责的具体任务与完成标准…",
+            placeholder: tr("swarm.taskBriefPlaceholder"),
             onChange: /* @__PURE__ */ __name((event) => update({ brief: event.target.value }), "onChange")
           })
         ),
@@ -9787,7 +13126,7 @@ ${newText.slice(0, 4e3)}`);
           h(
             "span",
             { className: "am-dim" },
-            "保存后立即持久化；批准启动时按这里的配置创建会话与工作树。"
+            tr("swarm.proposalSaveHint")
           ),
           h(
             "div",
@@ -9800,7 +13139,7 @@ ${newText.slice(0, 4e3)}`);
                 "data-action": "collapse-proposal",
                 onClick: /* @__PURE__ */ __name(() => setEditing(false), "onClick")
               },
-              "取消"
+              tr("common.cancel")
             ),
             h(
               "button",
@@ -9811,7 +13150,7 @@ ${newText.slice(0, 4e3)}`);
                 disabled: disabled || !draft.brief.trim(),
                 onClick: save
               },
-              pending === "保存草案修改" ? "保存中…" : "保存修改"
+              pending === tr("swarm.saveDraftTitle") ? tr("swarm.saving") : tr("swarm.saveChanges")
             )
           )
         )
@@ -9822,21 +13161,21 @@ ${newText.slice(0, 4e3)}`);
 
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-objective-card.ts
   function stamp(item) {
-    const date = new Date(item.updatedAt).toLocaleString("zh-CN", {
+    const date = new Date(item.updatedAt).toLocaleString(intlLocale(), {
       month: "numeric",
       day: "numeric",
       hour: "2-digit",
       minute: "2-digit",
       hour12: false
     });
-    return `${item.updatedBy === "user" ? "用户" : "协调者"} · ${date}`;
+    return `${item.updatedBy === "user" ? tr("swarm.actorUser") : tr("swarm.roleCoordinator")} · ${date}`;
   }
   __name(stamp, "stamp");
-  function SwarmObjectiveCard({ swarm, s, goalExpanded, setGoalExpanded }) {
-    const { objective, id } = swarm;
+  function SwarmObjectiveCard({ swarm: swarm3, s, goalExpanded, setGoalExpanded }) {
+    const { objective, id } = swarm3;
     const { revision, originalGoal, focus, result, locked, history } = objective;
-    const goal = swarm.goal || "";
-    const closed = swarm.status === "closed";
+    const goal = swarm3.goal || "";
+    const closed = swarm3.status === "closed";
     const editable = !closed && Boolean(s);
     const long = goal.length > 100 || goal.split("\n").length > 3;
     const [panel, setPanel] = React.useState(null);
@@ -9862,16 +13201,16 @@ ${newText.slice(0, 4e3)}`);
         if (err instanceof ApiError && err.status === 409) {
           setRestore(null);
           await s.refreshSwarms();
-          setError("版本冲突，未覆盖目标。请核对最新内容后再操作。");
+          setError(tr("swarm.objectiveConflict"));
         } else {
-          setError(describeError(err, "未能更新协同目标"));
+          setError(describeError(err, tr("swarm.objectiveUpdateFailed")));
         }
       } finally {
         setPending(false);
       }
     }
     __name(commit, "commit");
-    function button(label, onClick, disabled = false, primary = false) {
+    function button2(label, onClick, disabled = false, primary = false) {
       return h("button", {
         type: "button",
         className: primary ? "am-btn tiny primary" : "am-btn tiny",
@@ -9879,7 +13218,7 @@ ${newText.slice(0, 4e3)}`);
         disabled: pending || disabled
       }, label);
     }
-    __name(button, "button");
+    __name(button2, "button");
     function version2(target, text, label, reason) {
       const confirming = restore?.target === target ? restore : null;
       const stale = Boolean(confirming && confirming.base !== revision);
@@ -9890,16 +13229,16 @@ ${newText.slice(0, 4e3)}`);
           "div",
           { className: "am-goal-row" },
           h("span", { className: "am-goal-meta" }, label),
-          text === goal ? h("span", { className: "am-topo-label" }, "与当前相同") : null
+          text === goal ? h("span", { className: "am-topo-label" }, tr("swarm.sameAsCurrent")) : null
         ),
         h("div", { className: "am-goal-copy" }, text),
-        reason ? h("div", { className: "am-goal-meta" }, `原因：${reason}`) : null,
+        reason ? h("div", { className: "am-goal-meta" }, tr("swarm.reasonLabel", { reason })) : null,
         editable && text !== goal ? h(
           "div",
           { className: "am-goal-row" },
-          confirming ? h("span", null, stale ? "版本已变更，请重新选择" : "恢复后将创建新版本") : null,
-          confirming ? button("取消", () => setRestore(null)) : null,
-          confirming ? button("确认恢复", () => commit({ expectedRevision: confirming.base, restoreRevision: target }), stale, true) : button(target ? "恢复此版本" : "恢复原始诉求", () => setRestore({ target, base: revision }))
+          confirming ? h("span", null, stale ? tr("swarm.versionChangedPickAgain") : tr("swarm.restoreCreatesVersion")) : null,
+          confirming ? button2(tr("common.cancel"), () => setRestore(null)) : null,
+          confirming ? button2(tr("swarm.confirmRestore"), () => commit({ expectedRevision: confirming.base, restoreRevision: target }), stale, true) : button2(target ? tr("swarm.restoreThisVersion") : tr("swarm.restoreOriginalRequest"), () => setRestore({ target, base: revision }))
         ) : null
       );
     }
@@ -9915,12 +13254,12 @@ ${newText.slice(0, 4e3)}`);
         stale && !error ? h(
           "div",
           { role: "alert", className: "am-goal-warning" },
-          "编辑期间目标已更新，草稿已保留。请先核对上方最新内容。"
+          tr("swarm.objectiveEditedMeanwhile")
         ) : null,
         h(
           "label",
           { className: "am-field" },
-          `协同目标 · ${value.length}/300`,
+          tr("swarm.objectiveCounter", { length: value.length }),
           h("textarea", {
             className: "am-input",
             rows: 4,
@@ -9932,7 +13271,7 @@ ${newText.slice(0, 4e3)}`);
         h(
           "label",
           { className: "am-field" },
-          "变更原因（必填）",
+          tr("swarm.changeReasonRequired"),
           h("input", {
             className: "am-input",
             value: edit.reason,
@@ -9950,16 +13289,16 @@ ${newText.slice(0, 4e3)}`);
             disabled: pending,
             onChange: /* @__PURE__ */ __name((e) => setDraft({ ...edit, locked: e.target.checked }), "onChange")
           }),
-          "锁定目标，协调者仍可更新工作重点"
+          tr("swarm.lockObjectiveHint")
         ),
         h(
           "div",
           { className: "am-goal-row" },
-          button("取消", () => reset()),
-          stale ? button("已核对新版，继续编辑", () => {
+          button2(tr("common.cancel"), () => reset()),
+          stale ? button2(tr("swarm.reviewedContinueEditing"), () => {
             setError("");
             setDraft({ ...edit, expectedRevision: revision });
-          }) : button("保存目标", () => commit({
+          }) : button2(tr("swarm.saveObjective"), () => commit({
             expectedRevision: edit.expectedRevision,
             goal: value,
             reason,
@@ -9975,56 +13314,56 @@ ${newText.slice(0, 4e3)}`);
       h(
         "div",
         { className: "am-goal-row" },
-        h("span", { className: "am-topo-label" }, "协同目标 · Goal"),
+        h("span", { className: "am-topo-label" }, tr("swarm.objectiveHeader")),
         h(
           "span",
           { className: "am-topo-chip", "data-tone": locked ? "warn" : "" },
-          closed ? "已关闭" : locked ? "已锁定" : revision ? "自动维护" : "原始诉求"
+          closed ? tr("common.statusClosed") : locked ? tr("swarm.objectiveLocked") : revision ? tr("swarm.objectiveAutoMaintained") : tr("swarm.originalRequest")
         ),
-        long ? button(goalExpanded ? "收起" : "展开", () => setGoalExpanded((v) => !v)) : null
+        long ? button2(goalExpanded ? tr("common.collapse") : tr("common.expand"), () => setGoalExpanded((v) => !v)) : null
       ),
-      h("div", { className: "am-topo-goal-text", "data-clamped": String(long && !goalExpanded) }, goal || "未设置目标"),
+      h("div", { className: "am-topo-goal-text", "data-clamped": String(long && !goalExpanded) }, goal || tr("swarm.noObjective")),
       focus ? h(
         "div",
         { className: "am-goal-focus" },
-        h("strong", null, closed ? "最后重点" : "当前重点"),
+        h("strong", null, closed ? tr("swarm.lastFocus") : tr("swarm.currentFocus")),
         focus
       ) : null,
-      result ? h("div", { className: "am-goal-result" }, h("strong", null, "交付摘要"), result) : null,
+      result ? h("div", { className: "am-goal-result" }, h("strong", null, tr("swarm.deliverySummary")), result) : null,
       h(
         "div",
         { className: "am-goal-row" },
         h(
           "span",
           { className: "am-goal-meta", title: objective.updatedAt },
-          revision ? `${stamp(objective)} · v${revision}` : closed ? "目标无更新" : "等待协调者更新"
+          revision ? `${stamp(objective)} · v${revision}` : closed ? tr("swarm.objectiveUnchanged") : tr("swarm.waitingCoordinatorUpdate")
         ),
         !draft || !editable ? h(
           "div",
           { className: "am-goal-row" },
-          originalGoal ? button(
-            panel === "original" ? "收起原文" : "原始诉求",
+          originalGoal ? button2(
+            panel === "original" ? tr("swarm.collapseRaw") : tr("swarm.originalRequest"),
             () => reset(panel === "original" ? null : "original")
           ) : null,
-          button(panel === "history" ? "收起历史" : "历史", () => reset(panel === "history" ? null : "history")),
-          editable ? button("编辑", () => {
+          button2(panel === "history" ? tr("swarm.collapseHistory") : tr("swarm.history"), () => reset(panel === "history" ? null : "history")),
+          editable ? button2(tr("common.edit"), () => {
             reset();
             setDraft({ expectedRevision: revision, goal, reason: "", locked: true });
           }) : null,
-          editable ? button(locked ? "解锁" : "锁定", () => commit({ expectedRevision: revision, locked: !locked })) : null
+          editable ? button2(locked ? tr("swarm.unlock") : tr("swarm.lock"), () => commit({ expectedRevision: revision, locked: !locked })) : null
         ) : null
       ),
-      pending ? h("span", { role: "status" }, "正在保存…") : null,
+      pending ? h("span", { role: "status" }, tr("swarm.savingEllipsis")) : null,
       error ? h("div", { role: "alert", className: "am-goal-warning" }, error) : null,
       draft && editable ? editor(draft) : null,
       panel ? h(
         "div",
         { className: "am-goal-versions" },
-        panel === "history" && !history.length ? h("div", null, "尚无目标变更") : null,
+        panel === "history" && !history.length ? h("div", null, tr("swarm.noObjectiveChanges")) : null,
         ...panel === "history" ? [...history].reverse().map(
           (item) => version2(item.revision, item.goal, `v${item.revision} · ${stamp(item)}`, item.reason)
         ) : [],
-        originalGoal ? version2(0, originalGoal, "原始诉求 · 用户") : null
+        originalGoal ? version2(0, originalGoal, tr("swarm.originalRequestByUser")) : null
       ) : null
     );
   }
@@ -10034,15 +13373,15 @@ ${newText.slice(0, 4e3)}`);
   function SwarmRecoveredList(props) {
     const items = props.recovered || [];
     if (items.length === 0) return null;
-    const busy = props.pending === "恢复到工作图";
+    const busy = props.pending === tr("swarm.restoreToGraph");
     return h(
       "div",
       { className: "am-proposal-panel", "data-role": "recovered-swarms" },
       h(
         "div",
         { className: "am-proposal-head" },
-        h("span", { className: "am-topo-label" }, `中断的协同 ${items.length}`),
-        h("span", { className: "am-dim" }, "重启后不会自动拉起进程；恢复只重新挂载状态、成员与留言板")
+        h("span", { className: "am-topo-label" }, tr("swarm.interruptedSwarms", { count: items.length })),
+        h("span", { className: "am-dim" }, tr("swarm.interruptedHint"))
       ),
       ...items.map(
         (view) => h(
@@ -10056,18 +13395,18 @@ ${newText.slice(0, 4e3)}`);
             "div",
             { className: "am-row-title", style: { flexWrap: "wrap" } },
             shorten(view.title || view.goal || view.swarmId, 40),
-            h(StatusPill, { status: view.status, tone: "warn", label: "已中断" }),
+            h(StatusPill, { status: view.status, tone: "warn", label: tr("swarm.interruptedPill") }),
             h(
               "span",
               { className: "am-dim" },
-              `${view.memberCount} 成员 · 留言 #${view.boardHeadSeq} · 原状态 ${view.status}`
+              tr("swarm.interruptedMeta", { members: view.memberCount, seq: view.boardHeadSeq, status: view.status })
             )
           ),
           view.goal ? h("div", { className: "am-proposal-brief" }, shorten(view.goal, 200)) : null,
           h(
             "div",
             { className: "am-row-hint" },
-            `中断于 ${view.updatedAt} · ${view.swarmId} · ${view.filePath}`
+            tr("swarm.interruptedAt", { time: view.updatedAt, id: view.swarmId, file: view.filePath })
           ),
           h(
             "div",
@@ -10079,10 +13418,10 @@ ${newText.slice(0, 4e3)}`);
                 className: "am-btn tiny primary",
                 "data-action": "resume-recovered",
                 disabled: busy,
-                title: "重新挂载成员名册、留言板与仍存在的 Worktree；不会启动任何 ACP 进程或发送模型请求",
+                title: tr("swarm.restoreTitle"),
                 onClick: /* @__PURE__ */ __name(() => props.onResume(view), "onClick")
               },
-              busy ? "恢复中…" : "恢复到工作图"
+              busy ? tr("swarm.restoring") : tr("swarm.restoreToGraph")
             )
           )
         )
@@ -10106,7 +13445,11 @@ ${newText.slice(0, 4e3)}`);
             "data-member": name,
             "data-health": health.state
           },
-          `@${name} 的工作树${health.state === "missing" ? "缺失" : "无效"}：${health.message || "未提供诊断"}（不会静默改用主目录）`
+          tr("swarm.worktreeHealth", {
+            name,
+            problem: health.state === "missing" ? tr("swarm.worktreeMissing") : tr("swarm.worktreeInvalid"),
+            detail: health.message || tr("swarm.worktreeNoDiagnosis")
+          })
         )
       )
     );
@@ -10117,7 +13460,7 @@ ${newText.slice(0, 4e3)}`);
     return h(
       "div",
       { className: "am-notice-row", "data-severity": "info", "data-role": "cold-resume" },
-      `已冷恢复：${props.coldResume.archivedSessions} 个旧会话归档至 sessionHistory，所有非终止成员停驻为 waiting；点「继续」或发送消息才会拉起新会话。`
+      tr("swarm.coldResumed", { count: props.coldResume.archivedSessions })
     );
   }
   __name(SwarmColdResumeNotice, "SwarmColdResumeNotice");
@@ -10133,11 +13476,11 @@ ${newText.slice(0, 4e3)}`);
       h(
         "div",
         { className: "am-graph-drawer-head" },
-        h("span", { className: "am-topo-label" }, `新增子节点 · 上级 @${qa.parent}`),
+        h("span", { className: "am-topo-label" }, tr("swarm.addChildHeader", { parent: qa.parent })),
         h(
           "button",
           { type: "button", className: "am-btn tiny", onClick: qa.onClose },
-          "取消"
+          tr("common.cancel")
         )
       ),
       h(
@@ -10146,7 +13489,7 @@ ${newText.slice(0, 4e3)}`);
         h(
           "label",
           { className: "am-field" },
-          "智能体",
+          tr("settings.tabAgents"),
           h(
             "select",
             {
@@ -10162,18 +13505,18 @@ ${newText.slice(0, 4e3)}`);
         h(
           "label",
           { className: "am-field" },
-          "成员名（可选）",
+          tr("swarm.memberNameOptional"),
           h("input", {
             className: "am-input",
             value: qa.name,
-            placeholder: "留空自动命名",
+            placeholder: tr("swarm.autoNamePlaceholder"),
             onChange: /* @__PURE__ */ __name((e) => qa.setName(e.target.value), "onChange")
           })
         ),
         h(
           "label",
           { className: "am-field" },
-          "模型",
+          tr("chat.model"),
           modelOptions.length > 0 ? h(
             "select",
             {
@@ -10181,19 +13524,19 @@ ${newText.slice(0, 4e3)}`);
               value: qa.model,
               onChange: /* @__PURE__ */ __name((e) => qa.setModel(e.target.value), "onChange")
             },
-            h("option", { value: "" }, "跟随默认"),
+            h("option", { value: "" }, tr("swarm.followDefault")),
             ...renderSelectOptions(modelOptions)
           ) : h("input", {
             className: "am-input",
             value: qa.model,
-            placeholder: "跟随默认",
+            placeholder: tr("swarm.followDefault"),
             onChange: /* @__PURE__ */ __name((e) => qa.setModel(e.target.value), "onChange")
           })
         ),
         h(
           "label",
           { className: "am-field" },
-          "权限 / 工作区",
+          tr("swarm.permissionWorkspace"),
           h(
             "div",
             { className: "am-ctrl-group" },
@@ -10204,8 +13547,8 @@ ${newText.slice(0, 4e3)}`);
                 value: qa.permission,
                 onChange: /* @__PURE__ */ __name((e) => qa.setPermission(e.target.value), "onChange")
               },
-              h("option", { value: "workspace_full" }, "可读写"),
-              h("option", { value: "read_only" }, "仅只读")
+              h("option", { value: "workspace_full" }, tr("swarm.readWrite")),
+              h("option", { value: "read_only" }, tr("common.policyReadOnlyShort"))
             ),
             h(
               "select",
@@ -10214,8 +13557,8 @@ ${newText.slice(0, 4e3)}`);
                 value: qa.workspaceMode,
                 onChange: /* @__PURE__ */ __name((e) => qa.setWorkspaceMode(e.target.value), "onChange")
               },
-              h("option", { value: "worktree" }, "独立工作树"),
-              h("option", { value: "inherit" }, "当前目录")
+              h("option", { value: "worktree" }, tr("chat.wsIsolatedTitle")),
+              h("option", { value: "inherit" }, tr("chat.wsInheritTitle"))
             )
           )
         )
@@ -10223,7 +13566,7 @@ ${newText.slice(0, 4e3)}`);
       effortOptions.length > 0 ? h(
         "label",
         { className: "am-field" },
-        "思考档位",
+        tr("swarm.reasoningTier"),
         h(
           "select",
           {
@@ -10231,7 +13574,7 @@ ${newText.slice(0, 4e3)}`);
             value: qa.effort,
             onChange: /* @__PURE__ */ __name((e) => qa.setEffort(e.target.value), "onChange")
           },
-          h("option", { value: "" }, "跟随默认"),
+          h("option", { value: "" }, tr("swarm.followDefault")),
           ...effortOptions.map(
             (opt) => h(
               "option",
@@ -10245,7 +13588,7 @@ ${newText.slice(0, 4e3)}`);
         className: "am-input am-swarm-goal",
         rows: 2,
         value: qa.brief,
-        placeholder: `给 @${qa.parent} 的子节点写一句清晰分工说明…`,
+        placeholder: tr("swarm.childBriefPlaceholder", { parent: qa.parent }),
         onChange: /* @__PURE__ */ __name((e) => qa.setBrief(e.target.value), "onChange")
       }),
       h(
@@ -10260,7 +13603,7 @@ ${newText.slice(0, 4e3)}`);
             disabled: disabled || !qa.brief.trim() || !qa.adapterId,
             onClick: qa.onSubmit
           },
-          qa.pending === "派发成员" ? "创建中…" : "创建子节点"
+          qa.pending === tr("swarm.dispatchMember") ? tr("swarm.creating") : tr("swarm.createChild")
         )
       )
     );
@@ -10268,7 +13611,7 @@ ${newText.slice(0, 4e3)}`);
   __name(renderQuickAddDrawer, "renderQuickAddDrawer");
   function SwarmGraphTab(props) {
     const {
-      swarm,
+      swarm: swarm3,
       detail,
       orderedMembers,
       inspectedMember,
@@ -10289,20 +13632,24 @@ ${newText.slice(0, 4e3)}`);
       onDiffMerge,
       onOpenDiff,
       onRollover,
-      onRetire
+      onRetire,
+      replaySeq = null,
+      onExitReplay,
+      idleFoldExpanded,
+      onToggleIdleFold
     } = props;
     const [mergeConfirming, setMergeConfirming] = React.useState(false);
     const proposedMembers = proposals.proposedMembers;
     const parkedMembers = proposals.parkedMembers;
     const focusedProposal = proposedMembers.find((member) => member.name === editingProposalName) || proposedMembers[0] || null;
-    const charterText = String(swarm.charter || "").trim();
+    const charterText = String(swarm3.charter || "").trim();
     const joinGroups = detail.joinGroups || [];
     const pausedEdges = (detail.edges || []).filter((e) => e.paused).length;
     const workingCount = orderedMembers.filter((m) => m.state === "working").length;
     const waitingCount = orderedMembers.filter((m) => m.state === "waiting").length;
     const activeCount = orderedMembers.filter((m) => m.state !== "killed").length;
     const boardCount = (detail.board || []).length;
-    const headSeq = swarm.boardHeadSeq || boardCount;
+    const headSeq = swarm3.boardHeadSeq || boardCount;
     const handleSelectGraphNode = /* @__PURE__ */ __name((name) => {
       const member = orderedMembers.find((entry) => entry.name === name);
       if (member?.state === "proposed") {
@@ -10316,13 +13663,28 @@ ${newText.slice(0, 4e3)}`);
       { className: "am-dock-body" },
       h(SwarmColdResumeNotice, { coldResume: detail.coldResume }),
       h(SwarmWorktreeHealthRows, { health: detail.worktreeHealth }),
+      replaySeq !== null ? h(
+        "div",
+        { className: "am-replay-banner", "data-role": "replay-banner" },
+        h("span", null, tr("swarm.replayViewAt", { seq: replaySeq })),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            "data-action": "exit-replay",
+            onClick: /* @__PURE__ */ __name(() => onExitReplay?.(), "onClick")
+          },
+          tr("swarm.backToLive")
+        )
+      ) : null,
       diffState.text ? h(
         "div",
         { className: "am-graph-drawer am-diff-drawer", "data-role": "diff-drawer" },
         h(
           "div",
           { className: "am-graph-drawer-head" },
-          h("span", { className: "am-topo-label" }, `@${diffState.member} 工作树 Diff 与安全合并`),
+          h("span", { className: "am-topo-label" }, tr("swarm.diffAndMergeTitle", { member: diffState.member })),
           h(
             "button",
             {
@@ -10333,7 +13695,7 @@ ${newText.slice(0, 4e3)}`);
                 setDiffState({ member: "", text: "" });
               }, "onClick")
             },
-            "收起"
+            tr("common.collapse")
           )
         ),
         diffState.precheckVerdict ? h(
@@ -10357,11 +13719,11 @@ ${newText.slice(0, 4e3)}`);
               disabled: Boolean(props.pending),
               onClick: /* @__PURE__ */ __name(() => setMergeConfirming(true), "onClick")
             },
-            "确认合并回主分支"
+            tr("swarm.confirmMergeBack")
           ) : h(
             React.Fragment,
             null,
-            h("span", { className: "am-notice" }, `将 @${diffState.member} 合并回主分支？`),
+            h("span", { className: "am-notice" }, tr("swarm.mergeBackQuestion", { member: diffState.member })),
             h(
               "button",
               {
@@ -10374,7 +13736,7 @@ ${newText.slice(0, 4e3)}`);
                   onConfirmMerge(diffState.member, diffState.sessionId);
                 }, "onClick")
               },
-              props.pending === "合并工作树" ? "合并中…" : "执行合并"
+              props.pending === tr("swarm.mergeWorktree") ? tr("swarm.merging") : tr("swarm.runMerge")
             ),
             h(
               "button",
@@ -10383,7 +13745,7 @@ ${newText.slice(0, 4e3)}`);
                 className: "am-btn tiny",
                 onClick: /* @__PURE__ */ __name(() => setMergeConfirming(false), "onClick")
               },
-              "取消"
+              tr("common.cancel")
             )
           )
         ) : null
@@ -10391,11 +13753,11 @@ ${newText.slice(0, 4e3)}`);
       h(
         "div",
         { className: "am-topo-overview" },
-        h(SwarmObjectiveCard, { key: swarm.id, swarm, s: props.s, goalExpanded, setGoalExpanded }),
+        h(SwarmObjectiveCard, { key: swarm3.id, swarm: swarm3, s: props.s, goalExpanded, setGoalExpanded }),
         charterText ? h(
           "div",
           { className: "am-topo-section" },
-          h("span", { className: "am-topo-label" }, "共享契约 · Charter"),
+          h("span", { className: "am-topo-label" }, tr("swarm.charterHeader")),
           h("div", { className: "am-topo-charter-text" }, charterText)
         ) : null,
         h(
@@ -10407,9 +13769,9 @@ ${newText.slice(0, 4e3)}`);
               className: "am-topo-chip",
               "data-tone": workingCount > 0 ? "warn" : "ok"
             },
-            workingCount > 0 ? `工作中 ${workingCount} · 待命 ${waitingCount}` : `活跃成员 ${activeCount}/${orderedMembers.length}`
+            workingCount > 0 ? tr("swarm.workingWaiting", { working: workingCount, waiting: waitingCount }) : tr("swarm.activeMembers", { active: activeCount, total: orderedMembers.length })
           ),
-          h("span", { className: "am-topo-chip" }, `留言 #${headSeq}`),
+          h("span", { className: "am-topo-chip" }, tr("swarm.messageSeq", { seq: headSeq })),
           ...joinGroups.map(
             (group) => h(
               "span",
@@ -10417,20 +13779,20 @@ ${newText.slice(0, 4e3)}`);
                 key: group.id,
                 className: "am-topo-chip",
                 "data-tone": "warn",
-                title: `Fork-Join 汇合中：等待 ${(group.pendingMembers || []).join(", ") || "无"}`
+                title: tr("swarm.joinWaitingTitle", { members: (group.pendingMembers || []).join(", ") || tr("swarm.joinWaitingNone") })
               },
-              `汇合 ${shorten(group.id, 16)} · 剩 ${(group.pendingMembers || []).length}`
+              tr("swarm.joinChip", { id: shorten(group.id, 16), remaining: (group.pendingMembers || []).length })
             )
           ),
           pausedEdges > 0 ? h(
             "span",
             { className: "am-topo-chip", "data-tone": "danger" },
-            `熔断边 ${pausedEdges}`
+            tr("swarm.pausedEdges", { count: pausedEdges })
           ) : null,
-          swarm.attentionReason ? h(
+          swarm3.attentionReason ? h(
             "span",
             { className: "am-topo-chip", "data-tone": "danger" },
-            `需关注：${swarm.attentionReason}`
+            tr("swarm.attentionChip", { reason: swarm3.attentionReason })
           ) : null,
           h(
             "span",
@@ -10438,9 +13800,9 @@ ${newText.slice(0, 4e3)}`);
               className: "am-topo-chip",
               "data-role": "autonomy-chip",
               "data-tone": proposals.autonomyMode === "autonomous" ? "ok" : "warn",
-              title: "自主度：决定 swarm_spawn 是直接开工，还是先落成待审提案"
+              title: tr("swarm.autonomyChipTitle")
             },
-            `自主度：${autonomyLabel(proposals.autonomyMode)}`
+            tr("swarm.autonomyChip", { label: autonomyLabel(proposals.autonomyMode) })
           )
         )
       ),
@@ -10453,7 +13815,10 @@ ${newText.slice(0, 4e3)}`);
           h(
             "span",
             { className: "am-topo-label" },
-            `待审提案 ${proposedMembers.length}${parkedMembers.length > 0 ? ` · 已停驻 ${parkedMembers.length}` : ""}`
+            tr("swarm.proposedCount", {
+              count: proposedMembers.length,
+              parked: parkedMembers.length > 0 ? tr("swarm.parkedSuffix", { count: parkedMembers.length }) : ""
+            })
           ),
           h(
             "div",
@@ -10466,7 +13831,7 @@ ${newText.slice(0, 4e3)}`);
                 disabled: Boolean(proposals.pending),
                 onClick: /* @__PURE__ */ __name(() => proposals.approve(void 0, "start"), "onClick")
               },
-              proposals.pending === "批准并启动" ? "启动中…" : "批准并启动"
+              proposals.pending === tr("swarm.approveAndStart") ? tr("swarm.startingEllipsis") : tr("swarm.approveAndStart")
             ),
             h(
               "button",
@@ -10476,7 +13841,7 @@ ${newText.slice(0, 4e3)}`);
                 disabled: Boolean(proposals.pending),
                 onClick: /* @__PURE__ */ __name(() => proposals.approve(void 0, "waiting"), "onClick")
               },
-              "仅创建停驻"
+              tr("swarm.createParkedOnly")
             ),
             h(
               "button",
@@ -10486,7 +13851,7 @@ ${newText.slice(0, 4e3)}`);
                 disabled: Boolean(proposals.pending),
                 onClick: /* @__PURE__ */ __name(() => proposals.discard(void 0), "onClick")
               },
-              "驳回并反馈"
+              tr("swarm.rejectWithFeedback")
             )
           )
         ),
@@ -10494,7 +13859,7 @@ ${newText.slice(0, 4e3)}`);
           className: "am-input",
           "data-role": "proposal-feedback",
           value: proposals.feedback,
-          placeholder: "驳回修改意见（可选，将回投给发起者重新规划）",
+          placeholder: tr("swarm.rejectFeedbackPlaceholder"),
           onChange: /* @__PURE__ */ __name((event) => proposals.setFeedback(event.target.value), "onChange")
         })
       ) : null,
@@ -10502,7 +13867,7 @@ ${newText.slice(0, 4e3)}`);
         "div",
         { className: "am-swarm-card am-workgraph-card" },
         h(getSwarmTopology(), {
-          id: `dock-${swarm.id}`,
+          id: `dock-${swarm3.id}`,
           members: detail.members || [],
           edges: directedEdges(detail),
           detail,
@@ -10522,12 +13887,14 @@ ${newText.slice(0, 4e3)}`);
           onApproveProposal: /* @__PURE__ */ __name((name, mode) => proposals.approve([name], mode), "onApproveProposal"),
           onEditProposal: /* @__PURE__ */ __name((name) => onEditProposal?.(name), "onEditProposal"),
           onDeleteProposal: /* @__PURE__ */ __name((name) => proposals.deleteProposal(name), "onDeleteProposal"),
-          onStartParked: /* @__PURE__ */ __name((name) => proposals.startParked(name), "onStartParked")
+          onStartParked: /* @__PURE__ */ __name((name) => proposals.startParked(name), "onStartParked"),
+          ...idleFoldExpanded !== void 0 ? { idleFoldExpanded } : {},
+          ...onToggleIdleFold ? { onToggleIdleFold } : {}
         }),
         h(
           "div",
           { className: "am-notice", style: { textAlign: "center" } },
-          "点击节点卡聚焦对话或编辑提案；暂停、+ 子节点与门禁合并均可在图上直接操作"
+          tr("swarm.graphHint")
         )
       ),
       quickAdd?.open ? renderQuickAddDrawer(quickAdd) : null,
@@ -10540,7 +13907,7 @@ ${newText.slice(0, 4e3)}`);
           h(
             "span",
             { className: "am-topo-label" },
-            `提案编辑 · @${focusedProposal.name}（点击图上其他灰卡切换）`
+            tr("swarm.proposalEditHeader", { name: focusedProposal.name })
           )
         ),
         h(SwarmProposalCard, {
@@ -10556,7 +13923,7 @@ ${newText.slice(0, 4e3)}`);
       parkedMembers.length > 0 ? h(
         "div",
         { className: "am-graph-drawer", "data-role": "parked-strip" },
-        h("span", { className: "am-topo-label" }, `已批准停驻 (${parkedMembers.length})`),
+        h("span", { className: "am-topo-label" }, tr("swarm.approvedParkedCount", { count: parkedMembers.length })),
         ...parkedMembers.map(
           (member) => h(
             "div",
@@ -10566,7 +13933,7 @@ ${newText.slice(0, 4e3)}`);
               { className: "am-row-title" },
               `@${member.name}`,
               h(StatusPill, { status: "waiting" }),
-              h("span", { className: "am-dim" }, "已批准 · 停驻中（无会话）")
+              h("span", { className: "am-dim" }, tr("swarm.approvedParked"))
             ),
             h(
               "div",
@@ -10579,7 +13946,7 @@ ${newText.slice(0, 4e3)}`);
                   disabled: Boolean(proposals.pending),
                   onClick: /* @__PURE__ */ __name(() => proposals.startParked(member.name), "onClick")
                 },
-                "启动"
+                tr("swarm.start")
               ),
               h(
                 "button",
@@ -10589,7 +13956,7 @@ ${newText.slice(0, 4e3)}`);
                   disabled: Boolean(proposals.pending),
                   onClick: /* @__PURE__ */ __name(() => proposals.discard([member.name]), "onClick")
                 },
-                "驳回"
+                tr("swarm.reject")
               )
             )
           )
@@ -10607,10 +13974,18 @@ ${newText.slice(0, 4e3)}`);
     "deliverable"
   ];
   var INBOX_KIND_LABELS = {
-    permission: "权限审批",
-    blocker: "阻塞提问",
-    proposal: "待批提案",
-    deliverable: "待合并交付"
+    get permission() {
+      return tr("swarm.inboxKindPermission");
+    },
+    get blocker() {
+      return tr("swarm.inboxKindBlocker");
+    },
+    get proposal() {
+      return tr("swarm.inboxKindProposal");
+    },
+    get deliverable() {
+      return tr("swarm.inboxKindDeliverable");
+    }
   };
   var KIND_TONES = {
     permission: "err",
@@ -10640,7 +14015,7 @@ ${newText.slice(0, 4e3)}`);
   }
   __name(itemTime, "itemTime");
   function renderInboxItem(item, props) {
-    const vendor = item.adapterId ? displayAdapterName(item.adapterId) : "宿主";
+    const vendor = item.adapterId ? displayAdapterName(item.adapterId) : tr("swarm.inboxHost");
     const requestedBy = item.requestedBy || item.memberName;
     return h(
       "div",
@@ -10652,7 +14027,7 @@ ${newText.slice(0, 4e3)}`);
         h(
           "span",
           { className: "am-inbox-subject" },
-          item.memberName ? "@" + item.memberName : "宿主"
+          item.memberName ? "@" + item.memberName : tr("swarm.inboxHost")
         ),
         h("span", { className: "am-inbox-vendor" }, vendor),
         h(
@@ -10660,7 +14035,7 @@ ${newText.slice(0, 4e3)}`);
           { className: "am-inbox-kind", "data-kind": item.kind, "data-tone": KIND_TONES[item.kind] },
           INBOX_KIND_LABELS[item.kind]
         ),
-        requestedBy && requestedBy !== item.memberName ? h("span", { className: "am-inbox-requester" }, "发起 @" + requestedBy) : null,
+        requestedBy && requestedBy !== item.memberName ? h("span", { className: "am-inbox-requester" }, tr("swarm.inboxRequestedBy") + requestedBy) : null,
         h("span", { className: "am-inbox-time" }, itemTime(item.createdAt))
       ),
       h("div", { className: "am-inbox-item-title" }, item.title),
@@ -10712,7 +14087,7 @@ ${newText.slice(0, 4e3)}`);
             className: "am-inbox-toggle",
             "data-role": "inbox-toggle",
             "aria-expanded": String(open),
-            title: open ? "收起分诊抽屉" : "展开分诊抽屉",
+            title: open ? tr("swarm.inboxCollapseDrawer") : tr("swarm.inboxExpandDrawer"),
             onClick: /* @__PURE__ */ __name(() => setManualOpen(!open), "onClick")
           },
           h(
@@ -10720,7 +14095,7 @@ ${newText.slice(0, 4e3)}`);
             { className: "am-inbox-badge", "data-empty": String(total === 0) },
             String(total)
           ),
-          h("span", { className: "am-inbox-title" }, total > 0 ? "待你拍板" : "注意力收件箱"),
+          h("span", { className: "am-inbox-title" }, total > 0 ? tr("swarm.inboxNeedsYou") : tr("swarm.inboxTitle")),
           ...KIND_ORDER.map(
             (kind) => h(
               "span",
@@ -10735,7 +14110,7 @@ ${newText.slice(0, 4e3)}`);
             )
           )
         ),
-        h("span", { className: "am-inbox-hint" }, open ? "收起" : total > 0 ? "展开分诊" : "空闲")
+        h("span", { className: "am-inbox-hint" }, open ? tr("common.collapse") : total > 0 ? tr("swarm.inboxExpand") : tr("common.statusIdle"))
       ),
       h(
         "div",
@@ -10743,7 +14118,7 @@ ${newText.slice(0, 4e3)}`);
         total === 0 ? h(
           "div",
           { className: "am-inbox-empty" },
-          "暂无待你拍板的事项：权限、提案、阻塞与交付都会收拢到这里。"
+          tr("swarm.inboxEmpty")
         ) : null,
         ...inbox ? inbox.items.map((item) => renderInboxItem(item, props)) : []
       )
@@ -10752,6 +14127,10 @@ ${newText.slice(0, 4e3)}`);
   __name(AttentionInbox, "AttentionInbox");
 
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-workbench.ts
+  function isReadOnlySwarmStep(label) {
+    return label === tr("swarm.stepReadDiff") || label === tr("swarm.stepSafetyCheck");
+  }
+  __name(isReadOnlySwarmStep, "isReadOnlySwarmStep");
   function buildSpawnPayload(input) {
     return {
       adapterId: input.adapterId,
@@ -10782,6 +14161,7 @@ ${newText.slice(0, 4e3)}`);
     const [postText, setPostText] = React.useState("");
     const [postTarget, setPostTarget] = React.useState(SWARM_COORDINATOR);
     const [pending, setPending] = React.useState("");
+    const [historyProject, setHistoryProject] = React.useState(null);
     const [diffState, setDiffState] = React.useState({ member: "", text: "" });
     const [editingProposalName, setEditingProposalName] = React.useState(null);
     const [addOpen, setAddOpen] = React.useState(false);
@@ -10795,6 +14175,8 @@ ${newText.slice(0, 4e3)}`);
     const [newParent, setNewParent] = React.useState(SWARM_COORDINATOR);
     const [goalExpanded, setGoalExpanded] = React.useState(false);
     const [proposalFeedback, setProposalFeedback] = React.useState("");
+    const [replaySeq, setReplaySeq] = React.useState(null);
+    const [idleFoldExpanded, setIdleFoldExpanded] = React.useState(false);
     React.useEffect(() => {
       void s.refreshSwarms();
       void s.refreshInbox();
@@ -10806,6 +14188,12 @@ ${newText.slice(0, 4e3)}`);
       }
     }, [full, dshSessionId, sessionSwarm?.swarm?.id]);
     const detail = s.swarms.find((entry) => entry.swarm.id === s.rightSwarmId) || sessionSwarm || s.swarms[0] || null;
+    React.useEffect(() => {
+      setReplaySeq(null);
+      setIdleFoldExpanded(false);
+    }, [detail?.swarm?.id]);
+    const allBoardPosts = detail?.board || [];
+    const activeDetail = detail && replaySeq !== null ? { ...detail, board: allBoardPosts.filter((post) => post.seq <= replaySeq) } : detail;
     const tab = s.rightSwarmTab || "graph";
     const setTab = /* @__PURE__ */ __name((nextTab) => s.setRightPaneState({ tab: nextTab }), "setTab");
     const orderedMembers = detail ? sortMembersTree(detail.members || []) : [];
@@ -10814,31 +14202,32 @@ ${newText.slice(0, 4e3)}`);
     const focusDrivesHighlight = Boolean(focusMember && focusMember.role !== "coordinator");
     const inspectedMember = (focusDrivesHighlight ? focusMember : orderedMembers.find((m) => m.name === s.rightInspectMember) || focusMember) || orderedMembers.find((m) => m.state === "working") || orderedMembers[0] || null;
     React.useEffect(() => {
-      if (tab === "activity" && inspectedMember?.sessionId) {
+      if (historyProject === null && tab === "activity" && inspectedMember?.sessionId) {
         void s.loadSessionHistory(inspectedMember.sessionId);
       }
-    }, [tab, inspectedMember?.sessionId]);
+    }, [historyProject, tab, inspectedMember?.sessionId]);
     const readyAdapters = s.adapters.filter((a) => a.found && a.enabled);
     const effectiveAddAdapterId = newAdapterId || readyAdapters[0]?.id || "";
     const addAdapter = readyAdapters.find((a) => a.id === effectiveAddAdapterId) || null;
     const addCaps = extractCaps(addAdapter, null);
     React.useEffect(() => {
-      if (addOpen && effectiveAddAdapterId) s.ensureProbed(effectiveAddAdapterId);
-    }, [addOpen, effectiveAddAdapterId]);
+      if (historyProject === null && addOpen && effectiveAddAdapterId) s.ensureProbed(effectiveAddAdapterId);
+    }, [historyProject, addOpen, effectiveAddAdapterId]);
     const run = /* @__PURE__ */ __name(async (label, action) => {
       if (pending) return;
       setPending(label);
       try {
         await action();
+        s.clearErrors(label);
       } catch (error) {
-        s.reportServerError(error, `${label}失败`);
+        s.reportServerError(label, error, isReadOnlySwarmStep(label) ? { retry: /* @__PURE__ */ __name(() => run(label, action), "retry") } : {});
       } finally {
         setPending("");
       }
     }, "run");
     const recovered = s.recovered || [];
     const resumeRecovered = /* @__PURE__ */ __name((view) => {
-      void run("恢复到工作图", async () => {
+      void run(tr("swarm.restoreToGraph"), async () => {
         await s.resumeRecoveredSwarm(view.swarmId);
       });
     }, "resumeRecovered");
@@ -10855,7 +14244,7 @@ ${newText.slice(0, 4e3)}`);
     const openMemberDiff = /* @__PURE__ */ __name((member) => {
       const memberSessionId = member.sessionId;
       if (!memberSessionId) return;
-      void run("读取 Diff", async () => {
+      void run(tr("swarm.stepReadDiff"), async () => {
         const text = await loadSessionDiff(memberSessionId);
         setDiffState({ member: member.name, sessionId: memberSessionId, text });
       });
@@ -10863,9 +14252,9 @@ ${newText.slice(0, 4e3)}`);
     const openMemberDiffMerge = /* @__PURE__ */ __name((member) => {
       const memberSessionId = member.sessionId;
       if (!memberSessionId) return;
-      void run("安全检查", async () => {
+      void run(tr("swarm.stepSafetyCheck"), async () => {
         const text = await loadSessionDiff(memberSessionId);
-        let verdict = "合并预检未执行";
+        let verdict = tr("swarm.precheckNotRun");
         let precheckOk = false;
         try {
           const result = await mergeSession(memberSessionId, { dryRun: true });
@@ -10874,7 +14263,7 @@ ${newText.slice(0, 4e3)}`);
             result.ok && !(Array.isArray(result.conflicts) && result.conflicts.length > 0)
           );
         } catch (error) {
-          verdict = describeError(error, "合并预检失败");
+          verdict = describeError(error, tr("swarm.precheckFailed"));
         }
         setDiffState({
           member: member.name,
@@ -10889,7 +14278,7 @@ ${text}`,
       });
     }, "openMemberDiffMerge");
     const confirmMemberMerge = /* @__PURE__ */ __name((memberName, memberSessionId) => {
-      void run("合并工作树", async () => {
+      void run(tr("swarm.mergeWorktree"), async () => {
         const result = await mergeSession(memberSessionId, { dryRun: false });
         const verdict = describeMerge(result, false);
         const merged = Boolean(result.merged || result.ok);
@@ -10929,7 +14318,7 @@ ${text}`,
         return;
       }
       if (action.kind === "approval" || action.kind === "approval_cancel") {
-        void run("审批权限", async () => {
+        void run(tr("swarm.stepApprovePermission"), async () => {
           await decideApproval(
             action.approvalId,
             action.kind === "approval" ? { outcome: "selected", optionId: action.optionId } : { outcome: "cancelled" }
@@ -10939,7 +14328,7 @@ ${text}`,
         return;
       }
       if (action.kind === "approve_proposal" || action.kind === "discard_proposal") {
-        void run(action.kind === "approve_proposal" ? "审批提案" : "驳回提案", async () => {
+        void run(action.kind === "approve_proposal" ? tr("swarm.stepApproveProposal") : tr("swarm.stepRejectProposal"), async () => {
           await s.swarmAction(
             action.swarmId,
             action.kind === "approve_proposal" ? "/proposals/approve" : "/proposals/discard",
@@ -10959,13 +14348,13 @@ ${text}`,
         s.setRightPaneState({ swarmId: action.swarmId, memberName, tab: "board" });
         return;
       }
-      void run(action.kind === "merge_dry_run" ? "合并预检" : "读取 Diff", async () => {
+      void run(action.kind === "merge_dry_run" ? tr("swarm.stepMergePrecheck") : tr("swarm.stepReadDiff"), async () => {
         const text = await loadSessionDiff(action.sessionId);
         let body = text;
         let precheckOk = false;
         let precheckVerdict;
         if (action.kind === "merge_dry_run") {
-          let verdict = "合并预检未执行";
+          let verdict = tr("swarm.precheckNotRun");
           try {
             const result = await mergeSession(action.sessionId, { dryRun: true });
             verdict = describeMerge(result, true);
@@ -10973,7 +14362,7 @@ ${text}`,
               result.ok && !(Array.isArray(result.conflicts) && result.conflicts.length > 0)
             );
           } catch (error) {
-            verdict = describeError(error, "合并预检失败");
+            verdict = describeError(error, tr("swarm.precheckFailed"));
           }
           precheckVerdict = verdict;
           body = verdict + "\n\n" + text;
@@ -10994,11 +14383,29 @@ ${text}`,
         });
       });
     }, "runInboxAction");
+    if (historyProject !== null) {
+      return h(SwarmArchive, {
+        projectId: historyProject,
+        pending,
+        onBack: /* @__PURE__ */ __name(() => setHistoryProject(null), "onBack"),
+        onResume: /* @__PURE__ */ __name((id) => void run(tr("swarm.restoreToGraph"), async () => {
+          await s.resumeRecoveredSwarm(id);
+          setHistoryProject(null);
+        }), "onResume")
+      });
+    }
+    const historyButton = h("button", {
+      type: "button",
+      className: "am-btn tiny",
+      "data-action": "swarm-history",
+      disabled: Boolean(pending),
+      onClick: /* @__PURE__ */ __name(() => setHistoryProject(detail?.swarm.projectId || resolveSessionCwd(appCtx, dshSessionId)), "onClick")
+    }, tr("swarm.swarmHistory"));
     if (!detail) {
       const runningSessions = s.sessions.filter((v) => v.session?.status !== "closed");
       const listSnap = getSessionsService()?.list?.getSnapshot?.();
       const archivedIds = getArchivedDshSessionIds();
-      const closeRunningSession = /* @__PURE__ */ __name((view, linkedDshId) => void run("关闭会话", async () => {
+      const closeRunningSession = /* @__PURE__ */ __name((view, linkedDshId) => void run(tr("common.sourceCloseSession"), async () => {
         await closeAcpSessionSafe(view.session.id, { worktree: Boolean(view.worktree) });
         if (linkedDshId && s.bindings[linkedDshId]?.acpSessionId === view.session.id) {
           await clearBindingAcpSession(linkedDshId, s.bindings[linkedDshId]);
@@ -11008,16 +14415,17 @@ ${text}`,
       return h(
         "div",
         { className: "am-dock-body" },
+        h("div", { className: "am-ctrl-group" }, historyButton),
         h(SwarmRecoveredList, { recovered, pending, onResume: resumeRecovered }),
         h(
           "div",
           { className: "am-empty-card" },
-          "当前没有进行中的 Swarm 协同。在左侧聊天框点击「⚡ 协同」或输入 /swarm 任务目标 即可一键启动。"
+          tr("swarm.noActiveSwarm")
         ),
         runningSessions.length > 0 ? h(
           "div",
           { style: { display: "flex", flexDirection: "column", gap: "8px" } },
-          h("div", { className: "am-group-title" }, `运行中的 Agent 会话 (${runningSessions.length})`),
+          h("div", { className: "am-group-title" }, tr("swarm.runningSessions", { count: runningSessions.length })),
           ...runningSessions.map((view) => {
             const linkedDshId = s.findDshSessionByAcpSession(view.session.id);
             const canOpen = Boolean(
@@ -11027,18 +14435,18 @@ ${text}`,
             const linkedTitle = canOpen ? String(
               listSnap?.byId?.[linkedDshId]?.displayTitle ?? listSnap?.byId?.[linkedDshId]?.title ?? s.bindings[linkedDshId]?.title ?? ""
             ) : "";
-            const locationText = view.worktree ? `工作树 ${view.worktree.branch}` : view.session.cwd;
+            const locationText = view.worktree ? tr("swarm.worktreeChip", { branch: view.worktree.branch }) : view.session.cwd;
             const hintParts = [];
             if (linkedTitle && linkedTitle !== adapterTitle) hintParts.push(linkedTitle);
             if (locationText) hintParts.push(locationText);
-            if (!canOpen) hintParts.push("独立后台会话");
+            if (!canOpen) hintParts.push(tr("swarm.backgroundSession"));
             return h(
               "div",
               {
                 key: view.session.id,
                 className: "am-tree-row",
                 "data-clickable": canOpen ? "true" : void 0,
-                title: canOpen ? "点击跳转到关联对话" : "未关联到活跃对话窗口，可直接关闭",
+                title: canOpen ? tr("swarm.jumpToLinkedTitle") : tr("swarm.notLinkedTitle"),
                 onClick: canOpen ? () => openDshSession(linkedDshId, {
                   adapterId: view.session.adapterId,
                   acpSessionId: view.session.id
@@ -11070,7 +14478,7 @@ ${text}`,
                         });
                       }, "onClick")
                     },
-                    "打开"
+                    tr("swarm.open")
                   ) : null,
                   h(
                     "button",
@@ -11083,7 +14491,7 @@ ${text}`,
                         closeRunningSession(view, linkedDshId);
                       }, "onClick")
                     },
-                    "关闭"
+                    tr("common.close")
                   )
                 )
               ),
@@ -11093,25 +14501,25 @@ ${text}`,
         ) : null
       );
     }
-    const swarm = detail.swarm;
+    const swarm3 = detail.swarm;
     const budget = detail.budget || { used: 0, limit: 0, remaining: 0 };
     const percent = budget.limit > 0 ? Math.min(100, Math.round(budget.used / budget.limit * 100)) : 0;
-    const warnings = s.swarmWarnings.get(swarm.id) || [];
+    const warnings = s.swarmWarnings.get(swarm3.id) || [];
     const restores = detail.pendingRestores || [];
     const memberByName = new Map(orderedMembers.map((m) => [m.name, m]));
     const proposedMembers = orderedMembers.filter((member) => member.state === "proposed");
     const parkedMembers = orderedMembers.filter(
       (member) => member.state === "waiting" && !member.sessionId && Boolean(member.brief) && !recoveryNode(detail, member)
     );
-    const autonomyMode = swarm.autonomyMode || "autonomous";
+    const autonomyMode = swarm3.autonomyMode || "autonomous";
     const coldResumeEnabled = Boolean(detail.coldResume);
     const proposals = {
       autonomyMode,
       setAutonomyMode: /* @__PURE__ */ __name((mode) => {
         if (isSwarmAutonomyMode(mode)) writeStoredAutonomyMode(mode);
-        void run("切换自主度", async () => {
-          const res = await s.swarmAction(swarm.id, "/autonomy", { mode });
-          if (res.swarm) s.patchSwarm(swarm.id, { swarm: res.swarm });
+        void run(tr("swarm.stepSwitchAutonomy"), async () => {
+          const res = await s.swarmAction(swarm3.id, "/autonomy", { mode });
+          if (res.swarm) s.patchSwarm(swarm3.id, { swarm: res.swarm });
           s.notify();
         });
       }, "setAutonomyMode"),
@@ -11122,8 +14530,8 @@ ${text}`,
       parkedMembers,
       proposalAdapters: s.adapters || [],
       approve: /* @__PURE__ */ __name((names, mode) => {
-        void run(mode === "start" ? "批准并启动" : "仅创建停驻", async () => {
-          await s.swarmAction(swarm.id, "/proposals/approve", {
+        void run(mode === "start" ? tr("swarm.approveAndStart") : tr("swarm.createParkedOnly"), async () => {
+          await s.swarmAction(swarm3.id, "/proposals/approve", {
             ...names ? { names } : {},
             mode
           });
@@ -11131,9 +14539,9 @@ ${text}`,
         });
       }, "approve"),
       discard: /* @__PURE__ */ __name((names) => {
-        void run("驳回提案", async () => {
+        void run(tr("swarm.stepRejectProposal"), async () => {
           const feedback = proposalFeedback.trim();
-          await s.swarmAction(swarm.id, "/proposals/discard", {
+          await s.swarmAction(swarm3.id, "/proposals/discard", {
             ...names ? { names } : {},
             ...feedback ? { feedback } : {}
           });
@@ -11142,22 +14550,22 @@ ${text}`,
         });
       }, "discard"),
       updateProposal: /* @__PURE__ */ __name((memberName, patch) => {
-        void run("保存草案修改", async () => {
-          const updated = await s.updateSwarmProposal(swarm.id, memberName, patch);
-          s.patchSwarmMember(swarm.id, updated);
+        void run(tr("swarm.saveDraftTitle"), async () => {
+          const updated = await s.updateSwarmProposal(swarm3.id, memberName, patch);
+          s.patchSwarmMember(swarm3.id, updated);
           s.notify();
           await s.refreshSwarms();
         });
       }, "updateProposal"),
       deleteProposal: /* @__PURE__ */ __name((memberName) => {
-        void run("删除草案", async () => {
-          await s.deleteSwarmProposal(swarm.id, memberName);
+        void run(tr("swarm.stepDeleteDraft"), async () => {
+          await s.deleteSwarmProposal(swarm3.id, memberName);
           await s.refreshSwarms();
         });
       }, "deleteProposal"),
       startParked: /* @__PURE__ */ __name((memberName) => {
-        void run("启动成员", async () => {
-          await s.swarmAction(swarm.id, "/proposals/approve", {
+        void run(tr("swarm.stepStartMember"), async () => {
+          await s.swarmAction(swarm3.id, "/proposals/approve", {
             names: [memberName],
             mode: "start"
           });
@@ -11168,31 +14576,31 @@ ${text}`,
     const applyMemberState = /* @__PURE__ */ __name((value) => {
       const member = memberFromResponse(value);
       if (!member) return;
-      s.patchSwarmMember(swarm.id, member);
+      s.patchSwarmMember(swarm3.id, member);
       s.notify();
     }, "applyMemberState");
-    const pauseMember = /* @__PURE__ */ __name((memberName) => void run("暂停成员", async () => {
+    const pauseMember = /* @__PURE__ */ __name((memberName) => void run(tr("swarm.stepPauseMember"), async () => {
       const res = await s.swarmAction(
-        swarm.id,
+        swarm3.id,
         `/members/${encodeURIComponent(memberName)}/pause`,
         {}
       );
       applyMemberState(res.member);
     }), "pauseMember");
-    const resumeMember = /* @__PURE__ */ __name((memberName) => void run("继续成员", async () => {
+    const resumeMember = /* @__PURE__ */ __name((memberName) => void run(tr("swarm.stepResumeMember"), async () => {
       const res = await s.swarmAction(
-        swarm.id,
+        swarm3.id,
         `/members/${encodeURIComponent(memberName)}/resume`,
         {}
       );
       applyMemberState(res.member);
     }), "resumeMember");
-    const rolloverMember = /* @__PURE__ */ __name((memberName) => void run("切换新会话", async () => {
-      await s.swarmAction(swarm.id, `/members/${encodeURIComponent(memberName)}/rollover`, {});
+    const rolloverMember = /* @__PURE__ */ __name((memberName) => void run(tr("swarm.rolloverSession"), async () => {
+      await s.swarmAction(swarm3.id, `/members/${encodeURIComponent(memberName)}/rollover`, {});
       await s.refreshSwarms();
     }), "rolloverMember");
-    const retireMember = /* @__PURE__ */ __name((memberName) => void run("移除成员", async () => {
-      await s.swarmAction(swarm.id, `/members/${encodeURIComponent(memberName)}/retire`, {});
+    const retireMember = /* @__PURE__ */ __name((memberName) => void run(tr("swarm.removeMember"), async () => {
+      await s.swarmAction(swarm3.id, `/members/${encodeURIComponent(memberName)}/retire`, {});
       await s.refreshSwarms();
     }), "retireMember");
     const addChildNode = /* @__PURE__ */ __name((memberName) => {
@@ -11202,25 +14610,25 @@ ${text}`,
         setTab("graph");
       }
     }, "addChildNode");
-    const selectedMemberVersion = inspectedMember ? s.selectedMemberVersion(swarm.id, inspectedMember.name) : 1;
-    const versionView = inspectedMember ? s.memberHistoryView(swarm.id, inspectedMember.name) : null;
+    const selectedMemberVersion = inspectedMember ? s.selectedMemberVersion(swarm3.id, inspectedMember.name) : 1;
+    const versionView = inspectedMember ? s.memberHistoryView(swarm3.id, inspectedMember.name) : null;
     const versionFeed = versionView ? buildHistoryFeed(versionView.events, versionView.sessionId) : [];
     const selectVersion = /* @__PURE__ */ __name((memberName, version2) => {
-      s.selectMemberVersion(swarm.id, memberName, version2);
+      s.selectMemberVersion(swarm3.id, memberName, version2);
       s.setRightPaneState({ tab: "activity", memberName });
     }, "selectVersion");
-    const sendPost = /* @__PURE__ */ __name((targetOverride) => run("发送留言", async () => {
+    const sendPost = /* @__PURE__ */ __name((targetOverride) => run(tr("swarm.stepPostMessage"), async () => {
       const body = postText.trim();
       if (!body) return;
       const parsed = parseMentionedMembers(body, detail.members || []);
       const mentions = parsed.length > 0 ? parsed : [targetOverride || postTarget || SWARM_COORDINATOR];
-      await s.swarmAction(swarm.id, "/send", { body, mentions });
+      await s.swarmAction(swarm3.id, "/send", { body, mentions });
       setPostText("");
     }), "sendPost");
-    const spawnNewMember = /* @__PURE__ */ __name(() => run("派发成员", async () => {
+    const spawnNewMember = /* @__PURE__ */ __name(() => run(tr("swarm.dispatchMember"), async () => {
       if (!effectiveAddAdapterId || !newBrief.trim()) return;
       const res = await s.spawnSwarmMember(
-        swarm.id,
+        swarm3.id,
         buildSpawnPayload({
           adapterId: effectiveAddAdapterId,
           brief: newBrief.trim(),
@@ -11277,8 +14685,8 @@ ${text}`,
       onClose: /* @__PURE__ */ __name(() => setAddOpen(false), "onClose")
     };
     const graphView = h(SwarmGraphTab, {
-      swarm,
-      detail,
+      swarm: swarm3,
+      detail: activeDetail || detail,
       proposals,
       orderedMembers,
       inspectedMember,
@@ -11290,7 +14698,7 @@ ${text}`,
       s: s ?? null,
       pending,
       run,
-      selectedVersionOf: /* @__PURE__ */ __name((memberName) => s.selectedMemberVersion(swarm.id, memberName), "selectedVersionOf"),
+      selectedVersionOf: /* @__PURE__ */ __name((memberName) => s.selectedMemberVersion(swarm3.id, memberName), "selectedVersionOf"),
       onOpenBoard: openMemberBoard,
       onOpenDiff: openMemberDiff,
       onSelectVersion: selectVersion,
@@ -11299,17 +14707,21 @@ ${text}`,
       onEditProposal: setEditingProposalName,
       quickAdd,
       onConfirmMerge: confirmMemberMerge,
+      replaySeq,
+      onExitReplay: /* @__PURE__ */ __name(() => setReplaySeq(null), "onExitReplay"),
+      idleFoldExpanded,
+      onToggleIdleFold: /* @__PURE__ */ __name(() => setIdleFoldExpanded((prev) => !prev), "onToggleIdleFold"),
       ...nodeActions
     });
     const paneHeader = h(SwarmPaneHeader, {
-      swarmId: swarm.id,
+      swarmId: swarm3.id,
       full,
       boardCount: detail.board?.length ?? 0,
       setTab,
       tab: tab === "board" ? "board" : full ? "activity" : "graph"
     });
     const boardView = h(SwarmBoardTab, {
-      detail,
+      detail: activeDetail || detail,
       orderedMembers,
       memberByName,
       boardFilter,
@@ -11323,7 +14735,10 @@ ${text}`,
       postTarget,
       setPostTarget,
       pending,
-      sendPost
+      sendPost,
+      replaySeq,
+      setReplaySeq,
+      allBoardPosts
     });
     const inspectorContent = tab === "board" ? boardView : h(SwarmActivityTab, {
       orderedMembers,
@@ -11355,7 +14770,7 @@ ${text}`,
             "select",
             {
               className: "am-select",
-              value: swarm.id,
+              value: swarm3.id,
               style: { maxWidth: "100%" },
               onChange: /* @__PURE__ */ __name((e) => s.setRightPaneState({ swarmId: e.target.value, memberName: null }), "onChange")
             },
@@ -11369,10 +14784,10 @@ ${text}`,
           ) : h(
             "div",
             { className: "am-row-title" },
-            shorten(swarm.title || swarm.goal || swarm.id, 26),
+            shorten(swarm3.title || swarm3.goal || swarm3.id, 26),
             h(StatusPill, {
-              status: swarm.status,
-              title: swarm.attentionReason || STATUS_LABELS[swarm.status] || swarm.status
+              status: swarm3.status,
+              title: swarm3.attentionReason || STATUS_LABELS[swarm3.status] || swarm3.status
             })
           )
         ),
@@ -11385,14 +14800,14 @@ ${text}`,
               type: "button",
               className: "am-btn tiny",
               "data-role": "expand",
-              title: "在全屏双栏工作台打开同一份可交互工作图（选中节点同步）",
+              title: tr("swarm.openFullscreenTitle"),
               onClick: /* @__PURE__ */ __name(() => {
                 if (!openBoardPage()) {
-                  s.setError("当前界面没有可用的全屏协同页。");
+                  s.showError(tr("chat.srcOpenSwarmPage"), tr("swarm.noFullscreenPage"), { level: "warning" });
                 }
               }, "onClick")
             },
-            "放大"
+            tr("swarm.enlarge")
           ) : null,
           h(
             "select",
@@ -11400,7 +14815,7 @@ ${text}`,
               className: "am-select",
               "data-role": "autonomy",
               value: uiAutonomyMode(autonomyMode, "autonomous"),
-              title: "派发需审批：先出灰卡等你批准；自动派发：直接建工作树启动",
+              title: tr("swarm.autonomyToggleTitle"),
               onChange: /* @__PURE__ */ __name((event) => proposals.setAutonomyMode(event.target.value), "onChange")
             },
             h("option", { value: "supervised" }, AUTONOMY_LABELS.supervised),
@@ -11408,7 +14823,7 @@ ${text}`,
           ),
           h(
             "span",
-            { className: "am-meter", title: `唤醒预算 ${budget.used}/${budget.limit}` },
+            { className: "am-meter", title: tr("swarm.wakeBudgetTitle", { used: budget.used, limit: budget.limit }) },
             h("span", { className: "am-meter-bar" }, h("span", { className: "am-meter-fill", style: { width: `${percent}%` } })),
             h("span", null, `${budget.used}/${budget.limit}`)
           ),
@@ -11418,24 +14833,39 @@ ${text}`,
               type: "button",
               className: "am-btn tiny",
               disabled: Boolean(pending),
-              onClick: /* @__PURE__ */ __name(() => void run("补充预算", async () => {
-                const res = await s.swarmAction(swarm.id, "/refill", {});
-                if (res.budget) s.patchSwarm(swarm.id, { budget: res.budget });
-                if (res.swarm) s.patchSwarm(swarm.id, { swarm: res.swarm });
+              onClick: /* @__PURE__ */ __name(() => void run(tr("swarm.topUpBudget"), async () => {
+                const res = await s.swarmAction(swarm3.id, "/refill", {});
+                if (res.budget) s.patchSwarm(swarm3.id, { budget: res.budget });
+                if (res.swarm) s.patchSwarm(swarm3.id, { swarm: res.swarm });
                 s.notify();
               }), "onClick")
             },
             "+20"
           ),
+          historyButton,
+          h("button", {
+            type: "button",
+            className: "am-btn tiny",
+            "data-action": "hibernate-swarm",
+            title: tr("swarm.hibernateTitle"),
+            disabled: Boolean(pending),
+            onClick: /* @__PURE__ */ __name(() => void run(tr("swarm.hibernateSwarm"), async () => {
+              await s.swarmAction(swarm3.id, "/hibernate", {});
+              s.swarms = s.swarms.filter((entry) => entry.swarm.id !== swarm3.id);
+              setHistoryProject(swarm3.projectId);
+              s.notify();
+            }), "onClick")
+          }, pending === tr("swarm.hibernateSwarm") ? tr("swarm.hibernating") : tr("swarm.hibernate")),
           h(
             "button",
             {
               type: "button",
               className: "am-btn tiny danger",
+              title: tr("swarm.closeSwarmTitle"),
               disabled: Boolean(pending),
-              onClick: /* @__PURE__ */ __name(() => void run("关闭协同", async () => {
-                await s.swarmAction(swarm.id, "/shutdown", {});
-                s.swarms = s.swarms.filter((entry) => entry.swarm.id !== swarm.id);
+              onClick: /* @__PURE__ */ __name(() => void run(tr("swarm.closeSwarm"), async () => {
+                await s.swarmAction(swarm3.id, "/shutdown", {});
+                s.swarms = s.swarms.filter((entry) => entry.swarm.id !== swarm3.id);
                 const coordId = detail.coordinatorSessionId;
                 if (coordId) {
                   const linkedDshId = s.findDshSessionByAcpSession(coordId);
@@ -11446,7 +14876,7 @@ ${text}`,
                 s.notify();
               }), "onClick")
             },
-            "关闭"
+            tr("common.close")
           )
         )
       ),
@@ -11457,8 +14887,8 @@ ${text}`,
       ),
       restores.length > 0 ? h(
         "div",
-        { className: "am-restores", title: "关闭协同后自动恢复原默认模型/推理强度" },
-        `关闭时将自动恢复 ${restores.length} 项 CLI 持久化偏好`
+        { className: "am-restores", title: tr("swarm.restoreDefaultsTitle") },
+        tr("swarm.restoreOnClose", { count: restores.length })
       ) : null,
       full ? h(
         "div",
@@ -11499,12 +14929,12 @@ ${text}`,
             className: "am-btn",
             onClick: /* @__PURE__ */ __name(() => setFormOpen((value) => !value), "onClick")
           },
-          showForm ? "收起发起表单" : "发起协同"
+          showForm ? tr("swarm.collapseStartForm") : tr("swarm.startSwarm")
         ),
         h(
           "span",
           { className: "am-notice", "data-role": "workbench-shared" },
-          "全屏与右侧 Dock 复用同一份可交互工作图：卡片上可直接暂停/继续、+ 子节点、Diff & 合并。"
+          tr("swarm.workbenchHint")
         )
       ) : null,
       showForm ? h(SwarmStartForm) : null,
@@ -11562,30 +14992,31 @@ ${text}`,
     }
     const wakeable = addressedMembers.filter(canWakeMember);
     const primary = wakeable[0] || addressedMembers[0] || null;
-    const targetText = mentions.includes("all") ? "全部活跃成员" : mentions.map((name) => name === SWARM_COORDINATOR ? "@coordinator" : `@${name}`).join("、");
+    const targetText = mentions.includes("all") ? tr("swarm.allActiveMembers") : mentions.map((name) => name === SWARM_COORDINATOR ? "@coordinator" : `@${name}`).join(tr("common.listSeparator"));
     if (addressedMembers.length > 0 && wakeable.length === 0) {
       const blockedMember = addressedMembers.find((member) => blockReasonOf(member)) || primary;
       const reason = blockedMember ? blockReasonOf(blockedMember) : null;
-      const label = reason === "killed" ? "已被终止" : reason === "stopped" ? "已暂停（stopped）" : reason === "proposed" ? "仍是待审批提案" : "当前不可唤醒";
+      const label = reason === "killed" ? tr("swarm.blockedKilled") : reason === "stopped" ? tr("swarm.blockedStopped") : reason === "proposed" ? tr("swarm.blockedProposed") : tr("swarm.blockedUnwakeable");
+      const subject = blockedMember ? addressed(blockedMember) : tr("swarm.blockedTargetFallback");
       return {
         mentions,
         gate: "blocked",
         blockReason: reason,
         target: blockedMember,
-        hint: `${blockedMember ? addressed(blockedMember) : "该目标"} ${label}，消息无法送达。请点击「返回协调者」回到协调者会话，或显式 @ 其他活跃成员。`,
+        hint: tr("swarm.routeBlockedHint", { subject, label }),
         confirmation: ""
       };
     }
     const failed = addressedMembers.find((member) => member.state === "failed") || null;
     if (failed) {
-      const reason = oneLine(failed.lastError, "原因未记录");
+      const reason = oneLine(failed.lastError, tr("swarm.reasonUnrecorded"));
       return {
         mentions,
         gate: "ready",
         blockReason: null,
         target: failed,
-        hint: `${addressed(failed)} 上次回合失败：${reason}。继续发送将尝试唤醒该成员。`,
-        confirmation: `已发送至 ${targetText}，正在尝试唤醒 ${addressed(failed)}（上次失败：${reason}）。`
+        hint: tr("swarm.routeFailedHint", { member: addressed(failed), reason }),
+        confirmation: tr("swarm.routeFailedConfirm", { target: targetText, member: addressed(failed), reason })
       };
     }
     if (mentions.length === 1 && primary && (primary.state === "working" || primary.state === "queued")) {
@@ -11594,8 +15025,8 @@ ${text}`,
         gate: "queued",
         blockReason: null,
         target: primary,
-        hint: `${addressed(primary)} 正在执行本轮任务：消息已入队，将在本轮结束后自动送达。`,
-        confirmation: `已发送至 ${addressed(primary)}；消息已入队，将在本轮结束后自动送达。`
+        hint: tr("swarm.routeBusyHint", { member: addressed(primary) }),
+        confirmation: tr("swarm.routeBusyConfirm", { member: addressed(primary) })
       };
     }
     return {
@@ -11603,8 +15034,8 @@ ${text}`,
       gate: "ready",
       blockReason: null,
       target: primary,
-      hint: `发送后将经留言板定向唤醒 ${targetText}。`,
-      confirmation: `已发送至 ${targetText}。`
+      hint: tr("swarm.routeWakeHint", { target: targetText }),
+      confirmation: tr("swarm.routeSentConfirm", { target: targetText })
     };
   }
   __name(planFocusedSend, "planFocusedSend");
@@ -11614,9 +15045,9 @@ ${text}`,
     const permOption = PERMISSION_POLICY_OPTIONS.find((opt) => opt.id === permissionPolicy);
     return [
       displayAdapterName(member.adapterId),
-      modelLabel ? `模型 ${modelLabel}` : null,
-      effortId ? `推理 ${localizeOption(EFFORT_LABELS, effortId, effortId)}` : null,
-      member.branch ? `工作树 ${shorten(member.branch, 28)}` : member.workspaceMode === "inherit" ? "工作区 当前目录" : "工作区 独立工作树",
+      modelLabel ? tr("swarm.focusModel", { model: modelLabel }) : null,
+      effortId ? tr("swarm.focusEffort", { effort: localizeOption(EFFORT_LABELS, effortId, effortId) }) : null,
+      member.branch ? tr("swarm.worktreeChip", { branch: shorten(member.branch, 28) }) : member.workspaceMode === "inherit" ? tr("swarm.focusWsInherit") : tr("swarm.focusWsIsolated"),
       cwd ? shorten(cwd, 48) : null,
       permissionPolicy !== "auto_allow" ? permOption?.shortLabel || permissionPolicy : null
     ].filter(Boolean).join(" · ");
@@ -11632,6 +15063,7 @@ ${text}`,
     const [draft, setDraft] = React.useState("");
     const [feedback, setFeedback] = React.useState("");
     const [sendPending, setSendPending] = React.useState(false);
+    const [cancelling, setCancelling] = React.useState(false);
     const versions = member.sessionHistory ?? [];
     const activeVersion = member.activeVersion ?? 1;
     const selectedVersion = swarmId ? s.selectedMemberVersion(swarmId, member.name) : activeVersion;
@@ -11676,9 +15108,10 @@ ${text}`,
           s.mergeSessionView(res.session);
           s.notify();
         }
+        s.clearErrors(tr("swarm.stepSwitchModel"));
         if (s.sseState !== "open") await s.refreshSwarms();
       } catch (error) {
-        s.reportError(error, "切换模型失败");
+        s.reportError(tr("swarm.stepSwitchModel"), error, { retry: /* @__PURE__ */ __name(() => handleModelChange(nextModel), "retry") });
       }
     }, "handleModelChange");
     const handleEffortChange = /* @__PURE__ */ __name(async (nextEffort) => {
@@ -11689,9 +15122,10 @@ ${text}`,
           s.mergeSessionView(res.session);
           s.notify();
         }
+        s.clearErrors(tr("swarm.stepSwitchEffort"));
         if (s.sseState !== "open") await s.refreshSwarms();
       } catch (error) {
-        s.reportError(error, "切换思考强度失败");
+        s.reportError(tr("swarm.stepSwitchEffort"), error, { retry: /* @__PURE__ */ __name(() => handleEffortChange(nextEffort), "retry") });
       }
     }, "handleEffortChange");
     const handleModeChange = /* @__PURE__ */ __name(async (nextMode) => {
@@ -11702,9 +15136,10 @@ ${text}`,
           s.mergeSessionView(res.session);
           s.notify();
         }
+        s.clearErrors(tr("swarm.stepSwitchMode"));
         if (s.sseState !== "open") await s.refreshSwarms();
       } catch (error) {
-        s.reportError(error, "切换运行模式失败");
+        s.reportError(tr("swarm.stepSwitchMode"), error, { retry: /* @__PURE__ */ __name(() => handleModeChange(nextMode), "retry") });
       }
     }, "handleModeChange");
     const handlePermissionChange = /* @__PURE__ */ __name(async (nextPolicy) => {
@@ -11715,9 +15150,10 @@ ${text}`,
           s.mergeSessionView(res.session);
           s.notify();
         }
+        s.clearErrors(tr("swarm.stepSwitchPolicy"));
         if (s.sseState !== "open") await s.refreshSwarms();
       } catch (error) {
-        s.reportError(error, "切换权限策略失败");
+        s.reportError(tr("swarm.stepSwitchPolicy"), error, { retry: /* @__PURE__ */ __name(() => handlePermissionChange(nextPolicy), "retry") });
       }
     }, "handlePermissionChange");
     const openDiff = /* @__PURE__ */ __name(async () => {
@@ -11725,12 +15161,25 @@ ${text}`,
       setDiffPending(true);
       try {
         setDiffText(await loadSessionDiff(memberSessionId));
+        s.clearErrors(tr("swarm.stepReadMemberDiff"));
       } catch (error) {
-        s.reportError(error, "读取成员 Diff 失败");
+        s.reportError(tr("swarm.stepReadMemberDiff"), error, { retry: openDiff });
       } finally {
         setDiffPending(false);
       }
     }, "openDiff");
+    const memberRunning = member.state === "working" || member.state === "spawning" || liveSession?.status === "running";
+    const cancelMemberTurn = /* @__PURE__ */ __name(async () => {
+      if (cancelling || !liveSessionId) return;
+      setCancelling(true);
+      try {
+        await cancelSession(liveSessionId);
+      } catch (error) {
+        s.reportError(tr("swarm.stepInterruptMember"), error, { fallback: tr("swarm.interruptFailed") });
+      } finally {
+        setCancelling(false);
+      }
+    }, "cancelMemberTurn");
     const effectiveMembers = props.members && props.members.length > 0 ? props.members : [member];
     const routePlan = planFocusedSend(draft, effectiveMembers, member);
     const canSend = Boolean(draft.trim()) && !sendPending && routePlan.gate !== "blocked";
@@ -11742,7 +15191,7 @@ ${text}`,
         return;
       }
       if (!swarmId) {
-        setFeedback("未找到进行中的协同，无法发送。");
+        setFeedback(tr("swarm.noSwarmToSend"));
         return;
       }
       setSendPending(true);
@@ -11751,31 +15200,32 @@ ${text}`,
         await s.swarmAction(swarmId, "/send", { body: text, mentions: routePlan.mentions });
         setDraft("");
         setFeedback(routePlan.confirmation);
+        s.clearErrors(tr("swarm.stepSendSwarmMessage"));
         if (s.sseState !== "open") await s.refreshSwarms();
       } catch (error) {
-        s.reportServerError(error, "发送协同消息失败");
-        setFeedback(describeError(error, "发送协同消息失败"));
+        s.reportServerError(tr("swarm.stepSendSwarmMessage"), error);
+        setFeedback(describeError(error, tr("swarm.sendSwarmMessageFailed")));
       } finally {
         setSendPending(false);
       }
     }, "submit");
-    const emptyText = !memberSessionId ? "该成员尚未建立活动会话，暂无会话轨迹。" : historyRequested ? `@${member.name} 的会话暂无已保存的输出；开始工作后会在这里实时展示工具调用与回复。` : `正在读取 @${member.name} 的会话轨迹…`;
+    const emptyText = !memberSessionId ? tr("swarm.noMemberSessionTrace") : historyRequested ? tr("swarm.memberNoSavedOutput", { member: member.name }) : tr("swarm.loadingMemberTrace", { member: member.name });
     const body = history ? h(
       React.Fragment,
       null,
       h(
         "div",
         { className: "am-history-banner", style: { padding: "6px 10px" } },
-        `只读回看 v${history.version} · commit ${shortCommit(history.worktreeCommit)}`,
-        history.reason ? ` · 原因：${history.reason}` : "",
+        tr("swarm.readOnlyReplay", { version: history.version, commit: shortCommit(history.worktreeCommit) }),
+        history.reason ? tr("swarm.replayReason", { reason: history.reason }) : "",
         ` · ${history.createdAt}`
       ),
-      history.loading ? h("div", { className: "am-focus-empty" }, h("div", { className: "am-empty-card" }, "正在读取历史对话记录…")) : history.error ? h("div", { className: "am-focus-empty" }, h("div", { className: "am-empty-card" }, `无法读取历史记录：${history.error}`)) : versionFeed.length > 0 ? h(TranscriptView, {
+      history.loading ? h("div", { className: "am-focus-empty" }, h("div", { className: "am-empty-card" }, tr("swarm.loadingHistory"))) : history.error ? h("div", { className: "am-focus-empty" }, h("div", { className: "am-empty-card" }, tr("swarm.historyLoadFailed", { error: history.error }))) : versionFeed.length > 0 ? h(TranscriptView, {
         messages: versionFeed,
         adapterId: member.adapterId,
         pair: `history:${history.sessionId}`,
         className: "am-mesh-body"
-      }) : h("div", { className: "am-focus-empty" }, h("div", { className: "am-empty-card" }, "该版本没有已保存的对话记录。"))
+      }) : h("div", { className: "am-focus-empty" }, h("div", { className: "am-empty-card" }, tr("swarm.versionNoTranscript")))
     ) : feed.length > 0 ? h(TranscriptView, {
       messages: feed,
       adapterId: member.adapterId,
@@ -11784,7 +15234,7 @@ ${text}`,
       busy: member.state === "working" || member.state === "queued" || member.state === "spawning" || memberApprovals.length > 0,
       waitingApproval: memberApprovals.length > 0,
       ...memberApprovals.length > 0 ? {
-        phase: memberApprovals.length > 1 ? `等待你的授权（${memberApprovals.length} 项）` : "等待你的授权"
+        phase: memberApprovals.length > 1 ? tr("swarm.awaitingApprovalCount", { count: memberApprovals.length }) : tr("chat.awaitingYourApproval")
       } : {},
       className: "am-mesh-body"
     }) : h("div", { className: "am-focus-empty" }, h("div", { className: "am-empty-card" }, emptyText));
@@ -11817,7 +15267,7 @@ ${text}`,
               h("span", { className: "am-tag" }, depthLabel(member.depth)),
               h(StatusPill, { status: member.state }),
               memberPill(s, s.swarms.find((item) => item.swarm.id === swarmId), member),
-              history ? h("span", { className: "am-tag" }, `只读 v${history.version}`) : null,
+              history ? h("span", { className: "am-tag" }, tr("swarm.readOnlyVersion", { version: history.version })) : null,
               member.branch ? h(BranchIcon, { size: 13 }) : null
             ),
             h(
@@ -11841,7 +15291,7 @@ ${text}`,
             {
               className: "am-select am-version-select",
               style: { maxWidth: "132px", height: "24px" },
-              title: "切换会话版本：历史版本只读回看，不触发任何 ACP 调用",
+              title: tr("swarm.versionSwitchTitle"),
               value: String(viewedVersion),
               onChange: /* @__PURE__ */ __name((event) => s.selectMemberVersion(swarmId, member.name, Number(event.target.value)), "onChange")
             },
@@ -11849,7 +15299,7 @@ ${text}`,
               (entry) => h(
                 "option",
                 { key: entry.version, value: String(entry.version) },
-                `v${entry.version}${entry.version === activeVersion ? " · 当前" : " · 只读"}`
+                `v${entry.version}${entry.version === activeVersion ? tr("swarm.versionCurrentSuffix") : tr("swarm.versionReadOnlySuffix")}`
               )
             )
           ) : null,
@@ -11860,10 +15310,10 @@ ${text}`,
               className: "am-btn tiny",
               "data-role": "member-focus-diff",
               disabled: diffPending,
-              title: "读取该成员工作树的 Diff（只读，不触发任何 Agent 调用）",
+              title: tr("swarm.memberDiffReadTitle"),
               onClick: /* @__PURE__ */ __name(() => void openDiff(), "onClick")
             },
-            diffPending ? "读取中…" : "Diff"
+            diffPending ? tr("swarm.loadingEllipsis") : "Diff"
           ) : null,
           h(
             "button",
@@ -11871,10 +15321,10 @@ ${text}`,
               type: "button",
               className: "am-btn tiny primary",
               "data-role": "member-focus-back",
-              title: "回到协调者主会话",
+              title: tr("swarm.backToCoordinatorTitle"),
               onClick: /* @__PURE__ */ __name(() => props.onBack(), "onClick")
             },
-            "返回协调者"
+            tr("swarm.backToCoordinator")
           )
         )
       ),
@@ -11903,7 +15353,7 @@ ${text}`,
                   className: "am-focus-route-pill",
                   "data-role": "member-focus-route",
                   "data-gate": routePlan.gate,
-                  title: "消息经留言板定向送达该成员；输入 @其他成员 或 @all 可切换目标"
+                  title: tr("swarm.focusRouteTitle")
                 },
                 h(AgentFace, { adapterId: member.adapterId, size: 14 }),
                 h("span", null, `→ ${routeTargetLabel}`)
@@ -11924,10 +15374,10 @@ ${text}`,
                 type: "button",
                 className: "am-btn tiny primary",
                 "data-role": "member-focus-return",
-                title: "回到协调者会话继续发送",
+                title: tr("swarm.backToCoordinatorSendTitle"),
                 onClick: /* @__PURE__ */ __name(() => props.onBack(), "onClick")
               },
-              "返回协调者"
+              tr("swarm.backToCoordinator")
             ) : null
           ),
           h("textarea", {
@@ -11936,8 +15386,8 @@ ${text}`,
             rows: 2,
             value: draft,
             disabled: sendPending,
-            placeholder: `向 @${member.name} 发送消息（Enter 发送，Shift+Enter 换行，可用 @其他成员 改路由）`,
-            "aria-label": `向聚焦成员 @${member.name} 发送消息`,
+            placeholder: tr("swarm.focusPlaceholder", { member: member.name }),
+            "aria-label": tr("swarm.focusInputAria", { member: member.name }),
             onChange: /* @__PURE__ */ __name((event) => {
               setDraft(event.target.value);
               setFeedback("");
@@ -11959,7 +15409,7 @@ ${text}`,
                 caps,
                 isProbing,
                 disabled: controlsDisabled,
-                title: controlsDisabled ? "该成员当前无活动会话，无法调整模型" : `调整 @${member.name} 的模型与推理设置`,
+                title: controlsDisabled ? tr("swarm.noSessionNoModel") : tr("swarm.adjustMemberModel", { member: member.name }),
                 currentModelId,
                 currentEffortId,
                 currentModeId,
@@ -11971,8 +15421,8 @@ ${text}`,
                 value: currentPermissionPolicy,
                 disabled: controlsDisabled,
                 disabledPolicies,
-                disabledReason: "受本次协同只读上限限制，无法放开写权限",
-                title: controlsDisabled ? "该成员当前无活动会话，无法调整权限" : `调整 @${member.name} 的工具执行权限`,
+                disabledReason: tr("swarm.readOnlyCeiling"),
+                title: controlsDisabled ? tr("swarm.noSessionNoPolicy") : tr("swarm.adjustMemberPolicy", { member: member.name }),
                 onChange: /* @__PURE__ */ __name((nextPolicy) => {
                   if (typeof nextPolicy === "string") void handlePermissionChange(nextPolicy);
                 }, "onChange")
@@ -11981,18 +15431,36 @@ ${text}`,
             h(
               "div",
               { className: "am-ctrl-group" },
-              h(
+              memberRunning && liveSessionId && !sendPending ? h(
+                "button",
+                {
+                  type: "button",
+                  className: "am-send-circle",
+                  "data-role": "member-focus-stop",
+                  "data-action": "stop",
+                  ...cancelling ? { "data-sending": "true", "aria-busy": "true" } : {},
+                  "aria-label": cancelling ? tr("chat.interrupting") : tr("chat.stop"),
+                  title: cancelling ? tr("chat.interrupting") : tr("swarm.stopMemberTurn", { member: member.name }),
+                  disabled: cancelling,
+                  onClick: /* @__PURE__ */ __name(() => void cancelMemberTurn(), "onClick")
+                },
+                cancelling ? h(SendSpinnerIcon) : h(StopIcon)
+              ) : null,
+              !memberRunning || !liveSessionId || sendPending || Boolean(draft.trim()) ? h(
                 "button",
                 {
                   type: "button",
                   className: "am-send-circle",
                   "data-role": "member-focus-send",
+                  "data-action": sendPending ? "sending" : "send",
+                  ...sendPending ? { "data-sending": "true", "aria-busy": "true" } : {},
+                  "aria-label": sendPending ? tr("chat.sending") : tr("common.send"),
                   disabled: !canSend,
-                  title: routePlan.gate === "blocked" ? routePlan.hint : "发送（Enter）",
+                  title: routePlan.gate === "blocked" ? routePlan.hint : tr("swarm.sendEnter"),
                   onClick: /* @__PURE__ */ __name(() => void submit(), "onClick")
                 },
-                sendPending ? "…" : "↑"
-              )
+                sendPending ? h(SendSpinnerIcon) : h(SendIcon)
+              ) : null
             )
           )
         ),
@@ -12000,7 +15468,7 @@ ${text}`,
           "div",
           { className: "am-status-row" },
           h(UsageMeter, { usage: liveSession?.usage }),
-          h(ErrorRow)
+          h(ToastStack)
         )
       ) : null
     );
@@ -12013,6 +15481,10 @@ ${text}`,
     { id: "ff-only", label: "ff-only" },
     { id: "squash", label: "squash" }
   ];
+  function isReadOnlyWorktreeStep(label) {
+    return label === tr("swarm.stepReadDiff") || label === tr("swarm.stepMergePrecheck");
+  }
+  __name(isReadOnlyWorktreeStep, "isReadOnlyWorktreeStep");
   function WorktreeActions(props) {
     const [strategy, setStrategy] = React.useState("merge");
     const [commitMessage, setCommitMessage] = React.useState("");
@@ -12022,8 +15494,9 @@ ${text}`,
       setPending(label);
       try {
         await action();
+        store.clearErrors(label);
       } catch (error) {
-        store.reportError(error, `${label}失败`);
+        store.reportError(label, error, isReadOnlyWorktreeStep(label) ? { retry: /* @__PURE__ */ __name(() => run(label, action), "retry") } : {});
       } finally {
         setPending("");
       }
@@ -12037,7 +15510,7 @@ ${text}`,
             type: "button",
             className: "am-btn tiny",
             disabled: Boolean(pending),
-            onClick: /* @__PURE__ */ __name(() => void run("读取 Diff", async () => props.onDiff(await loadSessionDiff(props.sessionId))), "onClick")
+            onClick: /* @__PURE__ */ __name(() => void run(tr("swarm.stepReadDiff"), async () => props.onDiff(await loadSessionDiff(props.sessionId))), "onClick")
           },
           "Diff"
         ),
@@ -12046,7 +15519,7 @@ ${text}`,
           {
             className: "am-ghost-select",
             value: strategy,
-            title: "合并策略",
+            title: tr("chat.mergeStrategy"),
             onChange: /* @__PURE__ */ __name((event) => setStrategy(event.target.value), "onChange")
           },
           ...MERGE_STRATEGIES.map(
@@ -12056,8 +15529,8 @@ ${text}`,
         h("input", {
           className: "am-ghost-input",
           value: commitMessage,
-          placeholder: "提交信息（可选）",
-          title: "合并提交信息",
+          placeholder: tr("chat.commitMessagePlaceholder"),
+          title: tr("chat.commitMessageTitle"),
           onChange: /* @__PURE__ */ __name((event) => setCommitMessage(event.target.value), "onChange")
         }),
         h(
@@ -12067,7 +15540,7 @@ ${text}`,
             className: "am-btn tiny",
             disabled: Boolean(pending),
             onClick: /* @__PURE__ */ __name(() => void run(
-              "合并预检",
+              tr("swarm.stepMergePrecheck"),
               () => mergeSession(props.sessionId, {
                 dryRun: true,
                 strategy,
@@ -12075,7 +15548,7 @@ ${text}`,
               }).then((result) => props.onMerge?.(result, true))
             ), "onClick")
           },
-          "预检"
+          tr("chat.precheck")
         ),
         h(
           "button",
@@ -12084,7 +15557,7 @@ ${text}`,
             className: "am-btn tiny primary",
             disabled: Boolean(pending),
             onClick: /* @__PURE__ */ __name(() => void run(
-              "合并",
+              tr("chat.merge"),
               () => mergeSession(props.sessionId, {
                 dryRun: false,
                 strategy,
@@ -12092,7 +15565,7 @@ ${text}`,
               }).then((result) => props.onMerge?.(result, false))
             ), "onClick")
           },
-          "合并"
+          tr("chat.merge")
         )
       );
     }
@@ -12104,12 +15577,12 @@ ${text}`,
             type: "button",
             className: "am-btn tiny danger",
             disabled: Boolean(pending),
-            onClick: /* @__PURE__ */ __name(() => void run("关闭会话", async () => {
+            onClick: /* @__PURE__ */ __name(() => void run(tr("common.sourceCloseSession"), async () => {
               await closeAcpSession(props.sessionId, { worktree: props.worktree });
               props.onClosed?.();
             }), "onClick")
           },
-          "关闭"
+          tr("common.close")
         )
       );
     }
@@ -12117,26 +15590,26 @@ ${text}`,
   }
   __name(WorktreeActions, "WorktreeActions");
   function swarmProgress(detail) {
-    const { members, swarm, board } = detail;
-    if (swarm.status === "paused") return { running: false, label: "协同已暂停" };
-    if (swarm.status === "closed") return { running: false, label: "协同已关闭" };
-    if (swarm.status === "needs_attention") return { running: false, label: "协同需要处理，请查看看板" };
+    const { members, swarm: swarm3, board } = detail;
+    if (swarm3.status === "paused") return { running: false, label: tr("chat.swarmPaused") };
+    if (swarm3.status === "closed") return { running: false, label: tr("chat.swarmClosed") };
+    if (swarm3.status === "needs_attention") return { running: false, label: tr("chat.swarmNeedsAttention") };
     const active = members.filter((m) => ["working", "spawning", "queued"].includes(m.state));
-    if (active.length > 1) return { running: true, label: `${active.length} 名成员处理中` };
+    if (active.length > 1) return { running: true, label: tr("chat.membersBusy", { count: active.length }) };
     const member = active[0];
     if (member) {
-      const action = member.state === "spawning" ? "启动中" : member.state === "queued" ? "排队中" : "工作中";
+      const action = member.state === "spawning" ? tr("common.statusSpawning") : member.state === "queued" ? tr("common.statusQueued") : tr("common.statusWorking");
       return { running: true, label: `@${member.name} ${action}` };
     }
     const failed = members.find((m) => m.state === "failed");
-    if (failed) return { running: false, label: `@${failed.name} 执行失败，请查看看板` };
-    if (members.some((m) => m.state === "proposed")) return { running: false, label: "等待审批" };
+    if (failed) return { running: false, label: tr("chat.memberFailed", { member: failed.name }) };
+    if (members.some((m) => m.state === "proposed")) return { running: false, label: tr("chat.phaseAwaitingApproval") };
     const coordinator = members.find((m) => m.role === "coordinator");
     const result = board?.[board.length - 1];
     if (coordinator && result?.kind === "result" && result.sender !== coordinator.name && result.seq > coordinator.deliveredSeq) {
-      return { running: false, label: `看板结果 #${result.seq} 尚未送达协调者，可发送“请汇总看板结果”` };
+      return { running: false, label: tr("chat.resultNotDelivered", { seq: result.seq }) };
     }
-    return { running: false, label: "当前无成员在执行" };
+    return { running: false, label: tr("chat.noMemberRunning") };
   }
   __name(swarmProgress, "swarmProgress");
   function MeshConversation(props) {
@@ -12163,6 +15636,10 @@ ${text}`,
     const isProbing = s.probingIds.has(active);
     const wsMode = s.getWorkspaceMode(sessionId);
     const busy = s.busyPairs.has(pair);
+    const sessionRunning = liveView?.session?.status === "running";
+    const swarmRunning = Boolean(progress?.running);
+    const activeRunning = activeSwarm && progress ? swarmRunning : sessionRunning;
+    const composerBusy = busy || swarmBusy || activeRunning;
     const diffText = s.diffByPair.get(pair);
     const history = s.messagesByPair.get(pair) || [];
     const messages = activeSwarm && progress ? withBoardResults(history, activeSwarm) : history;
@@ -12209,8 +15686,9 @@ ${text}`,
           s.mergeSessionView(res.session);
           s.notify();
         }
+        s.clearErrors(tr("swarm.stepSwitchModel"));
       } catch (error) {
-        s.reportError(error, "切换模型失败");
+        s.reportError(tr("swarm.stepSwitchModel"), error, { retry: /* @__PURE__ */ __name(() => handleModelChange(nextModel), "retry") });
       }
       if (s.sseState !== "open") await s.refreshState();
     }, "handleModelChange");
@@ -12224,8 +15702,9 @@ ${text}`,
           s.mergeSessionView(res.session);
           s.notify();
         }
+        s.clearErrors(tr("swarm.stepSwitchEffort"));
       } catch (error) {
-        s.reportError(error, "切换思考强度失败");
+        s.reportError(tr("swarm.stepSwitchEffort"), error, { retry: /* @__PURE__ */ __name(() => handleEffortChange(nextEffort), "retry") });
       }
       if (s.sseState !== "open") await s.refreshState();
     }, "handleEffortChange");
@@ -12239,8 +15718,9 @@ ${text}`,
           s.mergeSessionView(res.session);
           s.notify();
         }
+        s.clearErrors(tr("swarm.stepSwitchMode"));
       } catch (error) {
-        s.reportError(error, "切换运行模式失败");
+        s.reportError(tr("swarm.stepSwitchMode"), error, { retry: /* @__PURE__ */ __name(() => handleModeChange(nextMode), "retry") });
       }
       if (s.sseState !== "open") await s.refreshState();
     }, "handleModeChange");
@@ -12254,8 +15734,9 @@ ${text}`,
             s.mergeSessionView(res.session);
             s.notify();
           }
+          s.clearErrors(tr("swarm.stepSwitchPolicy"));
         } catch (error) {
-          s.reportError(error, "切换权限策略失败");
+          s.reportError(tr("swarm.stepSwitchPolicy"), error, { retry: /* @__PURE__ */ __name(() => handlePermissionChange(nextPolicy), "retry") });
         }
       }
       await persistBinding(sessionId, active, { permissionPolicy: nextPolicy, metadataOnly: Boolean(activeSwarm) });
@@ -12267,13 +15748,34 @@ ${text}`,
       try {
         const stopped = await cancelAsk(pair);
         if (stopped?.cancelled) return;
-        if (!liveBoundSessionId) {
-          s.setError("没有正在运行的回合可中断（可能刚结束）。");
+        const sessionIds = /* @__PURE__ */ new Set();
+        if (activeSwarm) {
+          for (const member of activeSwarm.members || []) {
+            if (member.sessionId && (member.state === "working" || s.sessions.some(
+              (v) => v.session?.id === member.sessionId && v.session.status === "running"
+            ))) {
+              sessionIds.add(member.sessionId);
+            }
+          }
+        }
+        if (liveBoundSessionId && (sessionIds.size === 0 || sessionRunning)) {
+          sessionIds.add(liveBoundSessionId);
+        }
+        if (sessionIds.size === 0) {
+          s.showError(tr("chat.srcInterruptTurn"), tr("chat.noTurnToInterrupt"), { level: "info" });
           return;
         }
-        await cancelSession(liveBoundSessionId);
+        const results = await Promise.allSettled(
+          Array.from(sessionIds, (id) => cancelSession(id))
+        );
+        const firstRejected = results.find(
+          (r) => r.status === "rejected"
+        );
+        if (firstRejected && results.every((r) => r.status === "rejected")) {
+          throw firstRejected.reason;
+        }
       } catch (error) {
-        s.reportError(error, "中断失败");
+        s.reportError(tr("chat.srcInterruptTurn"), error, { fallback: tr("swarm.interruptFailed") });
       } finally {
         setCancelling(false);
       }
@@ -12283,7 +15785,7 @@ ${text}`,
         try {
           await closeAcpSessionSafe(liveBoundSessionId, { worktree: Boolean(liveView?.worktree) });
         } catch (error) {
-          s.reportError(error, "关闭会话失败");
+          s.reportError(tr("common.sourceCloseSession"), error);
         }
       }
       await s.setTarget(sessionId, "dsh");
@@ -12304,7 +15806,7 @@ ${text}`,
       s.pendingApprovals,
       liveBoundSessionId,
       active,
-      busy
+      composerBusy
     );
     const blankComposer = messages.length === 0 && !liveBoundSessionId && !activeSwarm && !props.inPane;
     const blankRef = React.useRef(null);
@@ -12420,12 +15922,13 @@ ${text}`,
             permissionPolicy: currentPermissionPolicy
           });
           const detail = await s.startSwarm(payload);
+          s.clearErrors(tr("chat.srcStartSwarm"));
           if (detail?.coordinatorSessionId) {
             s.boundSessionByPair.set(pair, detail.coordinatorSessionId);
           }
           s.appendMessage(pair, {
             role: "tool",
-            text: `已启动 Swarm 协同（${(detail.members || []).length} 成员），可在右侧看板实时查看协作图、留言板与子 Agent 过程。`,
+            text: tr("chat.swarmStarted", { count: (detail.members || []).length }),
             kind: "swarm_receipt"
           });
           s.setSwarmDraft(sessionId, { active: false, slots: [] });
@@ -12444,7 +15947,7 @@ ${text}`,
         const focusIsCoordinator = !focusMember || focusMember.role === "coordinator" || focusMember.name === SWARM_COORDINATOR;
         const plan2 = planFocusedSend(cleanText, activeSwarm.members || [], focusMember);
         if (plan2.gate === "blocked") {
-          s.setError(plan2.hint);
+          s.showError(tr("chat.sendSwarmInstruction"), plan2.hint, { level: "warning" });
           return;
         }
         s.appendMessage(pair, userMessagePayload);
@@ -12454,11 +15957,12 @@ ${text}`,
           mentions: plan2.mentions,
           ...focusIsCoordinator && slotsPayload.length > 0 ? { slots: slotsPayload } : {}
         });
+        s.clearErrors(tr("chat.sendSwarmInstruction"));
         s.appendMessage(pair, { role: "tool", text: plan2.confirmation, kind: "swarm_receipt" });
         s.setSwarmDraft(sessionId, { slots: [] });
         if (s.sseState !== "open") await s.refreshSwarms();
       } catch (error) {
-        s.reportServerError(error, activeSwarm ? "发送协同指令失败" : "启动 Swarm 失败");
+        s.reportServerError(activeSwarm ? tr("chat.sendSwarmInstruction") : tr("chat.srcStartSwarm"), error);
       } finally {
         setSwarmBusy(false);
       }
@@ -12478,7 +15982,7 @@ ${text}`,
           type: "button",
           className: "am-tool-btn am-swarm-toggle",
           "data-on": String(swarmMode),
-          title: activeSwarm ? "当前会话正在进行 Swarm 协同，点击打开右侧协同看板" : "开启 / 关闭 Swarm 多 Agent 协同模式",
+          title: activeSwarm ? tr("chat.swarmToggleActiveTitle") : tr("chat.swarmToggleTitle"),
           onClick: /* @__PURE__ */ __name(() => {
             if (activeSwarm) {
               openSwarmDock("graph");
@@ -12490,7 +15994,7 @@ ${text}`,
           }, "onClick")
         },
         h("span", { className: "am-swarm-toggle-icon", "aria-hidden": true }, "⚡"),
-        h("span", { className: "am-swarm-toggle-label" }, activeSwarm ? "协同中" : "协同")
+        h("span", { className: "am-swarm-toggle-label" }, activeSwarm ? tr("chat.swarmOn") : tr("swarm.purposeSwarmLabel"))
       ),
       h(ModelConfigSwitch, {
         caps,
@@ -12558,11 +16062,16 @@ ${text}`,
           h(StatusPill, {
             status: activeSwarm.swarm.status === "active" && progress && !progress.running ? "waiting" : activeSwarm.swarm.status
           }),
-          h("strong", null, shorten(activeSwarm.swarm.title || activeSwarm.swarm.goal || "Swarm 协同", 36)),
+          h("strong", null, shorten(activeSwarm.swarm.title || activeSwarm.swarm.goal || tr("chat.swarmFallbackTitle"), 36)),
           h(
             "span",
             { className: "am-dim" },
-            `${(activeSwarm.members || []).length} 成员${(activeSwarm.members || []).some((m) => m.depth >= 2) ? `（含 ${(activeSwarm.members || []).filter((m) => m.depth >= 2).length} 子 Agent）` : ""} · 预算 ${activeSwarm.budget?.used ?? 0}/${activeSwarm.budget?.limit ?? 0}`
+            tr("swarm.swarmBarMeta", {
+              count: (activeSwarm.members || []).length,
+              subAgents: (activeSwarm.members || []).some((m) => m.depth >= 2) ? tr("swarm.subAgentsSuffix", { count: (activeSwarm.members || []).filter((m) => m.depth >= 2).length }) : "",
+              used: activeSwarm.budget?.used ?? 0,
+              limit: activeSwarm.budget?.limit ?? 0
+            })
           )
         ),
         h(
@@ -12571,17 +16080,17 @@ ${text}`,
           h(
             "button",
             { type: "button", className: "am-btn tiny", onClick: /* @__PURE__ */ __name(() => openSwarmDock("graph"), "onClick") },
-            "协作图"
+            tr("chat.collaborationGraph")
           ),
           h(
             "button",
             { type: "button", className: "am-btn tiny", onClick: /* @__PURE__ */ __name(() => openSwarmDock("board"), "onClick") },
-            `看板 (${(activeSwarm.board || []).length})`
+            tr("chat.boardCount", { count: (activeSwarm.board || []).length })
           ),
           h(
             "button",
             { type: "button", className: "am-btn tiny", onClick: /* @__PURE__ */ __name(() => openSwarmDock("activity"), "onClick") },
-            "子 Agent 过程"
+            tr("chat.subAgentActivity")
           )
         )
       ) : null,
@@ -12592,7 +16101,7 @@ ${text}`,
         splitError,
         h(
           "button",
-          { type: "button", className: "am-chip-x", title: "关闭", onClick: /* @__PURE__ */ __name(() => setSplitError(""), "onClick") },
+          { type: "button", className: "am-chip-x", title: tr("common.close"), onClick: /* @__PURE__ */ __name(() => setSplitError(""), "onClick") },
           "×"
         )
       ) : null,
@@ -12603,20 +16112,20 @@ ${text}`,
         pair,
         streamScope: `chat:${pair}`,
         lastTurnMs: progress ? void 0 : pairStats?.lastMs,
-        busy: busy || swarmBusy || progress?.running || relatedApprovals.length > 0,
+        busy: composerBusy || relatedApprovals.length > 0,
         waitingApproval: relatedApprovals.length > 0,
-        phase: relatedApprovals.length > 0 ? relatedApprovals.length > 1 ? `等待你的授权（${relatedApprovals.length} 项）` : "等待你的授权" : swarmBusy ? "正在提交协同请求…" : progress?.running ? progress.label : busy && !liveBoundSessionId ? "正在连接会话，启动进度见「活跃会话」" : void 0,
+        phase: relatedApprovals.length > 0 ? relatedApprovals.length > 1 ? tr("swarm.awaitingApprovalCount", { count: relatedApprovals.length }) : tr("chat.awaitingYourApproval") : swarmBusy ? tr("chat.submittingSwarm") : progress?.running ? progress.label : busy && !liveBoundSessionId ? tr("chat.connectingSession") : void 0,
         idleLabel: progress?.running ? void 0 : progress?.label,
         onRewind: /* @__PURE__ */ __name((m) => void handleRewindMessage(m), "onRewind")
       }) : h(
         "div",
         { className: "am-empty-state" },
         h("span", { className: "am-empty-face" }, h(AgentFace, { adapterId: active, size: 40 })),
-        h("div", { className: "am-empty-title" }, `与 ${displayAdapterName(active, adapter?.title)} 对话`),
+        h("div", { className: "am-empty-title" }, tr("chat.chatWith", { agent: displayAdapterName(active, adapter?.title) })),
         h(
           "div",
           { className: "am-empty-hint" },
-          "上下文独立保存，可随时切换 Agent，或用 ⚡ 协同 让多个 Agent 并行处理同一目标。"
+          tr("chat.heroHint")
         )
       ),
       diffOpen && diffText ? h("pre", { className: "am-diff-box" }, diffText) : null,
@@ -12626,7 +16135,9 @@ ${text}`,
         adapterId: active,
         adapterTitle: adapter?.title,
         pair,
-        busy: busy || swarmBusy,
+        busy: busy || swarmBusy || !activeSwarm && sessionRunning,
+        canStop: composerBusy,
+        sending: swarmBusy,
         stopping: cancelling,
         cwd,
         promptCaps,
@@ -12676,9 +16187,10 @@ ${text}`,
           if (!liveBoundSessionId) return;
           void loadSessionDiff(liveBoundSessionId).then((text) => {
             s.diffByPair.set(pair, text);
+            s.clearErrors(tr("swarm.stepReadDiff"));
             setDiffOpen(true);
             s.notify();
-          }).catch((error) => s.reportError(error, "读取 Diff 失败"));
+          }).catch((error) => s.reportError(tr("swarm.stepReadDiff"), error));
         }, "onShowDiff"),
         onQueue: /* @__PURE__ */ __name((item) => s.enqueue(pair, item), "onQueue"),
         onDequeue: /* @__PURE__ */ __name((id) => s.dequeue(pair, id), "onDequeue"),
@@ -12694,7 +16206,7 @@ ${text}`,
       "span",
       { style: { display: "inline-flex", alignItems: "center", gap: "6px" } },
       h(AgentMeshNavIcon, { size: 15 }),
-      h("span", null, swarmCount > 0 ? `协同看板 (${swarmCount})` : "协同看板")
+      h("span", null, swarmCount > 0 ? tr("chat.swarmBoardCount", { count: swarmCount }) : tr("swarm.boardTitle"))
     );
   }
   __name(RightPaneTabTitle, "RightPaneTabTitle");
@@ -12703,7 +16215,7 @@ ${text}`,
     return h(
       "div",
       { className: "am-dock am-root" },
-      h(ErrorRow),
+      h(ToastStack),
       h(RightPaneSwarm, { sessionId })
     );
   }
@@ -12744,7 +16256,7 @@ ${text}`,
       const ready = adapters.filter((a) => a.found && a.enabled);
       const preferred = ready.find((a) => a.id === currentTarget) || ready.find((a) => a.id === "dsh") || ready[0];
       if (!preferred) {
-        store.setError("未检测到可用的 Agent CLI，请先在设置中检查「智能体」配置。");
+        store.showError(tr("chat.srcEnterSwarm"), tr("chat.noAgentCheckSettings"), { level: "warning" });
         return;
       }
       if (blank && store.messageCount(sessionId) === 0) {
@@ -12776,10 +16288,10 @@ ${text}`,
         {
           type: "button",
           className: "am-tool-btn",
-          title: "一键进入 Swarm 多 Agent 协同模式，可 @ 不同 Agent 并指定模型与推理强度",
+          title: tr("chat.enterSwarmTitle"),
           onClick: /* @__PURE__ */ __name(() => void startQuickSwarm(), "onClick")
         },
-        "⚡ 协同"
+        tr("chat.swarmButton")
       ),
       h(WorktreeToggle, {
         mode: wsMode,
@@ -12906,7 +16418,9 @@ ${text}`,
         store.bindings = { ...store.bindings, [dshSessionId]: next };
       }
     } catch (error) {
-      store.reportError(error, "更新已归档会话绑定失败");
+      store.reportError(tr("chat.srcUpdateArchivedBinding"), error, {
+        retry: /* @__PURE__ */ __name(() => clearBindingAcpSession(dshSessionId, binding), "retry")
+      });
     } finally {
       store.clearingBindingIds.delete(dshSessionId);
     }
@@ -12924,15 +16438,13 @@ ${text}`,
         if (store.closingSwarmIds.has(swarmId)) continue;
         store.closingSwarmIds.add(swarmId);
         try {
-          await store.swarmAction(swarmId, "/shutdown", {});
+          await store.swarmAction(swarmId, "/hibernate", {});
           store.swarms = store.swarms.filter((item) => item.swarm.id !== swarmId);
-        } catch (error) {
-          console.warn("[agent-mesh] shutdown dependent swarm failed:", error);
         } finally {
           store.closingSwarmIds.delete(swarmId);
         }
       }
-      await closeAcpSession(acpSessionId, options);
+      await closeAcpSession(acpSessionId, dependentSwarms.length ? { worktree: false } : options);
       store.clearBoundSession(acpSessionId);
       store.activityBySession.delete(acpSessionId);
       store.patchSession(acpSessionId, { status: "closed" });
@@ -12969,9 +16481,8 @@ ${text}`,
           clearBoundPairsForDsh(id);
           changed = true;
           for (const acpId of liveIds) {
-            void closeAcpSessionSafe(acpId, { worktree: false }).catch(
-              (error) => store.reportError(error, "清理已归档会话失败")
-            );
+            const close = /* @__PURE__ */ __name(() => closeAcpSessionSafe(acpId, { worktree: false }), "close");
+            void close().catch((error) => store.reportError(tr("chat.srcCleanArchived"), error, { retry: close }));
           }
           if (binding?.acpSessionId) {
             void clearBindingAcpSession(id, binding);
@@ -12995,14 +16506,15 @@ ${text}`,
       for (const acpId of acpIds) {
         const view = store.sessions.find((v) => v.session?.id === acpId);
         if (!store.sessionsLoaded || view && view.session?.status !== "closed") {
-          void closeAcpSessionSafe(acpId, {
+          const close = /* @__PURE__ */ __name(() => closeAcpSessionSafe(acpId, {
             worktree: Boolean(view?.worktree) || binding?.workspaceMode === "worktree"
-          }).catch((error) => store.reportError(error, "清理已删除会话失败"));
+          }), "close");
+          void close().catch((error) => store.reportError(tr("chat.srcCleanDeleted"), error, { retry: close }));
         }
       }
       if (binding && !store.deletingBindingIds.has(id)) {
         store.deletingBindingIds.add(id);
-        void deleteBinding(id).catch((error) => store.reportError(error, "解除绑定失败")).finally(() => store.deletingBindingIds.delete(id));
+        void deleteBinding(id).catch((error) => store.reportError(tr("common.sourceUnbind"), error, { retry: /* @__PURE__ */ __name(() => deleteBinding(id), "retry") })).finally(() => store.deletingBindingIds.delete(id));
       }
     }
     if (changed) {
@@ -13108,7 +16620,7 @@ ${text}`,
         layout.selectPanel(null);
       }
       if (!opened) {
-        store.setError("无法打开关联对话：未检测到 DSH 工作区导航服务。");
+        store.showError(tr("chat.srcOpenLinked"), tr("chat.openLinkedNoNav"));
         return false;
       }
       if (typeof requestAnimationFrame === "function" && typeof document !== "undefined") {
@@ -13120,7 +16632,7 @@ ${text}`,
       return true;
     } catch (error) {
       console.warn("[agent-mesh] open session failed:", error);
-      store.reportError(error, "打开关联对话失败");
+      store.reportError(tr("chat.srcOpenLinked"), error, { retry: /* @__PURE__ */ __name(() => openDshSession(sessionId, options), "retry") });
       return false;
     }
   }
@@ -13160,8 +16672,12 @@ ${text}`,
         })
       });
     } catch (error) {
-      store.reportError(error, "保存会话绑定失败");
+      store.reportError(tr("chat.srcSaveBinding"), error, {
+        retry: /* @__PURE__ */ __name(() => persistBinding(dshSessionId, adapterId, extra), "retry")
+      });
+      return;
     }
+    store.clearErrors(tr("chat.srcSaveBinding"));
   }
   __name(writeBinding, "writeBinding");
   function persistBinding(dshSessionId, adapterId, extra) {
@@ -13215,7 +16731,7 @@ ${text}`,
     const pair = `${sessionKey}:${adapterId}`;
     if (store.busyPairs.has(pair)) return false;
     if (!store.transcriptReady(sessionKey, adapterId) && !await store.restoreBeforeSend(sessionKey, adapterId)) {
-      store.setError("历史消息尚未恢复，未发送本次提问。请重试。");
+      store.showError(tr("chat.srcSendMessage"), tr("chat.historyNotRestored"), { level: "warning" });
       return false;
     }
     const rawBoundSessionId = store.boundSessionByPair.get(pair);
@@ -13257,6 +16773,7 @@ ${text}`,
         })
       });
       if (data.error) throw new Error(data.error);
+      store.clearErrors(tr("chat.srcSendMessage"));
       if (data.sessionId) {
         store.clearBoundSession(data.sessionId);
         store.boundSessionByPair.set(pair, data.sessionId);
@@ -13292,7 +16809,7 @@ ${text}`,
     } catch (err) {
       store.appendMessage(pair, {
         role: "error",
-        text: describeError(err, "发送失败")
+        text: describeError(err, tr("chat.sendFailed"))
       });
       void persistBinding(sessionKey, adapterId);
     } finally {
@@ -13354,7 +16871,7 @@ ${text}`,
           return sendToExternalAgent({ sessionKey, adapterId, prompt, content, attachments, cwd });
         }
       } catch (error) {
-        store.reportError(error, "原生插话失败");
+        store.reportError(tr("chat.srcSteer"), error);
         return false;
       }
     }
@@ -13367,7 +16884,7 @@ ${text}`,
       try {
         await cancelSession(boundSessionId);
       } catch (error) {
-        store.reportError(error, "中断当前回合失败");
+        store.reportError(tr("chat.srcInterrupt"), error);
       }
     }
     for (let attempt = 0; attempt < 40 && store.busyPairs.has(pair); attempt += 1) {
@@ -13415,12 +16932,12 @@ ${text}`,
     const { sessionKey, adapterId, messageId, cursorId } = opts;
     const pair = `${sessionKey}:${adapterId}`;
     if (store.busyPairs.has(pair)) {
-      store.setError("当前回合仍在运行，请先停止后再回退对话。");
+      store.showError(tr("chat.srcRewind"), tr("chat.rewindWhileRunning"), { level: "warning" });
       return null;
     }
     const boundSessionId = store.boundSessionByPair.get(pair);
     if (!boundSessionId) {
-      store.setError("当前没有活跃的外部会话，无法回退。");
+      store.showError(tr("chat.srcRewind"), tr("chat.rewindNoSession"), { level: "warning" });
       return null;
     }
     const list = store.messagesByPair.get(pair) || [];
@@ -13436,9 +16953,10 @@ ${text}`,
       store.noticesByPair.delete(pair);
       store.notify();
       await persistBinding(sessionKey, adapterId, { replaceMessages: true });
+      store.clearErrors(tr("chat.srcRewind"));
       return target.text || "";
     } catch (error) {
-      store.reportError(error, "回退对话失败");
+      store.reportError(tr("chat.srcRewind"), error);
       return null;
     }
   }
@@ -13447,24 +16965,24 @@ ${text}`,
     const { sessionKey, adapterId, cwd, cursorId } = opts;
     const pair = `${sessionKey}:${adapterId}`;
     if (store.busyPairs.has(pair)) {
-      store.setError("当前回合仍在运行，请等待结束后再分叉对话。");
+      store.showError(tr("chat.srcFork"), tr("chat.forkWhileRunning"), { level: "warning" });
       return null;
     }
     const boundSessionId = store.boundSessionByPair.get(pair);
     if (!boundSessionId) {
-      store.setError("当前没有可分叉的外部会话。");
+      store.showError(tr("chat.srcFork"), tr("chat.forkNoSession"), { level: "warning" });
       return null;
     }
     try {
       const forked = await forkSession(boundSessionId, cursorId ? { cursorId } : {});
       const newSessionView = forked.session;
       if (!newSessionView?.session?.id) {
-        store.setError("分叉会话失败：未返回新会话。");
+        store.showError(tr("chat.srcFork"), tr("chat.forkNoNewSession"));
         return null;
       }
       const newDshId = await createDshSession(cwd);
       if (!newDshId) {
-        store.setError("分叉成功，但创建 DSH 会话窗口失败。");
+        store.showError(tr("chat.srcFork"), tr("chat.forkWindowFailed"));
         return null;
       }
       const newPair = `${newDshId}:${adapterId}`;
@@ -13479,7 +16997,7 @@ ${text}`,
       syncTakeover();
       store.notify();
       openDshSession(newDshId, { adapterId, acpSessionId: newSessionView.session.id });
-      const title = `${store.bindings[sessionKey]?.title || displayAdapterName(adapterId)} (分支)`;
+      const title = tr("chat.forkTitle", { title: store.bindings[sessionKey]?.title || displayAdapterName(adapterId) });
       await persistBinding(newDshId, adapterId, {
         acpSessionId: newSessionView.session.id,
         title,
@@ -13488,9 +17006,10 @@ ${text}`,
         replaceMessages: true
       });
       await renameDshSession(newDshId, title);
+      store.clearErrors(tr("chat.srcFork"));
       return newDshId;
     } catch (error) {
-      store.reportError(error, "分叉对话失败");
+      store.reportError(tr("chat.srcFork"), error, { retry: /* @__PURE__ */ __name(() => forkConversation(opts), "retry") });
       return null;
     }
   }
@@ -13512,7 +17031,7 @@ ${text}`,
       attempted = true;
       try {
         betterSidebar.openTab(
-          { type: "agent-mesh", id: "agent-mesh", title: "协同看板" },
+          { type: "agent-mesh", id: "agent-mesh", title: tr("swarm.boardTitle") },
           dshSessionId ? { sessionId: dshSessionId } : void 0
         );
         return "";
@@ -13541,8 +17060,8 @@ ${text}`,
         console.warn("[agent-mesh] sidebarRight.openTabIn failed:", error);
       }
     }
-    if (attempted) return describeError(lastError, "打开右侧面板失败");
-    return "当前界面没有可用的右侧面板。";
+    if (attempted) return describeError(lastError, tr("chat.openRightPaneFailed"));
+    return tr("chat.noRightPane");
   }
   __name(openRightPane, "openRightPane");
   function openBoardPage() {
@@ -13552,7 +17071,7 @@ ${text}`,
       layout.selectPanel(BOARD_PANEL_KEY);
       return true;
     } catch (error) {
-      store.setError(describeError(error, "打开全屏协同页失败"));
+      store.reportError(tr("chat.srcOpenSwarmPage"), error, { retry: /* @__PURE__ */ __name(() => openBoardPage(), "retry") });
       return false;
     }
   }
@@ -13560,10 +17079,18 @@ ${text}`,
 
   // packages/dsh-plugin-agent-mesh/ui/src/components/quota.ts
   var QUOTA_STATUS_BADGES = {
-    limited: { tone: "err", label: "已触顶" },
-    unauthenticated: { tone: "warn", label: "未登录" },
-    unavailable: { tone: "warn", label: "不可用" },
-    error: { tone: "err", label: "查询失败" }
+    limited: { tone: "err", get label() {
+      return tr("quota.stateExhausted");
+    } },
+    unauthenticated: { tone: "warn", get label() {
+      return tr("quota.stateNotLoggedIn");
+    } },
+    unavailable: { tone: "warn", get label() {
+      return tr("quota.stateUnavailable");
+    } },
+    error: { tone: "err", get label() {
+      return tr("quota.stateQueryFailed");
+    } }
   };
   function formatLocalTimestamp(iso) {
     if (!iso) return "";
@@ -13578,26 +17105,26 @@ ${text}`,
   __name(formatLocalTimestamp, "formatLocalTimestamp");
   function formatCreditsLine(credits) {
     if (!credits) return "";
-    if (credits.unlimited) return "Credits 不限量";
+    if (credits.unlimited) return tr("quota.creditsUnlimited");
     if (credits.hasCredits) {
-      return credits.balance ? `Credits 余额 ${credits.balance}` : "Credits 可用";
+      return credits.balance ? tr("quota.creditsBalance", { balance: credits.balance }) : tr("quota.creditsAvailable");
     }
-    return credits.balance ? `无额外 Credits（余额 ${credits.balance}）` : "无额外 Credits";
+    return credits.balance ? tr("quota.creditsNoneWithBalance", { balance: credits.balance }) : tr("quota.creditsNone");
   }
   __name(formatCreditsLine, "formatCreditsLine");
   function AdapterQuotaSummary(props) {
     const { adapter } = props;
     if (!adapter.found) return null;
     const refreshing = isQuotaRefreshing(adapter.id);
-    const quota = adapter.quota;
+    const quota3 = adapter.quota;
     if (adapter.quotaSupport === "unsupported") {
       return h(
         "div",
         { className: "am-quota-card", "data-state": "unsupported" },
-        h("span", { className: "am-quota-note" }, "订阅额度：官方 CLI 暂不支持只读查询")
+        h("span", { className: "am-quota-note" }, tr("quota.cliNoReadOnlyQuery"))
       );
     }
-    if (!quota) {
+    if (!quota3) {
       const cachedTier = adapter.capabilities?.accountTier;
       return h(
         "div",
@@ -13610,22 +17137,22 @@ ${text}`,
         h(
           "span",
           { className: "am-quota-note" },
-          refreshing ? "正在刷新订阅额度…" : "未刷新订阅额度，点击下方刷新"
+          refreshing ? tr("quota.refreshingQuota") : tr("quota.quotaNotRefreshed")
         )
       );
     }
-    const plan = quota.plan || adapter.capabilities?.accountTier;
-    const badge = QUOTA_STATUS_BADGES[quota.status];
-    const fetchedAgo = formatQuotaFetchedAgo(quota.fetchedAt);
-    const groups = quota.groups || [];
+    const plan = quota3.plan || adapter.capabilities?.accountTier;
+    const badge = QUOTA_STATUS_BADGES[quota3.status];
+    const fetchedAgo = formatQuotaFetchedAgo(quota3.fetchedAt);
+    const groups = quota3.groups || [];
     const multiGroup = groups.length > 1;
     const rows = groups.flatMap(
       (group) => group.buckets.map((bucket) => ({ group, bucket }))
     );
-    const noteTone = quota.status === "error" ? "err" : quota.status === "unauthenticated" || quota.status === "unavailable" ? "warn" : "muted";
+    const noteTone = quota3.status === "error" ? "err" : quota3.status === "unauthenticated" || quota3.status === "unavailable" ? "warn" : "muted";
     return h(
       "div",
-      { className: "am-quota-card", "data-state": quota.status },
+      { className: "am-quota-card", "data-state": quota3.status },
       plan || badge || fetchedAgo ? h(
         "div",
         { className: "am-quota-head" },
@@ -13639,9 +17166,9 @@ ${text}`,
           "span",
           {
             className: "am-quota-time",
-            title: `上次刷新：${formatLocalTimestamp(quota.fetchedAt)}`
+            title: tr("quota.lastRefreshed", { time: formatLocalTimestamp(quota3.fetchedAt) })
           },
-          refreshing ? "刷新中…" : fetchedAgo
+          refreshing ? tr("quota.refreshing") : fetchedAgo
         ) : null
       ) : null,
       rows.length > 0 ? h(
@@ -13650,7 +17177,7 @@ ${text}`,
         ...rows.map(({ group, bucket }) => {
           const tone = quotaTone(bucket.remainingPercent);
           const resetCountdown = formatQuotaResetCountdown(bucket.resetAt);
-          const tipParts = [`${group.name} · ${bucket.label}`, `剩余 ${bucket.remainingPercent}%`];
+          const tipParts = [`${group.name} · ${bucket.label}`, tr("quota.remainingPercent", { percent: bucket.remainingPercent })];
           if (resetCountdown) tipParts.push(resetCountdown);
           return h(
             "div",
@@ -13682,10 +17209,10 @@ ${text}`,
         })
       ) : h(
         "div",
-        { className: "am-quota-note", "data-tone": noteTone, title: quota.note || void 0 },
-        quota.note || "暂无额度明细"
+        { className: "am-quota-note", "data-tone": noteTone, title: quota3.note || void 0 },
+        quota3.note || tr("quota.noBreakdown")
       ),
-      rows.length > 0 && quota.credits && (quota.credits.hasCredits || quota.credits.unlimited) ? h("div", { className: "am-quota-credits" }, formatCreditsLine(quota.credits)) : null
+      rows.length > 0 && quota3.credits && (quota3.credits.hasCredits || quota3.credits.unlimited) ? h("div", { className: "am-quota-credits" }, formatCreditsLine(quota3.credits)) : null
     );
   }
   __name(AdapterQuotaSummary, "AdapterQuotaSummary");
@@ -13695,12 +17222,12 @@ ${text}`,
     const cfg = s.settings?.adapters?.[adapter.id];
     const isEnabled = cfg?.enabled !== void 0 ? Boolean(cfg.enabled) : adapter.enabled !== false;
     const refreshing = isQuotaRefreshing(adapter.id);
-    const quota = adapter.quota;
+    const quota3 = adapter.quota;
     const unsupported = adapter.quotaSupport === "unsupported";
     const canRefresh = adapter.found && isEnabled && !unsupported;
-    const plan = quota?.plan || adapter.capabilities?.accountTier;
-    const badge = quota ? QUOTA_STATUS_BADGES[quota.status] : void 0;
-    const creditsText = formatCreditsLine(quota?.credits);
+    const plan = quota3?.plan || adapter.capabilities?.accountTier;
+    const badge = quota3 ? QUOTA_STATUS_BADGES[quota3.status] : void 0;
+    const creditsText = formatCreditsLine(quota3?.credits);
     return h(
       "div",
       { className: "am-quota-detail" },
@@ -13710,7 +17237,7 @@ ${text}`,
         h(
           "div",
           { className: "am-quota-detail-title" },
-          h("span", { className: "am-group-title", style: { margin: 0 } }, "订阅额度与套餐"),
+          h("span", { className: "am-group-title", style: { margin: 0 } }, tr("quota.quotaAndPlan")),
           plan ? h("span", { className: "am-quota-plan" }, plan) : null,
           badge ? h(StatusPill, { tone: badge.tone, label: badge.label }) : null
         ),
@@ -13722,23 +17249,23 @@ ${text}`,
             disabled: !canRefresh || refreshing,
             onClick: /* @__PURE__ */ __name(() => void refreshAdapterQuota(adapter.id), "onClick")
           },
-          refreshing ? "刷新中…" : "刷新额度"
+          refreshing ? tr("quota.refreshing") : tr("quota.refreshQuota")
         ) : null
       ),
-      quota ? h(
+      quota3 ? h(
         "div",
         { className: "am-quota-detail-meta" },
-        quota.source ? h("span", null, `来源：${quota.source}`) : null,
+        quota3.source ? h("span", null, tr("quota.source", { source: quota3.source })) : null,
         h(
           "span",
           null,
-          `刷新时间：${formatLocalTimestamp(quota.fetchedAt)}（${formatQuotaFetchedAgo(quota.fetchedAt)}）`
+          tr("quota.refreshedAt", { time: formatLocalTimestamp(quota3.fetchedAt), ago: formatQuotaFetchedAgo(quota3.fetchedAt) })
         )
       ) : null,
-      quota && quota.groups.length > 0 ? h(
+      quota3 && quota3.groups.length > 0 ? h(
         "div",
         { className: "am-quota-groups" },
-        ...quota.groups.map(
+        ...quota3.groups.map(
           (group) => h(
             "div",
             { key: group.id, className: "am-quota-group" },
@@ -13765,7 +17292,7 @@ ${text}`,
                     h(
                       "span",
                       { className: "am-quota-pct", "data-tone": tone },
-                      `剩余 ${bucket.remainingPercent}%（已用 ${bucket.usedPercent}%）`
+                      tr("quota.remainingUsed", { remaining: bucket.remainingPercent, used: bucket.usedPercent })
                     )
                   ),
                   h(
@@ -13788,22 +17315,22 @@ ${text}`,
           )
         )
       ) : null,
-      creditsText ? h("div", { className: "am-quota-credits" }, `附加额度：${creditsText}`) : null,
+      creditsText ? h("div", { className: "am-quota-credits" }, tr("quota.extraCredits", { credits: creditsText })) : null,
       unsupported ? h(
         "div",
         { className: "am-quota-note" },
-        adapter.id === "minimax" ? "MiniMax Code CLI 暂未提供独立只读订阅额度命令（ACP /usage 仅显示单会话用量）。" : adapter.id === "dsh" ? "DeepSeek Harness 宿主暂未暴露公开的订阅额度查询接口。" : "该智能体暂未接入官方只读订阅额度查询。"
-      ) : !quota ? h(
+        adapter.id === "minimax" ? tr("quota.minimaxNoQuota") : adapter.id === "dsh" ? tr("quota.dshNoQuota") : tr("quota.agentNoQuota")
+      ) : !quota3 ? h(
         "div",
         { className: "am-quota-note" },
-        adapter.found ? "尚未刷新订阅额度，点击右上角「刷新额度」即可调用官方只读命令查询（不触发模型推理）。" : "未在本机检测到该 CLI，无法查询订阅额度。"
-      ) : quota.note ? h(
+        adapter.found ? tr("quota.quotaHintRefresh") : tr("quota.cliMissingNoQuota")
+      ) : quota3.note ? h(
         "div",
         {
           className: "am-quota-note",
-          "data-tone": quota.status === "error" ? "err" : quota.status === "unauthenticated" || quota.status === "unavailable" ? "warn" : "muted"
+          "data-tone": quota3.status === "error" ? "err" : quota3.status === "unauthenticated" || quota3.status === "unavailable" ? "warn" : "muted"
         },
-        quota.note
+        quota3.note
       ) : null
     );
   }
@@ -13822,15 +17349,15 @@ ${text}`,
     );
   }
   __name(WorkspaceRowLeading, "WorkspaceRowLeading");
-  function summarizeAdapterDefaults(adapter, settings) {
-    const cfg = settings?.adapters?.[adapter.id] || {};
+  function summarizeAdapterDefaults(adapter, settings3) {
+    const cfg = settings3?.adapters?.[adapter.id] || {};
     const caps = extractCaps(adapter, null);
     const parts = [];
     if (cfg.defaultModelId) {
       const hit = caps.models?.options?.find((m) => m.id === cfg.defaultModelId);
       parts.push(hit?.label || cfg.defaultModelId);
     } else {
-      parts.push("默认模型");
+      parts.push(tr("chat.defaultModel"));
     }
     if (cfg.defaultReasoningEffort) {
       parts.push(localizeOption(EFFORT_LABELS, cfg.defaultReasoningEffort, cfg.defaultReasoningEffort));
@@ -13839,8 +17366,8 @@ ${text}`,
       const perm = PERMISSION_POLICY_OPTIONS.find((p) => p.id === cfg.permissionPolicy);
       parts.push(perm?.label || cfg.permissionPolicy);
     }
-    if (cfg.workspaceMode === "worktree") parts.push("独立工作树");
-    else if (cfg.workspaceMode === "inherit") parts.push("当前目录");
+    if (cfg.workspaceMode === "worktree") parts.push(tr("chat.wsIsolatedTitle"));
+    else if (cfg.workspaceMode === "inherit") parts.push(tr("chat.wsInheritTitle"));
     return parts.join(" · ");
   }
   __name(summarizeAdapterDefaults, "summarizeAdapterDefaults");
@@ -13857,7 +17384,7 @@ ${text}`,
     const current = { ...stored, ...localOverride };
     const persistPatch = /* @__PURE__ */ __name(async (patchObj) => {
       setLocalOverride((prev) => ({ ...prev, ...patchObj }));
-      setSaveMsg("保存中…");
+      setSaveMsg(tr("swarm.saving"));
       try {
         const data = await saveSettings({
           adapters: {
@@ -13870,7 +17397,7 @@ ${text}`,
           }
         });
         setLocalOverride({});
-        setSaveMsg("已自动保存");
+        setSaveMsg(tr("settings.autoSaved"));
         if (data?.settings || data?.adapters) {
           s.applySnapshot({
             ...data.settings ? { settings: data.settings } : {},
@@ -13881,7 +17408,7 @@ ${text}`,
         }
         setTimeout(() => setSaveMsg(""), 1800);
       } catch (error) {
-        setSaveMsg(describeError(error, "保存失败"));
+        setSaveMsg(describeError(error, tr("settings.saveFailed")));
       }
     }, "persistPatch");
     const isEnabled = current.enabled !== void 0 ? Boolean(current.enabled) : adapter.enabled !== false;
@@ -13889,9 +17416,9 @@ ${text}`,
     const status = !adapter.found ? "missing" : !isEnabled ? "disabled" : "ready";
     const effectiveCommand = commandDraft !== null ? commandDraft : current.command || "";
     const capBadges = [];
-    if (caps.models) capBadges.push(`${caps.models.options.length} 模型`);
-    if (caps.efforts) capBadges.push("支持思考强度");
-    if (caps.modes) capBadges.push(`${caps.modes.options.length} 运行模式`);
+    if (caps.models) capBadges.push(tr("settings.modelCount", { count: caps.models.options.length }));
+    if (caps.efforts) capBadges.push(tr("settings.supportsEffort"));
+    if (caps.modes) capBadges.push(tr("settings.modeCount", { count: caps.modes.options.length }));
     return h(
       "div",
       { className: "am-profile" },
@@ -13915,7 +17442,7 @@ ${text}`,
               { className: "am-profile-meta" },
               h(StatusPill, {
                 status,
-                ...status === "missing" && adapter.tier === "official-acp-adapter" ? { label: "未安装 ACP 适配器" } : {}
+                ...status === "missing" && adapter.tier === "official-acp-adapter" ? { label: tr("settings.noAcpAdapter") } : {}
               }),
               ...capBadges.map((tag) => h("span", { key: tag, className: "am-tag" }, tag)),
               saveMsg ? h("span", { className: "am-save-badge" }, saveMsg) : null
@@ -13933,16 +17460,26 @@ ${text}`,
               disabled: !adapter.found || !isEnabled || isProbing,
               onClick: /* @__PURE__ */ __name(() => void s.probeAdapter(adapter.id), "onClick")
             },
-            isProbing ? "探测中…" : "重新探测"
+            isProbing ? tr("swarm.probing") : tr("settings.reprobe")
           ),
           props.onClose ? h(
             "button",
             { type: "button", className: "am-btn tiny", onClick: props.onClose },
-            "收起"
+            tr("common.collapse")
           ) : null
         )
       ),
       h(AdapterQuotaDetails, { adapter }),
+      adapter.found ? null : h(
+        "div",
+        { className: "am-agent-toolbar", "data-role": "missing-agent-next-step" },
+        h(
+          "span",
+          { className: "am-notice" },
+          tr("settings.cliMissingNotice", { notes: adapter.notes || tr("settings.cliNotFoundOnPathDot") })
+        ),
+        h(RediscoverButton, {})
+      ),
       h(
         "div",
         { className: "am-profile-section" },
@@ -13952,7 +17489,7 @@ ${text}`,
           h(
             "label",
             { className: "am-field" },
-            "默认模型",
+            tr("chat.defaultModel"),
             caps.models ? h(
               "select",
               {
@@ -13960,13 +17497,13 @@ ${text}`,
                 value: current.defaultModelId || "",
                 onChange: /* @__PURE__ */ __name((e) => void persistPatch({ defaultModelId: e.target.value }), "onChange")
               },
-              h("option", { value: "" }, "跟随 CLI 默认"),
+              h("option", { value: "" }, tr("settings.followCliDefault")),
               ...renderSelectOptions(caps.models.options)
             ) : h("input", {
               className: "am-input",
               value: current.defaultModelId || "",
               disabled: probed && !current.defaultModelId,
-              placeholder: probed ? "该 CLI 未提供模型列表" : "探测后可选",
+              placeholder: probed ? tr("settings.cliNoModelList") : tr("settings.pickAfterProbe"),
               onChange: /* @__PURE__ */ __name((e) => setLocalOverride((prev) => ({ ...prev, defaultModelId: e.target.value })), "onChange"),
               onBlur: /* @__PURE__ */ __name((e) => void persistPatch({ defaultModelId: e.target.value }), "onBlur")
             })
@@ -13975,9 +17512,9 @@ ${text}`,
             "label",
             {
               className: "am-field",
-              title: "各 CLI 原生声明的运行模式；如需自动放行工具调用请配置下方「权限策略」"
+              title: tr("settings.runModeTitle")
             },
-            "运行模式",
+            tr("chat.runMode"),
             caps.modes ? h(
               "select",
               {
@@ -13985,7 +17522,7 @@ ${text}`,
                 value: current.defaultModeId || "",
                 onChange: /* @__PURE__ */ __name((e) => void persistPatch({ defaultModeId: e.target.value }), "onChange")
               },
-              h("option", { value: "" }, "跟随 CLI 默认"),
+              h("option", { value: "" }, tr("settings.followCliDefault")),
               ...caps.modes.options.map(
                 (m) => h(
                   "option",
@@ -13997,7 +17534,7 @@ ${text}`,
               className: "am-input",
               value: current.defaultModeId || "",
               disabled: probed && !current.defaultModeId,
-              placeholder: probed ? "该 CLI 未提供模式切换" : "探测后可选",
+              placeholder: probed ? tr("settings.cliNoModeSwitch") : tr("settings.pickAfterProbe"),
               onChange: /* @__PURE__ */ __name((e) => setLocalOverride((prev) => ({ ...prev, defaultModeId: e.target.value })), "onChange"),
               onBlur: /* @__PURE__ */ __name((e) => void persistPatch({ defaultModeId: e.target.value }), "onBlur")
             })
@@ -14006,7 +17543,7 @@ ${text}`,
         caps.efforts && caps.efforts.options.length > 0 ? h(
           "div",
           { className: "am-field" },
-          "默认思考 / 推理强度",
+          tr("settings.defaultEffort"),
           h(
             "div",
             { className: "am-effort-pills" },
@@ -14018,7 +17555,7 @@ ${text}`,
                 "data-on": String(!current.defaultReasoningEffort),
                 onClick: /* @__PURE__ */ __name(() => void persistPatch({ defaultReasoningEffort: "" }), "onClick")
               },
-              "跟随默认"
+              tr("swarm.followDefault")
             ),
             ...caps.efforts.options.map(
               (o) => h(
@@ -14038,7 +17575,7 @@ ${text}`,
         h(
           "div",
           { className: "am-field" },
-          "权限策略",
+          tr("settings.permissionPolicy"),
           h(
             "div",
             { className: "am-effort-pills" },
@@ -14050,7 +17587,7 @@ ${text}`,
                 "data-on": String(!current.permissionPolicy),
                 onClick: /* @__PURE__ */ __name(() => void persistPatch({ permissionPolicy: "" }), "onClick")
               },
-              "跟随全局"
+              tr("swarm.followGlobal")
             ),
             ...PERMISSION_POLICY_OPTIONS.map(
               (p) => h(
@@ -14070,14 +17607,14 @@ ${text}`,
         h(
           "div",
           { className: "am-field" },
-          "工作区模式",
+          tr("settings.workspaceMode"),
           h(
             "div",
             { className: "am-effort-pills" },
             ...[
-              { id: "", label: "跟随全局" },
-              { id: "worktree", label: "独立工作树" },
-              { id: "inherit", label: "当前目录" }
+              { id: "", label: tr("swarm.followGlobal") },
+              { id: "worktree", label: tr("chat.wsIsolatedTitle") },
+              { id: "inherit", label: tr("chat.wsInheritTitle") }
             ].map(
               (opt) => h(
                 "button",
@@ -14105,7 +17642,7 @@ ${text}`,
             "aria-expanded": String(advancedOpen),
             onClick: /* @__PURE__ */ __name(() => setAdvancedOpen((v) => !v), "onClick")
           },
-          advancedOpen ? "▾ 高级设置与启动路径" : "▸ 高级设置与启动路径"
+          advancedOpen ? tr("settings.advancedOpen") : tr("settings.advancedClosed")
         ),
         advancedOpen ? h(
           "div",
@@ -14113,24 +17650,24 @@ ${text}`,
           h(
             "div",
             { className: "am-field" },
-            "自动发现的 CLI 启动命令",
+            tr("settings.discoveredCommand"),
             h(
               "div",
               { className: "am-mono" },
-              adapter.found ? `${adapter.command} ${(adapter.args || []).join(" ")}`.trim() : adapter.notes || "未在系统 PATH 或标准安装目录检测到该 CLI"
+              adapter.found ? `${adapter.command} ${(adapter.args || []).join(" ")}`.trim() : adapter.notes || tr("settings.cliNotFoundOnPath")
             )
           ),
           h(
             "div",
             { className: "am-field" },
-            "可执行文件覆盖路径（留空自动发现）",
+            tr("settings.executableOverride"),
             h(
               "div",
               { className: "am-adv-row" },
               h("input", {
                 className: "am-input",
                 value: effectiveCommand,
-                placeholder: "留空自动发现",
+                placeholder: tr("settings.autoDiscoverPlaceholder"),
                 onChange: /* @__PURE__ */ __name((e) => setCommandDraft(e.target.value), "onChange"),
                 onKeyDown: /* @__PURE__ */ __name((e) => {
                   if (e.key === "Enter" && !e.nativeEvent?.isComposing) {
@@ -14151,7 +17688,7 @@ ${text}`,
                     setCommandDraft(null);
                   }, "onClick")
                 },
-                "应用路径"
+                tr("settings.applyPath")
               )
             )
           )
@@ -14169,12 +17706,13 @@ ${text}`,
     const [showMissing, setShowMissing] = React.useState(false);
     const selected = expandedId === "" ? null : adapters.find((a) => a.id === expandedId) || (expandedId === null ? adapters[0] : null);
     if (adapters.length === 0) {
-      return h("div", { className: "am-empty-card" }, "尚未发现任何本机 Agent CLI。");
+      return h(AgentDiscoveryGuide, { adapters });
     }
     const installedAdapters = adapters.filter((a) => a.found);
     const missingAdapters = adapters.filter((a) => !a.found);
     const visiblePrimary = installedAdapters.length > 0 ? installedAdapters : adapters;
     const toggleAdapterEnabled = /* @__PURE__ */ __name(async (adapter, nextEnabled) => {
+      const source = tr("settings.toggleEnabledAria", { agent: displayAdapterName(adapter.id, adapter.title) });
       try {
         const data = await saveSettings({
           adapters: {
@@ -14193,8 +17731,9 @@ ${text}`,
         } else {
           await s.refreshState();
         }
+        s.clearErrors(source);
       } catch (error) {
-        s.reportError(error, "切换智能体启用状态失败");
+        s.reportError(source, error, { retry: /* @__PURE__ */ __name(() => toggleAdapterEnabled(adapter, nextEnabled), "retry") });
       }
     }, "toggleAdapterEnabled");
     const renderCard = /* @__PURE__ */ __name((a) => {
@@ -14204,9 +17743,9 @@ ${text}`,
       const isSelected = selected?.id === a.id;
       const caps = extractCaps(a, null);
       const capTags = [];
-      if (caps.models) capTags.push(`${caps.models.options.length} 模型`);
-      if (caps.efforts) capTags.push("思考强度");
-      if (caps.modes) capTags.push(`${caps.modes.options.length} 模式`);
+      if (caps.models) capTags.push(tr("settings.modelCount", { count: caps.models.options.length }));
+      if (caps.efforts) capTags.push(tr("chat.effortConfigFallback"));
+      if (caps.modes) capTags.push(tr("settings.modeCountShort", { count: caps.modes.options.length }));
       return h(
         "div",
         {
@@ -14236,7 +17775,7 @@ ${text}`,
                 { className: "am-agent-card-sub" },
                 h(StatusPill, {
                   status,
-                  ...status === "missing" && a.tier === "official-acp-adapter" ? { label: "未安装 ACP 适配器" } : {}
+                  ...status === "missing" && a.tier === "official-acp-adapter" ? { label: tr("settings.noAcpAdapter") } : {}
                 })
               )
             )
@@ -14247,7 +17786,7 @@ ${text}`,
               type: "button",
               className: "am-switch-toggle",
               "data-on": String(isEnabled),
-              title: isEnabled ? "已启用（点击停用）" : "已停用（点击启用）",
+              title: isEnabled ? tr("settings.enabledClickToDisable") : tr("settings.disabledClickToEnable"),
               onClick: /* @__PURE__ */ __name((e) => {
                 e.stopPropagation();
                 void toggleAdapterEnabled(a, !isEnabled);
@@ -14259,7 +17798,7 @@ ${text}`,
         h(
           "div",
           { className: "am-agent-summary", title: summarizeAdapterDefaults(a, s.settings) },
-          a.found ? summarizeAdapterDefaults(a, s.settings) : a.notes || "尚未在本机检测到该 CLI"
+          a.found ? summarizeAdapterDefaults(a, s.settings) : a.notes || tr("settings.cliNotDetectedYet")
         ),
         capTags.length > 0 ? h(
           "div",
@@ -14281,7 +17820,7 @@ ${text}`,
                 setExpandedId((prev) => prev === a.id ? "" : a.id);
               }, "onClick")
             },
-            isSelected ? "收起配置" : "配置"
+            isSelected ? tr("settings.collapseConfig") : tr("chat.configure")
           ),
           a.found && isEnabled && a.quotaSupport !== "unsupported" ? h(
             "button",
@@ -14294,7 +17833,7 @@ ${text}`,
                 void refreshAdapterQuota(a.id);
               }, "onClick")
             },
-            isQuotaRefreshing(a.id) ? "刷新中…" : "刷新额度"
+            isQuotaRefreshing(a.id) ? tr("quota.refreshing") : tr("quota.refreshQuota")
           ) : null
         )
       );
@@ -14314,7 +17853,7 @@ ${text}`,
         h(
           "span",
           { className: "am-notice" },
-          `本机已就绪 ${installedAdapters.length} 个智能体 · 点击卡片调整默认模型与权限（自动保存）`
+          tr("settings.rosterSummary", { count: installedAdapters.length })
         ),
         canRefreshAny ? h(
           "button",
@@ -14324,9 +17863,10 @@ ${text}`,
             disabled: refreshingAll,
             onClick: /* @__PURE__ */ __name(() => void refreshAllAdapterQuotas(), "onClick")
           },
-          refreshingAll ? "刷新额度中…" : "刷新全部额度"
+          refreshingAll ? tr("settings.refreshingQuotas") : tr("settings.refreshAllQuotas")
         ) : null
       ),
+      installedAdapters.length === 0 ? h(AgentDiscoveryGuide, { adapters }) : null,
       h("div", { className: "am-agent-grid" }, ...visiblePrimary.map(renderCard)),
       selected ? h(AgentProfileCard, {
         key: selected.id,
@@ -14344,8 +17884,9 @@ ${text}`,
             "aria-expanded": String(showMissing),
             onClick: /* @__PURE__ */ __name(() => setShowMissing((v) => !v), "onClick")
           },
-          showMissing ? `▾ 收起未安装的扩展 CLI（${missingAdapters.length}）` : `▸ 更多可扩展 CLI（${missingAdapters.length} 个未安装）`
+          showMissing ? tr("settings.collapseMissing", { count: missingAdapters.length }) : tr("settings.showMissing", { count: missingAdapters.length })
         ),
+        showMissing ? h(MissingAgentsHint) : null,
         showMissing ? h("div", { className: "am-agent-grid" }, ...missingAdapters.map(renderCard)) : null
       ) : null
     );
@@ -14359,7 +17900,7 @@ ${text}`,
     const archivedIds = getArchivedDshSessionIds();
     if (activeSessions.length === 0) {
       if (s.startup?.active || s.startup?.waiting?.length) return null;
-      return h("div", { className: "am-empty-card" }, "当前没有运行中的外部 Agent 会话。");
+      return h("div", { className: "am-empty-card" }, tr("settings.noRunningSessions"));
     }
     return h(
       "div",
@@ -14391,7 +17932,7 @@ ${text}`,
                 h(
                   "div",
                   { className: "am-row-hint" },
-                  v.worktree ? `工作树 ${v.worktree.branch}` : v.session.cwd
+                  v.worktree ? tr("swarm.worktreeChip", { branch: v.worktree.branch }) : v.session.cwd
                 )
               )
             ),
@@ -14408,7 +17949,7 @@ ${text}`,
                     acpSessionId: v.session.id
                   }), "onClick")
                 },
-                "打开"
+                tr("swarm.open")
               ) : null,
               h(WorktreeActions, {
                 sessionId: v.session.id,
@@ -14467,14 +18008,14 @@ ${text}`,
   function targetShortSummary(t) {
     const parts = [];
     if (t.target.native) {
-      parts.push(`原生 ${Number(t.counts.native ?? 0)}`);
-      if (Number(t.counts.redundant ?? 0) > 0) parts.push(`重复 ${Number(t.counts.redundant ?? 0)}`);
-      if (t.counts.conflict > 0) parts.push(`冲突 ${t.counts.conflict}`);
+      parts.push(tr("settings.syncNative", { count: Number(t.counts.native ?? 0) }));
+      if (Number(t.counts.redundant ?? 0) > 0) parts.push(tr("settings.syncRedundant", { count: Number(t.counts.redundant ?? 0) }));
+      if (t.counts.conflict > 0) parts.push(tr("settings.syncConflict", { count: t.counts.conflict }));
     } else {
-      parts.push(`已链 ${t.counts.linked}`);
-      if (t.counts.missing > 0) parts.push(`缺失 ${t.counts.missing}`);
-      if (t.counts.conflict > 0) parts.push(`冲突 ${t.counts.conflict}`);
-      if (Number(t.counts.dangling ?? 0) > 0) parts.push(`悬空 ${Number(t.counts.dangling ?? 0)}`);
+      parts.push(tr("settings.syncLinked", { count: t.counts.linked }));
+      if (t.counts.missing > 0) parts.push(tr("settings.syncMissing", { count: t.counts.missing }));
+      if (t.counts.conflict > 0) parts.push(tr("settings.syncConflict", { count: t.counts.conflict }));
+      if (Number(t.counts.dangling ?? 0) > 0) parts.push(tr("settings.syncDangling", { count: Number(t.counts.dangling ?? 0) }));
     }
     return `${t.target.label} · ${parts.join(" / ")}`;
   }
@@ -14495,7 +18036,7 @@ ${text}`,
       if (!s.skillsReport) void s.refreshSkills("global");
     }, []);
     const runSync = /* @__PURE__ */ __name(async (dryRun) => {
-      setStatusMsg(dryRun ? "预演中…" : "同步中…");
+      setStatusMsg(dryRun ? tr("settings.previewing") : tr("settings.syncing"));
       try {
         const data = await runSkillSync({
           scope,
@@ -14507,10 +18048,10 @@ ${text}`,
         const count2 = (data.actions || []).filter(
           (a) => a.action === "linked" || a.action === "would_link"
         ).length;
-        setStatusMsg(dryRun ? `预演完成：待同步 ${count2} 项` : `同步完成：新建 ${count2} 项链接`);
+        setStatusMsg(dryRun ? tr("settings.previewDone", { count: count2 }) : tr("settings.syncDone", { count: count2 }));
         s.notify();
       } catch (error) {
-        setStatusMsg(describeError(error, "同步失败"));
+        setStatusMsg(describeError(error, tr("settings.syncFailed")));
       }
     }, "runSync");
     const report = s.skillsReport;
@@ -14520,7 +18061,7 @@ ${text}`,
         if (isAbnormalSkillState(entry.state)) {
           abnormalAlerts.push({
             targetLabel: t.target.label,
-            name: entry.name || "未知",
+            name: entry.name || tr("settings.unknown"),
             state: entry.state || "",
             reason: entry.reason || ""
           });
@@ -14536,11 +18077,11 @@ ${text}`,
         h(
           "div",
           null,
-          h("div", { className: "am-row-title" }, "Skill 可见性"),
+          h("div", { className: "am-row-title" }, tr("settings.skillVisibility")),
           h(
             "div",
             { className: "am-row-hint" },
-            report ? `源目录：${report.sourceDir} · ${report.skills.length} 个 Skill · 每家只走「原生读取」或「软链」其中一条，避免重复注入` : "每家 CLI 要么自己读 ~/.agents/skills，要么靠软链；扫描后逐家标注"
+            report ? tr("settings.skillSourceSummary", { dir: report.sourceDir, count: report.skills.length }) : tr("settings.skillSourceHint")
           )
         ),
         h(
@@ -14551,17 +18092,17 @@ ${text}`,
             {
               className: "am-select",
               value: scope,
-              title: "同步范围",
+              title: tr("settings.syncScope"),
               onChange: /* @__PURE__ */ __name((event) => setScope(event.target.value), "onChange")
             },
-            h("option", { value: "global" }, "全局"),
-            h("option", { value: "project" }, "项目")
+            h("option", { value: "global" }, tr("skills.scopeGlobal")),
+            h("option", { value: "project" }, tr("skills.scopeProject"))
           ),
           scope === "project" ? h("input", {
             className: "am-input",
             style: { width: "180px" },
             value: projectDir,
-            placeholder: "项目目录",
+            placeholder: tr("settings.projectDirPlaceholder"),
             onChange: /* @__PURE__ */ __name((event) => setProjectDir(event.target.value), "onChange")
           }) : null,
           h(
@@ -14572,14 +18113,14 @@ ${text}`,
               checked: prune,
               onChange: /* @__PURE__ */ __name((event) => setPrune(event.target.checked), "onChange")
             }),
-            "清理悬空链接"
+            tr("settings.cleanDangling")
           ),
-          h("button", { type: "button", className: "am-btn", onClick: scan }, "扫描"),
-          h("button", { type: "button", className: "am-btn", onClick: /* @__PURE__ */ __name(() => void runSync(true), "onClick") }, "预演"),
+          h("button", { type: "button", className: "am-btn", onClick: scan }, tr("settings.scan")),
+          h("button", { type: "button", className: "am-btn", onClick: /* @__PURE__ */ __name(() => void runSync(true), "onClick") }, tr("settings.preview")),
           h(
             "button",
             { type: "button", className: "am-btn primary", onClick: /* @__PURE__ */ __name(() => void runSync(false), "onClick") },
-            "同步软链"
+            tr("settings.syncLinks")
           )
         )
       ),
@@ -14587,9 +18128,9 @@ ${text}`,
       report && (report.issues || []).length > 0 ? h(
         "div",
         { className: "am-notice", style: { display: "flex", flexDirection: "column", gap: "4px" } },
-        h("strong", null, "frontmatter 兼容性诊断（会让某些 CLI 直接看不见）"),
+        h("strong", null, tr("settings.frontmatterDiagnostics")),
         ...(report.issues || []).map(
-          (issue, index) => h("div", { key: `${issue.name}-${index}` }, `! ${issue.name}：${issue.detail || issue.code || ""}`)
+          (issue, index) => h("div", { key: `${issue.name}-${index}` }, tr("settings.frontmatterIssue", { name: issue.name, detail: issue.detail || issue.code || "" }))
         )
       ) : null,
       report ? h(
@@ -14617,7 +18158,7 @@ ${text}`,
             "aria-expanded": String(detailsOpen),
             onClick: /* @__PURE__ */ __name(() => setDetailsOpen((v) => !v), "onClick")
           },
-          detailsOpen ? "收起明细" : abnormalAlerts.length > 0 ? `展开明细（${abnormalAlerts.length} 项异常）` : "展开明细"
+          detailsOpen ? tr("settings.collapseDetails") : abnormalAlerts.length > 0 ? tr("settings.expandDetailsCount", { count: abnormalAlerts.length }) : tr("settings.expandDetails")
         )
       ) : null,
       report && !detailsOpen && abnormalAlerts.length > 0 ? h(
@@ -14627,7 +18168,7 @@ ${text}`,
           (alert, index) => h(
             "div",
             { key: `${alert.targetLabel}-${alert.name}-${index}` },
-            `${skillStateGlyph(alert.state)} ${alert.targetLabel} / ${alert.name}${alert.reason ? `：${alert.reason}` : ""}`
+            `${skillStateGlyph(alert.state)} ${alert.targetLabel} / ${alert.name}${alert.reason ? tr("settings.alertReason", { reason: alert.reason }) : ""}`
           )
         )
       ) : null,
@@ -14671,7 +18212,7 @@ ${text}`,
             h(
               "span",
               { className: "am-notice", style: { whiteSpace: "nowrap", flex: "none" } },
-              t.target.native ? `原生可见 ${Number(t.counts.native ?? 0)} · 重复 ${Number(t.counts.redundant ?? 0)} · 冲突 ${t.counts.conflict}` : `已链 ${t.counts.linked} · 缺失 ${t.counts.missing} · 冲突 ${t.counts.conflict}`
+              t.target.native ? tr("settings.nativeSummary", { native: Number(t.counts.native ?? 0), redundant: Number(t.counts.redundant ?? 0), conflict: t.counts.conflict }) : tr("settings.linkSummary", { linked: t.counts.linked, missing: t.counts.missing, conflict: t.counts.conflict })
             )
           );
         })
@@ -14686,14 +18227,14 @@ ${text}`,
     React.useEffect(() => {
       if (s.settings && !draft) setDraft(structuredClone(s.settings));
     }, [s.settings]);
-    const settings = draft || s.settings;
-    if (!settings) return null;
+    const settings3 = draft || s.settings;
+    if (!settings3) return null;
     const save = /* @__PURE__ */ __name(async () => {
-      setSaveMsg("保存中…");
+      setSaveMsg(tr("swarm.saving"));
       try {
-        const data = await saveSettings(settings);
+        const data = await saveSettings(settings3);
         setDraft(structuredClone(data.settings));
-        setSaveMsg("已保存");
+        setSaveMsg(tr("settings.saved"));
         if (data?.settings || data?.adapters) {
           s.applySnapshot({
             ...data.settings ? { settings: data.settings } : {},
@@ -14704,13 +18245,13 @@ ${text}`,
         }
         setTimeout(() => setSaveMsg(""), 2e3);
       } catch (error) {
-        setSaveMsg(describeError(error, "保存失败"));
+        setSaveMsg(describeError(error, tr("settings.saveFailed")));
       }
     }, "save");
     return h(
       "div",
       null,
-      h("p", { className: "am-group-title" }, "全局默认"),
+      h("p", { className: "am-group-title" }, tr("settings.tabDefaults")),
       h(
         "div",
         { className: "am-list" },
@@ -14720,16 +18261,16 @@ ${text}`,
           h(
             "div",
             { className: "am-row-text" },
-            h("div", { className: "am-row-title" }, "工具执行审批策略"),
-            h("div", { className: "am-row-hint" }, "外部 Agent 请求改文件或执行命令时的默认权限处理方式")
+            h("div", { className: "am-row-title" }, tr("settings.approvalPolicy")),
+            h("div", { className: "am-row-hint" }, tr("settings.approvalPolicyDesc"))
           ),
           h(
             "select",
             {
               className: "am-select",
-              value: settings.defaultPermissionPolicy,
+              value: settings3.defaultPermissionPolicy,
               onChange: /* @__PURE__ */ __name((e) => setDraft({
-                ...settings,
+                ...settings3,
                 defaultPermissionPolicy: e.target.value
               }), "onChange")
             },
@@ -14744,18 +18285,18 @@ ${text}`,
           h(
             "div",
             { className: "am-row-text" },
-            h("div", { className: "am-row-title" }, "默认工作区模式"),
-            h("div", { className: "am-row-hint" }, "单任务可直接在当前目录执行，并行开发推荐独立工作树")
+            h("div", { className: "am-row-title" }, tr("settings.defaultWorkspaceMode")),
+            h("div", { className: "am-row-hint" }, tr("settings.defaultWorkspaceModeDesc"))
           ),
           h(
             "select",
             {
               className: "am-select",
-              value: settings.defaultWorkspaceMode,
-              onChange: /* @__PURE__ */ __name((e) => setDraft({ ...settings, defaultWorkspaceMode: e.target.value }), "onChange")
+              value: settings3.defaultWorkspaceMode,
+              onChange: /* @__PURE__ */ __name((e) => setDraft({ ...settings3, defaultWorkspaceMode: e.target.value }), "onChange")
             },
-            h("option", { value: "worktree" }, "独立工作树"),
-            h("option", { value: "inherit" }, "当前目录")
+            h("option", { value: "worktree" }, tr("chat.wsIsolatedTitle")),
+            h("option", { value: "inherit" }, tr("chat.wsInheritTitle"))
           )
         ),
         h(
@@ -14764,29 +18305,29 @@ ${text}`,
           h(
             "div",
             { className: "am-row-text" },
-            h("div", { className: "am-row-title" }, "对话预热"),
+            h("div", { className: "am-row-title" }, tr("settings.chatPrewarm")),
             h(
               "div",
               { className: "am-row-hint", style: { whiteSpace: "normal" } },
-              "仅为当前目录模式提前建会话，不发送提问。保存后按额度回收空闲进程，不关闭已用会话。在「活跃会话」查看命中率。"
+              tr("settings.chatPrewarmDesc")
             )
           ),
           h(
             "select",
             {
               className: "am-select",
-              "aria-label": "对话预热",
-              value: settings.interactiveWarmMode ?? "balanced",
+              "aria-label": tr("settings.chatPrewarm"),
+              value: settings3.interactiveWarmMode ?? "balanced",
               onChange: /* @__PURE__ */ __name((e) => {
                 const mode = e.target.value;
                 if (mode === "economy" || mode === "balanced" || mode === "responsive") {
-                  setDraft({ ...settings, interactiveWarmMode: mode });
+                  setDraft({ ...settings3, interactiveWarmMode: mode });
                 }
               }, "onChange")
             },
-            h("option", { value: "economy" }, "节省资源 · 不预热"),
-            h("option", { value: "balanced" }, "均衡 · 最多 2 个"),
-            h("option", { value: "responsive" }, "响应优先 · 最多 4 个")
+            h("option", { value: "economy" }, tr("settings.prewarmEconomyOption")),
+            h("option", { value: "balanced" }, tr("settings.prewarmBalancedOption")),
+            h("option", { value: "responsive" }, tr("settings.prewarmResponsiveOption"))
           )
         ),
         h(
@@ -14795,14 +18336,14 @@ ${text}`,
           h(
             "div",
             { className: "am-row-text" },
-            h("div", { className: "am-row-title" }, "默认工作目录"),
-            h("div", { className: "am-row-hint" }, "留空则自动跟随当前会话所在项目目录")
+            h("div", { className: "am-row-title" }, tr("skills.defaultWorkDir")),
+            h("div", { className: "am-row-hint" }, tr("settings.defaultWorkDirDesc"))
           ),
           h("input", {
             className: "am-input",
-            placeholder: "自动跟随当前项目",
-            value: settings.defaultCwd,
-            onChange: /* @__PURE__ */ __name((e) => setDraft({ ...settings, defaultCwd: e.target.value }), "onChange")
+            placeholder: tr("settings.followProjectPlaceholder"),
+            value: settings3.defaultCwd,
+            onChange: /* @__PURE__ */ __name((e) => setDraft({ ...settings3, defaultCwd: e.target.value }), "onChange")
           })
         )
       ),
@@ -14810,7 +18351,7 @@ ${text}`,
         "div",
         { className: "am-footer-bar", style: { marginTop: "10px" } },
         saveMsg ? h("span", { className: "am-notice" }, saveMsg) : null,
-        h("button", { type: "button", className: "am-btn primary", onClick: /* @__PURE__ */ __name(() => void save(), "onClick") }, "保存更改")
+        h("button", { type: "button", className: "am-btn primary", onClick: /* @__PURE__ */ __name(() => void save(), "onClick") }, tr("settings.saveSettings"))
       )
     );
   }
@@ -14818,16 +18359,48 @@ ${text}`,
 
   // packages/dsh-plugin-agent-mesh/ui/src/components/startup-activity.ts
   var stageNames = {
-    queued: "排队",
-    starting: "准备启动",
-    connect: "建立连接",
-    initialize: "初始化握手",
-    "session/new": "创建会话",
-    "session/load": "恢复会话"
+    get queued() {
+      return tr("settings.phaseQueued");
+    },
+    get starting() {
+      return tr("settings.phaseStarting");
+    },
+    get connect() {
+      return tr("settings.phaseConnect");
+    },
+    get initialize() {
+      return tr("settings.phaseInitialize");
+    },
+    get "session/new"() {
+      return tr("settings.phaseSessionNew");
+    },
+    get "session/load"() {
+      return tr("settings.phaseSessionLoad");
+    }
   };
-  var sources = { interactive: "对话", swarm: "协同", warm: "预热" };
-  var outcomes = { succeeded: "启动成功", failed: "启动失败", cancelled: "已取消" };
-  var elapsed = /* @__PURE__ */ __name((ms) => ms < 1e3 ? `${ms} ms` : `${(ms / 1e3).toFixed(1)} 秒`, "elapsed");
+  var sources = {
+    get interactive() {
+      return tr("settings.purposeInteractive");
+    },
+    get swarm() {
+      return tr("settings.purposeSwarm");
+    },
+    get warm() {
+      return tr("settings.purposeWarm");
+    }
+  };
+  var outcomes = {
+    get succeeded() {
+      return tr("settings.outcomeSucceeded");
+    },
+    get failed() {
+      return tr("settings.outcomeFailed");
+    },
+    get cancelled() {
+      return tr("settings.outcomeCancelled");
+    }
+  };
+  var elapsed = /* @__PURE__ */ __name((ms) => ms < 1e3 ? `${ms} ms` : tr("settings.seconds", { value: (ms / 1e3).toFixed(1) }), "elapsed");
   function row(job, label, tone, tick, hint) {
     return h(
       "div",
@@ -14850,22 +18423,22 @@ ${text}`,
   }
   __name(row, "row");
   function warmSummary(warm, tick, connected) {
-    const mode = { economy: "节省资源", balanced: "均衡", responsive: "响应优先" }[warm.mode];
+    const mode = { economy: tr("settings.warmEconomy"), balanced: tr("settings.warmBalanced"), responsive: tr("settings.warmResponsive") }[warm.mode];
     const total = warm.hits + warm.misses;
-    const rate = total ? `${Math.round(100 * warm.hits / total)}%（${warm.hits}/${total}）` : "暂无样本";
+    const rate = total ? tr("settings.hitRate", { percent: Math.round(100 * warm.hits / total), hits: warm.hits, total }) : tr("settings.noSamples");
     return h(
       "details",
       { style: { marginBottom: "8px" } },
       h(
         "summary",
         { style: { cursor: "pointer" } },
-        `对话预热 · ${mode} · 空闲进程 ${warm.idle.length} · 准备中 ${warm.warming} · 命中率 ${rate}`,
-        connected ? null : "（上次状态）"
+        tr("settings.warmSummary", { mode, idle: warm.idle.length, warming: warm.warming, rate }),
+        connected ? null : tr("settings.lastStateSuffix")
       ),
       h(
         "p",
         { className: "am-sub" },
-        `上限 ${warm.limit} 个，可在「全局默认」修改。命中率统计本次运行中成功领取预热的次数占尝试领取次数的比例。`
+        tr("settings.warmLimitHint", { limit: warm.limit })
       ),
       ...warm.idle.map((entry, i) => h(
         "div",
@@ -14877,7 +18450,7 @@ ${text}`,
           h(
             "div",
             { className: "am-row-hint", style: { whiteSpace: "normal" } },
-            `已空闲 ${elapsed(entry.idleMs + tick)} · 预计再保留 ${elapsed(Math.max(0, entry.retentionMs - entry.idleMs - tick))}`
+            tr("settings.warmIdleEntry", { idle: elapsed(entry.idleMs + tick), remaining: elapsed(Math.max(0, entry.retentionMs - entry.idleMs - tick)) })
           )
         )
       ))
@@ -14900,7 +18473,7 @@ ${text}`,
     const tick = connected ? Math.max(0, now - (s.startupReceivedAt ?? now)) : 0;
     return h(
       "section",
-      { "aria-label": "启动情况" },
+      { "aria-label": tr("settings.startupAria") },
       stats.interactiveWarm ? warmSummary(stats.interactiveWarm, tick, connected) : null,
       live ? h(
         "div",
@@ -14908,17 +18481,17 @@ ${text}`,
         h(
           "div",
           { className: "am-row-title", role: "status" },
-          `启动中 ${stats.active} · 排队 ${stats.waiting.length + stats.omitted}`,
-          connected ? null : "（连接中断，显示上次状态）"
+          tr("settings.startupSummary", { active: stats.active, queued: stats.waiting.length + stats.omitted }),
+          connected ? null : tr("settings.disconnectedLastState")
         ),
         ...stats.running.map((job) => row(job, stageNames[job.stage], "warn", tick)),
-        ...stats.waiting.map((job) => row(job, "排队中", "warn", tick, job.blockedBy === "adapter_limit" ? `同一智能体的启动名额已满（${stats.maxPerAdapter} 个）` : `全局启动名额已满（${stats.maxConcurrent} 个）`)),
-        stats.omitted ? h("div", { className: "am-sub" }, `还有 ${stats.omitted} 项排队中`) : null
+        ...stats.waiting.map((job) => row(job, tr("common.statusQueued"), "warn", tick, job.blockedBy === "adapter_limit" ? tr("settings.adapterSlotsFull", { max: stats.maxPerAdapter }) : tr("settings.globalSlotsFull", { max: stats.maxConcurrent }))),
+        stats.omitted ? h("div", { className: "am-sub" }, tr("settings.moreQueued", { count: stats.omitted })) : null
       ) : null,
       stats.recent.length ? h(
         "details",
         null,
-        h("summary", { style: { cursor: "pointer" } }, `最近启动 (${stats.recent.length}) · ${displayAdapterName(stats.recent[0].adapter)} ${outcomes[stats.recent[0].outcome]}`),
+        h("summary", { style: { cursor: "pointer" } }, tr("settings.recentStarts", { count: stats.recent.length, agent: displayAdapterName(stats.recent[0].adapter), outcome: outcomes[stats.recent[0].outcome] })),
         h("div", { className: "am-list" }, ...stats.recent.map((job) => row(
           job,
           outcomes[job.outcome],
@@ -14944,8 +18517,12 @@ ${text}`,
   }
   __name(canSpawnChild, "canSpawnChild");
   var GATE_LABELS = {
-    review_request: "评审",
-    result: "结果"
+    get review_request() {
+      return tr("swarm.gateKindReview");
+    },
+    get result() {
+      return tr("swarm.gateKindResult");
+    }
   };
   function SwarmMemberCard(props) {
     const {
@@ -14980,34 +18557,39 @@ ${text}`,
     const recovering = coldResumeEnabled && recoveryNode(detail, member);
     const canControl = !recovering && pausable(props);
     const lines = [];
-    if (signals.doing) lines.push(["doing", `在做：${signals.doing}`]);
-    if (signals.plan) lines.push(["plan", `计划：${signals.plan}`]);
+    if (signals.doing) lines.push(["doing", tr("swarm.signalDoing", { doing: signals.doing })]);
+    if (signals.plan) lines.push(["plan", tr("swarm.signalPlan", { plan: signals.plan })]);
     if (signals.blocked) lines.push(["blocked", signals.blocked]);
-    if (signals.waitingFor) lines.push(["waiting", `等 @${signals.waitingFor}`]);
-    if (member.lastError) lines.push(["blocked", `错误：${member.lastError}`]);
+    if (signals.waitingFor) lines.push(["waiting", tr("swarm.signalWaitingFor", { member: signals.waitingFor })]);
+    if (member.lastError) lines.push(["blocked", tr("swarm.signalError", { error: member.lastError })]);
     if (health && health.state !== "ok") {
       lines.push([
         "worktree",
-        `工作树${health.state === "missing" ? "缺失" : "无效"}：${health.message || "未提供诊断"}（不会静默改用主目录）`
+        tr("swarm.worktreeHealthShort", {
+          problem: health.state === "missing" ? tr("swarm.worktreeMissing") : tr("swarm.worktreeInvalid"),
+          detail: health.message || tr("swarm.worktreeNoDiagnosis")
+        })
       ]);
     }
-    if (member.state === "proposed") lines.push(["plan", `提案：${member.brief || member.scopeSummary || "待审"}`]);
+    if (member.state === "proposed") {
+      lines.push(["plan", tr("swarm.proposalLine", { brief: member.brief || member.scopeSummary || tr("swarm.pendingReview") })]);
+    }
     if (paused) {
       lines.push([
         "paused",
-        "已暂停：唤醒已屏蔽，点击「继续」按挂起游标续推未送达的消息"
+        tr("swarm.pausedLine")
       ]);
     }
     if (gate && !showGreenGate) {
       lines.push([
         "gate",
-        gate.passed ? "门禁已通过（工作树暂无未合并改动）" : `门禁未通过：${gate.failedCommand || "verify 命令失败"}`
+        gate.passed ? tr("swarm.gatePassedClean") : tr("swarm.gateFailed", { command: gate.failedCommand || tr("swarm.gateVerifyFailed") })
       ]);
     }
     if (viewed && viewed.version !== activeVersion) {
       lines.push([
         "history",
-        `只读回看 v${viewed.version} · commit ${shortCommit(viewed.worktreeCommit)}`
+        tr("swarm.readOnlyReplay", { version: viewed.version, commit: shortCommit(viewed.worktreeCommit) })
       ]);
     }
     return h(
@@ -15040,9 +18622,13 @@ ${text}`,
               {
                 className: "am-gate-badge",
                 "data-role": "gate",
-                title: `WorktreeGate 通过 · ${GATE_LABELS[gate?.kind ?? ""] || gate?.kind} · ${gate?.durationMs ?? 0}ms${gate?.changedFiles ? ` · ${gate.changedFiles} 个文件待合并` : ""}`
+                title: tr("swarm.gateBadgeTitle", {
+                  kind: GATE_LABELS[gate?.kind ?? ""] || gate?.kind,
+                  ms: gate?.durationMs ?? 0,
+                  pending: gate?.changedFiles ? tr("swarm.gatePendingFiles", { count: gate.changedFiles }) : ""
+                })
               },
-              "门禁通过"
+              tr("swarm.gatePassedBadge")
             ) : null
           ),
           h(
@@ -15051,15 +18637,15 @@ ${text}`,
             [
               displayAdapterName(member.adapterId),
               member.model || null,
-              member.reasoningEffort ? `推理:${localizeOption(EFFORT_LABELS, member.reasoningEffort, member.reasoningEffort)}` : null,
-              member.spawnedBy ? `由 @${member.spawnedBy} 分发` : null,
-              member.branch ? `工作树 ${member.branch}` : null
+              member.reasoningEffort ? tr("swarm.effortChip", { effort: localizeOption(EFFORT_LABELS, member.reasoningEffort, member.reasoningEffort) }) : null,
+              member.spawnedBy ? tr("swarm.dispatchedBy", { member: member.spawnedBy }) : null,
+              member.branch ? tr("swarm.worktreeChip", { branch: member.branch }) : null
             ].filter(Boolean).join(" · ")
           ),
           member.worktreePath ? h(
             "div",
             { className: "am-row-hint", title: member.worktreePath },
-            `Worktree 状态：${member.branch || "(detached)"} · ${member.worktreePath}`
+            tr("swarm.worktreeStatusTitle", { branch: member.branch || "(detached)", path: member.worktreePath })
           ) : null
         )
       ),
@@ -15074,7 +18660,7 @@ ${text}`,
           {
             className: "am-select am-version-select",
             style: { maxWidth: "132px", height: "24px" },
-            title: "切换会话版本（历史版本只读回看）",
+            title: tr("swarm.versionSwitchTitleShort"),
             value: String(viewedVersion),
             onChange: /* @__PURE__ */ __name((e) => onSelectVersion(member.name, Number(e.target.value)), "onChange")
           },
@@ -15082,7 +18668,7 @@ ${text}`,
             (entry) => h(
               "option",
               { key: entry.version, value: String(entry.version) },
-              `v${entry.version}${entry.version === activeVersion ? " · 当前" : " · 只读"}`
+              `v${entry.version}${entry.version === activeVersion ? tr("swarm.versionCurrentSuffix") : tr("swarm.versionReadOnlySuffix")}`
             )
           )
         ) : null,
@@ -15093,10 +18679,10 @@ ${text}`,
             className: paused ? "am-btn tiny primary" : "am-btn tiny",
             "data-role": paused ? "resume" : "pause",
             disabled: Boolean(pending),
-            title: paused ? "恢复为待命，并按挂起游标续推未送达的留言" : "取消该成员正在运行的 ACP 回合并暂停，暂停期间不再被唤醒",
+            title: paused ? tr("swarm.resumeTitle") : tr("swarm.pauseTitle"),
             onClick: /* @__PURE__ */ __name(() => paused ? onResume?.(member.name) : onPause?.(member.name), "onClick")
           },
-          paused ? "继续" : "暂停"
+          paused ? tr("swarm.continue") : tr("swarm.pause")
         ) : null,
         canSpawnChild(props) ? h(
           "button",
@@ -15105,10 +18691,10 @@ ${text}`,
             className: "am-btn tiny",
             "data-role": "add-child",
             disabled: Boolean(pending),
-            title: `以 @${member.name} 为上级新增一个子节点（depth ${Number(member.depth) + 1}）`,
+            title: tr("swarm.addChildTitle", { member: member.name, depth: Number(member.depth) + 1 }),
             onClick: /* @__PURE__ */ __name(() => onAddChild?.(member.name), "onClick")
           },
-          "+ 子节点"
+          tr("swarm.addChild")
         ) : null,
         h(
           "button",
@@ -15117,7 +18703,7 @@ ${text}`,
             className: "am-btn tiny",
             onClick: /* @__PURE__ */ __name(() => onInspect(member.name, "activity"), "onClick")
           },
-          "实时过程"
+          tr("swarm.liveActivity")
         ),
         h(
           "button",
@@ -15126,7 +18712,7 @@ ${text}`,
             className: "am-btn tiny",
             onClick: /* @__PURE__ */ __name(() => onOpenBoard(member.name), "onClick")
           },
-          "看板"
+          tr("swarm.board")
         ),
         recovering ? h(
           "button",
@@ -15135,10 +18721,10 @@ ${text}`,
             className: "am-btn tiny primary",
             "data-action": "resume-cold-member",
             disabled: Boolean(pending || memberStartup(s, swarmId, member.name) || detail.memberPhases?.[member.name] === "starting"),
-            title: health && health.state !== "ok" ? health.message || "工作树异常，继续会被拒绝并给出诊断" : "为该成员创建新 ACP 会话并衔接留言板游标",
+            title: health && health.state !== "ok" ? health.message || tr("swarm.worktreeBrokenContinueTitle") : tr("swarm.continueTitle"),
             onClick: /* @__PURE__ */ __name(() => onResume?.(member.name), "onClick")
           },
-          "继续"
+          tr("swarm.continue")
         ) : null,
         showGreenGate ? h(
           "button",
@@ -15147,10 +18733,10 @@ ${text}`,
             className: "am-btn tiny primary",
             "data-role": "diff-merge",
             disabled: Boolean(pending),
-            title: "查看工作树 Diff 并做一次保守的合并预检（dry-run，不真正合并）",
+            title: tr("swarm.diffMergeTitle"),
             onClick: /* @__PURE__ */ __name(() => onDiffMerge?.(member), "onClick")
           },
-          "Diff & 合并"
+          tr("swarm.diffMerge")
         ) : null,
         member.branch && member.sessionId ? h(
           "button",
@@ -15168,8 +18754,8 @@ ${text}`,
             type: "button",
             className: "am-btn tiny",
             disabled: Boolean(pending),
-            title: "开启新上下文会话（保留工作树与改动，旧会话存档可回看）",
-            onClick: /* @__PURE__ */ __name(() => void run("切换新会话", async () => {
+            title: tr("swarm.rolloverTitle"),
+            onClick: /* @__PURE__ */ __name(() => void run(tr("swarm.rolloverSession"), async () => {
               await s?.swarmAction(
                 swarmId,
                 `/members/${encodeURIComponent(member.name)}/rollover`,
@@ -15178,7 +18764,7 @@ ${text}`,
               await s?.refreshSwarms();
             }), "onClick")
           },
-          "新会话"
+          tr("swarm.newSession")
         ) : null,
         !compact && member.role !== "coordinator" && member.state !== "killed" && member.state !== "proposed" ? h(
           "button",
@@ -15186,8 +18772,8 @@ ${text}`,
             type: "button",
             className: "am-btn tiny danger",
             disabled: Boolean(pending),
-            title: "停止该成员及其分发的子 Agent（保留工作树）",
-            onClick: /* @__PURE__ */ __name(() => void run("移除成员", async () => {
+            title: tr("swarm.stopMemberTitle"),
+            onClick: /* @__PURE__ */ __name(() => void run(tr("swarm.removeMember"), async () => {
               await s?.swarmAction(
                 swarmId,
                 `/members/${encodeURIComponent(member.name)}/retire`,
@@ -15196,7 +18782,7 @@ ${text}`,
               await s?.refreshSwarms();
             }), "onClick")
           },
-          "移除"
+          tr("swarm.remove")
         ) : null
       )
     );
@@ -15207,7 +18793,7 @@ ${text}`,
   function SwarmMembersTab(props) {
     const {
       s,
-      swarm,
+      swarm: swarm3,
       detail,
       orderedMembers,
       inspectedMember,
@@ -15262,7 +18848,7 @@ ${text}`,
       h(
         "div",
         { className: "am-head-row" },
-        h("span", { className: "am-notice" }, `共 ${orderedMembers.length} 个成员（含分发的子 Agent）`),
+        h("span", { className: "am-notice" }, tr("swarm.memberTotal", { count: orderedMembers.length })),
         h(
           "button",
           {
@@ -15270,7 +18856,7 @@ ${text}`,
             className: "am-btn tiny primary",
             onClick: /* @__PURE__ */ __name(() => setAddOpen((v) => !v), "onClick")
           },
-          addOpen ? "收起表单" : "＋ 派发新成员"
+          addOpen ? tr("swarm.collapseForm") : tr("swarm.dispatchNewMember")
         )
       ),
       proposedMembers.length + parkedMembers.length > 0 ? h(
@@ -15282,7 +18868,7 @@ ${text}`,
           h(
             "span",
             { className: "am-topo-label" },
-            `待审提案 ${proposedMembers.length} · 已停驻 ${parkedMembers.length}`
+            tr("swarm.proposedParkedSummary", { proposed: proposedMembers.length, parked: parkedMembers.length })
           ),
           h(
             "div",
@@ -15295,7 +18881,7 @@ ${text}`,
                 disabled: Boolean(pending),
                 onClick: /* @__PURE__ */ __name(() => proposals.approve(void 0, "start"), "onClick")
               },
-              "批准并启动"
+              tr("swarm.approveAndStart")
             ) : null,
             proposedMembers.length > 0 ? h(
               "button",
@@ -15305,7 +18891,7 @@ ${text}`,
                 disabled: Boolean(pending),
                 onClick: /* @__PURE__ */ __name(() => proposals.approve(void 0, "waiting"), "onClick")
               },
-              "仅创建停驻"
+              tr("swarm.createParkedOnly")
             ) : null,
             proposedMembers.length > 0 ? h(
               "button",
@@ -15315,7 +18901,7 @@ ${text}`,
                 disabled: Boolean(pending),
                 onClick: /* @__PURE__ */ __name(() => proposals.discard(void 0), "onClick")
               },
-              "驳回并反馈"
+              tr("swarm.rejectWithFeedback")
             ) : null
           )
         ),
@@ -15339,7 +18925,7 @@ ${text}`,
               { className: "am-row-title" },
               `@${member.name}`,
               h(StatusPill, { status: "waiting" }),
-              h("span", { className: "am-dim" }, "已批准 · 停驻中（无会话）")
+              h("span", { className: "am-dim" }, tr("swarm.approvedParked"))
             ),
             h("div", { className: "am-proposal-brief" }, member.brief || ""),
             h(
@@ -15353,7 +18939,7 @@ ${text}`,
                   disabled: Boolean(pending),
                   onClick: /* @__PURE__ */ __name(() => proposals.startParked(member.name), "onClick")
                 },
-                "启动"
+                tr("swarm.start")
               ),
               h(
                 "button",
@@ -15363,7 +18949,7 @@ ${text}`,
                   disabled: Boolean(pending),
                   onClick: /* @__PURE__ */ __name(() => proposals.discard([member.name]), "onClick")
                 },
-                "驳回"
+                tr("swarm.reject")
               )
             )
           )
@@ -15398,18 +18984,18 @@ ${text}`,
           h(
             "label",
             { className: "am-field" },
-            "成员名（可选）",
+            tr("swarm.memberNameOptional"),
             h("input", {
               className: "am-input",
               value: newName,
-              placeholder: "如 frontend / reviewer",
+              placeholder: tr("swarm.memberNamePlaceholder"),
               onChange: /* @__PURE__ */ __name((e) => setNewName(e.target.value), "onChange")
             })
           ),
           h(
             "label",
             { className: "am-field" },
-            "模型",
+            tr("chat.model"),
             addCaps.models && addCaps.models.options.length > 0 ? h(
               "select",
               {
@@ -15417,19 +19003,19 @@ ${text}`,
                 value: newModel,
                 onChange: /* @__PURE__ */ __name((e) => setNewModel(e.target.value), "onChange")
               },
-              h("option", { value: "" }, "跟随默认模型"),
+              h("option", { value: "" }, tr("swarm.followDefaultModel")),
               ...renderSelectOptions(addCaps.models.options)
             ) : h("input", {
               className: "am-input",
               value: newModel,
-              placeholder: "留空用默认",
+              placeholder: tr("swarm.leaveEmptyDefault"),
               onChange: /* @__PURE__ */ __name((e) => setNewModel(e.target.value), "onChange")
             })
           ),
           h(
             "label",
             { className: "am-field" },
-            "推理强度",
+            tr("swarm.reasoningEffort"),
             addCaps.efforts && addCaps.efforts.options.length > 0 ? h(
               "select",
               {
@@ -15437,7 +19023,7 @@ ${text}`,
                 value: newEffort,
                 onChange: /* @__PURE__ */ __name((e) => setNewEffort(e.target.value), "onChange")
               },
-              h("option", { value: "" }, "跟随默认"),
+              h("option", { value: "" }, tr("swarm.followDefault")),
               ...addCaps.efforts.options.map(
                 (o) => h("option", { key: o.id, value: o.id }, localizeOption(EFFORT_LABELS, o.id, o.label))
               )
@@ -15445,13 +19031,13 @@ ${text}`,
               className: "am-input",
               value: newEffort,
               disabled: true,
-              placeholder: "该 CLI 未提供"
+              placeholder: tr("swarm.cliNotProvided")
             })
           ),
           h(
             "label",
             { className: "am-field" },
-            "权限",
+            tr("swarm.permission"),
             h(
               "select",
               {
@@ -15459,14 +19045,14 @@ ${text}`,
                 value: newPerm,
                 onChange: /* @__PURE__ */ __name((e) => setNewPerm(e.target.value), "onChange")
               },
-              h("option", { value: "workspace_full" }, "完全访问权限"),
-              h("option", { value: "read_only" }, "仅只读")
+              h("option", { value: "workspace_full" }, tr("common.modeFullAccess")),
+              h("option", { value: "read_only" }, tr("common.policyReadOnlyShort"))
             )
           ),
           h(
             "label",
             { className: "am-field" },
-            "工作区",
+            tr("swarm.workspace"),
             h(
               "select",
               {
@@ -15474,28 +19060,28 @@ ${text}`,
                 value: newWs,
                 onChange: /* @__PURE__ */ __name((e) => setNewWs(e.target.value), "onChange")
               },
-              h("option", { value: "worktree" }, "独立工作树"),
-              h("option", { value: "inherit" }, "当前目录")
+              h("option", { value: "worktree" }, tr("chat.wsIsolatedTitle")),
+              h("option", { value: "inherit" }, tr("chat.wsInheritTitle"))
             )
           ),
           h(
             "label",
             { className: "am-field" },
-            "上级节点",
+            tr("swarm.parentNode"),
             h(
               "select",
               {
                 className: "am-select",
                 "data-role": "spawn-parent",
                 value: effectiveParent,
-                title: "新成员挂在该节点下（depth < 2 才能继续分发子节点）",
+                title: tr("swarm.parentNodeTitle"),
                 onChange: /* @__PURE__ */ __name((e) => setNewParent?.(e.target.value), "onChange")
               },
               ...parentCandidates.some((member) => member.name === "coordinator") ? [
                 h(
                   "option",
                   { key: "coordinator", value: "coordinator" },
-                  "@coordinator · 协调者"
+                  tr("swarm.coordinatorOption")
                 )
               ] : [],
               ...parentCandidates.filter((member) => member.name !== "coordinator").map(
@@ -15511,12 +19097,12 @@ ${text}`,
         h(
           "label",
           { className: "am-field" },
-          "任务说明",
+          tr("swarm.taskDescription"),
           h("textarea", {
             className: "am-input am-swarm-goal",
             rows: 2,
             value: newBrief,
-            placeholder: "交代该成员负责的具体任务与完成标准…",
+            placeholder: tr("swarm.taskDescriptionPlaceholder"),
             onChange: /* @__PURE__ */ __name((e) => setNewBrief(e.target.value), "onChange")
           })
         ),
@@ -15529,10 +19115,10 @@ ${text}`,
               type: "button",
               className: "am-btn tiny primary",
               disabled: Boolean(pending) || !effectiveAddAdapterId || !newBrief.trim(),
-              title: proposals.autonomyMode === "autonomous" ? "立即创建会话并开工" : "受控自主度下只落成待审灰卡，不创建会话或工作树",
+              title: proposals.autonomyMode === "autonomous" ? tr("swarm.dispatchNowHint") : tr("swarm.dispatchSupervisedHint"),
               onClick: /* @__PURE__ */ __name(() => void spawnNewMember(), "onClick")
             },
-            pending === "派发成员" ? "派发中…" : proposals.autonomyMode === "autonomous" ? "立即派发" : "提交草案"
+            pending === tr("swarm.dispatchMember") ? tr("swarm.dispatching") : proposals.autonomyMode === "autonomous" ? tr("swarm.dispatchNow") : tr("swarm.submitDraft")
           )
         )
       ) : null,
@@ -15540,7 +19126,7 @@ ${text}`,
         (member) => h(SwarmMemberCard, {
           key: member.name,
           s,
-          swarmId: swarm.id,
+          swarmId: swarm3.id,
           member,
           detail,
           compact: false,
@@ -15548,7 +19134,7 @@ ${text}`,
           selected: inspectedMember?.name === member.name,
           pending,
           coldResumeEnabled,
-          selectedVersion: s.selectedMemberVersion(swarm.id, member.name),
+          selectedVersion: s.selectedMemberVersion(swarm3.id, member.name),
           run,
           onInspect: inspectMember,
           onOpenBoard: openMemberBoard,
@@ -15566,11 +19152,11 @@ ${text}`,
         h(
           "div",
           { className: "am-head-row" },
-          h("span", { className: "am-notice" }, `@${diffState.member} 工作树 Diff`),
+          h("span", { className: "am-notice" }, tr("swarm.worktreeDiffTitle", { member: diffState.member })),
           h(
             "button",
             { type: "button", className: "am-btn tiny", onClick: /* @__PURE__ */ __name(() => setDiffState({ member: "", text: "" }), "onClick") },
-            "收起"
+            tr("common.collapse")
           )
         ),
         h("pre", { className: "am-diff-box" }, diffState.text)
@@ -15600,8 +19186,8 @@ ${text}`,
     minWidth: "0"
   };
   var NAME_STYLE = {
-    fontFamily: "ui-monospace,SFMono-Regular,Consolas,monospace",
-    fontSize: "12px",
+    fontFamily: "var(--am-font-code)",
+    fontSize: "var(--am-text-sm)",
     flex: "0 1 auto",
     maxWidth: "46%",
     minWidth: "0",
@@ -15610,7 +19196,7 @@ ${text}`,
     whiteSpace: "nowrap"
   };
   var DESC_STYLE = {
-    fontSize: "11px",
+    fontSize: "var(--am-text-xs)",
     color: "var(--dsw-alias-label-tertiary,#6b7280)",
     overflow: "hidden",
     textOverflow: "ellipsis",
@@ -15619,9 +19205,23 @@ ${text}`,
     minWidth: "0"
   };
   var CATEGORY_DEFS = [
-    { id: "project", label: "项目 Skill", hint: ".agents/skills", empty: "当前项目目录下暂无项目级 Skill" },
-    { id: "global", label: "全局共享 Skill", hint: "~/.agents/skills", empty: "暂无全局共享 Skill" },
-    { id: "native", label: "CLI 原生与插件", hint: "内置命令与自带扩展", empty: "该 CLI 暂无原生命令或自带扩展" }
+    { id: "project", get label() {
+      return tr("skills.groupProject");
+    }, hint: ".agents/skills", get empty() {
+      return tr("skills.groupProjectEmpty");
+    } },
+    { id: "global", get label() {
+      return tr("skills.groupGlobal");
+    }, hint: "~/.agents/skills", get empty() {
+      return tr("skills.groupGlobalEmpty");
+    } },
+    { id: "native", get label() {
+      return tr("skills.groupNative");
+    }, get hint() {
+      return tr("skills.groupNativeHint");
+    }, get empty() {
+      return tr("skills.groupNativeEmpty");
+    } }
   ];
   function classifySkillCategory(skill) {
     if (skill.originScope === "project") return "project";
@@ -15629,14 +19229,14 @@ ${text}`,
     return "native";
   }
   __name(classifySkillCategory, "classifySkillCategory");
-  function groupCatalogSkills(skills, query = "") {
+  function groupCatalogSkills(skills3, query = "") {
     const needle = String(query || "").trim().toLowerCase();
     const buckets = {
       project: [],
       global: [],
       native: []
     };
-    for (const skill of skills) {
+    for (const skill of skills3) {
       if (needle) {
         const hay = `${skill.displayName} ${skill.rawName} ${skill.description || ""}`.toLowerCase();
         if (!hay.includes(needle)) continue;
@@ -15665,8 +19265,8 @@ ${text}`,
     );
   }
   __name(renderSkillName, "renderSkillName");
-  function sortSkills(skills) {
-    return skills.slice().sort((a, b) => {
+  function sortSkills(skills3) {
+    return skills3.slice().sort((a, b) => {
       const rank = (CONFIDENCE_RANK2[a.confidence] ?? 9) - (CONFIDENCE_RANK2[b.confidence] ?? 9);
       if (rank !== 0) return rank;
       const scope = (a.originScope === "project" ? 0 : 1) - (b.originScope === "project" ? 0 : 1);
@@ -15677,10 +19277,10 @@ ${text}`,
   __name(sortSkills, "sortSkills");
   function memberCard(member, cwd, onAlign) {
     const entry = readSkillCatalog(member.adapterId, cwd);
-    const skills = sortSkills(Array.isArray(entry?.skills) ? entry.skills : []);
+    const skills3 = sortSkills(Array.isArray(entry?.skills) ? entry.skills : []);
     const counts = { confirmed: 0, expected: 0, "scan-only": 0 };
-    for (const skill of skills) counts[skill.confidence] = (counts[skill.confidence] || 0) + 1;
-    const summary = skills.length === 0 ? "暂无条目" : `已确认 ${counts.confirmed} · 预计 ${counts.expected} · 仅目录 ${counts["scan-only"]}`;
+    for (const skill of skills3) counts[skill.confidence] = (counts[skill.confidence] || 0) + 1;
+    const summary = skills3.length === 0 ? tr("skills.noEntries") : tr("skills.confidenceCounts", { confirmed: counts.confirmed, expected: counts.expected, scanOnly: counts["scan-only"] });
     return h(
       "div",
       { key: member.memberId, style: CARD_STYLE },
@@ -15688,23 +19288,23 @@ ${text}`,
         "div",
         { style: { display: "flex", alignItems: "center", gap: "6px" } },
         h(AgentFace, { adapterId: member.adapterId, size: 16 }),
-        h("strong", { style: { fontSize: "12px" } }, `@${member.name}`),
-        h("span", { className: "am-notice", style: { fontSize: "11px" } }, displayAdapterName(member.adapterId)),
+        h("strong", { style: { fontSize: "var(--am-text-sm)" } }, `@${member.name}`),
+        h("span", { className: "am-notice", style: { fontSize: "var(--am-text-xs)" } }, displayAdapterName(member.adapterId)),
         h(
           "button",
           {
             type: "button",
             className: "am-btn tiny",
             style: { marginLeft: "auto" },
-            title: "重新扫描该 Agent 在当前目录能看到的 Skill",
+            title: tr("skills.rescanTitle"),
             onClick: /* @__PURE__ */ __name(() => void refreshSkillCatalog(member.adapterId, cwd), "onClick")
           },
-          "刷新"
+          tr("common.refresh")
         )
       ),
-      h("div", { className: "am-notice", style: { fontSize: "11px" } }, `${summary} · ${shorten(cwd || "（无工作目录）", 64)}`),
+      h("div", { className: "am-notice", style: { fontSize: "var(--am-text-xs)" } }, `${summary} · ${shorten(cwd || tr("skills.noWorkDir"), 64)}`),
       skillCatalogStatusNode(member.adapterId, cwd),
-      skills.map(
+      skills3.map(
         (skill) => h(
           "div",
           { key: `${member.memberId}:${skill.rawName}`, style: ROW_STYLE },
@@ -15717,10 +19317,10 @@ ${text}`,
             {
               type: "button",
               className: "am-btn tiny",
-              title: `把一条对齐留言预填到看板输入框：${skillInvokeText(skill.rawName)}`,
+              title: tr("skills.alignTitle", { command: skillInvokeText(skill.rawName) }),
               onClick: /* @__PURE__ */ __name(() => onAlign(member, skill), "onClick")
             },
-            "对齐"
+            tr("skills.align")
           )
         )
       )
@@ -15744,7 +19344,7 @@ ${text}`,
       h(
         "div",
         { className: "am-head-row" },
-        h("span", { className: "am-notice" }, "每个 Agent 自己通告的可用 Skill；「对齐」只预填留言，不直接发送"),
+        h("span", { className: "am-notice" }, tr("skills.boardIntro")),
         h(
           "button",
           {
@@ -15757,10 +19357,10 @@ ${text}`,
               }
             }, "onClick")
           },
-          "全部刷新"
+          tr("skills.refreshAll")
         )
       ),
-      members.length === 0 ? h("span", { className: "am-notice" }, "协同里还没有成员。") : members.map((member) => memberCard(member, cwdFor(member), onAlign))
+      members.length === 0 ? h("span", { className: "am-notice" }, tr("skills.noMembers")) : members.map((member) => memberCard(member, cwdFor(member), onAlign))
     );
   }
   __name(SkillBoardTab, "SkillBoardTab");
@@ -15798,7 +19398,7 @@ ${text}`,
     }
     for (const view of sessions) add(view.session?.cwd);
     for (const entry of swarms) add(entry.swarm?.projectId);
-    add(defaultCwd, "默认工作目录");
+    add(defaultCwd, tr("skills.defaultWorkDir"));
     return options;
   }
   __name(collectKnownProjects, "collectKnownProjects");
@@ -15883,12 +19483,12 @@ ${text}`,
     const trimmedQuery = searchQuery.trim();
     const visibleGroups = selectedCategory === "all" ? filteredGroups.filter((group) => group.skills.length > 0) : filteredGroups.filter((group) => group.id === selectedCategory);
     const totalFiltered = visibleGroups.reduce((sum, group) => sum + group.skills.length, 0);
-    const confidenceSummary = allSkills.length === 0 ? "暂无条目" : uniformConfidence ? `共 ${allSkills.length} 项` : `共 ${allSkills.length} 项（已确认 ${confidenceCounts.confirmed} · 预计 ${confidenceCounts.expected} · 仅目录 ${confidenceCounts["scan-only"]}）`;
+    const confidenceSummary = allSkills.length === 0 ? tr("skills.noEntries") : uniformConfidence ? tr("skills.totalCount", { count: allSkills.length }) : tr("skills.totalWithConfidence", { count: allSkills.length, confirmed: confidenceCounts.confirmed, expected: confidenceCounts.expected, scanOnly: confidenceCounts["scan-only"] });
     const categoryTabs = [
-      { id: "all", label: "全部", count: allSkills.length },
-      { id: "project", label: "项目", count: countsByCategory.project },
-      { id: "global", label: "全局共享", count: countsByCategory.global },
-      { id: "native", label: "CLI 原生与插件", count: countsByCategory.native }
+      { id: "all", label: tr("swarm.filterAll"), count: allSkills.length },
+      { id: "project", label: tr("skills.scopeProject"), count: countsByCategory.project },
+      { id: "global", label: tr("skills.filterGlobal"), count: countsByCategory.global },
+      { id: "native", label: tr("skills.groupNative"), count: countsByCategory.native }
     ];
     return h(
       "div",
@@ -15899,8 +19499,8 @@ ${text}`,
         h(
           "div",
           null,
-          h("h3", { className: "am-h2" }, "按项目查看各 Agent 可用 Skill"),
-          h("p", { className: "am-sub" }, "选择项目目录与单个 Agent，按项目 / 全局共享 / CLI 原生来源分类查看（只读零推理）。")
+          h("h3", { className: "am-h2" }, tr("skills.catalogTitle")),
+          h("p", { className: "am-sub" }, tr("skills.catalogIntro"))
         ),
         h(
           "div",
@@ -15914,7 +19514,7 @@ ${text}`,
               disabled: !activeCwd || !activeAdapter,
               onClick: refreshActive
             },
-            "刷新当前"
+            tr("skills.refreshCurrent")
           ),
           h(
             "button",
@@ -15924,7 +19524,7 @@ ${text}`,
               disabled: !activeCwd || readyAdapters.length === 0,
               onClick: refreshAll
             },
-            "全部刷新"
+            tr("skills.refreshAll")
           )
         )
       ),
@@ -15944,7 +19544,7 @@ ${text}`,
               }
             }, "onChange")
           },
-          !projects.some((p) => p.path === activeCwd) && activeCwd ? h("option", { value: "" }, `自定义 · ${shorten(activeCwd, 56)}`) : null,
+          !projects.some((p) => p.path === activeCwd) && activeCwd ? h("option", { value: "" }, tr("skills.customCwd", { path: shorten(activeCwd, 56) })) : null,
           ...projects.map(
             (project) => h("option", { key: project.path, value: project.path }, project.label)
           )
@@ -15953,7 +19553,7 @@ ${text}`,
           className: "am-input",
           "data-role": "skill-project-input",
           value: customPath,
-          placeholder: activeCwd ? "或输入其他项目路径…" : "输入项目目录路径查看可用 Skill…",
+          placeholder: activeCwd ? tr("skills.otherPathPlaceholder") : tr("skills.pathPlaceholder"),
           onChange: /* @__PURE__ */ __name((event) => setCustomPath(event.target.value), "onChange"),
           onKeyDown: /* @__PURE__ */ __name((event) => {
             if (event.key === "Enter") {
@@ -15971,10 +19571,10 @@ ${text}`,
             disabled: !customPath.trim(),
             onClick: applyCustomPath
           },
-          "切换项目"
+          tr("skills.switchProject")
         )
       ),
-      !activeCwd ? h("div", { className: "am-empty-card" }, "请先选择一个项目目录或填写工作区路径。") : !activeAdapter ? h("div", { className: "am-empty-card" }, "当前没有已发现且启用的 Agent CLI。") : h(
+      !activeCwd ? h("div", { className: "am-empty-card" }, tr("skills.pickProjectFirst")) : !activeAdapter ? h("div", { className: "am-empty-card" }, tr("skills.noEnabledAgents")) : h(
         React.Fragment,
         null,
         h(
@@ -15982,7 +19582,7 @@ ${text}`,
           { className: "am-skill-agent-tabs", "data-role": "skill-agent-tabs" },
           ...readyAdapters.map((adapter) => {
             const tabEntry = readSkillCatalog(adapter.id, activeCwd);
-            const countLabel = !tabEntry || tabEntry.updatedAt === null ? "未采" : String(Array.isArray(tabEntry.skills) ? tabEntry.skills.length : 0);
+            const countLabel = !tabEntry || tabEntry.updatedAt === null ? tr("skills.notCollectedShort") : String(Array.isArray(tabEntry.skills) ? tabEntry.skills.length : 0);
             return h(
               "button",
               {
@@ -16014,7 +19614,7 @@ ${text}`,
               "div",
               { className: "am-skill-panel-id" },
               h(AgentFace, { adapterId: activeAdapter.id, size: 18 }),
-              h("strong", { style: { fontSize: "13px" } }, displayAdapterName(activeAdapter.id, activeAdapter.title)),
+              h("strong", { style: { fontSize: "var(--am-text-md)" } }, displayAdapterName(activeAdapter.id, activeAdapter.title)),
               uniformConfidence ? h(
                 "span",
                 { style: skillTagStyle(uniformConfidence) },
@@ -16022,7 +19622,7 @@ ${text}`,
               ) : null,
               h(
                 "span",
-                { className: "am-notice", style: { fontSize: "12px" } },
+                { className: "am-notice", style: { fontSize: "var(--am-text-sm)" } },
                 `${confidenceSummary} · ${shorten(activeCwd, 56)}`
               )
             ),
@@ -16033,7 +19633,7 @@ ${text}`,
                 className: "am-input am-skill-search",
                 "data-role": "skill-search-input",
                 value: searchQuery,
-                placeholder: "搜索 Skill 名称或说明…",
+                placeholder: tr("skills.searchPlaceholder"),
                 onChange: /* @__PURE__ */ __name((event) => setSearchQuery(event.target.value), "onChange")
               }),
               trimmedQuery ? h(
@@ -16044,7 +19644,7 @@ ${text}`,
                   "data-action": "clear-skill-search",
                   onClick: /* @__PURE__ */ __name(() => setSearchQuery(""), "onClick")
                 },
-                "清空"
+                tr("skills.clear")
               ) : null
             )
           ),
@@ -16068,11 +19668,11 @@ ${text}`,
             )
           ),
           skillCatalogStatusNode(activeAdapter.id, activeCwd),
-          selectedCategory === "all" && !trimmedQuery && countsByCategory.project === 0 && allSkills.length > 0 ? h("div", { className: "am-notice", style: { fontSize: "12px" } }, "当前项目 .agents/skills 暂无专属 Skill") : null,
+          selectedCategory === "all" && !trimmedQuery && countsByCategory.project === 0 && allSkills.length > 0 ? h("div", { className: "am-notice", style: { fontSize: "var(--am-text-sm)" } }, tr("skills.noProjectSkills")) : null,
           totalFiltered === 0 ? allSkills.length > 0 ? h(
             "div",
             { className: "am-empty-card" },
-            trimmedQuery ? `没有匹配「${trimmedQuery}」的 Skill。` : CATEGORY_DEFS.find((def) => def.id === selectedCategory)?.empty || "暂无条目。"
+            trimmedQuery ? tr("skills.noMatch", { query: trimmedQuery }) : CATEGORY_DEFS.find((def) => def.id === selectedCategory)?.empty || tr("skills.noEntriesDot")
           ) : null : selectedCategory === "all" ? h(
             "div",
             { className: "am-skill-groups" },
@@ -16083,7 +19683,7 @@ ${text}`,
                 h(
                   "div",
                   { className: "am-skill-group-head" },
-                  h("span", { className: "am-skill-group-title" }, `${group.label}（${group.skills.length}）`),
+                  h("span", { className: "am-skill-group-title" }, tr("skills.groupCount", { label: group.label, count: group.skills.length })),
                   h("span", { className: "am-skill-group-hint" }, group.hint)
                 ),
                 h(
@@ -16108,19 +19708,6 @@ ${text}`,
   }
   __name(ProjectSkillCatalogSection, "ProjectSkillCatalogSection");
 
-  // packages/dsh-plugin-agent-mesh/ui/src/i18n.ts
-  var NS = "agentMesh";
-  var zh = {
-    nav: "Agent Mesh",
-    panel: "Agent 协同",
-    newSession: "新建会话"
-  };
-  var en = {
-    nav: "Agent Mesh",
-    panel: "Agent Mesh",
-    newSession: "New Session"
-  };
-
   // packages/dsh-plugin-agent-mesh/ui/src/pages.ts
   function AgentMeshSettingsPage() {
     useMeshStore();
@@ -16132,26 +19719,26 @@ ${text}`,
         "div",
         null,
         h("h2", { className: "am-h1" }, "Agent Mesh"),
-        h("p", { className: "am-sub" }, "管理本机已安装的官方 Agent CLI、默认配置与 Skill 同步。")
+        h("p", { className: "am-sub" }, tr("settings.pageSubtitle"))
       ),
-      h(ErrorRow),
+      h(ToastStack),
       h(
         "div",
         { className: "am-tabs" },
         h(
           "button",
           { type: "button", className: "am-tab", "data-active": String(tab === "config"), onClick: /* @__PURE__ */ __name(() => setTab("config"), "onClick") },
-          "智能体"
+          tr("settings.tabAgents")
         ),
         h(
           "button",
           { type: "button", className: "am-tab", "data-active": String(tab === "defaults"), onClick: /* @__PURE__ */ __name(() => setTab("defaults"), "onClick") },
-          "全局默认"
+          tr("settings.tabDefaults")
         ),
         h(
           "button",
           { type: "button", className: "am-tab", "data-active": String(tab === "skills"), onClick: /* @__PURE__ */ __name(() => setTab("skills"), "onClick") },
-          "技能与同步"
+          tr("settings.tabSkills")
         )
       ),
       tab === "config" ? h(AgentRoster, {}) : null,
@@ -16176,11 +19763,11 @@ ${text}`,
           h(
             "div",
             null,
-            h("h2", { className: "am-h1" }, "Agent 协同"),
-            h("p", { className: "am-sub" }, "连接档案、默认模型与运行中的会话。")
+            h("h2", { className: "am-h1" }, tr("host.panel")),
+            h("p", { className: "am-sub" }, tr("settings.boardSubtitle"))
           )
         ),
-        h(ErrorRow),
+        h(ToastStack),
         s.pendingApprovals.length > 0 ? h(ApprovalQueueRows, { approvals: s.pendingApprovals }) : null,
         h(
           "div",
@@ -16188,29 +19775,29 @@ ${text}`,
           h(
             "button",
             { type: "button", className: "am-tab", "data-active": String(tab === "agents"), onClick: /* @__PURE__ */ __name(() => setTab("agents"), "onClick") },
-            "智能体"
+            tr("settings.tabAgents")
           ),
           h(
             "button",
             { type: "button", className: "am-tab", "data-active": String(tab === "sessions"), onClick: /* @__PURE__ */ __name(() => setTab("sessions"), "onClick") },
-            `活跃会话 (${activeSessions.length})`,
-            s.startup?.active ? ` · 启动 ${s.startup.active}` : null,
-            s.startup?.waiting?.length ? ` · 排队 ${s.startup.waiting.length + s.startup.omitted}` : null
+            tr("settings.tabActiveSessions", { count: activeSessions.length }),
+            s.startup?.active ? tr("settings.tabStartingSuffix", { count: s.startup.active }) : null,
+            s.startup?.waiting?.length ? tr("settings.tabQueuedSuffix", { count: s.startup.waiting.length + s.startup.omitted }) : null
           ),
           h(
             "button",
             { type: "button", className: "am-tab", "data-active": String(tab === "swarm"), onClick: /* @__PURE__ */ __name(() => setTab("swarm"), "onClick") },
-            `协同${s.swarms.length > 0 ? ` (${s.swarms.length})` : ""}`
+            tr("settings.tabSwarm", { suffix: s.swarms.length > 0 ? ` (${s.swarms.length})` : "" })
           ),
           h(
             "button",
             { type: "button", className: "am-tab", "data-active": String(tab === "defaults"), onClick: /* @__PURE__ */ __name(() => setTab("defaults"), "onClick") },
-            "全局默认"
+            tr("settings.tabDefaults")
           ),
           h(
             "button",
             { type: "button", className: "am-tab", "data-active": String(tab === "skills"), onClick: /* @__PURE__ */ __name(() => setTab("skills"), "onClick") },
-            "技能与同步"
+            tr("settings.tabSkills")
           )
         ),
         tab === "agents" ? h(AgentRoster, {}) : null,
@@ -16229,8 +19816,12 @@ ${text}`,
     setAppCtx(ctx);
     const t = ctx.locale.bind(NS);
     ctx.effect(
-      () => ctx.locale.register(NS, { zh, en }),
+      () => ctx.locale.register(NS, hostDictionaries()),
       "agent-mesh: locale dictionaries"
+    );
+    ctx.effect(
+      () => typeof ctx.locale.subscribe === "function" ? ctx.locale.subscribe(() => store.scheduleNotify()) : void 0,
+      "agent-mesh: re-render on language switch"
     );
     ctx.effect(() => {
       if (typeof document === "undefined") return void 0;
@@ -16409,7 +20000,7 @@ ${text}`,
             kind: RIGHT_TAB_ID,
             keepMounted: true,
             priority: "extension",
-            title: /* @__PURE__ */ __name(() => "协同看板", "title")
+            title: /* @__PURE__ */ __name(() => tr("swarm.boardTitle"), "title")
           }),
           "agent-mesh: right sidebar tab type"
         );
@@ -16455,8 +20046,8 @@ ${text}`,
         scope.effect?.(
           () => registerTab({
             id: "agent-mesh",
-            title: /* @__PURE__ */ __name(() => "协同看板", "title"),
-            description: /* @__PURE__ */ __name(() => "查看 Swarm 协作图、留言板与成员实时过程", "description"),
+            title: /* @__PURE__ */ __name(() => tr("swarm.boardTitle"), "title"),
+            description: /* @__PURE__ */ __name(() => tr("swarm.boardDescription"), "description"),
             icon: /* @__PURE__ */ __name((size) => h(AgentMeshNavIcon, { size }), "icon"),
             order: 35,
             single: true,
@@ -16478,6 +20069,7 @@ ${text}`,
   function buildTestables() {
     return {
       store,
+      i18n: { currentLang, dictionaries, hostDictionaries, normalizeLang, templateFor, tr },
       trimTranscriptMessages,
       buildHistoryFeed,
       commandInsertText,
@@ -16531,6 +20123,11 @@ ${text}`,
       memberSignals,
       directedEdges,
       AgentSwitch,
+      AgentLogo,
+      MARKS,
+      SendIcon,
+      StopIcon,
+      SendSpinnerIcon,
       ComposerAgentSwitch,
       WorktreeToggle,
       ModelConfigSwitch,
@@ -16553,6 +20150,7 @@ ${text}`,
       splitSystemWrappers,
       summarizeSystemWrapper,
       SwarmGraphTab,
+      SwarmBoardTab,
       SwarmObjectiveCard,
       SwarmMembersTab,
       SwarmRecoveredList,
@@ -16582,7 +20180,11 @@ ${text}`,
       openRightPane,
       searchProjectFiles,
       ActiveSessionsSection,
-      StartupActivity
+      StartupActivity,
+      ToastStack,
+      ConnectionIndicator,
+      AgentDiscoveryGuide,
+      MAX_TOASTS
     };
   }
   __name(buildTestables, "buildTestables");

@@ -263,6 +263,8 @@ export interface AmSerializedEditor {
 export interface AmProviderMark {
   d?: string;
   fill?: string;
+  /** The official artwork uses even-odd subpaths (the OpenAI blossom's cutouts). */
+  evenodd?: boolean;
   paths?: Array<{ d: string; fill: string }>;
   image?: string;
 }

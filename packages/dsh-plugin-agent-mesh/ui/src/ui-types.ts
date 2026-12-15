@@ -377,6 +377,10 @@ export interface AmHostListStore {
 export interface AmLocaleService {
   bind: (namespace: string) => (key: string) => string;
   register: (namespace: string, dictionaries: { zh: Record<string, string>; en: Record<string, string> }) => unknown;
+  /** DSH LocaleRuntime: current immutable snapshot; `active` is the selected language id. */
+  getLocale?: () => { active?: unknown } | null | undefined;
+  /** DSH LocaleRuntime: notified on a language switch or dictionary registration. */
+  subscribe?: (listener: () => void) => (() => void) | void;
   [key: string]: unknown;
 }
 
@@ -475,6 +479,7 @@ export interface AmTopoEdge {
   hops?: number;
   paused?: boolean;
   pauseReason?: string;
+  latest?: boolean;
 }
 
 
@@ -540,6 +545,30 @@ export interface AmServerEvent {
 /* ------------------------------------------------------------------ */
 /* Store contract                                                     */
 /* ------------------------------------------------------------------ */
+
+export type AmToastLevel = 'error' | 'warning' | 'info';
+
+/** One entry of the notice queue: a labelled, dismissible report of one operation's outcome. */
+export interface AmToast {
+  id: string;
+  /** Operation label, e.g. 「发送消息」; the dedupe key together with `message`, and the clear key. */
+  source: string;
+  message: string;
+  level: AmToastLevel;
+  /** Epoch ms of the latest occurrence. */
+  at: number;
+  /** Occurrences folded into this entry. */
+  count: number;
+  /** Runs the failed operation again; absent when a replay would be unsafe or meaningless. */
+  retry?: () => unknown;
+}
+
+export interface AmToastOptions {
+  level?: AmToastLevel;
+  retry?: () => unknown;
+  /** Lead text of a reported error; defaults to 「<source>失败」. */
+  fallback?: string;
+}
 
 export interface MeshStore {
   startup?: AmStateSnapshot['startup'];
@@ -612,7 +641,8 @@ export interface MeshStore {
   listeners: Set<() => void>;
   refCount: number;
   es: EventSource | null;
-  lastError: string;
+  /** Notice queue, oldest first, at most MAX_TOASTS entries. */
+  toasts: AmToast[];
   sseState: 'connecting' | 'open' | 'error';
   notifyTimer: ReturnType<typeof setTimeout> | null;
   notifyRaf: number | null;
@@ -621,13 +651,19 @@ export interface MeshStore {
   notify(): void;
   scheduleNotify(): void;
   prewarmAgent(adapterId: string, cwd?: string): void;
-  setError(text: string): void;
-  reportError(error: unknown, fallback: string): void;
+  /** Queues a notice for `source`; an empty text clears that source instead. */
+  showError(source: string, text: string, options?: AmToastOptions): void;
+  reportError(source: string, error: unknown, options?: AmToastOptions): void;
+  /** Like reportError, but keeps the raw server text (written for the user by the swarm API). */
+  reportServerError(source: string, error: unknown, options?: AmToastOptions): void;
+  /** Drops every notice of `source`: called when the same operation later succeeds. */
+  clearErrors(source: string): void;
+  dismissToast(id: string): void;
+  retryToast(id: string): Promise<void>;
   patchSession(sessionId: string | undefined, patch: Partial<ManagedAcpSession>): boolean;
   mergeSessionView(view: MeshSessionView): boolean;
   coordinatorDefault(dshSessionId?: string): string;
   lastUserPrompt(dshSessionId?: string): string;
-  reportServerError(error: unknown, fallback: string): void;
   subscribe(fn: () => void): () => void;
   retain(): void;
   release(): void;
@@ -638,6 +674,7 @@ export interface MeshStore {
   dismissNotice(pair: string, id: string): void;
   bumpStats(pair: string, patch: Partial<AmPairStats>): void;
   refreshState(): Promise<void>;
+  rediscoverAdapters(): Promise<void>;
   refreshSwarms(): Promise<void>;
   refreshInbox(): Promise<void>;
   startSwarm(input: AmSwarmStartInput): Promise<SwarmDetailView>;

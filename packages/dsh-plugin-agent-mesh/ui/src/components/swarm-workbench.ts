@@ -18,7 +18,8 @@ import {
 import { parseMentionedMembers, sortMembersTree } from './editor.js';
 import { extractCaps } from '../config.js';
 import { decideApproval, describeError, describeMerge, loadSessionDiff, mergeSession } from '../api.js';
-import { getSessionsService } from '../host.js';
+import { appCtx, getSessionsService } from '../host.js';
+import { SwarmArchive } from './swarm-archive.js';
 import {
   clearBindingAcpSession,
   closeAcpSessionSafe,
@@ -26,6 +27,7 @@ import {
   isDshSessionOpenable,
   openBoardPage,
   openDshSession,
+  resolveSessionCwd,
 } from '../actions.js';
 import { AgentFace, displayAdapterName } from '../marks.js';
 import { shorten, StatusPill } from './common.js';
@@ -48,6 +50,7 @@ import { SwarmStartForm } from './board.js';
 import { SwarmRecoveredList } from './swarm-recovered.js';
 import { buildHistoryFeed } from '../swarm-history.js';
 import type { RecoveredSwarmView } from '../contracts.js';
+import { tr } from '../i18n/index.js';
 
 export interface SwarmWorkbenchProps {
   /** Which surface hosts the workbench. Dock adds the 放大 affordance; full is the page itself. */
@@ -71,6 +74,12 @@ export interface SwarmSpawnDraft {
  * Request body of one dispatch. The parent is always sent ("+ 子节点" prefills it, a plain
  * dispatch keeps the coordinator), so the graph keeps its real spawn edges at both scales.
  */
+/** Steps that only read: a failed one may be replayed from its notice. */
+function isReadOnlySwarmStep(label: string): boolean {
+  return label === tr('swarm.stepReadDiff') || label === tr('swarm.stepSafetyCheck');
+}
+
+
 export function buildSpawnPayload(input: SwarmSpawnDraft): Record<string, unknown> {
   return {
     adapterId: input.adapterId,
@@ -106,6 +115,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   const [postText, setPostText] = React.useState('');
   const [postTarget, setPostTarget] = React.useState(SWARM_COORDINATOR);
   const [pending, setPending] = React.useState('');
+  const [historyProject, setHistoryProject] = React.useState<string | null>(null);
   const [diffState, setDiffState] = React.useState<SwarmDiffState>({ member: '', text: '' });
   const [editingProposalName, setEditingProposalName] = React.useState<string | null>(null);
   const [addOpen, setAddOpen] = React.useState(false);
@@ -119,6 +129,8 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   const [newParent, setNewParent] = React.useState(SWARM_COORDINATOR);
   const [goalExpanded, setGoalExpanded] = React.useState(false);
   const [proposalFeedback, setProposalFeedback] = React.useState('');
+  const [replaySeq, setReplaySeq] = React.useState<number | null>(null);
+  const [idleFoldExpanded, setIdleFoldExpanded] = React.useState(false);
 
   React.useEffect(() => {
     void s.refreshSwarms();
@@ -137,6 +149,17 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     sessionSwarm ||
     s.swarms[0] ||
     null;
+
+  React.useEffect(() => {
+    setReplaySeq(null);
+    setIdleFoldExpanded(false);
+  }, [detail?.swarm?.id]);
+
+  const allBoardPosts = detail?.board || [];
+  const activeDetail =
+    detail && replaySeq !== null
+      ? { ...detail, board: allBoardPosts.filter((post) => post.seq <= replaySeq) }
+      : detail;
   const tab = s.rightSwarmTab || 'graph';
   const setTab = (nextTab: string) => s.setRightPaneState({ tab: nextTab });
 
@@ -156,10 +179,10 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     null;
 
   React.useEffect(() => {
-    if (tab === 'activity' && inspectedMember?.sessionId) {
+    if (historyProject === null && tab === 'activity' && inspectedMember?.sessionId) {
       void s.loadSessionHistory(inspectedMember.sessionId);
     }
-  }, [tab, inspectedMember?.sessionId]);
+  }, [historyProject, tab, inspectedMember?.sessionId]);
 
   const readyAdapters = s.adapters.filter((a) => a.found && a.enabled);
   const effectiveAddAdapterId = newAdapterId || readyAdapters[0]?.id || '';
@@ -167,16 +190,18 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   const addCaps = extractCaps(addAdapter, null);
 
   React.useEffect(() => {
-    if (addOpen && effectiveAddAdapterId) s.ensureProbed(effectiveAddAdapterId);
-  }, [addOpen, effectiveAddAdapterId]);
+    if (historyProject === null && addOpen && effectiveAddAdapterId) s.ensureProbed(effectiveAddAdapterId);
+  }, [historyProject, addOpen, effectiveAddAdapterId]);
 
   const run = async (label: string, action: () => Promise<void>) => {
     if (pending) return;
     setPending(label);
     try {
       await action();
+      s.clearErrors(label);
     } catch (error) {
-      s.reportServerError(error, `${label}失败`);
+      // Only read-only steps replay from the notice; swarm mutations are re-issued from their own control.
+      s.reportServerError(label, error, isReadOnlySwarmStep(label) ? { retry: () => run(label, action) } : {});
     } finally {
       setPending('');
     }
@@ -185,7 +210,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   // The read-only startup scan only lists interrupted files; this button is the explicit mount.
   const recovered = s.recovered || [];
   const resumeRecovered = (view: RecoveredSwarmView) => {
-    void run('恢复到工作图', async () => {
+    void run(tr('swarm.restoreToGraph'), async () => {
       await s.resumeRecoveredSwarm(view.swarmId);
     });
   };
@@ -206,7 +231,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   const openMemberDiff = (member: SwarmMemberRecord) => {
     const memberSessionId = member.sessionId;
     if (!memberSessionId) return;
-    void run('读取 Diff', async () => {
+    void run(tr('swarm.stepReadDiff'), async () => {
       const text = await loadSessionDiff(memberSessionId);
       setDiffState({ member: member.name, sessionId: memberSessionId, text });
     });
@@ -219,9 +244,9 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   const openMemberDiffMerge = (member: SwarmMemberRecord) => {
     const memberSessionId = member.sessionId;
     if (!memberSessionId) return;
-    void run('安全检查', async () => {
+    void run(tr('swarm.stepSafetyCheck'), async () => {
       const text = await loadSessionDiff(memberSessionId);
-      let verdict = '合并预检未执行';
+      let verdict = tr('swarm.precheckNotRun');
       let precheckOk = false;
       try {
         const result = await mergeSession(memberSessionId, { dryRun: true });
@@ -230,7 +255,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
           result.ok && !(Array.isArray(result.conflicts) && result.conflicts.length > 0),
         );
       } catch (error) {
-        verdict = describeError(error, '合并预检失败');
+        verdict = describeError(error, tr('swarm.precheckFailed'));
       }
       setDiffState({
         member: member.name,
@@ -245,7 +270,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
 
   /** Executes a real worktree merge only after explicit operator confirmation on a clean precheck. */
   const confirmMemberMerge = (memberName: string, memberSessionId: string) => {
-    void run('合并工作树', async () => {
+    void run(tr('swarm.mergeWorktree'), async () => {
       const result = await mergeSession(memberSessionId, { dryRun: false });
       const verdict = describeMerge(result, false);
       const merged = Boolean(result.merged || result.ok);
@@ -297,7 +322,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
       return;
     }
     if (action.kind === 'approval' || action.kind === 'approval_cancel') {
-      void run('审批权限', async () => {
+      void run(tr('swarm.stepApprovePermission'), async () => {
         await decideApproval(
           action.approvalId,
           action.kind === 'approval'
@@ -309,7 +334,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
       return;
     }
     if (action.kind === 'approve_proposal' || action.kind === 'discard_proposal') {
-      void run(action.kind === 'approve_proposal' ? '审批提案' : '驳回提案', async () => {
+      void run(action.kind === 'approve_proposal' ? tr('swarm.stepApproveProposal') : tr('swarm.stepRejectProposal'), async () => {
         await s.swarmAction(
           action.swarmId,
           action.kind === 'approve_proposal' ? '/proposals/approve' : '/proposals/discard',
@@ -331,13 +356,13 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
       s.setRightPaneState({ swarmId: action.swarmId, memberName, tab: 'board' });
       return;
     }
-    void run(action.kind === 'merge_dry_run' ? '合并预检' : '读取 Diff', async () => {
+    void run(action.kind === 'merge_dry_run' ? tr('swarm.stepMergePrecheck') : tr('swarm.stepReadDiff'), async () => {
       const text = await loadSessionDiff(action.sessionId);
       let body = text;
       let precheckOk = false;
       let precheckVerdict: string | undefined;
       if (action.kind === 'merge_dry_run') {
-        let verdict = '合并预检未执行';
+        let verdict = tr('swarm.precheckNotRun');
         try {
           const result = await mergeSession(action.sessionId, { dryRun: true });
           verdict = describeMerge(result, true);
@@ -345,7 +370,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
           result.ok && !(Array.isArray(result.conflicts) && result.conflicts.length > 0),
         );
         } catch (error) {
-          verdict = describeError(error, '合并预检失败');
+          verdict = describeError(error, tr('swarm.precheckFailed'));
         }
         precheckVerdict = verdict;
         body = verdict + '\n\n' + text;
@@ -367,12 +392,26 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     });
   };
 
+  if (historyProject !== null) {
+    return h(SwarmArchive, {
+      projectId: historyProject, pending, onBack: () => setHistoryProject(null),
+      onResume: (id: string) => void run(tr('swarm.restoreToGraph'), async () => {
+        await s.resumeRecoveredSwarm(id);
+        setHistoryProject(null);
+      }),
+    });
+  }
+  const historyButton = h('button', {
+    type: 'button', className: 'am-btn tiny', 'data-action': 'swarm-history', disabled: Boolean(pending),
+    onClick: () => setHistoryProject(detail?.swarm.projectId || resolveSessionCwd(appCtx, dshSessionId)),
+  }, tr('swarm.swarmHistory'));
+
   if (!detail) {
     const runningSessions = s.sessions.filter((v) => v.session?.status !== 'closed');
     const listSnap = getSessionsService()?.list?.getSnapshot?.();
     const archivedIds = getArchivedDshSessionIds();
     const closeRunningSession = (view: MeshSessionView, linkedDshId: string) =>
-      void run('关闭会话', async () => {
+      void run(tr('common.sourceCloseSession'), async () => {
         await closeAcpSessionSafe(view.session.id, { worktree: Boolean(view.worktree) });
         if (linkedDshId && s.bindings[linkedDshId]?.acpSessionId === view.session.id) {
           await clearBindingAcpSession(linkedDshId, s.bindings[linkedDshId]);
@@ -383,17 +422,18 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     return h(
       'div',
       { className: 'am-dock-body' },
+      h('div', { className: 'am-ctrl-group' }, historyButton),
       h(SwarmRecoveredList, { recovered, pending, onResume: resumeRecovered }),
       h(
         'div',
         { className: 'am-empty-card' },
-        '当前没有进行中的 Swarm 协同。在左侧聊天框点击「⚡ 协同」或输入 /swarm 任务目标 即可一键启动。',
+        tr('swarm.noActiveSwarm'),
       ),
       runningSessions.length > 0
         ? h(
             'div',
             { style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
-            h('div', { className: 'am-group-title' }, `运行中的 Agent 会话 (${runningSessions.length})`),
+            h('div', { className: 'am-group-title' }, tr('swarm.runningSessions', { count: runningSessions.length })),
             ...runningSessions.map((view) => {
               const linkedDshId = s.findDshSessionByAcpSession(view.session.id);
               const canOpen = Boolean(
@@ -409,12 +449,12 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
                   )
                 : '';
               const locationText = view.worktree
-                ? `工作树 ${view.worktree.branch}`
+                ? tr('swarm.worktreeChip', { branch: view.worktree.branch })
                 : view.session.cwd;
               const hintParts: string[] = [];
               if (linkedTitle && linkedTitle !== adapterTitle) hintParts.push(linkedTitle);
               if (locationText) hintParts.push(locationText);
-              if (!canOpen) hintParts.push('独立后台会话');
+              if (!canOpen) hintParts.push(tr('swarm.backgroundSession'));
 
               return h(
                 'div',
@@ -422,7 +462,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
                   key: view.session.id,
                   className: 'am-tree-row',
                   'data-clickable': canOpen ? 'true' : undefined,
-                  title: canOpen ? '点击跳转到关联对话' : '未关联到活跃对话窗口，可直接关闭',
+                  title: canOpen ? tr('swarm.jumpToLinkedTitle') : tr('swarm.notLinkedTitle'),
                   onClick: canOpen
                     ? () =>
                         openDshSession(linkedDshId, {
@@ -458,7 +498,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
                               });
                             },
                           },
-                          '打开',
+                          tr('swarm.open'),
                         )
                       : null,
                     h(
@@ -472,7 +512,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
                           closeRunningSession(view, linkedDshId);
                         },
                       },
-                      '关闭',
+                      tr('common.close'),
                     ),
                   ),
                 ),
@@ -502,7 +542,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     autonomyMode,
     setAutonomyMode: (mode: string) => {
       if (isSwarmAutonomyMode(mode)) writeStoredAutonomyMode(mode);
-      void run('切换自主度', async () => {
+      void run(tr('swarm.stepSwitchAutonomy'), async () => {
         const res = await s.swarmAction(swarm.id, '/autonomy', { mode });
         if (res.swarm) s.patchSwarm(swarm.id, { swarm: res.swarm });
         s.notify();
@@ -515,7 +555,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     parkedMembers,
     proposalAdapters: s.adapters || [],
     approve: (names: string[] | undefined, mode: 'start' | 'waiting') => {
-      void run(mode === 'start' ? '批准并启动' : '仅创建停驻', async () => {
+      void run(mode === 'start' ? tr('swarm.approveAndStart') : tr('swarm.createParkedOnly'), async () => {
         await s.swarmAction(swarm.id, '/proposals/approve', {
           ...(names ? { names } : {}),
           mode,
@@ -524,7 +564,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
       });
     },
     discard: (names: string[] | undefined) => {
-      void run('驳回提案', async () => {
+      void run(tr('swarm.stepRejectProposal'), async () => {
         const feedback = proposalFeedback.trim();
         await s.swarmAction(swarm.id, '/proposals/discard', {
           ...(names ? { names } : {}),
@@ -535,7 +575,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
       });
     },
     updateProposal: (memberName: string, patch: SwarmProposalUpdateInput) => {
-      void run('保存草案修改', async () => {
+      void run(tr('swarm.saveDraftTitle'), async () => {
         const updated = await s.updateSwarmProposal(swarm.id, memberName, patch);
         s.patchSwarmMember(swarm.id, updated);
         s.notify();
@@ -543,13 +583,13 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
       });
     },
     deleteProposal: (memberName: string) => {
-      void run('删除草案', async () => {
+      void run(tr('swarm.stepDeleteDraft'), async () => {
         await s.deleteSwarmProposal(swarm.id, memberName);
         await s.refreshSwarms();
       });
     },
     startParked: (memberName: string) => {
-      void run('启动成员', async () => {
+      void run(tr('swarm.stepStartMember'), async () => {
         await s.swarmAction(swarm.id, '/proposals/approve', {
           names: [memberName],
           mode: 'start',
@@ -568,7 +608,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   };
 
   const pauseMember = (memberName: string) =>
-    void run('暂停成员', async () => {
+    void run(tr('swarm.stepPauseMember'), async () => {
       const res = await s.swarmAction(
         swarm.id,
         `/members/${encodeURIComponent(memberName)}/pause`,
@@ -578,7 +618,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     });
 
   const resumeMember = (memberName: string) =>
-    void run('继续成员', async () => {
+    void run(tr('swarm.stepResumeMember'), async () => {
       const res = await s.swarmAction(
         swarm.id,
         `/members/${encodeURIComponent(memberName)}/resume`,
@@ -588,13 +628,13 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     });
 
   const rolloverMember = (memberName: string) =>
-    void run('切换新会话', async () => {
+    void run(tr('swarm.rolloverSession'), async () => {
       await s.swarmAction(swarm.id, `/members/${encodeURIComponent(memberName)}/rollover`, {});
       await s.refreshSwarms();
     });
 
   const retireMember = (memberName: string) =>
-    void run('移除成员', async () => {
+    void run(tr('swarm.removeMember'), async () => {
       await s.swarmAction(swarm.id, `/members/${encodeURIComponent(memberName)}/retire`, {});
       await s.refreshSwarms();
     });
@@ -624,7 +664,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   };
 
   const sendPost = (targetOverride?: string) =>
-    run('发送留言', async () => {
+    run(tr('swarm.stepPostMessage'), async () => {
       const body = postText.trim();
       if (!body) return;
       const parsed = parseMentionedMembers(body, detail.members || []);
@@ -637,7 +677,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     });
 
   const spawnNewMember = () =>
-    run('派发成员', async () => {
+    run(tr('swarm.dispatchMember'), async () => {
       if (!effectiveAddAdapterId || !newBrief.trim()) return;
       const res = await s.spawnSwarmMember(
         swarm.id,
@@ -705,7 +745,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
 
   const graphView = h(SwarmGraphTab, {
     swarm,
-    detail,
+    detail: activeDetail || detail,
     proposals,
     orderedMembers,
     inspectedMember,
@@ -727,6 +767,10 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     onEditProposal: setEditingProposalName,
     quickAdd,
     onConfirmMerge: confirmMemberMerge,
+    replaySeq,
+    onExitReplay: () => setReplaySeq(null),
+    idleFoldExpanded,
+    onToggleIdleFold: () => setIdleFoldExpanded((prev) => !prev),
     ...nodeActions,
   });
 
@@ -736,7 +780,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   });
 
   const boardView = h(SwarmBoardTab, {
-    detail,
+    detail: activeDetail || detail,
     orderedMembers,
     memberByName,
     boardFilter,
@@ -751,6 +795,9 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     setPostTarget,
     pending,
     sendPost,
+    replaySeq,
+    setReplaySeq,
+    allBoardPosts,
   });
 
   const inspectorContent =
@@ -820,14 +867,14 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
                 type: 'button',
                 className: 'am-btn tiny',
                 'data-role': 'expand',
-                title: '在全屏双栏工作台打开同一份可交互工作图（选中节点同步）',
+                title: tr('swarm.openFullscreenTitle'),
                 onClick: () => {
                   if (!openBoardPage()) {
-                    s.setError('当前界面没有可用的全屏协同页。');
+                    s.showError(tr('chat.srcOpenSwarmPage'), tr('swarm.noFullscreenPage'), { level: 'warning' });
                   }
                 },
               },
-              '放大',
+              tr('swarm.enlarge'),
             )
           : null,
         h(
@@ -836,7 +883,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
             className: 'am-select',
             'data-role': 'autonomy',
             value: uiAutonomyMode(autonomyMode, 'autonomous'),
-            title: '派发需审批：先出灰卡等你批准；自动派发：直接建工作树启动',
+            title: tr('swarm.autonomyToggleTitle'),
             onChange: (event) => proposals.setAutonomyMode(event.target.value),
           },
           h('option', { value: 'supervised' }, AUTONOMY_LABELS.supervised),
@@ -844,7 +891,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
         ),
         h(
           'span',
-          { className: 'am-meter', title: `唤醒预算 ${budget.used}/${budget.limit}` },
+          { className: 'am-meter', title: tr('swarm.wakeBudgetTitle', { used: budget.used, limit: budget.limit }) },
           h('span', { className: 'am-meter-bar' }, h('span', { className: 'am-meter-fill', style: { width: `${percent}%` } })),
           h('span', null, `${budget.used}/${budget.limit}`),
         ),
@@ -855,7 +902,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
             className: 'am-btn tiny',
             disabled: Boolean(pending),
             onClick: () =>
-              void run('补充预算', async () => {
+              void run(tr('swarm.topUpBudget'), async () => {
                 const res = await s.swarmAction(swarm.id, '/refill', {});
                 if (res.budget) s.patchSwarm(swarm.id, { budget: res.budget });
                 if (res.swarm) s.patchSwarm(swarm.id, { swarm: res.swarm });
@@ -864,14 +911,27 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
           },
           '+20',
         ),
+        historyButton,
+        h('button', {
+          type: 'button', className: 'am-btn tiny', 'data-action': 'hibernate-swarm',
+          title: tr('swarm.hibernateTitle'),
+          disabled: Boolean(pending),
+          onClick: () => void run(tr('swarm.hibernateSwarm'), async () => {
+            await s.swarmAction(swarm.id, '/hibernate', {});
+            s.swarms = s.swarms.filter((entry) => entry.swarm.id !== swarm.id);
+            setHistoryProject(swarm.projectId);
+            s.notify();
+          }),
+        }, pending === tr('swarm.hibernateSwarm') ? tr('swarm.hibernating') : tr('swarm.hibernate')),
         h(
           'button',
           {
             type: 'button',
             className: 'am-btn tiny danger',
+            title: tr('swarm.closeSwarmTitle'),
             disabled: Boolean(pending),
             onClick: () =>
-              void run('关闭协同', async () => {
+              void run(tr('swarm.closeSwarm'), async () => {
                 await s.swarmAction(swarm.id, '/shutdown', {});
                 s.swarms = s.swarms.filter((entry) => entry.swarm.id !== swarm.id);
                 const coordId = detail.coordinatorSessionId;
@@ -884,7 +944,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
                 s.notify();
               }),
           },
-          '关闭',
+          tr('common.close'),
         ),
       ),
     ),
@@ -896,8 +956,8 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     restores.length > 0
       ? h(
           'div',
-          { className: 'am-restores', title: '关闭协同后自动恢复原默认模型/推理强度' },
-          `关闭时将自动恢复 ${restores.length} 项 CLI 持久化偏好`,
+          { className: 'am-restores', title: tr('swarm.restoreDefaultsTitle') },
+          tr('swarm.restoreOnClose', { count: restores.length }),
         )
       : null,
     full
@@ -948,12 +1008,12 @@ export function SwarmSection() {
               className: 'am-btn',
               onClick: () => setFormOpen((value) => !value),
             },
-            showForm ? '收起发起表单' : '发起协同',
+            showForm ? tr('swarm.collapseStartForm') : tr('swarm.startSwarm'),
           ),
           h(
             'span',
             { className: 'am-notice', 'data-role': 'workbench-shared' },
-            '全屏与右侧 Dock 复用同一份可交互工作图：卡片上可直接暂停/继续、+ 子节点、Diff & 合并。',
+            tr('swarm.workbenchHint'),
           ),
         )
       : null,

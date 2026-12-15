@@ -93,6 +93,7 @@ import {
   rewindManagedSession,
   steerManagedSession,
 } from './session-controls.js';
+import { ConflictError, NotFoundError, ValidationError } from './mesh-errors.js';
 
 export type { AdapterCapabilitySnapshot };
 export {
@@ -119,13 +120,13 @@ export type {
   SessionMcpProvider,
 } from './service-contracts.js';
 
+const DEFAULT_MESH_WARM_POOL_MAX_TOTAL = 12;
+
 export class AgentMeshService {
   private readonly sessionManager = new AcpSessionManager({
     onDiagnostic: (event) => this.reportAcpDiagnostic(event),
   });
-  private readonly warmPool = new AcpWarmPool({
-    onDiagnostic: (event) => this.reportAcpDiagnostic(event),
-  });
+  private readonly warmPool: AcpWarmPool;
   private readonly customSpecs = new Map<string, AcpLaunchSpec>();
   private readonly sessionMcpProviders = new Set<SessionMcpProvider>();
   private readonly interactiveWarm: InteractiveWarmCoordinator;
@@ -146,6 +147,13 @@ export class AgentMeshService {
   private disposal?: Promise<void>;
 
   constructor(readonly config: AgentMeshPluginConfig = {}) {
+    this.warmPool = new AcpWarmPool({
+      maxTotal: config.warmPoolLimits?.maxTotal ?? DEFAULT_MESH_WARM_POOL_MAX_TOTAL,
+      ...(config.warmPoolLimits?.maxPerAdapter !== undefined
+        ? { maxPerAdapter: config.warmPoolLimits.maxPerAdapter }
+        : {}),
+      onDiagnostic: (event) => this.reportAcpDiagnostic(event),
+    });
     this.scheduler = new StartupScheduler(config.startupLimits, () => {
       if (this.meshListeners.size) {
         this.emitEvent({ type: 'startup_updated', startup: this.startupStats(), timestamp: new Date().toISOString() });
@@ -203,7 +211,7 @@ export class AgentMeshService {
       resolveLaunchSpec: (adapterId) => this.resolveLaunchSpec(adapterId),
       listSessions: () => this.listSessions({ includeEvents: false })
         .filter((view) => this.sessions.canAutoReuse(view)).map((view) => view.session),
-      warm: (request) => this.prewarmSession(request),
+      warm: (request) => this.warmInPool(request, false),
       pool: this.warmPool,
       sessionMcpProviders: this.sessionMcpProviders,
       recordCapabilities: (adapterId, caps) => void this.capabilities.record(adapterId, caps),
@@ -286,7 +294,7 @@ export class AgentMeshService {
       updatedAt: new Date().toISOString(),
     });
     if (!merged) {
-      throw new Error(`Invalid session binding payload for '${dshSessionId}'.`);
+      throw new ValidationError(`Invalid session binding payload for '${dshSessionId}'.`);
     }
     this.bindings = {
       ...this.bindings,
@@ -468,18 +476,42 @@ export class AgentMeshService {
    * adopt it. Never sends a prompt and never touches model / config options.
    */
   async prewarmSession(request: MeshWarmRequest): Promise<AcpPrewarmedSession> {
+    return this.warmInPool(request, true);
+  }
+
+  private async warmInPool(
+    request: MeshWarmRequest,
+    evictInteractive: boolean,
+  ): Promise<AcpPrewarmedSession> {
     this.assertNotDisposed();
     const spec = this.resolveLaunchSpec(request.adapterId);
     if (!spec) {
-      throw new Error(`Adapter '${request.adapterId}' is not available on this machine.`);
+      throw new NotFoundError(`Adapter '${request.adapterId}' is not available on this machine.`);
     }
     return this.scheduler.run(spec.id, 'warm', (onStartupStage) => {
       this.assertNotDisposed();
       if (this.settings.adapters[request.adapterId]?.enabled === false) {
-        throw new Error(`Adapter '${request.adapterId}' is disabled in Agent Mesh settings.`);
+        throw new ConflictError(`Adapter '${request.adapterId}' is disabled in Agent Mesh settings.`);
+      }
+      if (evictInteractive) {
+        this.evictInteractiveForCapacity(spec.id);
       }
       return this.warmPool.warm({ spec, cwd: request.cwd, mcpServers: request.mcpServers ?? [], onStartupStage });
     });
+  }
+
+  private evictInteractiveForCapacity(adapterId: string): void {
+    this.warmPool.sweep();
+    const stats = this.warmPool.stats();
+    const bucket = stats.perAdapter[adapterId];
+    const adapterLive = bucket ? bucket.idle + bucket.warming + bucket.acquired : 0;
+    let totalLive = stats.idle + stats.warming + stats.acquired;
+    if (adapterLive >= stats.limits.maxPerAdapter) {
+      if (this.interactiveWarm.evictIdle({ adapterId })) totalLive -= 1;
+    }
+    if (totalLive >= stats.limits.maxTotal) {
+      this.interactiveWarm.evictIdle();
+    }
   }
 
   /**
@@ -546,6 +578,16 @@ export class AgentMeshService {
 
   listAdapterDetails(options?: { cloneCapabilities?: boolean }): AdapterDetailView[] {
     return listAdapterDetails(options, this.settings, this.customSpecs, this.capabilities, this.quotas);
+  }
+
+  /**
+   * Operator "re-detect": drops the discovery TTL cache so a CLI installed a moment ago is found
+   * now instead of after the cache expires. Filesystem lookups only; no Agent process is spawned.
+   */
+  rediscoverAdapters(): AdapterDetailView[] {
+    this.assertNotDisposed();
+    invalidateAdapterCache();
+    return this.listAdapterDetails({ cloneCapabilities: false });
   }
 
   async refreshAdapterQuota(id: string, cwd?: string): Promise<AdapterQuotaSnapshot> {
@@ -692,7 +734,7 @@ export class AgentMeshService {
     this.assertNotDisposed();
     const view = this.getSession(sessionId);
     if (!view) {
-      throw new Error(`Managed session not found: ${sessionId}`);
+      throw new NotFoundError(`Managed session not found: ${sessionId}`);
     }
     const handler =
       policy === 'ask_user'
@@ -731,7 +773,7 @@ export class AgentMeshService {
     this.assertNotDisposed();
     const view = this.getSession(sessionId);
     if (!view) {
-      throw new Error(`Managed session not found: ${sessionId}`);
+      throw new NotFoundError(`Managed session not found: ${sessionId}`);
     }
     const targetPath = view.worktree?.worktreePath ?? view.session.cwd;
     return diffWorktree(targetPath, {
@@ -747,10 +789,10 @@ export class AgentMeshService {
     this.assertNotDisposed();
     const view = this.getSession(sessionId);
     if (!view) {
-      throw new Error(`Managed session not found: ${sessionId}`);
+      throw new NotFoundError(`Managed session not found: ${sessionId}`);
     }
     if (!view.worktree) {
-      throw new Error(`Session '${sessionId}' is not running inside an isolated worktree.`);
+      throw new ConflictError(`Session '${sessionId}' is not running inside an isolated worktree.`);
     }
     const result = await mergeWorktree(view.worktree, options);
     if (result.merged) {
@@ -791,11 +833,11 @@ export class AgentMeshService {
     this.assertNotDisposed();
     const requested = (cwd ?? '').trim();
     if (!requested) {
-      throw new Error("Field 'cwd' is required to list project files.");
+      throw new ValidationError("Field 'cwd' is required to list project files.");
     }
     const resolved = path.resolve(requested);
     if (!isWithinRoots(resolved, this.allowedProjectRoots())) {
-      throw new Error(
+      throw new ValidationError(
         `Project file root is outside the allowed roots (temp dir, config dir, default project, live session workspaces): ${resolved}. ` +
           'Spawn a session in that project (so its workspace becomes allowed) or pass a cwd inside an allowed root.',
       );

@@ -9,6 +9,7 @@ import type {
   AdapterQuotaSnapshot,
 } from './contracts.js';
 import type { AmServerEvent, MeshStore } from './ui-types.js';
+import { tr } from './i18n/index.js';
 
 interface AmQuotaRefreshResponse {
   quota?: AdapterQuotaSnapshot;
@@ -75,9 +76,10 @@ export async function refreshAdapterQuota(adapterId: string): Promise<AdapterQuo
         boundStore.notify();
       }
     }
+    boundStore?.clearErrors(tr('quota.sourceRefresh'));
     return res.quota ?? null;
   } catch (error) {
-    boundStore?.reportError(error, '刷新订阅额度失败');
+    boundStore?.reportError(tr('quota.sourceRefresh'), error, { retry: () => refreshAdapterQuota(adapterId) });
     return null;
   } finally {
     refreshingQuotaIds.delete(adapterId);
@@ -104,8 +106,9 @@ export async function refreshAllAdapterQuotas(): Promise<void> {
     if (boundStore && Array.isArray(res.adapters)) {
       boundStore.applySnapshot({ adapters: res.adapters });
     }
+    boundStore?.clearErrors(tr('quota.sourceRefreshAll'));
   } catch (error) {
-    boundStore?.reportError(error, '批量刷新订阅额度失败');
+    boundStore?.reportError(tr('quota.sourceRefreshAll'), error, { retry: () => refreshAllAdapterQuotas() });
   } finally {
     refreshingAllQuotas = false;
     for (const id of targetIds) refreshingQuotaIds.delete(id);
@@ -119,10 +122,12 @@ export function quotaTone(remainingPercent: number): 'ok' | 'warn' | 'err' {
   return 'ok';
 }
 
+const WEEK_TOKEN = 'weekly';
+
 function compactWindowToken(bucket: AdapterQuotaBucket): string {
   if (bucket.window === '5h' || /5\s*小时|five\s*hour/i.test(bucket.label)) return '5h';
-  if (bucket.window === 'weekly' || /周|weekly/i.test(bucket.label)) return '周';
-  return bucket.label.trim() || bucket.window || '窗口';
+  if (bucket.window === 'weekly' || /周|weekly/i.test(bucket.label)) return WEEK_TOKEN;
+  return bucket.label.trim() || bucket.window || tr('quota.windowGeneric');
 }
 
 function compactGroupPrefix(groupName: string): string {
@@ -136,9 +141,10 @@ export function formatCompactBucketLabel(
   bucket: AdapterQuotaBucket,
   multiGroup: boolean,
 ): string {
-  const win = compactWindowToken(bucket);
+  const token = compactWindowToken(bucket);
+  const win = token === WEEK_TOKEN ? tr('quota.weekShort') : token;
   if (!multiGroup) {
-    return win === '5h' || win === '周' ? `${win} 窗口` : win;
+    return token === '5h' || token === WEEK_TOKEN ? tr('quota.windowLabel', { win }) : win;
   }
   const prefix = compactGroupPrefix(groupName);
   return prefix ? `${prefix} · ${win}` : win;
@@ -149,18 +155,18 @@ export function formatQuotaResetCountdown(resetAt?: string, nowMs = Date.now()):
   const targetMs = Date.parse(resetAt);
   if (!Number.isFinite(targetMs)) return '';
   const diffMs = targetMs - nowMs;
-  if (diffMs <= 60_000) return '即将重置';
+  if (diffMs <= 60_000) return tr('quota.resetSoon');
   const totalMins = Math.floor(diffMs / 60_000);
   const days = Math.floor(totalMins / (60 * 24));
   const hours = Math.floor((totalMins % (60 * 24)) / 60);
   const mins = totalMins % 60;
   if (days > 0) {
-    return hours > 0 ? `${days} 天 ${hours} 小时后重置` : `${days} 天后重置`;
+    return hours > 0 ? tr('quota.resetInDaysHours', { days, hours }) : tr('quota.resetInDays', { days });
   }
   if (hours > 0) {
-    return mins > 0 ? `${hours} 小时 ${mins} 分后重置` : `${hours} 小时后重置`;
+    return mins > 0 ? tr('quota.resetInHoursMins', { hours, mins }) : tr('quota.resetInHours', { hours });
   }
-  return `${mins} 分钟后重置`;
+  return tr('quota.resetInMins', { mins });
 }
 
 export function formatQuotaFetchedAgo(fetchedAt?: string, nowMs = Date.now()): string {
@@ -168,11 +174,11 @@ export function formatQuotaFetchedAgo(fetchedAt?: string, nowMs = Date.now()): s
   const ms = Date.parse(fetchedAt);
   if (!Number.isFinite(ms)) return '';
   const diffSec = Math.max(0, Math.floor((nowMs - ms) / 1000));
-  if (diffSec < 60) return '刚刚';
+  if (diffSec < 60) return tr('quota.justNow');
   const mins = Math.floor(diffSec / 60);
-  if (mins < 60) return `${mins} 分钟前`;
+  if (mins < 60) return tr('quota.minsAgo', { mins });
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours} 小时前`;
+  if (hours < 24) return tr('quota.hoursAgo', { hours });
   const days = Math.floor(hours / 24);
-  return `${days} 天前`;
+  return tr('quota.daysAgo', { days });
 }

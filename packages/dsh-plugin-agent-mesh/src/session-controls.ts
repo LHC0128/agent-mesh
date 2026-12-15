@@ -10,6 +10,7 @@ import type {
 import type { AdapterFeatureFlags } from './config-store.js';
 import { isAcpPermissionPolicy } from './permissions.js';
 import type { MeshSessionView, MeshSpawnOptions } from './service-contracts.js';
+import { ConflictError, NotFoundError } from './mesh-errors.js';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -78,10 +79,10 @@ export async function forkManagedSession(
 ): Promise<MeshSessionView> {
   const view = deps.getSession(sessionId, { includeEvents: false });
   if (!view) {
-    throw new Error(`Managed session not found: ${sessionId}`);
+    throw new NotFoundError(`Managed session not found: ${sessionId}`);
   }
   if (view.session.agentCapabilities?.loadSession !== true) {
-    throw new Error(
+    throw new ConflictError(
       `Adapter '${view.session.adapterId}' cannot open a forked session independently (loadSession !== true).`,
     );
   }

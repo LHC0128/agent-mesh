@@ -26,6 +26,7 @@ import { h, React } from './runtime.js';
 import type { AmNode } from './ui-types.js';
 import type { AmAvailableCommand } from './ui-models.js';
 import type { AmComposerCommandItem } from './ui-composer-types.js';
+import { tr } from './i18n/index.js';
 
 
 /** Discovery evidence behind one skill: real session notice / zero-inference probe / directory scan. */
@@ -366,14 +367,14 @@ export function skillComposerCommands(
 
 
 export const SKILL_CONFIDENCE_LABELS: Record<AmSkillConfidence, string> = {
-  confirmed: '已确认',
-  expected: '预计',
-  'scan-only': '仅目录',
+  get confirmed() { return tr('skills.confidenceConfirmed'); },
+  get expected() { return tr('skills.confidenceExpected'); },
+  get 'scan-only'() { return tr('skills.confidenceScanOnly'); },
 };
 
 export const SKILL_SCOPE_LABELS: Record<AmSkillScope, string> = {
-  global: '全局',
-  project: '项目',
+  get global() { return tr('skills.scopeGlobal'); },
+  get project() { return tr('skills.scopeProject'); },
 };
 
 const CONFIDENCE_TONES: Record<AmSkillConfidence, { color: string; border: string; background: string }> = {
@@ -393,7 +394,7 @@ export function skillTagStyle(confidence: AmSkillConfidence): Record<string, str
     border: `0.5px solid ${tone.border}`,
     background: tone.background,
     color: tone.color,
-    fontSize: '11px',
+    fontSize: 'var(--am-text-xs)',
     fontWeight: '600',
     lineHeight: '16px',
     flex: 'none',
@@ -403,15 +404,7 @@ export function skillTagStyle(confidence: AmSkillConfidence): Record<string, str
 
 export const SKILL_SCOPE_STYLE: Record<string, string> = {
   marginLeft: '4px',
-  fontSize: '11px',
-  color: 'var(--dsw-alias-label-tertiary,#6b7280)',
-  flex: 'none',
-};
-
-export const RAW_NAME_STYLE: Record<string, string> = {
-  marginLeft: '6px',
-  fontSize: '11px',
-  fontFamily: 'ui-monospace,SFMono-Regular,Consolas,monospace',
+  fontSize: 'var(--am-text-xs)',
   color: 'var(--dsw-alias-label-tertiary,#6b7280)',
   flex: 'none',
 };
@@ -424,7 +417,7 @@ const STATUS_ROW_STYLE: Record<string, string> = {
 
 const REFRESH_STYLE: Record<string, string> = {
   marginLeft: 'auto',
-  fontSize: '11px',
+  fontSize: 'var(--am-text-xs)',
 };
 
 
@@ -443,7 +436,7 @@ export function skillCatalogStatusNode(adapterId: string, cwd: string): AmNode {
     return h(
       'div',
       { className: 'am-pop-empty', style: STATUS_ROW_STYLE },
-      h('span', null, '未采集：尚未缓存该 CLI 的 Skill 清单'),
+      h('span', null, tr('skills.catalogNotCollected')),
       h(
         'button',
         {
@@ -452,7 +445,7 @@ export function skillCatalogStatusNode(adapterId: string, cwd: string): AmNode {
           style: REFRESH_STYLE,
           onClick: () => void refreshSkillCatalog(adapterId, cwd),
         },
-        '刷新',
+        tr('common.refresh'),
       ),
     );
   }
@@ -460,11 +453,11 @@ export function skillCatalogStatusNode(adapterId: string, cwd: string): AmNode {
     return h(
       'div',
       { className: 'am-pop-empty', style: STATUS_ROW_STYLE },
-      `该 CLI 不通告命令，仅目录扫描可列（${count} 项）`,
+      tr('skills.catalogScanOnly', { count }),
     );
   }
   if (count === 0) {
-    return h('div', { className: 'am-pop-empty', style: STATUS_ROW_STYLE }, '已确认：当前无可用 Skill');
+    return h('div', { className: 'am-pop-empty', style: STATUS_ROW_STYLE }, tr('skills.catalogConfirmedEmpty'));
   }
   return null;
 }

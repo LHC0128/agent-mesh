@@ -15,6 +15,7 @@ import { SwarmProposalCard } from './swarm-proposal-card.js';
 import { SwarmObjectiveCard } from './swarm-objective-card.js';
 import { SwarmColdResumeNotice, SwarmWorktreeHealthRows } from './swarm-recovered.js';
 import type { SwarmGraphTabProps, SwarmQuickAddProps } from '../swarm-pane-types.js';
+import { tr } from '../i18n/index.js';
 
 function renderQuickAddDrawer(qa: SwarmQuickAddProps): unknown {
   const disabled = Boolean(qa.pending);
@@ -26,11 +27,11 @@ function renderQuickAddDrawer(qa: SwarmQuickAddProps): unknown {
     h(
       'div',
       { className: 'am-graph-drawer-head' },
-      h('span', { className: 'am-topo-label' }, `新增子节点 · 上级 @${qa.parent}`),
+      h('span', { className: 'am-topo-label' }, tr('swarm.addChildHeader', { parent: qa.parent })),
       h(
         'button',
         { type: 'button', className: 'am-btn tiny', onClick: qa.onClose },
-        '取消',
+        tr('common.cancel'),
       ),
     ),
     h(
@@ -39,7 +40,7 @@ function renderQuickAddDrawer(qa: SwarmQuickAddProps): unknown {
       h(
         'label',
         { className: 'am-field' },
-        '智能体',
+        tr('settings.tabAgents'),
         h(
           'select',
           {
@@ -55,18 +56,18 @@ function renderQuickAddDrawer(qa: SwarmQuickAddProps): unknown {
       h(
         'label',
         { className: 'am-field' },
-        '成员名（可选）',
+        tr('swarm.memberNameOptional'),
         h('input', {
           className: 'am-input',
           value: qa.name,
-          placeholder: '留空自动命名',
+          placeholder: tr('swarm.autoNamePlaceholder'),
           onChange: (e) => qa.setName(e.target.value),
         }),
       ),
       h(
         'label',
         { className: 'am-field' },
-        '模型',
+        tr('chat.model'),
         modelOptions.length > 0
           ? h(
               'select',
@@ -75,20 +76,20 @@ function renderQuickAddDrawer(qa: SwarmQuickAddProps): unknown {
                 value: qa.model,
                 onChange: (e) => qa.setModel(e.target.value),
               },
-              h('option', { value: '' }, '跟随默认'),
+              h('option', { value: '' }, tr('swarm.followDefault')),
               ...renderSelectOptions(modelOptions),
             )
           : h('input', {
               className: 'am-input',
               value: qa.model,
-              placeholder: '跟随默认',
+              placeholder: tr('swarm.followDefault'),
               onChange: (e) => qa.setModel(e.target.value),
             }),
       ),
       h(
         'label',
         { className: 'am-field' },
-        '权限 / 工作区',
+        tr('swarm.permissionWorkspace'),
         h(
           'div',
           { className: 'am-ctrl-group' },
@@ -99,8 +100,8 @@ function renderQuickAddDrawer(qa: SwarmQuickAddProps): unknown {
               value: qa.permission,
               onChange: (e) => qa.setPermission(e.target.value),
             },
-            h('option', { value: 'workspace_full' }, '可读写'),
-            h('option', { value: 'read_only' }, '仅只读'),
+            h('option', { value: 'workspace_full' }, tr('swarm.readWrite')),
+            h('option', { value: 'read_only' }, tr('common.policyReadOnlyShort')),
           ),
           h(
             'select',
@@ -109,8 +110,8 @@ function renderQuickAddDrawer(qa: SwarmQuickAddProps): unknown {
               value: qa.workspaceMode,
               onChange: (e) => qa.setWorkspaceMode(e.target.value),
             },
-            h('option', { value: 'worktree' }, '独立工作树'),
-            h('option', { value: 'inherit' }, '当前目录'),
+            h('option', { value: 'worktree' }, tr('chat.wsIsolatedTitle')),
+            h('option', { value: 'inherit' }, tr('chat.wsInheritTitle')),
           ),
         ),
       ),
@@ -119,7 +120,7 @@ function renderQuickAddDrawer(qa: SwarmQuickAddProps): unknown {
       ? h(
           'label',
           { className: 'am-field' },
-          '思考档位',
+          tr('swarm.reasoningTier'),
           h(
             'select',
             {
@@ -127,7 +128,7 @@ function renderQuickAddDrawer(qa: SwarmQuickAddProps): unknown {
               value: qa.effort,
               onChange: (e) => qa.setEffort(e.target.value),
             },
-            h('option', { value: '' }, '跟随默认'),
+            h('option', { value: '' }, tr('swarm.followDefault')),
             ...effortOptions.map((opt) =>
               h(
                 'option',
@@ -142,7 +143,7 @@ function renderQuickAddDrawer(qa: SwarmQuickAddProps): unknown {
       className: 'am-input am-swarm-goal',
       rows: 2,
       value: qa.brief,
-      placeholder: `给 @${qa.parent} 的子节点写一句清晰分工说明…`,
+      placeholder: tr('swarm.childBriefPlaceholder', { parent: qa.parent }),
       onChange: (e) => qa.setBrief(e.target.value),
     }),
     h(
@@ -157,7 +158,7 @@ function renderQuickAddDrawer(qa: SwarmQuickAddProps): unknown {
           disabled: disabled || !qa.brief.trim() || !qa.adapterId,
           onClick: qa.onSubmit,
         },
-        qa.pending === '派发成员' ? '创建中…' : '创建子节点',
+        qa.pending === tr('swarm.dispatchMember') ? tr('swarm.creating') : tr('swarm.createChild'),
       ),
     ),
   );
@@ -187,6 +188,10 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
     onOpenDiff,
     onRollover,
     onRetire,
+    replaySeq = null,
+    onExitReplay,
+    idleFoldExpanded,
+    onToggleIdleFold,
   } = props;
   const [mergeConfirming, setMergeConfirming] = React.useState(false);
   const proposedMembers = proposals.proposedMembers;
@@ -220,6 +225,23 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
     { className: 'am-dock-body' },
     h(SwarmColdResumeNotice, { coldResume: detail.coldResume }),
     h(SwarmWorktreeHealthRows, { health: detail.worktreeHealth }),
+    replaySeq !== null
+      ? h(
+          'div',
+          { className: 'am-replay-banner', 'data-role': 'replay-banner' },
+          h('span', null, tr('swarm.replayViewAt', { seq: replaySeq })),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'am-btn tiny',
+              'data-action': 'exit-replay',
+              onClick: () => onExitReplay?.(),
+            },
+            tr('swarm.backToLive'),
+          ),
+        )
+      : null,
     diffState.text
       ? h(
           'div',
@@ -227,7 +249,7 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
           h(
             'div',
             { className: 'am-graph-drawer-head' },
-            h('span', { className: 'am-topo-label' }, `@${diffState.member} 工作树 Diff 与安全合并`),
+            h('span', { className: 'am-topo-label' }, tr('swarm.diffAndMergeTitle', { member: diffState.member })),
             h(
               'button',
               {
@@ -238,7 +260,7 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
                   setDiffState({ member: '', text: '' });
                 },
               },
-              '收起',
+              tr('common.collapse'),
             ),
           ),
           diffState.precheckVerdict
@@ -266,12 +288,12 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
                         disabled: Boolean(props.pending),
                         onClick: () => setMergeConfirming(true),
                       },
-                      '确认合并回主分支',
+                      tr('swarm.confirmMergeBack'),
                     )
                   : h(
                       React.Fragment,
                       null,
-                      h('span', { className: 'am-notice' }, `将 @${diffState.member} 合并回主分支？`),
+                      h('span', { className: 'am-notice' }, tr('swarm.mergeBackQuestion', { member: diffState.member })),
                       h(
                         'button',
                         {
@@ -284,7 +306,7 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
                             onConfirmMerge(diffState.member, diffState.sessionId!);
                           },
                         },
-                        props.pending === '合并工作树' ? '合并中…' : '执行合并',
+                        props.pending === tr('swarm.mergeWorktree') ? tr('swarm.merging') : tr('swarm.runMerge'),
                       ),
                       h(
                         'button',
@@ -293,7 +315,7 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
                           className: 'am-btn tiny',
                           onClick: () => setMergeConfirming(false),
                         },
-                        '取消',
+                        tr('common.cancel'),
                       ),
                     ),
               )
@@ -308,7 +330,7 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
         ? h(
             'div',
             { className: 'am-topo-section' },
-            h('span', { className: 'am-topo-label' }, '共享契约 · Charter'),
+            h('span', { className: 'am-topo-label' }, tr('swarm.charterHeader')),
             h('div', { className: 'am-topo-charter-text' }, charterText),
           )
         : null,
@@ -322,10 +344,10 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
             'data-tone': workingCount > 0 ? 'warn' : 'ok',
           },
           workingCount > 0
-            ? `工作中 ${workingCount} · 待命 ${waitingCount}`
-            : `活跃成员 ${activeCount}/${orderedMembers.length}`,
+            ? tr('swarm.workingWaiting', { working: workingCount, waiting: waitingCount })
+            : tr('swarm.activeMembers', { active: activeCount, total: orderedMembers.length }),
         ),
-        h('span', { className: 'am-topo-chip' }, `留言 #${headSeq}`),
+        h('span', { className: 'am-topo-chip' }, tr('swarm.messageSeq', { seq: headSeq })),
         ...joinGroups.map((group) =>
           h(
             'span',
@@ -333,23 +355,23 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
               key: group.id,
               className: 'am-topo-chip',
               'data-tone': 'warn',
-              title: `Fork-Join 汇合中：等待 ${(group.pendingMembers || []).join(', ') || '无'}`,
+              title: tr('swarm.joinWaitingTitle', { members: (group.pendingMembers || []).join(', ') || tr('swarm.joinWaitingNone') }),
             },
-            `汇合 ${shorten(group.id, 16)} · 剩 ${(group.pendingMembers || []).length}`,
+            tr('swarm.joinChip', { id: shorten(group.id, 16), remaining: (group.pendingMembers || []).length }),
           ),
         ),
         pausedEdges > 0
           ? h(
               'span',
               { className: 'am-topo-chip', 'data-tone': 'danger' },
-              `熔断边 ${pausedEdges}`,
+              tr('swarm.pausedEdges', { count: pausedEdges }),
             )
           : null,
         swarm.attentionReason
           ? h(
               'span',
               { className: 'am-topo-chip', 'data-tone': 'danger' },
-              `需关注：${swarm.attentionReason}`,
+              tr('swarm.attentionChip', { reason: swarm.attentionReason }),
             )
           : null,
         h(
@@ -358,9 +380,9 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
             className: 'am-topo-chip',
             'data-role': 'autonomy-chip',
             'data-tone': proposals.autonomyMode === 'autonomous' ? 'ok' : 'warn',
-            title: '自主度：决定 swarm_spawn 是直接开工，还是先落成待审提案',
+            title: tr('swarm.autonomyChipTitle'),
           },
-          `自主度：${autonomyLabel(proposals.autonomyMode)}`,
+          tr('swarm.autonomyChip', { label: autonomyLabel(proposals.autonomyMode) }),
         ),
       ),
     ),
@@ -374,7 +396,10 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
             h(
               'span',
               { className: 'am-topo-label' },
-              `待审提案 ${proposedMembers.length}${parkedMembers.length > 0 ? ` · 已停驻 ${parkedMembers.length}` : ''}`,
+              tr('swarm.proposedCount', {
+                count: proposedMembers.length,
+                parked: parkedMembers.length > 0 ? tr('swarm.parkedSuffix', { count: parkedMembers.length }) : '',
+              }),
             ),
             h(
               'div',
@@ -387,7 +412,7 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
                   disabled: Boolean(proposals.pending),
                   onClick: () => proposals.approve(undefined, 'start'),
                 },
-                proposals.pending === '批准并启动' ? '启动中…' : '批准并启动',
+                proposals.pending === tr('swarm.approveAndStart') ? tr('swarm.startingEllipsis') : tr('swarm.approveAndStart'),
               ),
               h(
                 'button',
@@ -397,7 +422,7 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
                   disabled: Boolean(proposals.pending),
                   onClick: () => proposals.approve(undefined, 'waiting'),
                 },
-                '仅创建停驻',
+                tr('swarm.createParkedOnly'),
               ),
               h(
                 'button',
@@ -407,7 +432,7 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
                   disabled: Boolean(proposals.pending),
                   onClick: () => proposals.discard(undefined),
                 },
-                '驳回并反馈',
+                tr('swarm.rejectWithFeedback'),
               ),
             ),
           ),
@@ -415,7 +440,7 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
             className: 'am-input',
             'data-role': 'proposal-feedback',
             value: proposals.feedback,
-            placeholder: '驳回修改意见（可选，将回投给发起者重新规划）',
+            placeholder: tr('swarm.rejectFeedbackPlaceholder'),
             onChange: (event) => proposals.setFeedback(event.target.value),
           }),
         )
@@ -445,11 +470,13 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
         onEditProposal: (name) => onEditProposal?.(name),
         onDeleteProposal: (name) => proposals.deleteProposal(name),
         onStartParked: (name) => proposals.startParked(name),
+        ...(idleFoldExpanded !== undefined ? { idleFoldExpanded } : {}),
+        ...(onToggleIdleFold ? { onToggleIdleFold } : {}),
       }),
       h(
         'div',
         { className: 'am-notice', style: { textAlign: 'center' } },
-        '点击节点卡聚焦对话或编辑提案；暂停、+ 子节点与门禁合并均可在图上直接操作',
+        tr('swarm.graphHint'),
       ),
     ),
     quickAdd?.open ? renderQuickAddDrawer(quickAdd) : null,
@@ -463,7 +490,7 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
             h(
               'span',
               { className: 'am-topo-label' },
-              `提案编辑 · @${focusedProposal.name}（点击图上其他灰卡切换）`,
+              tr('swarm.proposalEditHeader', { name: focusedProposal.name }),
             ),
           ),
           h(SwarmProposalCard, {
@@ -481,7 +508,7 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
       ? h(
           'div',
           { className: 'am-graph-drawer', 'data-role': 'parked-strip' },
-          h('span', { className: 'am-topo-label' }, `已批准停驻 (${parkedMembers.length})`),
+          h('span', { className: 'am-topo-label' }, tr('swarm.approvedParkedCount', { count: parkedMembers.length })),
           ...parkedMembers.map((member) =>
             h(
               'div',
@@ -491,7 +518,7 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
                 { className: 'am-row-title' },
                 `@${member.name}`,
                 h(StatusPill, { status: 'waiting' }),
-                h('span', { className: 'am-dim' }, '已批准 · 停驻中（无会话）'),
+                h('span', { className: 'am-dim' }, tr('swarm.approvedParked')),
               ),
               h(
                 'div',
@@ -504,7 +531,7 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
                     disabled: Boolean(proposals.pending),
                     onClick: () => proposals.startParked(member.name),
                   },
-                  '启动',
+                  tr('swarm.start'),
                 ),
                 h(
                   'button',
@@ -514,7 +541,7 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
                     disabled: Boolean(proposals.pending),
                     onClick: () => proposals.discard([member.name]),
                   },
-                  '驳回',
+                  tr('swarm.reject'),
                 ),
               ),
             ),

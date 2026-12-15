@@ -8,11 +8,12 @@ import { isGitWorktree } from '@agent-mesh/worktree-manager';
 import { toAcpPermission } from './permissions.js';
 import type { MeshSessionView } from './service.js';
 import type { SwarmHost } from './swarm-host.js';
-import { flushBoardRefresh, scheduleBoardRefresh, swarmBoardRelativePath } from './swarm-board-file.js';
+import { journalUser } from './swarm-journal.js';
+import { flushBoardRefresh, scheduleBoardRefresh } from './swarm-board-file.js';
 import { releaseWarmSlots, restorePreferences, startPrewarm } from './swarm-members.js';
+import { createSwarmRuntime } from './swarm-runtime.js';
 import { appendSlotBlock, resolveSlotDefaults, toTrackedSlotPreference } from './swarm-slots.js';
-import { bindSessionToken, unbindToken } from './swarm-tokens.js';
-import { afterPost, clearNativeSubagentTracking, emitMember, scheduleWakes } from './swarm-turns.js';
+import { afterPost, emitMember, scheduleWakes } from './swarm-turns.js';
 import type {
   SwarmDetailView,
   SwarmRuntime,
@@ -20,6 +21,7 @@ import type {
   SwarmShutdownResult,
   SwarmStartInput,
 } from './swarm-types.js';
+import { ConflictError, NotFoundError, ValidationError } from './mesh-errors.js';
 import { currentModelId, errorMessage, requireRuntime } from './swarm-util.js';
 import { DEFAULT_GATE_TIMEOUT_MS, assertVerifyCommandsRunnable } from './worktree-gate.js';
 
@@ -33,7 +35,7 @@ export async function start(
   input: SwarmStartInput): Promise<SwarmDetailView> {
   if (host.isDisposed()) throw new Error('SwarmService has been disposed.');
   const goal = (input.goal ?? '').trim();
-  if (!goal) throw new Error('A swarm needs a non-empty goal.');
+  if (!goal) throw new ValidationError('A swarm needs a non-empty goal.');
 
   // Validate the host gate commands up front: shell syntax must never reach spawn(), and a bad
   // list must fail before a coordinator is spawned or swarm state is written.
@@ -54,10 +56,10 @@ export async function start(
   if (input.coordinatorSessionId?.trim()) {
     view = host.service.getSession(input.coordinatorSessionId.trim());
     if (!view) {
-      throw new Error(`Agent Mesh session not found: ${input.coordinatorSessionId}`);
+      throw new NotFoundError(`Agent Mesh session not found: ${input.coordinatorSessionId}`);
     }
     if (view.session.status === 'closed') {
-      throw new Error(`Agent Mesh session ${input.coordinatorSessionId} is closed.`);
+      throw new ConflictError(`Agent Mesh session ${input.coordinatorSessionId} is closed.`);
     }
   } else if (input.coordinatorAdapterId?.trim()) {
     const effectiveCwd =
@@ -81,7 +83,7 @@ export async function start(
     metrics.recordStartup({ name: SWARM_COORDINATOR_NAME, role: 'coordinator' }, performance.now() - started);
     autoSpawnedCoordinatorId = view.session.id;
   } else {
-    throw new Error('Swarm start requires either coordinatorSessionId or coordinatorAdapterId.');
+    throw new ValidationError('Swarm start requires either coordinatorSessionId or coordinatorAdapterId.');
   }
 
   const cleanupAutoSpawned = async (): Promise<void> => {
@@ -95,17 +97,16 @@ export async function start(
   };
 
   for (const existing of host.runtimes.values()) {
-    if (existing.memberSessions.get(SWARM_COORDINATOR_NAME) === view.session.id) {
+    if (existing.members.sessionOf(SWARM_COORDINATOR_NAME) === view.session.id) {
       await cleanupAutoSpawned();
-      throw new Error(
+      throw new ConflictError(
         `Agent Mesh session ${view.session.id} already coordinates swarm ${existing.id}.`,
       );
     }
   }
-  const coordinatorToken = host.sessionTokens.get(view.session.id);
-  if (!coordinatorToken || !host.tokens.has(coordinatorToken)) {
+  if (!host.tokens.forSession(view.session.id)) {
     await cleanupAutoSpawned();
-    throw new Error(
+    throw new ConflictError(
       `Swarm cannot start: session ${view.session.id} has no Agent Mesh swarm MCP endpoint, so the swarm_* ` +
         'tools can never become visible to it. Start a new session from Agent Mesh (sessions created there carry ' +
         'the swarm endpoint) and run the swarm from that session.',
@@ -165,7 +166,7 @@ export async function start(
 
   const slotPreferences = slots.map(toTrackedSlotPreference);
 
-  const rt: SwarmRuntime = {
+  const rt = createSwarmRuntime({
     metrics,
     id: swarmId,
     filePath,
@@ -175,30 +176,9 @@ export async function start(
     conversationId: input.conversationId,
     verifyCommands,
     verifyTimeoutMs,
-    gateIntents: new Map(),
-    boardRelativePath: swarmBoardRelativePath(swarmId),
-    protocolSentSessions: new Set(),
-    pendingHandoffs: new Map(),
     slotPreferences,
-    tokens: new Set(),
-    memberSessions: new Map(),
-    warmSlots: new Map(),
-    timers: new Map(),
-    spawningMembers: new Set(),
-    inFlight: new Set(),
-    waitingToolCalls: new Map(),
-    nativeSubagentSpawns: new Map(),
-    nativeSubagentBalance: new Map(),
-    turnNativeSubagentSpawns: new Map(),
-    unblockingWait: new Set(),
-    turns: new Set(),
-    pausingMembers: new Set(),
-    gates: new Map(),
-    restores: [],
-    lastBudgetKey: '',
-    closing: false,
-  };
-  host.runtimes.set(swarmId, rt);
+  });
+  host.mountRuntime(rt);
 
   try {
     // Worktree prewarm only makes sense inside a Git working tree. Outside one, probing once
@@ -235,6 +215,7 @@ export async function start(
       coordinatorSessionId: rt.coordinatorSessionId,
       timestamp: host.timestamp(),
     });
+    await journalUser(host, rt, goal, posted);
     afterPost(host, rt, posted);
     scheduleBoardRefresh(host, rt);
     return host.detail(swarmId);
@@ -257,36 +238,29 @@ function defaultAllowedAdapters(
 async function attachCoordinator(
   host: SwarmHost,
   rt: SwarmRuntime, view: MeshSessionView): Promise<void> {
-  const existingToken = host.sessionTokens.get(view.session.id);
-  if (!existingToken || !host.tokens.has(existingToken)) {
-    throw new Error(
+  const existingToken = host.tokens.forSession(view.session.id);
+  if (!existingToken) {
+    throw new ConflictError(
       `Swarm cannot start: session ${view.session.id} has no Agent Mesh swarm MCP endpoint.`,
     );
   }
-  bindSessionToken(host, existingToken, rt, SWARM_COORDINATOR_NAME);
+  host.tokens.bindMember(existingToken, rt.id, SWARM_COORDINATOR_NAME);
   rt.coordinatorSessionId = view.session.id;
-  rt.memberSessions.set(SWARM_COORDINATOR_NAME, view.session.id);
+  rt.members.bindSession(SWARM_COORDINATOR_NAME, view.session.id);
   await rt.store.setMemberSession(SWARM_COORDINATOR_NAME, { sessionId: view.session.id });
 }
 
 async function abandonRuntime(
   host: SwarmHost,
   rt: SwarmRuntime): Promise<void> {
-  for (const entry of rt.timers.values()) clearTimeout(entry.timer);
-  rt.timers.clear();
+  rt.members.disarmAll();
   if (rt.boardTimer) {
     clearTimeout(rt.boardTimer);
     rt.boardTimer = null;
   }
-  rt.waitingToolCalls.clear();
-  rt.nativeSubagentSpawns.clear();
-  rt.nativeSubagentBalance.clear();
-  rt.turnNativeSubagentSpawns.clear();
-  rt.unblockingWait.clear();
-  rt.pausingMembers.clear();
-  for (const token of Array.from(rt.tokens)) unbindToken(host, token);
-  rt.tokens.clear();
-  host.runtimes.delete(rt.id);
+  rt.members.resetToolTracking();
+  host.tokens.unbindSwarm(rt.id);
+  host.unmountRuntime(rt);
   await releaseWarmSlots(host, rt);
   await rt.store
     .close()
@@ -320,11 +294,13 @@ export async function retireMember(
   const closes: Array<Promise<void>> = [];
 
   for (const killedMember of killed) {
-    rt.pendingHandoffs.delete(killedMember.name);
-    clearNativeSubagentTracking(rt, killedMember.name);
+    const runtime = rt.members.peek(killedMember.name);
+    if (runtime) {
+      runtime.handoff = null;
+      runtime.clearSubagentTracking();
+    }
     if (killedMember.worktreePath) keptWorktrees.push(killedMember.worktreePath);
-    const sessionId = rt.memberSessions.get(killedMember.name) ?? killedMember.sessionId;
-    rt.memberSessions.delete(killedMember.name);
+    const sessionId = rt.members.unbindSession(killedMember.name) ?? killedMember.sessionId;
     if (sessionId) {
       rt.protocolSentSessions.delete(sessionId);
       closes.push(
@@ -344,12 +320,7 @@ export async function retireMember(
     emitMember(host, rt, killedMember);
   }
 
-  for (const token of Array.from(rt.tokens)) {
-    const record = host.tokens.get(token);
-    if (record?.memberName && retiredSet.has(record.memberName)) {
-      unbindToken(host, token);
-    }
-  }
+  host.tokens.unbindSwarm(rt.id, (name) => name !== null && retiredSet.has(name));
 
   await Promise.all(closes);
   if (releasedWakes.length > 0) scheduleWakes(host, rt, releasedWakes);
@@ -366,37 +337,71 @@ export async function retireMember(
 export async function shutdown(
   host: SwarmHost,
   swarmId: string): Promise<SwarmShutdownResult> {
+  return releaseRuntime(host, swarmId, 'close');
+}
+
+export async function hibernate(host: SwarmHost, swarmId: string): Promise<SwarmShutdownResult> {
+  return releaseRuntime(host, swarmId, 'hibernate');
+}
+
+function releaseRuntime(
+  host: SwarmHost,
+  swarmId: string,
+  mode: 'close' | 'hibernate',
+): Promise<SwarmShutdownResult> {
   const rt = requireRuntime(host.runtimes, swarmId);
   if (rt.shutdownPromise) return rt.shutdownPromise;
   rt.closing = true;
   rt.coldAbort?.abort();
-  rt.shutdownPromise = performShutdown(host, rt);
+  rt.shutdownPromise = performShutdown(host, rt, mode).catch((error) => {
+    // Keep the runtime frozen and addressable for an explicit retry; never restart old turns.
+    delete rt.shutdownPromise;
+    host.emitWarning(rt.id, `Failed to ${mode} swarm: ${errorMessage(error)}`);
+    throw error;
+  });
   return rt.shutdownPromise;
 }
 
 async function performShutdown(
   host: SwarmHost,
-  rt: SwarmRuntime): Promise<SwarmShutdownResult> {
-  for (const entry of rt.timers.values()) clearTimeout(entry.timer);
-  rt.timers.clear();
+  rt: SwarmRuntime,
+  mode: 'close' | 'hibernate',
+): Promise<SwarmShutdownResult> {
+  rt.members.disarmAll();
   host.notifyIdleChanged();
 
   await Promise.allSettled(
-    Array.from(rt.inFlight, (memberName) => {
-      const sessionId = rt.memberSessions.get(memberName);
+    Array.from(rt.members.entries(), ([memberName, member]) => {
+      const sessionId = member.inTurn ? rt.members.sessionOf(memberName) : undefined;
       return sessionId ? host.service.cancel(sessionId) : Promise.resolve();
     }),
 );
   await Promise.allSettled(Array.from(rt.turns));
-  if (rt.coldStarts) await Promise.allSettled(rt.coldStarts.values());
+  await Promise.allSettled(
+    Array.from(rt.members.entries(), ([, member]) => member.coldStart ?? Promise.resolve()),
+  );
+
+  // A crash during teardown is an interruption, not a successful sleep. The first durable
+  // checkpoint must precede ACP teardown, the final marker must follow every successful close.
+  if (mode === 'hibernate') await rt.store.setStatus('paused', 'hibernating');
 
   const { restored, failures } = await restorePreferences(host, rt);
   rt.restores = [];
 
-  const closedSessions: string[] = [];
+  const closedSessions = rt.releasedSessions ?? [];
+  const closeFailures: string[] = [];
   const keptWorktrees: string[] = [];
   const closes: Array<Promise<void>> = [];
-  for (const [memberName, sessionId] of Array.from(rt.memberSessions.entries())) {
+  const shared = new Set<string>();
+  if (mode === 'hibernate') {
+    for (const [id, binding] of Object.entries(host.service.listBindingSummaries())) {
+      if (id !== rt.conversationId && binding.acpSessionId) shared.add(binding.acpSessionId);
+    }
+    for (const other of host.runtimes.values()) {
+      if (other !== rt) for (const id of other.members.sessions.values()) shared.add(id);
+    }
+  }
+  for (const [memberName, sessionId] of Array.from(rt.members.sessions.entries())) {
     const member = (() => {
       try {
         return rt.store.getMember(memberName);
@@ -405,15 +410,18 @@ async function performShutdown(
       }
     })();
     if (member?.worktreePath) keptWorktrees.push(member.worktreePath);
-    // The host entry conversation owns a normally started coordinator; a cold-resumed
-    // coordinator session was spawned by this runtime, so shutdown must close it too.
-    if (memberName === SWARM_COORDINATOR_NAME && !rt.coldResumedAt) continue;
+    // Ordinary shutdown leaves the entry session to its caller. Hibernation releases it too,
+    // unless another conversation or swarm still owns the session.
+    if (shared.has(sessionId)) continue;
+    if (mode === 'close' && memberName === SWARM_COORDINATOR_NAME && !rt.coldResumedAt) continue;
+    if (closedSessions.includes(sessionId)) continue;
     closes.push(
       host.service.closeSession(sessionId).then(
         () => {
           closedSessions.push(sessionId);
         },
         (error) => {
+          closeFailures.push(`${sessionId}: ${errorMessage(error)}`);
           host.emitWarning(
             rt.id,
             `Failed to close session ${sessionId} of "${memberName}": ${errorMessage(error)}`,
@@ -424,34 +432,34 @@ async function performShutdown(
   }
   // Tearing a process tree down costs a fixed ~400ms on Windows, so every close runs at once,
   // and the unclaimed prewarm leftovers are reclaimed while those closes are in flight.
-  const slotCleanup = releaseWarmSlots(host, rt);
-  await Promise.all(closes);
+  rt.releasedSessions = closedSessions;
+  await Promise.all([...closes, releaseWarmSlots(host, rt)]);
+  if (mode === 'hibernate' && closeFailures.length) {
+    throw new Error(`Failed to close swarm sessions: ${closeFailures.join('; ')}`);
+  }
 
-  for (const token of Array.from(rt.tokens)) unbindToken(host, token);
-  rt.tokens.clear();
-  rt.memberSessions.clear();
-  rt.waitingToolCalls.clear();
-  rt.nativeSubagentSpawns.clear();
-  rt.nativeSubagentBalance.clear();
-  rt.turnNativeSubagentSpawns.clear();
-  rt.unblockingWait.clear();
-  rt.pausingMembers.clear();
+  host.tokens.unbindSwarm(rt.id);
+  rt.members.clearSessions();
+  rt.members.resetToolTracking();
   rt.gates.clear();
-  await slotCleanup;
 
   // The final roster view (every state after the closes) must reach disk before the store closes;
   // a broken board path only surfaces as a warning, it must not fail the shutdown.
   await flushBoardRefresh(host, rt);
 
-  let storeClosed = true;
-  try {
-    await rt.store.close();
-  } catch (error) {
-    storeClosed = false;
-    host.emitWarning(rt.id, `Failed to close the swarm store: ${errorMessage(error)}`);
+  let storeClosed = false;
+  if (mode === 'hibernate') {
+    await rt.store.setStatus('paused', 'hibernated');
+  } else {
+    try {
+      await rt.store.close();
+      storeClosed = true;
+    } catch (error) {
+      host.emitWarning(rt.id, `Failed to close the swarm store: ${errorMessage(error)}`);
+    }
   }
 
-  host.runtimes.delete(rt.id);
+  host.unmountRuntime(rt);
 
   const result: SwarmShutdownResult = {
     swarmId: rt.id,
@@ -460,6 +468,7 @@ async function performShutdown(
     restored,
     restoreFailures: failures,
     storeClosed,
+    ...(mode === 'hibernate' ? { hibernated: true } : {}),
   };
   host.emit({ type: 'swarm_shutdown', swarmId: rt.id, result, timestamp: host.timestamp() });
   return result;

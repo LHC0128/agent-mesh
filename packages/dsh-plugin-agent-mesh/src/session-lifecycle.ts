@@ -12,6 +12,7 @@ import type { MeshCloseOptions, MeshSessionView, MeshSpawnOptions, SessionMcpPro
 import { SessionAttachments } from './session-attachments.js';
 import { applySessionPreferences, type PreferenceControls } from './session-preferences.js';
 import type { StartupScheduler } from './startup-scheduler.js';
+import { ConflictError, NotFoundError } from './mesh-errors.js';
 
 interface LifecycleDeps {
   sessionManager: AcpSessionManager;
@@ -62,11 +63,11 @@ export class SessionLifecycle {
     this.deps.assertNotDisposed();
     options.signal?.throwIfAborted();
     if (this.deps.settings().adapters[options.adapterId]?.enabled === false) {
-      throw new Error(`Adapter '${options.adapterId}' is disabled in Agent Mesh settings.`);
+      throw new ConflictError(`Adapter '${options.adapterId}' is disabled in Agent Mesh settings.`);
     }
     const spec = this.deps.resolveLaunchSpec(options.adapterId);
     if (!spec) {
-      throw new Error(`Adapter '${options.adapterId}' is not available on this machine.`);
+      throw new NotFoundError(`Adapter '${options.adapterId}' is not available on this machine.`);
     }
 
     const override = this.deps.settings().adapters[options.adapterId];
@@ -134,7 +135,7 @@ export class SessionLifecycle {
         this.deps.assertNotDisposed();
         options.signal?.throwIfAborted();
         if (this.deps.settings().adapters[options.adapterId]?.enabled === false) {
-          throw new Error(`Adapter '${options.adapterId}' is disabled in Agent Mesh settings.`);
+          throw new ConflictError(`Adapter '${options.adapterId}' is disabled in Agent Mesh settings.`);
         }
         return this.deps.sessionManager.spawn(spec, {
           onStartupStage,

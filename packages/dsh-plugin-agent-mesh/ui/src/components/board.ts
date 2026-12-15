@@ -10,19 +10,21 @@ import { resolveSessionCwd } from '../actions.js';
 import { AUTONOMY_LABELS, readStoredAutonomyMode, writeStoredAutonomyMode } from '../swarm-shared.js';
 import { appCtx } from '../host.js';
 import type { SwarmAutonomyMode } from '../contracts.js';
+import { RediscoverButton } from './agent-discovery.js';
+import { tr } from '../i18n/index.js';
 
 export { SWARM_COORDINATOR } from '../swarm-shared.js';
 
 export const POST_KIND_LABELS: Record<string, string> = {
-  brief: '任务书',
-  directive: '指令',
-  handoff: '交接',
-  question: '提问',
-  blocker: '阻塞',
-  review_request: '请求评审',
-  result: '结果',
-  ack: '确认',
-  status_update: '进展',
+  get brief() { return tr('swarm.postBrief'); },
+  get directive() { return tr('swarm.postDirective'); },
+  get handoff() { return tr('swarm.postHandoff'); },
+  get question() { return tr('swarm.postQuestion'); },
+  get blocker() { return tr('swarm.postBlocker'); },
+  get review_request() { return tr('swarm.postReviewRequest'); },
+  get result() { return tr('swarm.postResult'); },
+  get ack() { return tr('swarm.postAck'); },
+  get status_update() { return tr('swarm.postStatusUpdate'); },
 };
 
 
@@ -39,7 +41,7 @@ export function BoardAgentCapsule(props: BoardAgentCapsuleProps) {
   const { name, adapterId, onClick } = props;
   const isHost = !name;
   const isAll = name === 'all';
-  const label = isHost ? '你' : `@${name}`;
+  const label = isHost ? tr('swarm.senderYou') : `@${name}`;
   const tag = onClick ? 'button' : 'span';
   return h(
     tag,
@@ -49,7 +51,7 @@ export function BoardAgentCapsule(props: BoardAgentCapsuleProps) {
       'data-adapter': !isHost && !isAll ? adapterId || '' : '',
       'data-role': isHost ? 'host' : isAll ? 'all' : 'member',
       title: onClick
-        ? `点击筛选 ${label} 的相关留言`
+        ? tr('swarm.filterByMemberTitle', { label })
         : adapterId
           ? `${label} · ${displayAdapterName(adapterId)}`
           : label,
@@ -111,7 +113,7 @@ export function SwarmStartForm() {
       await s.startSwarm(payload);
       setDraftGoal('');
     } catch (error) {
-      s.reportServerError(error, '发起协同失败');
+      s.reportServerError(tr('swarm.startSwarm'), error);
     } finally {
       setPending(false);
     }
@@ -121,7 +123,8 @@ export function SwarmStartForm() {
     return h(
       'div',
       { className: 'am-empty-card' },
-      '尚未检测到可用的 Agent CLI，请先在「智能体」中检查配置。',
+      h('div', null, tr('swarm.noAgentForSwarm')),
+      h('div', { style: { marginTop: '10px' } }, h(RediscoverButton, {})),
     );
   }
 
@@ -131,13 +134,13 @@ export function SwarmStartForm() {
     h(
       'label',
       { className: 'am-field' },
-      '协调者',
+      tr('swarm.roleCoordinator'),
       h(
         'select',
         {
           className: 'am-select',
           value: coordinatorChoice,
-          title: '统筹这次协同的会话或新建 Agent',
+          title: tr('swarm.coordinatorPickerTitle'),
           onChange: (event) => setPicked(event.target.value),
         },
         ...sessions.map((view) =>
@@ -145,7 +148,7 @@ export function SwarmStartForm() {
             'option',
             { key: view.session.id, value: view.session.id },
             `${displayAdapterName(view.session.adapterId)} · ${view.session.id.slice(0, 8)}${
-              view.session.id === preferred ? ' · 当前会话' : ''
+              view.session.id === preferred ? tr('swarm.currentSessionSuffix') : ''
             }`,
           ),
         ),
@@ -153,7 +156,7 @@ export function SwarmStartForm() {
           h(
             'option',
             { key: `adapter:${adapter.id}`, value: `adapter:${adapter.id}` },
-            `新建 · ${displayAdapterName(adapter.id, adapter.title)}`,
+            tr('swarm.newAgentOption', { agent: displayAdapterName(adapter.id, adapter.title) }),
           ),
         ),
       ),
@@ -161,24 +164,24 @@ export function SwarmStartForm() {
     h(
       'label',
       { className: 'am-field' },
-      '自主度',
+      tr('swarm.autonomy'),
       h(
         'select',
         {
           className: 'am-select',
           'data-role': 'autonomy',
           value: autonomyMode,
-          title: '决定成员派发是直接开工，还是先落成需要你审查的灰色提案',
+          title: tr('swarm.autonomyTitle'),
           onChange: (event) => pickAutonomy(event.target.value),
         },
-        h('option', { value: 'autonomous' }, `${AUTONOMY_LABELS.autonomous}（直接开工）`),
-        h('option', { value: 'supervised' }, `${AUTONOMY_LABELS.supervised}（先审提案）`),
+        h('option', { value: 'autonomous' }, tr('swarm.autonomyAutoOption', { label: AUTONOMY_LABELS.autonomous })),
+        h('option', { value: 'supervised' }, tr('swarm.autonomySupervisedOption', { label: AUTONOMY_LABELS.supervised })),
       ),
     ),
     h(
       'div',
       { className: 'am-field' },
-      '允许参与',
+      tr('swarm.allowedAgents'),
       h(
         'div',
         { className: 'am-ctrl-group' },
@@ -206,12 +209,12 @@ export function SwarmStartForm() {
     h(
       'label',
       { className: 'am-field' },
-      '目标',
+      tr('swarm.objective'),
       h('textarea', {
         className: 'am-input am-swarm-goal',
         rows: 3,
         value: goal,
-        placeholder: '这次协同要完成什么',
+        placeholder: tr('swarm.objectivePlaceholder'),
         onChange: (event) => setDraftGoal(event.target.value),
       }),
     ),
@@ -224,10 +227,10 @@ export function SwarmStartForm() {
           type: 'button',
           className: 'am-btn primary',
           disabled: !coordinatorChoice || !goal.trim() || allowed.length === 0 || Boolean(pending),
-          title: '默认允许成员在各自工作区内读写文件与执行命令',
+          title: tr('swarm.startSwarmTitle'),
           onClick: () => void submit(),
         },
-        pending ? '发起中…' : '发起协同',
+        pending ? tr('swarm.starting') : tr('swarm.startSwarm'),
       ),
     ),
   );

@@ -29,6 +29,7 @@ import type { ManagedWorktree } from '@agent-mesh/worktree-manager';
 
 import type { MeshSessionView } from './service-contracts.js';
 import type { SwarmInboxView } from './swarm-inbox.js';
+import type { MemberTable } from './swarm-member-phase.js';
 import type { SwarmMetrics } from './swarm-metrics.js';
 import type { WorktreeGateReport } from './worktree-gate.js';
 
@@ -165,6 +166,8 @@ export interface SwarmShutdownResult {
   restored: SwarmPendingRestore[];
   restoreFailures: SwarmRestoreFailure[];
   storeClosed: boolean;
+  /** The runtime has been released but its store is explicitly resumable. */
+  hibernated?: true;
 }
 
 export interface SwarmRolloverOptions {
@@ -475,44 +478,27 @@ export interface SwarmRuntime {
   /** Last live-board diagnostic already emitted, so a permanently broken path warns once. */
   boardLastWarning?: string | null;
   protocolSentSessions: Set<string>;
-  pendingHandoffs: Map<string, string>;
   slotPreferences: TrackedSlotPreference[];
-  tokens: Set<string>;
-  memberSessions: Map<string, string>;
+  /**
+   * Every member's host-side runtime state (phase, wake timer, bound session, cold-resume flags,
+   * prompt cursors, host tool tracking). The only place that answers "what is this member doing".
+   */
+  members: MemberTable;
   warmSlots: Map<string, SwarmWarmSlot>;
-  timers: Map<string, { timer: NodeJS.Timeout; due: number; scheduledAt: number }>;
-  spawningMembers: Set<string>;
-  inFlight: Set<string>;
-  waitingToolCalls: Map<string, Set<string>>;
-  nativeSubagentSpawns: Map<string, Set<string>>;
-  nativeSubagentBalance: Map<string, number>;
-  turnNativeSubagentSpawns: Map<string, Set<string>>;
-  unblockingWait: Set<string>;
   turns: Set<Promise<void>>;
-  /** Members with a pause in flight: wake scheduling and turn claiming are frozen meanwhile. */
-  pausingMembers: Set<string>;
   /** Last deterministic gate per member (runtime only, never persisted). */
   gates: Map<string, SwarmMemberGate>;
   restores: SwarmPendingRestore[];
   lastBudgetKey: string;
   closing: boolean;
   shutdownPromise?: Promise<SwarmShutdownResult>;
+  /** Retained across failed teardown attempts so retries close only remaining sessions. */
+  releasedSessions?: string[];
   /** Set only by explicit cold resume: this runtime was mounted from an interrupted state file. */
   coldResumedAt?: string;
   /** Old session attempts archived by that cold resume (displayed on the detail view). */
   coldResumeArchivedSessions?: number;
-  /** Members an explicit operator action may start a fresh ACP session for. Never automatic. */
-  coldResumedMembers?: Set<string>;
-  /** Shared by operator resumes and board wakes, including pause rollback. */
-  coldStarts?: Map<string, Promise<SwarmColdMemberResumeResult>>;
-  coldAbort?: AbortController;
-  /**
-   * Members normalized from a pending proposal: their brief never reached the board before the
-   * crash, so the explicit resume publishes it first (equivalent to the #3 approve-and-start path).
-   */
-  coldResumePendingBriefs?: Set<string>;
-  /** Worktree health captured at cold resume, keyed by member name. */
-  worktreeHealth?: Map<string, SwarmWorktreeHealth>;
+  coldAbort: AbortController;
 }
 
 export interface SwarmServiceOptions {

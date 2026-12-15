@@ -9,6 +9,7 @@ import { PlanBlock, TranscriptView } from './transcript.js';
 import { depthLabel } from '../swarm-shared.js';
 import { shortCommit } from '../swarm-history.js';
 import type { SwarmActivityTabProps } from '../swarm-pane-types.js';
+import { tr } from '../i18n/index.js';
 
 export function SwarmActivityTab(props: SwarmActivityTabProps) {
   const {
@@ -53,7 +54,7 @@ export function SwarmActivityTab(props: SwarmActivityTabProps) {
           },
           h(AgentFace, { adapterId: member.adapterId, size: 14 }),
           h('span', null, `@${member.name}`),
-          member.depth >= 2 ? h('span', { className: 'am-tag' }, '子') : null,
+          member.depth >= 2 ? h('span', { className: 'am-tag' }, tr('swarm.subAgentTag')) : null,
           h(StatusPill, { status: member.state, dotOnly: true }),
         ),
       ),
@@ -75,7 +76,7 @@ export function SwarmActivityTab(props: SwarmActivityTabProps) {
                 `@${inspectedMember.name}`,
                 h('span', { className: 'am-tag' }, depthLabel(inspectedMember.depth)),
                 h(StatusPill, { status: inspectedMember.state }),
-                history ? h('span', { className: 'am-tag' }, `只读 v${history.version}`) : null,
+                history ? h('span', { className: 'am-tag' }, tr('swarm.readOnlyVersion', { version: history.version })) : null,
               ),
               h(
                 'div',
@@ -86,7 +87,7 @@ export function SwarmActivityTab(props: SwarmActivityTabProps) {
                       {
                         className: 'am-select am-version-select',
                         style: { maxWidth: '150px' },
-                        title: '切换会话版本：历史版本只读回看，不触发任何 ACP 调用',
+                        title: tr('swarm.versionSwitchTitle'),
                         value: String(viewedVersion),
                         onChange: (e) => onSelectVersion(inspectedMember.name, Number(e.target.value)),
                       },
@@ -94,7 +95,7 @@ export function SwarmActivityTab(props: SwarmActivityTabProps) {
                         h(
                           'option',
                           { key: entry.version, value: String(entry.version) },
-                          `v${entry.version}${entry.version === activeVersion ? ' · 当前' : ' · 只读'}`,
+                          `v${entry.version}${entry.version === activeVersion ? tr('swarm.versionCurrentSuffix') : tr('swarm.versionReadOnlySuffix')}`,
                         ),
                       ),
                     )
@@ -119,10 +120,10 @@ export function SwarmActivityTab(props: SwarmActivityTabProps) {
                 displayAdapterName(inspectedMember.adapterId),
                 inspectedMember.model || null,
                 inspectedMember.reasoningEffort
-                  ? `推理:${localizeOption(EFFORT_LABELS, inspectedMember.reasoningEffort, inspectedMember.reasoningEffort)}`
+                  ? tr('swarm.effortChip', { effort: localizeOption(EFFORT_LABELS, inspectedMember.reasoningEffort, inspectedMember.reasoningEffort) })
                   : null,
-                inspectedMember.spawnedBy ? `由 @${inspectedMember.spawnedBy} 分发` : null,
-                inspectedMember.branch ? `工作树 ${inspectedMember.branch}` : null,
+                inspectedMember.spawnedBy ? tr('swarm.dispatchedBy', { member: inspectedMember.spawnedBy }) : null,
+                inspectedMember.branch ? tr('swarm.worktreeChip', { branch: inspectedMember.branch }) : null,
               ]
                 .filter(Boolean)
                 .join(' · '),
@@ -135,14 +136,14 @@ export function SwarmActivityTab(props: SwarmActivityTabProps) {
                 h(
                   'div',
                   { className: 'am-history-banner', style: { padding: '6px 8px' } },
-                  `只读回看 v${history.version} · commit ${shortCommit(history.worktreeCommit)}`,
-                  history.reason ? ` · 原因：${history.reason}` : '',
+                  tr('swarm.readOnlyReplay', { version: history.version, commit: shortCommit(history.worktreeCommit) }),
+                  history.reason ? tr('swarm.replayReason', { reason: history.reason }) : '',
                   ` · ${history.createdAt}`,
                 ),
                 history.loading
-                  ? h('div', { className: 'am-empty-card' }, '正在读取历史对话记录…')
+                  ? h('div', { className: 'am-empty-card' }, tr('swarm.loadingHistory'))
                   : history.error
-                    ? h('div', { className: 'am-empty-card' }, `无法读取历史记录：${history.error}`)
+                    ? h('div', { className: 'am-empty-card' }, tr('swarm.historyLoadFailed', { error: history.error }))
                     : versionFeed.length > 0
                       ? h(TranscriptView, {
                           messages: versionFeed,
@@ -150,7 +151,7 @@ export function SwarmActivityTab(props: SwarmActivityTabProps) {
                           pair: `history:${history.sessionId}`,
                           className: 'am-mesh-body',
                         })
-                      : h('div', { className: 'am-empty-card' }, '该版本没有已保存的对话记录。'),
+                      : h('div', { className: 'am-empty-card' }, tr('swarm.versionNoTranscript')),
               )
             : h(
                 React.Fragment,
@@ -173,8 +174,8 @@ export function SwarmActivityTab(props: SwarmActivityTabProps) {
                       'div',
                       { className: 'am-empty-card' },
                       inspectedMember.sessionId
-                        ? '暂无实时输出记录，成员开始工作后会在这里实时流式展示工具调用与回复。'
-                        : '该成员尚未建立活动会话。',
+                        ? tr('swarm.noLiveOutput')
+                        : tr('swarm.noActiveSession'),
                     ),
                 h(
                   'div',
@@ -183,7 +184,7 @@ export function SwarmActivityTab(props: SwarmActivityTabProps) {
                     className: 'am-input',
                     style: { flex: '1', minWidth: '100px', height: '28px' },
                     value: postText,
-                    placeholder: `直接 @${inspectedMember.name} 追加指令…`,
+                    placeholder: tr('swarm.directInstructPlaceholder', { name: inspectedMember.name }),
                     onChange: (e) => setPostText(e.target.value),
                     onKeyDown: (e) => {
                       if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent?.isComposing) {
@@ -200,7 +201,7 @@ export function SwarmActivityTab(props: SwarmActivityTabProps) {
                       disabled: Boolean(pending) || !postText.trim(),
                       onClick: () => void sendPost(inspectedMember.name),
                     },
-                    '发送',
+                    tr('common.send'),
                   ),
                 ),
               ),

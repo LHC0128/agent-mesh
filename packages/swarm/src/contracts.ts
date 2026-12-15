@@ -212,6 +212,8 @@ export interface SwarmBoardMessage {
   review?: SwarmReview;
   /** Audit only; a gate or routing limit refused this transition. */
   reviewUndelivered?: true;
+  /** Notable wake skips/holds produced when routing this message (excludes `non_waking_kind`). */
+  skippedWakes?: SwarmSkippedWake[];
   seq: number;
   id: string;
   epoch: number;

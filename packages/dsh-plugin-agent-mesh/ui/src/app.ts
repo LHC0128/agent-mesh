@@ -4,7 +4,7 @@
  */
 import type { AmHostContext, AmHostListStore } from './ui-types.js';
 import { injectedBetterSidebarSvc, injectedLayoutSvc, injectedSessionsSvc, injectedSidebarRightSvc, injectedUiWorkspaceSvc, injectedWorkspacesSvc, setAppCtx, setInjectedBetterSidebarSvc, setInjectedLayoutSvc, setInjectedSessionsSvc, setInjectedSidebarRightSvc, setInjectedUiWorkspaceSvc, setInjectedWorkspacesSvc } from './host.js';
-import { en, NS, zh } from './i18n.js';
+import { hostDictionaries, NS, tr } from './i18n/index.js';
 import { cssTemplate, RIGHT_TAB_ID } from './theme.js';
 import { keepRowsVisible, pruneDeadBindings, resetTakeover, syncTakeover } from './actions.js';
 import { store } from './store.js';
@@ -17,8 +17,13 @@ export function applyAgentMesh(ctx: AmHostContext): void {
   setAppCtx(ctx);
   const t = ctx.locale.bind(NS);
   ctx.effect(
-    () => ctx.locale.register(NS, { zh, en }),
+    () => ctx.locale.register(NS, hostDictionaries()),
     'agent-mesh: locale dictionaries',
+  );
+  // tr() reads the host language on every call; a switch only needs the panel to render again.
+  ctx.effect(
+    () => (typeof ctx.locale.subscribe === 'function' ? ctx.locale.subscribe(() => store.scheduleNotify()) : undefined),
+    'agent-mesh: re-render on language switch',
   );
 
   ctx.effect(() => {
@@ -207,7 +212,7 @@ export function applyAgentMesh(ctx: AmHostContext): void {
             kind: RIGHT_TAB_ID,
             keepMounted: true,
             priority: 'extension',
-            title: () => '协同看板',
+            title: () => tr('swarm.boardTitle'),
           }),
         'agent-mesh: right sidebar tab type',
       );
@@ -254,8 +259,8 @@ export function applyAgentMesh(ctx: AmHostContext): void {
         () =>
           registerTab({
             id: 'agent-mesh',
-            title: () => '协同看板',
-            description: () => '查看 Swarm 协作图、留言板与成员实时过程',
+            title: () => tr('swarm.boardTitle'),
+            description: () => tr('swarm.boardDescription'),
             icon: (size) => h(AgentMeshNavIcon, { size }),
             order: 35,
             single: true,

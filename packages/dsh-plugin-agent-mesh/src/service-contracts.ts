@@ -29,6 +29,7 @@ import type {
 
 export interface AgentMeshPluginConfig {
   startupLimits?: import('./startup-scheduler.js').StartupLimits;
+  warmPoolLimits?: { maxTotal?: number; maxPerAdapter?: number };
   defaultPermissionPolicy?: AcpPermissionPolicy;
   customSpecs?: Record<string, AcpLaunchSpec>;
   trustedHosts?: string[];

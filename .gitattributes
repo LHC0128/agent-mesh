@@ -1,3 +1,8 @@
 * text=auto eol=lf
 *.cmd text eol=crlf
 *.bat text eol=crlf
+
+# Generated UI bundle (pnpm run build:ui; pnpm check verifies it matches ui/src).
+# Never hand-merge it: -merge keeps one side and marks a conflict, then rebuild and stage the result.
+# -diff keeps reviews on ui/src instead of a 760KB bundle diff.
+packages/dsh-plugin-agent-mesh/ui/client.js linguist-generated=true -diff -merge

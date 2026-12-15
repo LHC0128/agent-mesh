@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { ManagedAcpSession } from '@agent-mesh/acp-core';
 
 import { DEFAULT_CONFIG_FILE } from './config-store.js';
+import { NotFoundError } from './mesh-errors.js';
 import type { SwarmRuntime } from './swarm-types.js';
 
 /** Resolves the directory that holds `<swarmId>.json` state files (never inside a repo). */
@@ -39,10 +40,10 @@ export function trimToUndefined(value: string | null | undefined): string | unde
 }
 
 export function requireRuntime(
-  runtimes: Map<string, SwarmRuntime>,
+  runtimes: ReadonlyMap<string, SwarmRuntime>,
   swarmId: string,
 ): SwarmRuntime {
   const rt = runtimes.get(swarmId);
-  if (!rt) throw new Error(`Unknown swarm: ${swarmId}`);
+  if (!rt) throw new NotFoundError(`Unknown swarm: ${swarmId}`);
   return rt;
 }

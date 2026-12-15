@@ -24,6 +24,7 @@ import {
 import type { AmSkillCatalogSkill } from '../skill-catalog-state.js';
 import type { SwarmMemberRecord } from '../contracts.js';
 import type { AmNode } from '../ui-types.js';
+import { tr } from '../i18n/index.js';
 
 
 const CONFIDENCE_RANK: Record<string, number> = { confirmed: 0, expected: 1, 'scan-only': 2 };
@@ -50,8 +51,8 @@ const ROW_STYLE: Record<string, string> = {
 };
 
 const NAME_STYLE: Record<string, string> = {
-  fontFamily: 'ui-monospace,SFMono-Regular,Consolas,monospace',
-  fontSize: '12px',
+  fontFamily: 'var(--am-font-code)',
+  fontSize: 'var(--am-text-sm)',
   flex: '0 1 auto',
   maxWidth: '46%',
   minWidth: '0',
@@ -61,7 +62,7 @@ const NAME_STYLE: Record<string, string> = {
 };
 
 const DESC_STYLE: Record<string, string> = {
-  fontSize: '11px',
+  fontSize: 'var(--am-text-xs)',
   color: 'var(--dsw-alias-label-tertiary,#6b7280)',
   overflow: 'hidden',
   textOverflow: 'ellipsis',
@@ -81,9 +82,9 @@ export interface AmSkillGroup {
 }
 
 const CATEGORY_DEFS: ReadonlyArray<{ id: AmSkillCategory; label: string; hint: string; empty: string }> = [
-  { id: 'project', label: '项目 Skill', hint: '.agents/skills', empty: '当前项目目录下暂无项目级 Skill' },
-  { id: 'global', label: '全局共享 Skill', hint: '~/.agents/skills', empty: '暂无全局共享 Skill' },
-  { id: 'native', label: 'CLI 原生与插件', hint: '内置命令与自带扩展', empty: '该 CLI 暂无原生命令或自带扩展' },
+  { id: 'project', get label() { return tr('skills.groupProject'); }, hint: '.agents/skills', get empty() { return tr('skills.groupProjectEmpty'); } },
+  { id: 'global', get label() { return tr('skills.groupGlobal'); }, hint: '~/.agents/skills', get empty() { return tr('skills.groupGlobalEmpty'); } },
+  { id: 'native', get label() { return tr('skills.groupNative'); }, get hint() { return tr('skills.groupNativeHint'); }, get empty() { return tr('skills.groupNativeEmpty'); } },
 ];
 
 
@@ -165,8 +166,8 @@ function memberCard(
   for (const skill of skills) counts[skill.confidence] = (counts[skill.confidence] || 0) + 1;
   const summary =
     skills.length === 0
-      ? '暂无条目'
-      : `已确认 ${counts.confirmed} · 预计 ${counts.expected} · 仅目录 ${counts['scan-only']}`;
+      ? tr('skills.noEntries')
+      : tr('skills.confidenceCounts', { confirmed: counts.confirmed, expected: counts.expected, scanOnly: counts['scan-only'] });
   return h(
     'div',
     { key: member.memberId, style: CARD_STYLE },
@@ -174,21 +175,21 @@ function memberCard(
       'div',
       { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
       h(AgentFace, { adapterId: member.adapterId, size: 16 }),
-      h('strong', { style: { fontSize: '12px' } }, `@${member.name}`),
-      h('span', { className: 'am-notice', style: { fontSize: '11px' } }, displayAdapterName(member.adapterId)),
+      h('strong', { style: { fontSize: 'var(--am-text-sm)' } }, `@${member.name}`),
+      h('span', { className: 'am-notice', style: { fontSize: 'var(--am-text-xs)' } }, displayAdapterName(member.adapterId)),
       h(
         'button',
         {
           type: 'button',
           className: 'am-btn tiny',
           style: { marginLeft: 'auto' },
-          title: '重新扫描该 Agent 在当前目录能看到的 Skill',
+          title: tr('skills.rescanTitle'),
           onClick: () => void refreshSkillCatalog(member.adapterId, cwd),
         },
-        '刷新',
+        tr('common.refresh'),
       ),
     ),
-    h('div', { className: 'am-notice', style: { fontSize: '11px' } }, `${summary} · ${shorten(cwd || '（无工作目录）', 64)}`),
+    h('div', { className: 'am-notice', style: { fontSize: 'var(--am-text-xs)' } }, `${summary} · ${shorten(cwd || tr('skills.noWorkDir'), 64)}`),
     skillCatalogStatusNode(member.adapterId, cwd),
     skills.map((skill) =>
       h(
@@ -205,10 +206,10 @@ function memberCard(
           {
             type: 'button',
             className: 'am-btn tiny',
-            title: `把一条对齐留言预填到看板输入框：${skillInvokeText(skill.rawName)}`,
+            title: tr('skills.alignTitle', { command: skillInvokeText(skill.rawName) }),
             onClick: () => onAlign(member, skill),
           },
-          '对齐',
+          tr('skills.align'),
         ),
       ),
     ),
@@ -234,7 +235,7 @@ export function SkillBoardTab(props: SkillBoardProps): AmNode {
     h(
       'div',
       { className: 'am-head-row' },
-      h('span', { className: 'am-notice' }, '每个 Agent 自己通告的可用 Skill；「对齐」只预填留言，不直接发送'),
+      h('span', { className: 'am-notice' }, tr('skills.boardIntro')),
       h(
         'button',
         {
@@ -247,11 +248,11 @@ export function SkillBoardTab(props: SkillBoardProps): AmNode {
             }
           },
         },
-        '全部刷新',
+        tr('skills.refreshAll'),
       ),
     ),
     members.length === 0
-      ? h('span', { className: 'am-notice' }, '协同里还没有成员。')
+      ? h('span', { className: 'am-notice' }, tr('skills.noMembers'))
       : members.map((member) => memberCard(member, cwdFor(member), onAlign)),
   );
 }
@@ -301,7 +302,7 @@ function collectKnownProjects(
   }
   for (const view of sessions) add(view.session?.cwd);
   for (const entry of swarms) add(entry.swarm?.projectId);
-  add(defaultCwd, '默认工作目录');
+  add(defaultCwd, tr('skills.defaultWorkDir'));
   return options;
 }
 
@@ -422,16 +423,16 @@ export function ProjectSkillCatalogSection(): AmNode {
   const totalFiltered = visibleGroups.reduce((sum, group) => sum + group.skills.length, 0);
   const confidenceSummary =
     allSkills.length === 0
-      ? '暂无条目'
+      ? tr('skills.noEntries')
       : uniformConfidence
-        ? `共 ${allSkills.length} 项`
-        : `共 ${allSkills.length} 项（已确认 ${confidenceCounts.confirmed} · 预计 ${confidenceCounts.expected} · 仅目录 ${confidenceCounts['scan-only']}）`;
+        ? tr('skills.totalCount', { count: allSkills.length })
+        : tr('skills.totalWithConfidence', { count: allSkills.length, confirmed: confidenceCounts.confirmed, expected: confidenceCounts.expected, scanOnly: confidenceCounts['scan-only'] });
 
   const categoryTabs: Array<{ id: 'all' | AmSkillCategory; label: string; count: number }> = [
-    { id: 'all', label: '全部', count: allSkills.length },
-    { id: 'project', label: '项目', count: countsByCategory.project },
-    { id: 'global', label: '全局共享', count: countsByCategory.global },
-    { id: 'native', label: 'CLI 原生与插件', count: countsByCategory.native },
+    { id: 'all', label: tr('swarm.filterAll'), count: allSkills.length },
+    { id: 'project', label: tr('skills.scopeProject'), count: countsByCategory.project },
+    { id: 'global', label: tr('skills.filterGlobal'), count: countsByCategory.global },
+    { id: 'native', label: tr('skills.groupNative'), count: countsByCategory.native },
   ];
 
   return h(
@@ -443,8 +444,8 @@ export function ProjectSkillCatalogSection(): AmNode {
       h(
         'div',
         null,
-        h('h3', { className: 'am-h2' }, '按项目查看各 Agent 可用 Skill'),
-        h('p', { className: 'am-sub' }, '选择项目目录与单个 Agent，按项目 / 全局共享 / CLI 原生来源分类查看（只读零推理）。'),
+        h('h3', { className: 'am-h2' }, tr('skills.catalogTitle')),
+        h('p', { className: 'am-sub' }, tr('skills.catalogIntro')),
       ),
       h(
         'div',
@@ -458,7 +459,7 @@ export function ProjectSkillCatalogSection(): AmNode {
             disabled: !activeCwd || !activeAdapter,
             onClick: refreshActive,
           },
-          '刷新当前',
+          tr('skills.refreshCurrent'),
         ),
         h(
           'button',
@@ -468,7 +469,7 @@ export function ProjectSkillCatalogSection(): AmNode {
             disabled: !activeCwd || readyAdapters.length === 0,
             onClick: refreshAll,
           },
-          '全部刷新',
+          tr('skills.refreshAll'),
         ),
       ),
     ),
@@ -490,7 +491,7 @@ export function ProjectSkillCatalogSection(): AmNode {
               },
             },
             !projects.some((p) => p.path === activeCwd) && activeCwd
-              ? h('option', { value: '' }, `自定义 · ${shorten(activeCwd, 56)}`)
+              ? h('option', { value: '' }, tr('skills.customCwd', { path: shorten(activeCwd, 56) }))
               : null,
             ...projects.map((project) =>
               h('option', { key: project.path, value: project.path }, project.label),
@@ -501,7 +502,7 @@ export function ProjectSkillCatalogSection(): AmNode {
         className: 'am-input',
         'data-role': 'skill-project-input',
         value: customPath,
-        placeholder: activeCwd ? '或输入其他项目路径…' : '输入项目目录路径查看可用 Skill…',
+        placeholder: activeCwd ? tr('skills.otherPathPlaceholder') : tr('skills.pathPlaceholder'),
         onChange: (event) => setCustomPath(event.target.value),
         onKeyDown: (event) => {
           if (event.key === 'Enter') {
@@ -519,13 +520,13 @@ export function ProjectSkillCatalogSection(): AmNode {
           disabled: !customPath.trim(),
           onClick: applyCustomPath,
         },
-        '切换项目',
+        tr('skills.switchProject'),
       ),
     ),
     !activeCwd
-      ? h('div', { className: 'am-empty-card' }, '请先选择一个项目目录或填写工作区路径。')
+      ? h('div', { className: 'am-empty-card' }, tr('skills.pickProjectFirst'))
       : !activeAdapter
-        ? h('div', { className: 'am-empty-card' }, '当前没有已发现且启用的 Agent CLI。')
+        ? h('div', { className: 'am-empty-card' }, tr('skills.noEnabledAgents'))
         : h(
             React.Fragment,
             null,
@@ -536,7 +537,7 @@ export function ProjectSkillCatalogSection(): AmNode {
                 const tabEntry = readSkillCatalog(adapter.id, activeCwd);
                 const countLabel =
                   !tabEntry || tabEntry.updatedAt === null
-                    ? '未采'
+                    ? tr('skills.notCollectedShort')
                     : String(Array.isArray(tabEntry.skills) ? tabEntry.skills.length : 0);
                 return h(
                   'button',
@@ -569,7 +570,7 @@ export function ProjectSkillCatalogSection(): AmNode {
                   'div',
                   { className: 'am-skill-panel-id' },
                   h(AgentFace, { adapterId: activeAdapter.id, size: 18 }),
-                  h('strong', { style: { fontSize: '13px' } }, displayAdapterName(activeAdapter.id, activeAdapter.title)),
+                  h('strong', { style: { fontSize: 'var(--am-text-md)' } }, displayAdapterName(activeAdapter.id, activeAdapter.title)),
                   uniformConfidence
                     ? h(
                         'span',
@@ -579,7 +580,7 @@ export function ProjectSkillCatalogSection(): AmNode {
                     : null,
                   h(
                     'span',
-                    { className: 'am-notice', style: { fontSize: '12px' } },
+                    { className: 'am-notice', style: { fontSize: 'var(--am-text-sm)' } },
                     `${confidenceSummary} · ${shorten(activeCwd, 56)}`,
                   ),
                 ),
@@ -590,7 +591,7 @@ export function ProjectSkillCatalogSection(): AmNode {
                     className: 'am-input am-skill-search',
                     'data-role': 'skill-search-input',
                     value: searchQuery,
-                    placeholder: '搜索 Skill 名称或说明…',
+                    placeholder: tr('skills.searchPlaceholder'),
                     onChange: (event) => setSearchQuery(event.target.value),
                   }),
                   trimmedQuery
@@ -602,7 +603,7 @@ export function ProjectSkillCatalogSection(): AmNode {
                           'data-action': 'clear-skill-search',
                           onClick: () => setSearchQuery(''),
                         },
-                        '清空',
+                        tr('skills.clear'),
                       )
                     : null,
                 ),
@@ -628,7 +629,7 @@ export function ProjectSkillCatalogSection(): AmNode {
               ),
               skillCatalogStatusNode(activeAdapter.id, activeCwd),
               selectedCategory === 'all' && !trimmedQuery && countsByCategory.project === 0 && allSkills.length > 0
-                ? h('div', { className: 'am-notice', style: { fontSize: '12px' } }, '当前项目 .agents/skills 暂无专属 Skill')
+                ? h('div', { className: 'am-notice', style: { fontSize: 'var(--am-text-sm)' } }, tr('skills.noProjectSkills'))
                 : null,
               totalFiltered === 0
                 ? allSkills.length > 0
@@ -636,8 +637,8 @@ export function ProjectSkillCatalogSection(): AmNode {
                       'div',
                       { className: 'am-empty-card' },
                       trimmedQuery
-                        ? `没有匹配「${trimmedQuery}」的 Skill。`
-                        : CATEGORY_DEFS.find((def) => def.id === selectedCategory)?.empty || '暂无条目。',
+                        ? tr('skills.noMatch', { query: trimmedQuery })
+                        : CATEGORY_DEFS.find((def) => def.id === selectedCategory)?.empty || tr('skills.noEntriesDot'),
                     )
                   : null
                 : selectedCategory === 'all'
@@ -651,7 +652,7 @@ export function ProjectSkillCatalogSection(): AmNode {
                           h(
                             'div',
                             { className: 'am-skill-group-head' },
-                            h('span', { className: 'am-skill-group-title' }, `${group.label}（${group.skills.length}）`),
+                            h('span', { className: 'am-skill-group-title' }, tr('skills.groupCount', { label: group.label, count: group.skills.length })),
                             h('span', { className: 'am-skill-group-hint' }, group.hint),
                           ),
                           h(

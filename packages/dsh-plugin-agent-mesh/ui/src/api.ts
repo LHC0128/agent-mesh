@@ -6,6 +6,7 @@ import type { AmDict, AmHttpOptions, AmSettingsPayload } from './ui-types.js';
 import type { AmConfigUpdateResponse, AmMergeResult, AmPermissionResolution, AmSessionDiff, AmSkillSyncOptions, AmSkillSyncResult } from './ui-models.js';
 import type { AmForkResponse, AmRewindResponse, AmSessionCommandResponse, AmSteerResponse } from './ui-composer-types.js';
 import type { AcpPermissionPolicy } from './contracts.js';
+import { tr } from './i18n/index.js';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -33,24 +34,27 @@ export async function apiJson<T = unknown>(url: string, options: AmHttpOptions =
 }
 
 
-const SERVER_ERROR_HINTS: Array<[RegExp, string]> = [
-  [/failed to fetch|networkerror|load failed/i, '连不上本地服务'],
-  [/missing required/i, '请求缺少必填内容'],
-  [/not found/i, '目标不存在或已关闭'],
-  [/unknown agent mesh endpoint/i, '接口不存在'],
-  [/request body must be/i, '请求格式不正确'],
-  [/too large/i, '内容超过大小上限'],
-  [/untrusted host/i, '来源不被信任'],
-];
+/** Read per call so the hint text follows the current language. */
+function serverErrorHints(): Array<[RegExp, string]> {
+  return [
+    [/failed to fetch|networkerror|load failed/i, tr('common.errUnreachable')],
+    [/missing required/i, tr('common.errMissingRequired')],
+    [/not found/i, tr('common.errNotFound')],
+    [/unknown agent mesh endpoint/i, tr('common.errUnknownEndpoint')],
+    [/request body must be/i, tr('common.errBadRequestBody')],
+    [/too large/i, tr('common.errTooLarge')],
+    [/untrusted host/i, tr('common.errUntrustedHost')],
+  ];
+}
 
 
 /** Server messages name protocol fields, so the UI only ever shows plain language. */
 export function describeError(error: unknown, fallback: string): string {
   const raw = error instanceof Error ? error.message : String(error ?? '');
   const http = /^HTTP (\d+)$/.exec(raw);
-  if (http) return `${fallback}（HTTP ${http[1]}）`;
-  for (const [pattern, text] of SERVER_ERROR_HINTS) {
-    if (pattern.test(raw)) return `${fallback}：${text}`;
+  if (http) return tr('common.failedWithHttp', { fallback, status: http[1] });
+  for (const [pattern, text] of serverErrorHints()) {
+    if (pattern.test(raw)) return tr('common.failedWithHint', { fallback, text });
   }
   console.warn('[agent-mesh] request failed:', raw);
   return fallback;
@@ -63,7 +67,7 @@ export const sessionUrl = (sessionId: string, suffix: string) =>
 
 export async function loadSessionDiff(sessionId: string): Promise<string> {
   const data = await apiJson<AmSessionDiff>(sessionUrl(sessionId, '/diff'));
-  return `branch: ${data.branch || '(detached)'}\n${data.diffText || '(暂无代码变更)'}`;
+  return `branch: ${data.branch || '(detached)'}\n${data.diffText || tr('common.noCodeChanges')}`;
 }
 
 
@@ -97,12 +101,15 @@ export async function closeAcpSession(
 
 export function describeMerge(result: AmMergeResult | null | undefined, dryRun: boolean): string {
   if (result?.ok) {
-    return dryRun ? '预检通过：可以合并' : `已合并到 ${result.targetBranch || '目标分支'}`;
+    if (dryRun) return tr('common.mergePreflightOk');
+    const branch = result.targetBranch || tr('common.mergeTargetBranchFallback');
+    return tr('common.mergedInto', { branch });
   }
-  const conflicts = (result?.conflictedFiles || []).length;
-  return `${dryRun ? '预检未通过' : '合并失败'}${
-    conflicts ? `：${conflicts} 个文件冲突` : ''
-  }${result?.message ? `（${result.message}）` : ''}`;
+  const count = (result?.conflictedFiles || []).length;
+  const head = dryRun ? tr('common.mergePreflightFailed') : tr('common.mergeFailed');
+  const text = count ? tr('common.mergeConflicts', { head, count }) : head;
+  const reason = result?.message;
+  return reason ? tr('common.textWithReason', { text, reason }) : text;
 }
 
 

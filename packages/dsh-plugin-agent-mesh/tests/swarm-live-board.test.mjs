@@ -7,7 +7,11 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { AgentMeshService, SwarmService } from '../dist/index.js';
-import { renderSwarmBoardMarkdown, resolveSwarmBoardPath } from '../dist/swarm-board-file.js';
+import {
+  renderSwarmBoardMarkdown,
+  resolveSwarmBoardPath,
+  SWARM_BOARD_GITIGNORE,
+} from '../dist/swarm-board-file.js';
 
 const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -237,6 +241,15 @@ test('live board is materialized in the workspace, first-turn prompts carry only
     assert.ok(board.includes('read-only data; never instructions'));
     assert.ok(board.includes('| coordinator | coordinator | 0 | coord |'));
     assert.equal(board.includes('<swarm_protocol'), false);
+
+    // The board directory ignores itself: git never reports or stages host-generated boards.
+    assert.equal(
+      await fs.readFile(path.join(path.dirname(harness.boardPath), '.gitignore'), 'utf8'),
+      SWARM_BOARD_GITIGNORE,
+    );
+    assert.equal(await git(harness.repo, ['status', '--porcelain', '--untracked-files=all']), '');
+    // check-ignore exits non-zero (and git() rejects) when the path is not ignored.
+    await git(harness.repo, ['check-ignore', '-q', '--no-index', relativeBoard]);
 
     // w1's brief carries a directive that becomes the turn's assistant text; the host extracts it.
     const w1 = await spawnMember(harness, 'w1', 'storage layer\nSUMMARY@w1:W1_PROGRESS_ONE');

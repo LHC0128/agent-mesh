@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto';
 import type { AcpPrewarmedSession, McpServer } from '@agent-mesh/acp-core';
 import { getAdapterDefinition } from '@agent-mesh/adapters';
 import type { SwarmMemberRecord, SwarmWorkspaceMode } from '@agent-mesh/swarm';
@@ -8,7 +7,6 @@ import { toAcpPermission } from './permissions.js';
 import type { MeshSessionView } from './service.js';
 import type { SwarmHost } from './swarm-host.js';
 import { createSwarmMcpServerEntry } from './swarm-mcp-gateway.js';
-import { bindSessionToken, issueMemberToken, unbindToken } from './swarm-tokens.js';
 import { emitMember, scheduleWakes } from './swarm-turns.js';
 import type {
   SwarmPendingRestore,
@@ -18,10 +16,12 @@ import type {
   SwarmWarmSlot,
 } from './swarm-types.js';
 import { WARM_WORKTREE_LABEL } from './swarm-types.js';
+import { ConflictError } from './mesh-errors.js';
 import { currentModelId, errorMessage } from './swarm-util.js';
 /**
  * Member ACP sessions: warm-slot prewarming/claiming, worktree hand-off, model/reasoning-effort
- * application and restore bookkeeping. The service owns the maps and process lifecycle.
+ * application and restore bookkeeping. Tokens go through `host.tokens`, bound sessions through
+ * `rt.members`; the service owns the process lifecycle.
  */
 
 /**
@@ -37,11 +37,13 @@ export function startPrewarm(
   options: { worktreesAvailable?: boolean } = {},
 ): void {
   const worktreesAvailable = options.worktreesAvailable ?? true;
+  const requestedAdapters = new Set<string>();
   const requestedInherit = new Set<string>();
   const requestedWorktree = new Set<string>();
   for (const pref of slots) {
     const id = pref.adapterId.trim();
     if (!id) continue;
+    requestedAdapters.add(id);
     if (pref.workspaceMode === 'inherit' || pref.permission === 'read_only') {
       requestedInherit.add(id);
     } else {
@@ -49,9 +51,14 @@ export function startPrewarm(
     }
   }
 
+  const adaptersToWarm =
+    requestedAdapters.size > 0
+      ? Array.from(requestedAdapters).filter((id) => adapterIds.includes(id))
+      : adapterIds;
+
   const targets: Array<{ adapterId: string; workspaceMode: SwarmWorkspaceMode }> = [];
   const swarm = rt.store.readSwarmRecord();
-  for (const adapterId of adapterIds) {
+  for (const adapterId of adaptersToWarm) {
     if (swarm.permissionCeiling === 'read_only') {
       targets.push({ adapterId, workspaceMode: 'inherit' });
       continue;
@@ -98,9 +105,8 @@ export function startPrewarm(
             ? await createWorktree(rt.projectRoot, { label: WARM_WORKTREE_LABEL })
             : null;
         slot.worktree = worktree;
-        const token = randomBytes(24).toString('hex');
-        host.tokens.set(token, {
-          swarmId: null, memberName: null, sessionId: null,
+        const token = host.tokens.issue({
+          swarmId: null, memberName: null,
           initialTools: adapterId === 'qoder' && swarm.permissionCeiling === 'read_only' ? 'readonly-worker' : undefined,
         });
         slot.token = token;
@@ -114,10 +120,22 @@ export function startPrewarm(
         });
       } catch (error) {
         slot.failed = true;
+        const failedToken = slot.token;
+        const failedWorktree = slot.worktree;
+        slot.token = null;
+        slot.worktree = null;
+        slot.mcpServers = null;
+        if (failedToken) host.tokens.revoke(failedToken);
         host.emitWarning(
           rt.id,
           `Prewarm for '${adapterId}' failed; its members cold-start instead: ${errorMessage(error)}`,
         );
+        if (failedWorktree) {
+          await removeWorktree(failedWorktree, { deleteBranch: true, force: true }).catch(
+            (cleanupError) =>
+              host.service.reportCleanupFailure('remove-failed-warm-slot-worktree', cleanupError),
+          );
+        }
       }
     })();
     rt.warmSlots.set(slotKey, slot);
@@ -171,7 +189,7 @@ async function takeWarmSlot(
     return null;
   }
   slot.claimed = true;
-  bindSessionToken(host, token, rt, member.name);
+  host.tokens.bindMember(token, rt.id, member.name);
   return { entry: acquired, slot, token, worktree, mcpServers };
 }
 
@@ -185,7 +203,7 @@ export async function releaseWarmSlots(
       // A claimed slot belongs to a live member: its session and worktree are that member's.
       if (slot.claimed) return;
       await slot.ready;
-      if (slot.token) host.tokens.delete(slot.token);
+      if (slot.token) host.tokens.revoke(slot.token);
       if (slot.entry) await host.service.destroyWarmSession(slot.entry);
       if (slot.worktree) {
         await removeWorktree(slot.worktree, { deleteBranch: true, force: true }).catch((error) =>
@@ -202,10 +220,12 @@ export async function createMemberSession(
   member: SwarmMemberRecord,
 ): Promise<{ view: MeshSessionView; token: string; slot: SwarmWarmSlot | null }> {
   const started = performance.now();
+  if (rt.closing || host.isDisposed()) throw new ConflictError(`Swarm ${rt.id} is closing.`);
   const baseUrl = await host.ensureGateway();
   const warm = await takeWarmSlot(host, rt, member);
   if (warm) {
     const view = await host.service.spawnSession({
+      signal: rt.coldAbort?.signal,
       adapterId: member.adapterId,
       cwd: rt.projectRoot,
       workspaceMode: member.workspaceMode,
@@ -223,8 +243,10 @@ export async function createMemberSession(
     return { view, token: warm.token, slot: warm.slot };
   }
 
-  const token = issueMemberToken(host, rt, member.name);
+  if (rt.closing || host.isDisposed()) throw new ConflictError(`Swarm ${rt.id} is closing.`);
+  const token = host.tokens.issue({ swarmId: rt.id, memberName: member.name });
   const view = await host.service.spawnSession({
+    signal: rt.coldAbort?.signal,
     adapterId: member.adapterId,
     cwd: rt.projectRoot,
     workspaceMode: member.workspaceMode,
@@ -250,11 +272,16 @@ export async function bindMemberSession(
   options: ApplyMemberPreferenceOptions = {},
 ): Promise<SwarmMemberRecord> {
   const { view, token } = created;
-  host.sessionTokens.set(view.session.id, token);
-  const record = host.tokens.get(token);
-  if (record) record.sessionId = view.session.id;
+  if (rt.closing || host.isDisposed()) {
+    // A spawn can finish after the teardown took its session snapshot. Never register it then.
+    await host.service.closeSession(view.session.id).catch((error) =>
+      host.service.reportCleanupFailure('close-late-member', error),
+    );
+    throw new ConflictError(`Swarm ${rt.id} is closing.`);
+  }
+  host.tokens.bindSession(view.session.id, token);
   // Register before the store write so a persist failure can still close the live session.
-  rt.memberSessions.set(memberName, view.session.id);
+  rt.members.bindSession(memberName, view.session.id);
   await rt.store.setMemberSession(memberName, {
     sessionId: view.session.id,
     worktreePath: view.worktree?.worktreePath ?? null,
@@ -276,17 +303,15 @@ export async function failMemberSession(
   memberName: string,
   message: string,
 ): Promise<void> {
-  const sessionId = rt.memberSessions.get(memberName);
+  const sessionId = rt.members.unbindSession(memberName);
   if (sessionId) {
-    rt.memberSessions.delete(memberName);
     await host.service
       .closeSession(sessionId)
       .catch((error) => host.service.reportCleanupFailure('close-failed-spawn-session', error));
   }
-  for (const token of Array.from(rt.tokens)) {
-    const record = host.tokens.get(token);
-    if (record?.memberName === memberName) unbindToken(host, token);
-  }
+  host.tokens.unbindSwarm(rt.id, (name) => name === memberName);
+  // A cancelled spawn remains recoverable. Do not overwrite a newer mount from the old store.
+  if (rt.closing || host.isDisposed()) return;
   const failed = await rt.store.setMemberState(memberName, 'failed', message).catch((error) => {
     host.service.reportCleanupFailure('mark-member-failed', error);
     return null;
@@ -354,7 +379,7 @@ export async function applyMemberPreferences(
             `the CLI default instead of the configured default "${member.reasoningEffort}".`,
         );
       } else {
-        throw new Error(
+        throw new ConflictError(
           `Adapter "${member.adapterId}" does not expose a reasoning-effort option; refusing to start ` +
             `"${memberName}" with reasoning_effort="${member.reasoningEffort}".`,
         );

@@ -30,16 +30,15 @@ function requireOpenRuntime(host: SwarmHost, swarmId: string): SwarmRuntime {
 
 /** A crash-parked worker may also have a brief. Only the resume path owns it. */
 function proposalNames(rt: SwarmRuntime, names: string[] | undefined): string[] | undefined {
-  const cold = rt.coldResumedMembers;
-  if (!cold?.size) return names;
+  if (!rt.members.anyRecovered()) return names;
   if (names) {
-    if (names.some((name) => cold.has(name.trim()))) {
+    if (names.some((name) => rt.members.isRecovered(name.trim()))) {
       throw new SwarmError('STATE_CONFLICT', 'Recovered members must be resumed, not approved or discarded.');
     }
     return names;
   }
   // Never pass undefined for an empty selection: it means all candidates to the store.
-  const targets = rt.store.listMembers().filter((member) => !cold.has(member.name) &&
+  const targets = rt.store.listMembers().filter((member) => !rt.members.isRecovered(member.name) &&
     (member.state === 'proposed' || (member.state === 'waiting' && !member.sessionId && member.brief)));
   if (!targets.length) throw new SwarmError('STATE_CONFLICT', 'There is no pending proposal.');
   return targets.map(({ name }) => name);
@@ -51,26 +50,33 @@ interface ApprovedMemberOutcome {
   error: string;
 }
 
-/** Creates the ACP session of one approved member and settles its first ready state. */
+/**
+ * Creates the ACP session of one approved member and settles its first ready state. A member the
+ * host is still busy with (a turn or pause in flight) cannot start and fails like a failed spawn.
+ */
 async function startApprovedMember(
   host: SwarmHost,
   rt: SwarmRuntime,
   member: SwarmMemberRecord,
 ): Promise<ApprovedMemberOutcome> {
-  rt.spawningMembers.add(member.name);
-  emitMember(host, rt, member);
+  const runtime = rt.members.ensure(member.name);
+  let starting = false;
   let slot: SwarmWarmSlot | null = null;
   try {
+    runtime.beginStart();
+    starting = true;
+    emitMember(host, rt, member);
     const created = await createMemberSession(host, rt, member);
     slot = created.slot;
     const ready = await bindMemberSession(host, rt, member.name, created);
-    rt.spawningMembers.delete(member.name);
+    starting = false;
+    runtime.endStart();
     emitMember(host, rt, ready);
     // A directive may have arrived while the standby ACP session was being attached.
     if (member.standby && ready.pendingWakeSeq > ready.deliveredSeq) scheduleWake(host, rt, ready.name, 0);
     return { member: ready, name: ready.name, error: '' };
   } catch (error) {
-    rt.spawningMembers.delete(member.name);
+    if (starting) runtime.endStart();
     const message = errorMessage(error);
     // The warm entry goes back to the pool so the next member of this adapter can use it.
     if (slot) {

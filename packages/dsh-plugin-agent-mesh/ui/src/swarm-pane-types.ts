@@ -7,6 +7,7 @@ import type { AmCaps, AmMemberHistoryView, AmPlanEntry } from './ui-models.js';
 import type { AmChatMessage } from './ui-composer-types.js';
 import type {
   AdapterDetailView,
+  SwarmBoardMessage,
   SwarmDetailView,
   SwarmMemberGate,
   SwarmMemberRecord,
@@ -121,6 +122,10 @@ export interface SwarmGraphTabProps extends SwarmMemberNodeActions {
   onOpenBoard?: (memberName: string) => void;
   onOpenDiff?: (member: SwarmMemberRecord) => void;
   onSelectVersion?: (memberName: string, version: number) => void;
+  replaySeq?: number | null;
+  onExitReplay?: () => void;
+  idleFoldExpanded?: boolean;
+  onToggleIdleFold?: () => void;
 }
 
 export interface SwarmBoardTabProps {
@@ -139,6 +144,9 @@ export interface SwarmBoardTabProps {
   setPostTarget: (next: string) => void;
   pending: string;
   sendPost: (targetOverride?: string) => void;
+  replaySeq?: number | null;
+  setReplaySeq?: (next: number | null) => void;
+  allBoardPosts?: SwarmBoardMessage[];
 }
 
 export interface SwarmMemberCardProps extends SwarmMemberNodeActions {

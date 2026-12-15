@@ -232,6 +232,53 @@ expectClean(
   }),
 );
 
+expectViolation(
+  'api/guarded-api-entry',
+  ctxFor({
+    src: [{ rel: PACKAGE + 'web.ts', text: "ctx.webServer.register({ kind: 'prefix', path: '/agent-mesh/api', handler: handleApi });\n" }],
+  }),
+  'the API prefix registered with a raw handler skips the Host/Origin/Content-Type guard',
+);
+expectViolation(
+  'api/guarded-api-entry',
+  ctxFor({
+    src: [
+      {
+        rel: PACKAGE + 'web2.ts',
+        text: "webServer.register({ kind: 'exact', path: '/agent-mesh/api/hook', handler: async (req, res) => run(req, res) });\n",
+      },
+    ],
+  }),
+  'a side-door exact route under /agent-mesh/api bypasses the single guarded entry',
+);
+expectViolation(
+  'api/guarded-api-entry',
+  ctxFor({
+    src: [
+      {
+        rel: PACKAGE + 'web3.ts',
+        text: "const API = '/agent-mesh/api';\nregister({ kind: 'prefix', path: API, handler: raw });\n",
+      },
+    ],
+  }),
+  'a const-held path must not hide the registration',
+);
+expectClean(
+  'api/guarded-api-entry',
+  ctxFor({
+    src: [
+      {
+        rel: PACKAGE + 'web4.ts',
+        text:
+          "ctx.webServer.register({ kind: 'prefix', path: '/agent-mesh/api', handler: createApiHandler({ routes, trustedHosts }) });\n" +
+          "ctx.webServer.register({ kind: 'exact', path: '/agent-mesh/app.js', handler: (req, res) => serve(req, res) });\n" +
+          "const routes = [{ method: 'GET', path: '/agent-mesh/api/state', handler: ({ res }) => send(res) }];\n",
+      },
+    ],
+  }),
+  'the guarded entry, static assets and route-table entries',
+);
+
 // 5b. clean counterparts for every remaining rule (a rule that fires on safe code is a false positive)
 expectClean(
   'process/no-shell-true',
@@ -317,6 +364,41 @@ expectClean(
     ],
   }),
   '!important host slot rules, child selectors, :has() references, and comments must pass',
+);
+
+// 5b2c. ui copy: user-facing CJK literals must live in the zh/en dictionaries
+expectViolation(
+  'ui/no-cjk-literal',
+  ctxFor({ uiSrc: [{ rel: 'packages/demo/ui/src/components/panel.ts', text: "export const label = h('span', null, '发送');\n" }] }),
+  'a hard-coded Chinese string literal must be rejected',
+);
+expectViolation(
+  'ui/no-cjk-literal',
+  ctxFor({
+    uiSrc: [{ rel: 'packages/demo/ui/src/components/panel.ts', text: 'export const title = (n: number) => `共 ${n} 个成员`;\n' }],
+  }),
+  'a Chinese half-sentence inside a template literal must be rejected',
+);
+expectViolation(
+  'ui/no-cjk-literal',
+  ctxFor({ uiSrc: [{ rel: 'packages/demo/ui/src/i18n/index.ts', text: "export const fallback = '新建会话';\n" }] }),
+  'only the zh/en dictionary directories are exempt, not the whole i18n folder',
+);
+expectClean(
+  'ui/no-cjk-literal',
+  ctxFor({
+    uiSrc: [
+      {
+        rel: 'packages/demo/ui/src/components/panel.ts',
+        text:
+          '// 注释里的中文不是界面文案\n' +
+          "/** 文档注释同理 */\nexport const label = tr('common.send');\n" +
+          "export const weekly = /周|weekly/i;\nexport const glyph = '＋';\n",
+      },
+      { rel: 'packages/demo/ui/src/i18n/zh/common.ts', text: "export const common = { send: '发送' } as const;\n" },
+    ],
+  }),
+  'comments, regex literals, fullwidth symbols and the zh dictionary must pass',
 );
 
 // 5b3. ui modules: a module over the ceiling must be rejected, a normal module must pass
