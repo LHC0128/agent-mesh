@@ -10,6 +10,7 @@ import { localizeOption } from '../config.js';
 import { EFFORT_LABELS, MODE_LABELS, PERMISSION_POLICY_OPTIONS } from '../theme.js';
 import type { AmNode } from '../ui-types.js';
 import { useMeshStore } from '../store.js';
+import { sessionScene } from '../portrait-state.js';
 import type { AcpPermissionPolicy } from '../contracts.js';
 import { tr } from '../i18n/index.js';
 
@@ -111,312 +112,132 @@ interface ModelConfigSwitchProps {
 }
 
 
+interface ConfigMenu {
+  key: keyof AmCaps;
+  title: string;
+  heading: string;
+  options: AmCapOption[];
+  activeId?: string;
+  label: string;
+  describe: (option: AmCapOption) => string;
+  select: (id: string) => void;
+}
+
+/** Read-only projection. No option is selected just because it came first in the list. */
+function configMenus(props: ModelConfigSwitchProps): ConfigMenu[] {
+  const menus: ConfigMenu[] = [];
+  const add = (
+    key: keyof AmCaps, title: string, currentId: string | undefined,
+    select: ConfigMenu['select'], describe: ConfigMenu['describe'], heading = title,
+  ) => {
+    const cap = props.caps[key];
+    if (!cap?.options.length) return;
+    const active = cap.options.find((item) => item.id === (currentId || cap.currentId));
+    menus.push({
+      key, title, heading, options: cap.options, select, describe,
+      activeId: active?.id,
+      label: active ? describe(active) : tr('settings.unknown'),
+    });
+  };
+  add('models', tr('chat.model'), props.currentModelId, props.onModelChange,
+    (opt) => opt.label || opt.id, tr('chat.selectModel'));
+  add('efforts', tr('chat.reasoningLevel'), props.currentEffortId, props.onEffortChange,
+    (opt) => localizeOption(EFFORT_LABELS, opt.id, opt.label));
+  add('modes', tr('chat.runMode'), props.currentModeId, props.onModeChange,
+    (opt) => localizeOption(MODE_LABELS, opt.id, opt.label));
+  return menus;
+}
+
+function configOptions(menu: ConfigMenu, close: () => void): AmNode[] {
+  const rows: AmNode[] = [];
+  const groups = new Map<string, AmCapOption[]>();
+  groups.set('', []);
+  for (const option of menu.options) {
+    const group = option.group || '';
+    const bucket = groups.get(group);
+    if (bucket) bucket.push(option);
+    else groups.set(group, [option]);
+  }
+  for (const [name, options] of groups) {
+    if (name) rows.push(h('div', { key: `g:${name}`, className: 'am-cfg-group' }, name));
+    for (const opt of options) {
+      const active = opt.id === menu.activeId;
+      rows.push(h(
+        'button',
+        {
+          key: `${menu.key}:${name}:${opt.id}`,
+          type: 'button', role: 'menuitem', className: 'am-cfg-opt',
+          'data-active': String(active), 'data-value': opt.id,
+          onClick: () => {
+            close();
+            menu.select(opt.id);
+          },
+        },
+        h('span', { className: 'am-cfg-opt-body' },
+          h('span', { className: 'am-cfg-opt-title' }, menu.describe(opt)),
+          opt.description ? h('span', { className: 'am-cfg-opt-desc' }, opt.description) : null,
+        ),
+        active ? h('span', { className: 'am-menu-check', 'aria-hidden': true }, '✓') : null,
+      ));
+    }
+  }
+  return rows;
+}
+
 export function ModelConfigSwitch(props: ModelConfigSwitchProps) {
-  const {
-    caps,
-    isProbing,
-    disabled,
-    title,
-    currentModelId,
-    currentEffortId,
-    currentModeId,
-    onModelChange,
-    onEffortChange,
-    onModeChange,
-  } = props;
+  const { isProbing, disabled, title } = props;
   const [open, setOpen] = React.useState(false);
-  const [view, setView] = React.useState('root');
+  const [view, setView] = React.useState<keyof AmCaps | 'root'>('root');
   const wrapRef = React.useRef<HTMLElement | null>(null);
   useDismissPopover(open, setOpen, wrapRef);
 
-  const hasModels = Boolean(caps?.models && caps.models.options.length > 0);
-  const hasEfforts = Boolean(caps?.efforts && caps.efforts.options.length > 0);
-  const hasModes = Boolean(caps?.modes && caps.modes.options.length > 0);
-
-  if (!hasModels && !hasEfforts && !hasModes) {
+  const menus = configMenus(props);
+  if (!menus.length) {
     return isProbing ? h('span', { className: 'am-notice' }, tr('chat.loadingModels')) : null;
   }
-
-  const activeModelOpt = hasModels
-    ? caps.models!.options.find((o) => o.id === currentModelId) || caps.models!.options[0]
-    : null;
-  const activeEffortOpt = hasEfforts
-    ? caps.efforts!.options.find((o) => o.id === currentEffortId) || caps.efforts!.options[0]
-    : null;
-  const activeModeOpt = hasModes
-    ? caps.modes!.options.find((o) => o.id === currentModeId) || caps.modes!.options[0]
-    : null;
-
-  const modelLabel = activeModelOpt ? activeModelOpt.label || activeModelOpt.id : tr('chat.defaultModel');
-  const effortLabel = activeEffortOpt
-    ? localizeOption(EFFORT_LABELS, activeEffortOpt.id, activeEffortOpt.label)
-    : '';
-  const modeLabel = activeModeOpt
-    ? localizeOption(MODE_LABELS, activeModeOpt.id, activeModeOpt.label)
-    : '';
-
-  const toggleOpen = () => {
-    if (disabled) return;
-    setOpen((prev) => {
-      if (!prev) setView('root');
-      return !prev;
-    });
-  };
-
-  const renderModelOptions = (): AmNode[] => {
-    const grouped = new Map<string, AmCapOption[]>();
-    const ungrouped: AmCapOption[] = [];
-    for (const opt of caps.models!.options) {
-      if (opt.group) {
-        if (!grouped.has(opt.group)) grouped.set(opt.group, []);
-        grouped.get(opt.group)!.push(opt);
-      } else {
-        ungrouped.push(opt);
-      }
-    }
-    const renderItem = (opt: AmCapOption): AmNode =>
-      h(
-        'button',
-        {
-          key: opt.id,
-          type: 'button',
-          role: 'menuitem',
-          className: 'am-cfg-opt',
-          'data-active': String(opt.id === (activeModelOpt?.id || '')),
-          'data-value': opt.id,
-          onClick: () => {
-            setOpen(false);
-            setView('root');
-            onModelChange(opt.id);
-          },
-        },
-        h(
-          'span',
-          { className: 'am-cfg-opt-body' },
-          h('span', { className: 'am-cfg-opt-title' }, opt.label || opt.id),
-          opt.description ? h('span', { className: 'am-cfg-opt-desc' }, opt.description) : null,
-        ),
-        opt.id === (activeModelOpt?.id || '')
-          ? h('span', { className: 'am-menu-check', 'aria-hidden': true }, '✓')
-          : null,
-      );
-    const rows = ungrouped.map(renderItem);
-    for (const [groupName, items] of grouped.entries()) {
-      rows.push(h('div', { key: `g:${groupName}`, className: 'am-cfg-group' }, groupName));
-      for (const item of items) rows.push(renderItem(item));
-    }
-    return rows;
-  };
-
+  // A live capability update can withdraw the submenu while the popover is open.
+  const current = menus.find((menu) => menu.key === view);
+  const primary = menus.find((menu) => menu.key !== 'efforts');
+  const effort = menus.find((menu) => menu.key === 'efforts');
+  const visible = open && !disabled;
   return h(
     'div',
     { className: 'am-switch-wrap', 'data-role': 'model-switch', ref: wrapRef },
     h(
       'button',
       {
-        type: 'button',
-        className: 'am-tool-btn',
-        'data-role': 'model-trigger',
-        disabled: Boolean(disabled),
-        title: title || tr('chat.modelSettingsTitle'),
-        onClick: toggleOpen,
+        type: 'button', className: 'am-tool-btn', 'data-role': 'model-trigger', disabled: Boolean(disabled),
+        title: title || tr('chat.modelSettingsTitle'), 'aria-expanded': visible,
+        onClick: () => {
+          if (disabled) return;
+          setView('root');
+          setOpen(!open);
+        },
       },
-      h(
-        'span',
-        { className: 'am-model-label' },
-        hasModels ? shorten(modelLabel, 24) : hasModes ? modeLabel : tr('chat.configure'),
-      ),
-      hasEfforts && effortLabel
-        ? h('span', { className: 'am-cfg-trigger-effort' }, effortLabel)
-        : null,
-      h('span', { className: 'am-switch-caret' }, open && !disabled ? '▾' : '⌃'),
+      h('span', { className: 'am-model-label' }, shorten(primary?.label ?? tr('chat.configure'), 24)),
+      effort?.activeId ? h('span', { className: 'am-cfg-trigger-effort' }, effort.label) : null,
+      h('span', { className: 'am-switch-caret' }, visible ? '▾' : '⌃'),
     ),
-    open && !disabled
-      ? h(
-          'div',
-          { className: 'am-cfg-card', role: 'menu', 'aria-label': tr('chat.modelSettingsAria') },
-          view === 'root'
-            ? h(
-                React.Fragment,
-                null,
-                hasModels
-                  ? h(
-                      'button',
-                      {
-                        type: 'button',
-                        className: 'am-cfg-row',
-                        onClick: () => setView('model'),
-                      },
-                      h('span', null, tr('chat.model')),
-                      h(
-                        'span',
-                        { className: 'am-cfg-val' },
-                        h('span', null, modelLabel),
-                        h('span', { 'aria-hidden': true }, '›'),
-                      ),
-                    )
-                  : null,
-                hasEfforts
-                  ? h(
-                      'button',
-                      {
-                        type: 'button',
-                        className: 'am-cfg-row',
-                        onClick: () => setView('effort'),
-                      },
-                      h('span', null, tr('chat.reasoningLevel')),
-                      h(
-                        'span',
-                        { className: 'am-cfg-val' },
-                        h('span', null, effortLabel),
-                        h('span', { 'aria-hidden': true }, '›'),
-                      ),
-                    )
-                  : null,
-                hasModes
-                  ? h(
-                      'button',
-                      {
-                        type: 'button',
-                        className: 'am-cfg-row',
-                        onClick: () => setView('mode'),
-                      },
-                      h('span', null, tr('chat.runMode')),
-                      h(
-                        'span',
-                        { className: 'am-cfg-val' },
-                        h('span', null, modeLabel),
-                        h('span', { 'aria-hidden': true }, '›'),
-                      ),
-                    )
-                  : null,
-              )
-            : null,
-          view === 'model' && hasModels
-            ? h(
-                React.Fragment,
-                null,
-                h(
-                  'div',
-                  { className: 'am-cfg-subhead' },
-                  h(
-                    'button',
-                    { type: 'button', className: 'am-cfg-back', onClick: () => setView('root') },
-                    '‹',
-                  ),
-                  h('span', null, tr('chat.selectModel')),
-                ),
-                h('div', { className: 'am-cfg-list' }, ...renderModelOptions()),
-              )
-            : null,
-          view === 'effort' && hasEfforts
-            ? h(
-                React.Fragment,
-                null,
-                h(
-                  'div',
-                  { className: 'am-cfg-subhead' },
-                  h(
-                    'button',
-                    { type: 'button', className: 'am-cfg-back', onClick: () => setView('root') },
-                    '‹',
-                  ),
-                  h('span', null, tr('chat.reasoningLevel')),
-                ),
-                h(
-                  'div',
-                  { className: 'am-cfg-list' },
-                  ...caps.efforts!.options.map((opt) =>
-                    h(
-                      'button',
-                      {
-                        key: opt.id,
-                        type: 'button',
-                        role: 'menuitem',
-                        className: 'am-cfg-opt',
-                        'data-active': String(opt.id === (activeEffortOpt?.id || '')),
-                        'data-value': opt.id,
-                        onClick: () => {
-                          setOpen(false);
-                          setView('root');
-                          onEffortChange(opt.id);
-                        },
-                      },
-                      h(
-                        'span',
-                        { className: 'am-cfg-opt-body' },
-                        h(
-                          'span',
-                          { className: 'am-cfg-opt-title' },
-                          localizeOption(EFFORT_LABELS, opt.id, opt.label),
-                        ),
-                        opt.description
-                          ? h('span', { className: 'am-cfg-opt-desc' }, opt.description)
-                          : null,
-                      ),
-                      opt.id === (activeEffortOpt?.id || '')
-                        ? h('span', { className: 'am-menu-check', 'aria-hidden': true }, '✓')
-                        : null,
-                    ),
-                  ),
-                ),
-              )
-            : null,
-          view === 'mode' && hasModes
-            ? h(
-                React.Fragment,
-                null,
-                h(
-                  'div',
-                  { className: 'am-cfg-subhead' },
-                  h(
-                    'button',
-                    { type: 'button', className: 'am-cfg-back', onClick: () => setView('root') },
-                    '‹',
-                  ),
-                  h('span', null, tr('chat.runMode')),
-                ),
-                h(
-                  'div',
-                  { className: 'am-cfg-list' },
-                  ...caps.modes!.options.map((m) =>
-                    h(
-                      'button',
-                      {
-                        key: m.id,
-                        type: 'button',
-                        role: 'menuitem',
-                        className: 'am-cfg-opt',
-                        'data-active': String(m.id === (activeModeOpt?.id || '')),
-                        'data-value': m.id,
-                        onClick: () => {
-                          setOpen(false);
-                          setView('root');
-                          onModeChange(m.id);
-                        },
-                      },
-                      h(
-                        'span',
-                        { className: 'am-cfg-opt-body' },
-                        h(
-                          'span',
-                          { className: 'am-cfg-opt-title' },
-                          localizeOption(MODE_LABELS, m.id, m.label),
-                        ),
-                        m.description
-                          ? h('span', { className: 'am-cfg-opt-desc' }, m.description)
-                          : null,
-                      ),
-                      m.id === (activeModeOpt?.id || '')
-                        ? h('span', { className: 'am-menu-check', 'aria-hidden': true }, '✓')
-                        : null,
-                    ),
-                  ),
-                ),
-              )
-            : null,
-        )
-      : null,
+    visible ? h(
+      'div',
+      { className: 'am-cfg-card', role: 'menu', 'aria-label': tr('chat.modelSettingsAria') },
+      current ? h(
+        React.Fragment, null,
+        h('div', { className: 'am-cfg-subhead' },
+          h('button', { type: 'button', className: 'am-cfg-back', onClick: () => setView('root') }, '‹'),
+          h('span', null, current.heading),
+        ),
+        h('div', { className: 'am-cfg-list' }, ...configOptions(current, () => setOpen(false))),
+      ) : menus.map((menu) => h(
+        'button',
+        { key: menu.key, type: 'button', className: 'am-cfg-row', onClick: () => setView(menu.key) },
+        h('span', null, menu.title),
+        h('span', { className: 'am-cfg-val' },
+          h('span', null, menu.label),
+          h('span', { 'aria-hidden': true }, '›'),
+        ),
+      )),
+    ) : null,
   );
 }
 
@@ -499,6 +320,7 @@ export function PermissionSwitch(props: {
 /** The one agent switcher: same control in the native composer and in the takeover composer. */
 interface AgentSwitchProps {
   current?: string;
+  sessionId?: string;
   /** `origin` is the switch root inside the composer, used to read the draft it is about to lose. */
   onPick: (adapterId: string, origin: HTMLElement | null) => void;
   onEnd?: () => void;
@@ -512,6 +334,11 @@ export function AgentSwitch(props: AgentSwitchProps) {
   const wrapRef = React.useRef<HTMLElement | null>(null);
   const external = adapters.filter((a) => a.found && a.enabled && a.id !== 'dsh');
   const current = props.current || 'dsh';
+  const scene = useMeshStore((s) => {
+    if (!props.sessionId) return undefined;
+    const pair = `${props.sessionId}:${current}`;
+    return sessionScene(s, s.boundSessionByPair.get(pair), pair);
+  });
 
   React.useEffect(() => {
     if (!open) return undefined;
@@ -548,7 +375,7 @@ export function AgentSwitch(props: AgentSwitchProps) {
         title: tr('chat.switchAgentTitle', { agent: displayAdapterName(current) }),
         onClick: () => setOpen((v) => !v),
       },
-      h(AgentFace, { adapterId: current, size: 28 }),
+      h(AgentFace, { adapterId: current, scene, size: 28 }),
       h('span', { className: 'am-switch-label' }, displayAdapterName(current)),
       h('span', { className: 'am-switch-caret' }, '▾'),
     ),

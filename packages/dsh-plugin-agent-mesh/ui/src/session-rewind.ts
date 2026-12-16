@@ -43,12 +43,9 @@ export function sessionSupportsNativeSteering(
   sessionView: MeshSessionView | null | undefined,
   adapter: AdapterDetailView | undefined,
 ): boolean {
-  const initMeta = sessionView?.session?.initMeta as Record<string, unknown> | null | undefined;
-  const steering = initMeta?.steering;
-  if (steering && typeof steering === 'object' && (steering as { supported?: unknown }).supported === true) {
-    return true;
-  }
-  return Boolean(adapter?.capabilities?.features?.steering);
+  if (!sessionView?.session) return adapter?.capabilities?.features?.steering === true;
+  const steering = sessionView.session.initMeta?.steering;
+  return typeof steering === 'object' && steering !== null && 'supported' in steering && steering.supported === true;
 }
 
 /** True when the live session's adapter advertised `session/fork` support. */
@@ -56,6 +53,7 @@ export function sessionSupportsNativeFork(
   sessionView: MeshSessionView | null | undefined,
   adapter: AdapterDetailView | undefined,
 ): boolean {
-  if (sessionView?.session?.agentCapabilities?.sessionCapabilities?.fork) return true;
-  return Boolean(adapter?.capabilities?.features?.fork);
+  if (!sessionView?.session) return adapter?.capabilities?.features?.fork === true;
+  const fork = sessionView.session.agentCapabilities?.sessionCapabilities?.fork;
+  return typeof fork === 'object' && fork !== null && !Array.isArray(fork);
 }

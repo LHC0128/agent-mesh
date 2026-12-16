@@ -9,6 +9,7 @@ import { STATUS_LABELS } from '../theme.js';
 import { shorten } from './common.js';
 import { memberPill, recoveryNode, memberStartup } from './runtime-phase.js';
 import { memberSignals } from '../swarm-signals.js';
+import { memberScene } from '../portrait-state.js';
 import type { SwarmDetailView, SwarmMemberGate, SwarmMemberRecord } from '../contracts.js';
 import { tr } from '../i18n/index.js';
 
@@ -672,7 +673,7 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
             'div',
             { className: 'am-topo-card-head' },
             h('span', { className: 'am-topo-avatar-bg' },
-              h(AgentFace, { adapterId: member.adapterId, size: TOPO_AVATAR_R * 2 }),
+              h(AgentFace, { adapterId: member.adapterId, scene: memberScene(props.s, props.detail, member), size: TOPO_AVATAR_R * 2 }),
             ),
             h(
               'div',

@@ -30,6 +30,8 @@ import { withBoardResults } from '../swarm-results.js';
 import type { AcpPermissionPolicy, AdapterDetailView, SwarmDetailView } from '../contracts.js';
 import { tr } from '../i18n/index.js';
 
+import { isCleanMergeResult } from '../swarm-safety.js';
+
 const MERGE_STRATEGIES = [
   { id: 'merge', label: 'merge' },
   { id: 'ff-only', label: 'ff-only' },
@@ -56,9 +58,14 @@ export function WorktreeActions(props: WorktreeActionsProps) {
   const [strategy, setStrategy] = React.useState('merge');
   const [commitMessage, setCommitMessage] = React.useState('');
   const [pending, setPending] = React.useState('');
+  const [checked, setChecked] = React.useState('');
+  const signature = JSON.stringify([props.sessionId, strategy, commitMessage]);
+  const locked = React.useRef(false);
+  React.useEffect(() => setChecked(''), [signature, props.worktree]);
 
   const run = async (label: string, action: () => Promise<void>) => {
-    if (pending) return;
+    if (locked.current) return;
+    locked.current = true;
     setPending(label);
     try {
       await action();
@@ -67,6 +74,7 @@ export function WorktreeActions(props: WorktreeActionsProps) {
       // Only read-only steps replay from the notice; a merge or close is never re-run from there.
       store.reportError(label, error, isReadOnlyWorktreeStep(label) ? { retry: () => run(label, action) } : {});
     } finally {
+      locked.current = false;
       setPending('');
     }
   };
@@ -89,6 +97,7 @@ export function WorktreeActions(props: WorktreeActionsProps) {
         'select',
         {
           className: 'am-ghost-select',
+          disabled: Boolean(pending),
           value: strategy,
           title: tr('chat.mergeStrategy'),
           onChange: (event) => setStrategy(event.target.value),
@@ -98,7 +107,8 @@ export function WorktreeActions(props: WorktreeActionsProps) {
         ),
       ),
       h('input', {
-        className: 'am-ghost-input',
+          className: 'am-ghost-input',
+          disabled: Boolean(pending),
         value: commitMessage,
         placeholder: tr('chat.commitMessagePlaceholder'),
         title: tr('chat.commitMessageTitle'),
@@ -111,13 +121,12 @@ export function WorktreeActions(props: WorktreeActionsProps) {
           className: 'am-btn tiny',
           disabled: Boolean(pending),
           onClick: () =>
-            void run(tr('swarm.stepMergePrecheck'), () =>
-              mergeSession(props.sessionId, {
-                dryRun: true,
-                strategy,
-                commitMessage: commitMessage.trim() || undefined,
-              }).then((result) => props.onMerge?.(result, true)),
-            ),
+            void run(tr('swarm.stepMergePrecheck'), async () => {
+              setChecked('');
+              const result = await mergeSession(props.sessionId, { dryRun: true, strategy, commitMessage: commitMessage.trim() || undefined });
+              if (isCleanMergeResult(result, true)) setChecked(signature);
+              props.onMerge?.(result, true);
+            }),
         },
         tr('chat.precheck'),
       ),
@@ -126,15 +135,15 @@ export function WorktreeActions(props: WorktreeActionsProps) {
         {
           type: 'button',
           className: 'am-btn tiny primary',
-          disabled: Boolean(pending),
-          onClick: () =>
-            void run(tr('chat.merge'), () =>
-              mergeSession(props.sessionId, {
-                dryRun: false,
-                strategy,
-                commitMessage: commitMessage.trim() || undefined,
-              }).then((result) => props.onMerge?.(result, false)),
-            ),
+          disabled: Boolean(pending) || checked !== signature,
+          onClick: () => {
+            if (checked !== signature) return;
+            void run(tr('chat.merge'), async () => {
+              setChecked('');
+              const result = await mergeSession(props.sessionId, { dryRun: false, strategy, commitMessage: commitMessage.trim() || undefined });
+              props.onMerge?.(result, false);
+            });
+          },
         },
         tr('chat.merge'),
       ),
@@ -150,7 +159,7 @@ export function WorktreeActions(props: WorktreeActionsProps) {
           disabled: Boolean(pending),
           onClick: () =>
             void run(tr('common.sourceCloseSession'), async () => {
-              await closeAcpSession(props.sessionId, { worktree: props.worktree });
+              await closeAcpSession(props.sessionId);
               props.onClosed?.();
             }),
         },
@@ -219,7 +228,8 @@ export function MeshConversation(props: MeshConversationProps) {
   const [swarmBusy, setSwarmBusy] = React.useState(false);
   const progress = activeSwarm && activeSwarm.coordinatorSessionId === boundSessionId
     ? swarmProgress(activeSwarm) : undefined;
-  const caps = extractCaps(adapter, liveView?.session);
+  const live = liveBoundSessionId ? liveView : null;
+  const caps = extractCaps(adapter, live?.session);
   const isProbing = s.probingIds.has(active);
   const wsMode = s.getWorkspaceMode(sessionId);
   const busy = s.busyPairs.has(pair);
@@ -232,9 +242,9 @@ export function MeshConversation(props: MeshConversationProps) {
   const messages = activeSwarm && progress
     ? withBoardResults(history, activeSwarm) : history;
   const cwd = liveView?.session?.cwd || resolveSessionCwd(appCtx, sessionId);
-  const promptCaps = liveView?.session?.agentCapabilities?.promptCapabilities ?? null;
-  const supportsNativeSteering = sessionSupportsNativeSteering(liveView, adapter);
-  const supportsFork = sessionSupportsNativeFork(liveView, adapter);
+  const promptCaps = live?.session?.agentCapabilities?.promptCapabilities ?? null;
+  const supportsNativeSteering = sessionSupportsNativeSteering(live, adapter);
+  const supportsFork = sessionSupportsNativeFork(live, adapter);
   const rewindableMessages = messages.filter((m) => m.role === 'user' && Boolean(m.cursorId));
   const hasRewindableCursor = rewindableMessages.length > 0;
   // Catalog first (it exists before any session), live-session commands as the fallback.
@@ -270,15 +280,11 @@ export function MeshConversation(props: MeshConversationProps) {
     if (focusedWorker?.sessionId) void s.loadSessionHistory(focusedWorker.sessionId);
   }, [focusedWorker?.sessionId]);
 
-  const currentModelId =
-    s.selectedModelByPair.get(pair) || adapter?.defaultModelId || caps.models?.currentId || '';
-  const currentEffortId =
-    s.selectedEffortByPair.get(pair) ||
-    adapter?.defaultReasoningEffort ||
-    caps.efforts?.currentId ||
-    '';
-  const currentModeId =
-    s.selectedModeByPair.get(pair) || adapter?.defaultModeId || caps.modes?.currentId || '';
+  // Probe values are hints for display, never user intent: restoring a binding must not
+  // turn an observed CLI default into a future session/set_config_option request.
+  const explicitModelId = s.selectedModelByPair.get(pair) || adapter?.defaultModelId || '';
+  const explicitEffortId = s.selectedEffortByPair.get(pair) || adapter?.defaultReasoningEffort || '';
+  const explicitModeId = s.selectedModeByPair.get(pair) || adapter?.defaultModeId || '';
   const currentPermissionPolicy: AcpPermissionPolicy =
     s.selectedPermissionByPair.get(pair) ||
     asPermissionPolicy(liveView?.session?.metadata?.permissionPolicy) ||
@@ -525,10 +531,6 @@ export function MeshConversation(props: MeshConversationProps) {
       text: cleanText,
       ...(Array.isArray(segments) && segments.length > 0 ? { segments } : {}),
     };
-    const explicitModelId = s.selectedModelByPair.get(pair) || adapter?.defaultModelId || '';
-    const explicitEffortId =
-      s.selectedEffortByPair.get(pair) || adapter?.defaultReasoningEffort || '';
-    const explicitModeId = s.selectedModeByPair.get(pair) || adapter?.defaultModeId || '';
     try {
       if (!activeSwarm) {
         const readyAdapterIds = s.adapters
@@ -557,9 +559,9 @@ export function MeshConversation(props: MeshConversationProps) {
           title: cleanText.slice(0, 28) || displayAdapterName(active),
           cwd: cwd || '',
           workspaceMode: wsMode,
-          modelId: currentModelId,
-          reasoningEffort: currentEffortId,
-          modeId: currentModeId,
+          modelId: explicitModelId,
+          reasoningEffort: explicitEffortId,
+          modeId: explicitModeId,
           permissionPolicy: currentPermissionPolicy,
         });
         const detail = await s.startSwarm(payload);
@@ -620,6 +622,7 @@ export function MeshConversation(props: MeshConversationProps) {
     null,
     h(AgentSwitch, {
       current: active,
+      sessionId,
       onPick: pickAgent,
       onEnd: () => void closeConversation(),
     }),
@@ -648,11 +651,12 @@ export function MeshConversation(props: MeshConversationProps) {
       h('span', { className: 'am-swarm-toggle-label' }, activeSwarm ? tr('chat.swarmOn') : tr('swarm.purposeSwarmLabel')),
     ),
     h(ModelConfigSwitch, {
+      key: pair,
       caps,
       isProbing,
-      currentModelId,
-      currentEffortId,
-      currentModeId,
+      currentModelId: live ? caps.models?.currentId : explicitModelId,
+      currentEffortId: live ? caps.efforts?.currentId : explicitEffortId,
+      currentModeId: live ? caps.modes?.currentId : explicitModeId,
       onModelChange: (nextModel) => void handleModelChange(nextModel),
       onEffortChange: (nextEffort) => void handleEffortChange(nextEffort),
       onModeChange: (nextMode) => void handleModeChange(nextMode),
@@ -995,6 +999,7 @@ export function ComposerAgentSwitch(props: ComposerAgentSwitchProps) {
     { className: 'am-inline-tools', ref: rootRef, 'data-compact': compact },
     h(AgentSwitch, {
       current: currentTarget,
+      sessionId,
       onPick: pickAgent,
       openDirection: 'up',
     }),

@@ -2,6 +2,9 @@ import type { DictShape } from '../types.js';
 import type { settings as zh } from '../zh/settings.js';
 
 export const settings: DictShape<typeof zh> = {
+  hostComponents: 'DSH component compatibility',
+  nativeComponent: 'Native component available',
+  localComponent: 'Using local fallback',
   pageSubtitle: 'Manage the official Agent CLIs installed on this machine, their defaults and Skill sync.',
   tabAgents: 'Agents',
   tabDefaults: 'Global defaults',

@@ -49,11 +49,9 @@ export function SwarmRecoveredList(props: SwarmRecoveredListProps) {
         view.goal
           ? h('div', { className: 'am-proposal-brief' }, shorten(view.goal, 200))
           : null,
-        h(
-          'div',
-          { className: 'am-row-hint' },
-          tr('swarm.interruptedAt', { time: view.updatedAt, id: view.swarmId, file: view.filePath }),
-        ),
+        h('details', { className: 'am-row-hint', style: { overflowWrap: 'anywhere' } },
+          h('summary', { style: { cursor: 'pointer' } }, view.updatedAt),
+          tr('swarm.interruptedAt', { time: view.updatedAt, id: view.swarmId, file: view.filePath })),
         h(
           'div',
           { className: 'am-ctrl-group' },
@@ -63,7 +61,7 @@ export function SwarmRecoveredList(props: SwarmRecoveredListProps) {
               type: 'button',
               className: 'am-btn tiny primary',
               'data-action': 'resume-recovered',
-              disabled: busy,
+              disabled: Boolean(props.pending),
               title: tr('swarm.restoreTitle'),
               onClick: () => props.onResume(view),
             },

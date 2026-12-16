@@ -161,8 +161,10 @@ test('?lite=1 drops recentEvents and binding messages while the default shape is
 
     assert.ok(Array.isArray(full.bindings['dsh-sess-1'].messages));
     assert.equal('messages' in lite.bindings['dsh-sess-1'], false, 'lite drops binding messages');
+    const { hasMessages, ...metadata } = lite.bindings['dsh-sess-1'];
+    assert.equal(hasMessages, true, 'a fresh sidebar can distinguish started chats without reading history');
     assert.deepEqual(
-      { ...lite.bindings['dsh-sess-1'], messages: full.bindings['dsh-sess-1'].messages },
+      { ...metadata, messages: full.bindings['dsh-sess-1'].messages },
       full.bindings['dsh-sess-1'],
       'lite keeps every other binding field',
     );

@@ -8,6 +8,7 @@ import { localizeOption } from '../config.js';
 import { depthLabel } from '../swarm-shared.js';
 import { shortCommit } from '../swarm-history.js';
 import { memberSignals } from '../swarm-signals.js';
+import { memberScene } from '../portrait-state.js';
 import type { SwarmMemberGate } from '../contracts.js';
 import type { SwarmMemberCardProps } from '../swarm-pane-types.js';
 import { tr } from '../i18n/index.js';
@@ -121,7 +122,7 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
     h(
       'div',
       { className: 'am-row-main', style: { gap: '8px' } },
-      h(AgentFace, { adapterId: member.adapterId, size: 48 }),
+      h(AgentFace, { adapterId: member.adapterId, scene: memberScene(s, detail, member), size: 48 }),
       h(
         'div',
         { className: 'am-row-text' },

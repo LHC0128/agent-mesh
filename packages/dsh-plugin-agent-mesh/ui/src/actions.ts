@@ -11,7 +11,8 @@ import { displayAdapterName } from './marks.js';
 import type { AmAskResponse, AmPromptContent } from './ui-models.js';
 import type { AmDisplayAttachment, AmRightPanePatch } from './ui-composer-types.js';
 import { BOARD_PANEL_KEY, RIGHT_TAB_ID } from './theme.js';
-import type { SessionBindingSummary } from './contracts.js';
+import type { SessionBindingRecord, SessionBindingSummary } from './contracts.js';
+import { transcripts } from './store-transcripts.js';
 import { sessionSupportsNativeSteering, sliceMessagesBefore } from './session-rewind.js';
 import { tr } from './i18n/index.js';
 export let takeoverDispose: (() => void) | null | undefined = null;
@@ -19,9 +20,12 @@ export let takeoverDispose: (() => void) | null | undefined = null;
 export let takeoverSignature = '';
 
 let warnedMissingStatus = false;
+const runningRows = new Set<string>();
 
 /** Detaches the tracked composer takeover (called when apply() is disposed). */
 export function resetTakeover(): void {
+  for (const id of runningRows) getSessionsService()?.handleSessionStatus?.(id, false);
+  runningRows.clear();
   takeoverDispose?.();
   takeoverDispose = null;
   takeoverSignature = '';
@@ -30,13 +34,13 @@ export function resetTakeover(): void {
 
 export function resolveSessionCwd(ctx: AmHostContext | null, sessionId?: string): string {
   try {
-    const sessionsSvc = ctx?.get?.('sessions');
+    const sessionsSvc = getSessionsService(ctx);
     const snap = sessionsSvc?.list?.getSnapshot?.();
     const targetId = sessionId || snap?.current;
     if (targetId && snap?.byId?.[targetId]?.cwd) {
       return snap.byId[targetId].cwd;
     }
-    const wsSvc = ctx?.get?.('workspaces');
+    const wsSvc = getWorkspacesService(ctx);
     const wsSnap = wsSvc?.list?.getSnapshot?.();
     if (targetId && Array.isArray(wsSnap?.items)) {
       const hit = wsSnap.items.find(
@@ -44,7 +48,9 @@ export function resolveSessionCwd(ctx: AmHostContext | null, sessionId?: string)
       );
       if (hit?.path) return hit.path;
     }
-    if (Array.isArray(wsSnap?.items) && wsSnap.items[0]?.path) {
+    // A missing row during a workspace switch must never route an existing chat into another repo.
+    if (targetId && store.bindings[targetId]?.cwd) return store.bindings[targetId].cwd;
+    if (!targetId && Array.isArray(wsSnap?.items) && wsSnap.items[0]?.path) {
       return wsSnap.items[0].path;
     }
   } catch (error) {
@@ -54,23 +60,8 @@ export function resolveSessionCwd(ctx: AmHostContext | null, sessionId?: string)
 }
 
 
-const NEW_DSH_SESSION_GRACE_MS = 10_000;
-
-
-export function markDshSessionTouched(dshSessionId?: string): void {
-  if (!dshSessionId || dshSessionId === '__hero__') return;
-  store.recentlyCreatedDshIds.set(dshSessionId, Date.now());
-}
-
-
-function isRecentlyCreatedDshSession(dshSessionId: string): boolean {
-  const ts = store.recentlyCreatedDshIds.get(dshSessionId);
-  if (!ts) return false;
-  if (Date.now() - ts > NEW_DSH_SESSION_GRACE_MS) {
-    store.recentlyCreatedDshIds.delete(dshSessionId);
-    return false;
-  }
-  return true;
+export function hostTitle(id: string): string {
+  return getSessionsService()?.list?.getSnapshot?.()?.byId?.[id]?.title?.trim() || '';
 }
 
 
@@ -148,7 +139,7 @@ export async function clearBindingAcpSession(
         acpSessionId: '',
       }),
     });
-    if (store.bindings[dshSessionId]) {
+    if (store.bindings[dshSessionId]?.acpSessionId === binding.acpSessionId) {
       const next = { ...store.bindings[dshSessionId] };
       delete next.acpSessionId;
       store.bindings = { ...store.bindings, [dshSessionId]: next };
@@ -199,7 +190,7 @@ export function pruneDeadBindings(): void {
   const sessions = getSessionsService();
   const snap = sessions?.list?.getSnapshot?.();
   const archivedIds = getArchivedDshSessionIds();
-  const ready = Boolean(snap && snap.phase === 'ready');
+  const ready = Boolean(snap?.phase === 'ready' && snap.byId);
   if (!ready && archivedIds.size === 0) return;
 
   const byId: Record<string, AmSessionListRow> = snap?.byId || {};
@@ -216,6 +207,7 @@ export function pruneDeadBindings(): void {
 
     // 1. Archived DSH session: keep binding metadata and hibernate dependent swarms.
     if (isDshSessionArchived(id, snap, archivedIds)) {
+      store.seenInList.delete(id);
       store.nudgedIds.delete(id);
       const liveIds = acpIds.filter((acpId) => {
         if (!store.sessionsLoaded) return true;
@@ -240,15 +232,11 @@ export function pruneDeadBindings(): void {
 
     if (byId[id]) {
       store.seenInList.add(id);
-      store.recentlyCreatedDshIds.delete(id);
       continue;
     }
 
-    // 2. Deleted DSH session: absent from ready list (skip brand-new sessions still registering with DSH).
-    if (!store.seenInList.has(id) && isRecentlyCreatedDshSession(id)) continue;
-
-    store.seenInList.delete(id);
-    store.recentlyCreatedDshIds.delete(id);
+    // A cold client has no authority to delete bindings it has never seen in the host catalog.
+    if (!store.seenInList.delete(id)) continue;
     store.nudgedIds.delete(id);
     store.targetBySession.delete(id);
     clearBoundPairsForDsh(id);
@@ -257,10 +245,7 @@ export function pruneDeadBindings(): void {
     for (const acpId of acpIds) {
       const view = store.sessions.find((v) => v.session?.id === acpId);
       if (!store.sessionsLoaded || (view && view.session?.status !== 'closed')) {
-        const close = () =>
-          closeAcpSessionSafe(acpId, {
-            worktree: Boolean(view?.worktree) || binding?.workspaceMode === 'worktree',
-          });
+        const close = () => closeAcpSessionSafe(acpId, { worktree: false });
         void close().catch((error) => store.reportError(tr('chat.srcCleanDeleted'), error, { retry: close }));
       }
     }
@@ -291,25 +276,36 @@ export function keepRowsVisible(): void {
   const snap = sessions.list?.getSnapshot?.();
   const byId: Record<string, AmSessionListRow> = snap?.byId || {};
   const archivedIds = getArchivedDshSessionIds();
+  const running = new Set(store.sessions.filter((v) => v.session.status === 'running').map((v) => v.session.id));
+  for (const id of runningRows) {
+    if (store.isExternal(id) && byId[id] && !isDshSessionArchived(id, snap, archivedIds)) continue;
+    runningRows.delete(id);
+    if (byId[id]) sessions.handleSessionStatus(id, false);
+  }
   for (const id of store.externalIds()) {
-    if (store.nudgedIds.has(id)) continue;
     if (isDshSessionArchived(id, snap, archivedIds)) continue;
     const row = byId[id];
     if (!row) continue;
+    const sid = store.boundSessionByPair.get(`${id}:${store.targetFor(id)}`);
+    const active = Boolean(sid && running.has(sid));
+    const engaged = store.nudgedIds.has(id);
+    if (engaged && active === runningRows.has(id)) continue;
     // Marking a bound row "engaged" turns the host's blank session into a started conversation,
     // which ends the hero phase and docks the composer to the page bottom. An unsent conversation
-    // stays blank; the first turn nudges it once it has a message.
-    if (store.messageCount(id) === 0) continue;
+    // stays blank. Another client needs the summary bit: hidden rows cannot be selected to load history.
+    if (!engaged && !active && store.bindings[id]?.hasMessages !== true && store.messageCount(id) === 0) continue;
     store.nudgedIds.add(id);
+    if (active) runningRows.add(id);
+    else runningRows.delete(id);
     try {
-      // Engagement (not a running turn): mark the row as a real conversation, then clear running.
-      sessions.handleSessionStatus(id, true);
-      sessions.handleSessionStatus(id, false);
+      if (!engaged && !active) sessions.handleSessionStatus(id, true);
+      sessions.handleSessionStatus(id, active);
     } catch (error) {
+      store.nudgedIds.delete(id);
       console.warn('[agent-mesh] could not mark bound session row:', error);
     }
     const bindingTitle = store.bindings[id]?.title;
-    if (bindingTitle && !row.title) void renameDshSession(id, bindingTitle);
+    if (!engaged && bindingTitle && !row.title) void renameDshSession(id, bindingTitle);
   }
 }
 
@@ -337,7 +333,7 @@ export function syncTakeover(): void {
 
 
 export async function renameDshSession(sessionId: string, title: string): Promise<void> {
-  const sessions = appCtx?.get?.('sessions');
+  const sessions = getSessionsService();
   if (!sessions || !title) return;
   try {
     if (sessions.using) {
@@ -416,8 +412,7 @@ async function createDshSession(cwd?: string): Promise<string | null> {
   const created = match?.workspaceId
     ? await sessions.create({ workspaceId: match.workspaceId })
     : await sessions.create(cwd ? { cwd } : {});
-  if (typeof created === 'string' && created) markDshSessionTouched(created);
-  return created as string | null;
+  return typeof created === 'string' && created ? created : null;
 }
 
 
@@ -447,7 +442,7 @@ async function writeBinding(
     ...(m.kind ? { kind: m.kind } : {}),
   }));
   try {
-    await apiJson(`/agent-mesh/api/bindings/${encodeURIComponent(dshSessionId)}`, {
+    const { binding } = await apiJson<{ binding?: SessionBindingRecord }>(`/agent-mesh/api/bindings/${encodeURIComponent(dshSessionId)}`, {
       method: 'POST',
       body: JSON.stringify({
         adapterId,
@@ -457,6 +452,7 @@ async function writeBinding(
         ...restExtra,
       }),
     });
+    if (binding?.updatedAt && (msgs.length || replaceMessages)) transcripts.acknowledge(dshSessionId, binding);
   } catch (error) {
     store.reportError(tr('chat.srcSaveBinding'), error, {
       retry: () => persistBinding(dshSessionId, adapterId, extra),
@@ -493,7 +489,7 @@ export async function startConversation(options: AmStartConversationOptions): Pr
       cwd = workspace?.path || cwd;
       sessionId = (await appCtx!.get!('sessions')!.create!({ workspaceId })) as string | null;
     } else {
-      cwd = resolveSessionCwd(appCtx, baseSessionId);
+      cwd ||= resolveSessionCwd(appCtx, baseSessionId);
       sessionId = await createDshSession(cwd);
     }
   } catch (error) {
@@ -509,11 +505,11 @@ export async function startConversation(options: AmStartConversationOptions): Pr
   openDshSession(sessionId);
   if (mode === 'inherit') store.prewarmAgent(adapterId, cwd);
   await persistBinding(sessionId, adapterId, {
-    title: displayAdapterName(adapterId),
+    title: hostTitle(sessionId) || displayAdapterName(adapterId),
     cwd,
     workspaceMode: mode,
   });
-  await renameDshSession(sessionId, displayAdapterName(adapterId));
+  if (!hostTitle(sessionId)) await renameDshSession(sessionId, displayAdapterName(adapterId));
   if (store.sseState !== 'open') await store.refreshState();
   return sessionId;
 }
@@ -609,7 +605,9 @@ export async function sendToExternalAgent(opts: AmSendOptions): Promise<boolean>
 
     const existingTitle = store.bindings[sessionKey]?.title;
     const isFirstTurn = (store.messagesByPair.get(pair) || []).filter((m) => m.role === 'user').length <= 1;
-    const title = isFirstTurn ? firstTitle : existingTitle || firstTitle;
+    const currentTitle = hostTitle(sessionKey);
+    const customTitle = currentTitle && currentTitle !== displayAdapterName(adapterId);
+    const title = customTitle ? currentTitle : isFirstTurn ? firstTitle : existingTitle || firstTitle;
     await persistBinding(sessionKey, adapterId, {
       acpSessionId: data.sessionId,
       title,
@@ -620,7 +618,7 @@ export async function sendToExternalAgent(opts: AmSendOptions): Promise<boolean>
       modeId,
       permissionPolicy,
     });
-    if (isFirstTurn) await renameDshSession(sessionKey, title);
+    if (isFirstTurn && !customTitle && hostTitle(sessionKey) === currentTitle) await renameDshSession(sessionKey, title);
 
     if (store.sseState !== 'open') await store.refreshState();
   } catch (err) {

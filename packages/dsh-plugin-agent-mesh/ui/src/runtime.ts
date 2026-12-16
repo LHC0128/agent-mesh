@@ -34,15 +34,37 @@ export type HostMarkdownTextComponent = (props: HostMarkdownTextProps) => AmNode
 
 let hostMarkdownText: HostMarkdownTextComponent | null = null;
 
-function isReactComponentType(value: unknown): value is HostMarkdownTextComponent {
+export let UserMessageBubble: unknown;
+export let DisclosureRow: unknown;
+
+function isReactComponentType<P>(value: unknown): value is (props: P) => AmNode {
   return (
     typeof value === 'function' ||
-    (typeof value === 'object' && value !== null && '$$typeof' in value)
+    (typeof value === 'object' && value !== null && '$$typeof' in value &&
+      (value.$$typeof === Symbol.for('react.memo') || value.$$typeof === Symbol.for('react.forward_ref') ||
+       value.$$typeof === Symbol.for('react.lazy')))
   );
 }
 
-export function setHostMarkdownText(value: unknown): void {
-  hostMarkdownText = isReactComponentType(value) ? value : null;
+/** Public aliases can expose different subsets. Never lose a working primitive on fallback. */
+export function loadHostPrimitives(require: (id: string) => unknown): void {
+  hostMarkdownText = UserMessageBubble = DisclosureRow = null;
+  for (const spec of ['@deepseek-ai/dsh-client-ui-primitives/client', '@deepseek-ai/dsh-client-ui-primitives']) {
+    try {
+      const mod = require(spec);
+      if (!mod || typeof mod !== 'object') continue;
+      if ('MarkdownText' in mod && isReactComponentType<HostMarkdownTextProps>(mod.MarkdownText)) hostMarkdownText ??= mod.MarkdownText;
+      if ('UserMessageBubble' in mod && isReactComponentType(mod.UserMessageBubble)) UserMessageBubble ??= mod.UserMessageBubble;
+      if ('DisclosureRow' in mod && isReactComponentType(mod.DisclosureRow)) DisclosureRow ??= mod.DisclosureRow;
+      if (hostMarkdownText && UserMessageBubble && DisclosureRow) break;
+    } catch (error) {
+      console.debug?.(`[agent-mesh] optional host module '${spec}' unavailable:`, error);
+    }
+  }
+}
+
+export function hostCapabilities() {
+  return { MarkdownText: !!hostMarkdownText, UserMessageBubble: !!UserMessageBubble, DisclosureRow: !!DisclosureRow };
 }
 
 export function getHostMarkdownText(): HostMarkdownTextComponent | null {

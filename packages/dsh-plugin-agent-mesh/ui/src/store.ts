@@ -7,7 +7,7 @@
 import type { MeshStore } from './ui-types.js';
 import { apiJson, deleteBinding, describeError } from './api.js';
 import { setStartup } from './runtime-events.js';
-import { clearBoundPairsForDsh, closeAcpSessionSafe, collectAcpSessionsForDsh, keepRowsVisible, markDshSessionTouched, persistBinding, pruneDeadBindings, resolveSessionCwd, syncTakeover } from './actions.js';
+import { clearBoundPairsForDsh, closeAcpSessionSafe, collectAcpSessionsForDsh, hostTitle, keepRowsVisible, persistBinding, pruneDeadBindings, resolveSessionCwd, syncTakeover } from './actions.js';
 import type { AmProbeReport, AmSkillSyncInspectionReport, AmStateSnapshot } from './ui-models.js';
 import { appCtx } from './host.js';
 import { displayAdapterName } from './marks.js';
@@ -186,16 +186,20 @@ const coreSlice = {
       transcripts.prune(data.bindings);
       this.bindings = data.bindings;
       for (const id of [...this.targetBySession.keys()]) {
-        if (!this.bindings[id]) this.targetBySession.delete(id);
+        if (this.bindings[id]) continue;
+        this.targetBySession.delete(id);
+        this.nudgedIds.delete(id);
+        this.seenInList.delete(id);
+        clearBoundPairsForDsh(id);
       }
       for (const [dshId, b] of Object.entries(this.bindings)) {
         if (b.adapterId) this.targetBySession.set(dshId, b.adapterId);
         const pair = `${dshId}:${b.adapterId}`;
-        if (b.acpSessionId && !this.boundSessionByPair.has(pair)) {
+        if (b.acpSessionId && this.boundSessionByPair.get(pair) !== b.acpSessionId) {
           const live = this.sessions.find(
-            (v) => v.session?.id === b.acpSessionId && v.session.status !== 'closed',
+            (v) => v.session?.id === b.acpSessionId && v.session.adapterId === b.adapterId && v.session.status !== 'closed',
           );
-          if (live) this.boundSessionByPair.set(pair, b.acpSessionId);
+          if (live && !this.findPairByBoundSession(b.acpSessionId)) this.boundSessionByPair.set(pair, b.acpSessionId);
         }
         if (b.modelId && !this.selectedModelByPair.has(pair)) {
           this.selectedModelByPair.set(pair, b.modelId);
@@ -212,13 +216,13 @@ const coreSlice = {
       }
     }
     syncTakeover();
-    keepRowsVisible();
     pruneDeadBindings();
     this.syncSessionDerived();
     this.notify();
   },
 
   syncSessionDerived() {
+    keepRowsVisible();
     for (const view of this.sessions) {
       const session = view.session;
       if (!session || session.status === 'closed') continue;
@@ -421,14 +425,13 @@ const coreSlice = {
       if (this.sseState !== 'open') await this.refreshState();
       return;
     }
-    markDshSessionTouched(sessionId);
     const cwd = resolveSessionCwd(appCtx, sessionId);
     this.targetBySession.set(sessionId, adapterId);
     syncTakeover();
     this.notify();
     if (this.getWorkspaceMode(sessionId) === 'inherit') this.prewarmAgent(adapterId, cwd);
     await persistBinding(sessionId, adapterId, {
-      title: displayAdapterName(adapterId),
+      title: hostTitle(sessionId) || displayAdapterName(adapterId),
       cwd,
       workspaceMode: this.getWorkspaceMode(sessionId),
     });
@@ -457,7 +460,6 @@ export const store: MeshStore = {
   prewarmedAt: new Map(),
   nudgedIds: new Set(),
   seenInList: new Set(),
-  recentlyCreatedDshIds: new Map(),
   closingSessionIds: new Set(),
   closingSwarmIds: new Set(),
   deletingBindingIds: new Set(),

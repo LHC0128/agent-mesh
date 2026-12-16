@@ -5,7 +5,7 @@ import { keepRowsVisible } from './actions.js';
 import { catchUpSwarmReplies } from './swarm-results.js';
 import { mergeMidTurnTranscript } from './transcript-merge.js';
 
-function version(binding: SessionBindingSummary): string {
+function version(binding: Pick<SessionBindingSummary, 'adapterId' | 'acpSessionId' | 'updatedAt'>): string {
   return JSON.stringify([binding.adapterId, binding.acpSessionId, binding.updatedAt]);
 }
 
@@ -26,6 +26,11 @@ export class TranscriptLoader {
   ready(store: MeshStore, id: string): boolean {
     const binding = store.bindings[id];
     return Boolean(binding && this.loaded.get(id) === version(binding));
+  }
+
+  /** A completed local save already has the rows that produced this exact server revision. */
+  acknowledge(id: string, record: SessionBindingRecord): void {
+    this.loaded.set(id, version(record));
   }
 
   load(store: MeshStore, id: string): Promise<void> {
@@ -57,7 +62,8 @@ export class TranscriptLoader {
       const record = data.bindings?.[id];
       if (!record || !Array.isArray(record.messages) || record.adapterId !== binding.adapterId ||
           record.acpSessionId !== binding.acpSessionId) return;
-      const changed = mergeSavedTranscripts(store, { [id]: record });
+      if (store.busyPairs.has(`${id}:${binding.adapterId}`)) return;
+      const changed = mergeSavedTranscripts(store, { [id]: record }, true);
       this.loaded.set(id, version(binding));
       if (changed) {
         keepRowsVisible();
@@ -70,20 +76,29 @@ export class TranscriptLoader {
 }
 
 /**
- * Merges the full records returned by the transcript endpoint into the pairs that have none.
- * A live pair wins. A bound swarm can also receive missing text from a completed background turn.
+ * Only a scoped, version-checked read may reconcile an existing ordinary conversation.
+ * Legacy unversioned restores never rewind a live pair. Swarms have their own receipt rows.
  */
 export function mergeSavedTranscripts(
   target: MeshStore,
   records: Record<string, SessionBindingRecord>,
+  versioned = false,
 ): boolean {
   let restored = false;
   for (const [dshSessionId, record] of Object.entries(records)) {
     const adapterId = record?.adapterId;
     const messages = Array.isArray(record?.messages) ? record.messages : [];
-    if (!dshSessionId || !adapterId || messages.length === 0) continue;
+    if (!dshSessionId || !adapterId) continue;
     const pair = `${dshSessionId}:${adapterId}`;
     const live = target.messagesByPair.get(pair);
+    if (!messages.length) {
+      if (versioned && target.bindings[dshSessionId]?.hasMessages === false && live?.length &&
+          !live.some((m) => m.streaming)) {
+        target.messagesByPair.delete(pair);
+        restored = true;
+      }
+      continue;
+    }
     if (live?.length) {
       if (record.acpSessionId && record.acpSessionId === target.boundSessionByPair.get(pair) &&
           target.findSwarmForSession(dshSessionId)?.coordinatorSessionId === record.acpSessionId) {
@@ -92,9 +107,28 @@ export function mergeSavedTranscripts(
           target.messagesByPair.set(pair, updated);
           restored = true;
         }
+      } else if (versioned && !target.sessions.some((view) =>
+        view.session.id === target.boundSessionByPair.get(pair) && view.session.status === 'running')) {
+        // Stream row ids are local to each browser. A settled binding has the canonical ids;
+        // concatenating by id would duplicate every remote assistant message on reconnect.
+        const local = new Map(live.map((row) => [row.id, row]));
+        target.messagesByPair.set(pair, messages.map((row) => {
+          const prior = local.get(row.id);
+          return prior?.role === row.role ? { ...prior, ...row, streaming: false } : { ...row };
+        }));
+        restored = true;
       } else if (!live.some((m) => m.role === 'user')) {
         target.messagesByPair.set(pair, mergeMidTurnTranscript(messages, live));
         restored = true;
+      } else if (versioned) {
+        // Another browser can save a new prompt before its first SSE delta reaches this tab.
+        const last = live.filter((row) => row.role === 'user').at(-1);
+        const index = messages.findIndex((row) => row.role === 'user' && row.id === last?.id);
+        if (index >= 0 && messages.slice(index + 1).some((row) => row.role === 'user')) {
+          const streaming = live.filter((row) => row.streaming);
+          target.messagesByPair.set(pair, mergeMidTurnTranscript(messages, streaming));
+          restored = true;
+        }
       }
       continue;
     }

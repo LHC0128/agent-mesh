@@ -70,7 +70,10 @@ export interface SessionBindingRecord {
  * carries. Keeping it a distinct type is what stops a stripped object from being cast back to
  * [SessionBindingRecord] and read for `messages` that the payload never contained.
  */
-export type SessionBindingSummary = Omit<SessionBindingRecord, 'messages'>;
+export type SessionBindingSummary = Omit<SessionBindingRecord, 'messages'> & {
+  /** Let a fresh client reveal started chats before their transcripts are requested. */
+  hasMessages: boolean;
+};
 
 export const DEFAULT_CONFIG_FILE = path.join(os.homedir(), '.dsh', 'agent-mesh', 'config.json');
 

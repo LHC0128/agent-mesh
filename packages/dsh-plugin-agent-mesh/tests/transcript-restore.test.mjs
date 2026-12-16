@@ -293,6 +293,39 @@ test('a reconnect completes a partial swarm reply once without erasing live rows
   }
 });
 
+test('reconnect reconciles a settled remote turn once and ignores the old EventSource', async () => {
+  const { store } = loadClientModule().__testables;
+  const user = { id: 'u', role: 'user', text: 'question' };
+  const complete = { id: 'remote', role: 'assistant', text: 'complete' };
+  const binding = { adapterId: 'qoder', updatedAt: 't2', hasMessages: true };
+  const fetcher = stubFetch(() => jsonResponse({ bindings: { chat: { ...binding, messages: [user, complete] } } }));
+  const original = globalThis.EventSource;
+  globalThis.EventSource = class { close() {} };
+  try {
+    store.applySnapshot(liteSnapshot({ chat: { ...binding, updatedAt: 't1' } }));
+    store.messagesByPair.set('chat:qoder', [user, { id: 'here', role: 'assistant', text: 'com', streaming: true }]);
+    store.connectSse();
+    const old = store.es;
+    store.release();
+    store.connectSse();
+    const event = { data: JSON.stringify({ ...liteSnapshot({ chat: binding, cold: binding }), type: 'snapshot', swarms: [] }) };
+    store.es.onmessage(event);
+    store.ensureTranscript('chat:qoder');
+    await store.transcriptsLoading;
+    old.onmessage({ data: JSON.stringify({ type: 'bindings_updated', bindings: {} }) });
+    store.es.onmessage(event);
+    assert.equal(fetcher.calls.length, 1);
+    assert.equal(fetcher.calls[0].url, '/agent-mesh/api/bindings?id=chat');
+    assert.equal(store.transcriptReady('chat', 'qoder'), true);
+    assert.equal(store.bindings.chat.updatedAt, 't2');
+    assert.deepEqual(store.messagesByPair.get('chat:qoder').map((row) => row.text), ['question', 'complete']);
+  } finally {
+    store.release();
+    globalThis.EventSource = original;
+    fetcher.restore();
+  }
+});
+
 test('a DSH-native session has no saved transcript to ask for', async () => {
   const { store } = loadClientModule().__testables;
   const fetcher = stubFetch(() => jsonResponse({ bindings: {} }));

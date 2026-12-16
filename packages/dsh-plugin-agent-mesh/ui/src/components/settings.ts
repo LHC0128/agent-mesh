@@ -3,7 +3,7 @@
  * Moved verbatim from the former single-file panel client; behaviour is unchanged.
  */
 import { useMeshStore } from '../store.js';
-import { h, React } from '../runtime.js';
+import { h, hostCapabilities, React } from '../runtime.js';
 import { AgentFace, AgentLogo, displayAdapterName } from '../marks.js';
 import { extractCaps, localizeOption, renderSelectOptions } from '../config.js';
 import { EFFORT_LABELS, MODE_LABELS, PERMISSION_POLICY_OPTIONS } from '../theme.js';
@@ -11,6 +11,7 @@ import type { AmAdapterOverridePatch, AmWorkspaceMode } from '../ui-types.js';
 import { describeError, describeMerge, runSkillSync, saveSettings } from '../api.js';
 import { StatusPill } from './common.js';
 import { sessionPill } from './runtime-phase.js';
+import { sessionScene } from '../portrait-state.js';
 import { getSessionsService } from '../host.js';
 import { clearBindingAcpSession, getArchivedDshSessionIds, isDshSessionOpenable, openDshSession } from '../actions.js';
 import { WorktreeActions } from './conversation.js';
@@ -32,14 +33,18 @@ interface WorkspaceRowLeadingProps {
 
 
 export function WorkspaceRowLeading(props: WorkspaceRowLeadingProps) {
-  const [external, adapterId] = useMeshStore<[boolean, string]>((s) =>
-    props.sessionId ? [s.isExternal(props.sessionId), s.targetFor(props.sessionId)] : [false, 'dsh'],
-  );
-  if (!props.sessionId || !external || adapterId === 'dsh') return null;
+  const row = useMeshStore((s) => {
+    if (!props.sessionId || !s.isExternal(props.sessionId)) return null;
+    const adapterId = s.targetFor(props.sessionId);
+    const pair = `${props.sessionId}:${adapterId}`;
+    return { adapterId, scene: sessionScene(s, s.boundSessionByPair.get(pair), pair) };
+  });
+  if (!row || row.adapterId === 'dsh') return null;
+  const { adapterId, scene } = row;
   return h(
     'span',
     { className: 'am-row-logo', title: displayAdapterName(adapterId) },
-    h(AgentLogo, { adapterId, size: 24 }),
+    h(AgentLogo, { adapterId, scene, size: 24 }),
   );
 }
 
@@ -680,7 +685,7 @@ export function ActiveSessionsSection() {
           h(
             'div',
             { className: 'am-row-main' },
-            h(AgentLogo, { adapterId: v.session.adapterId, size: 20 }),
+            h(AgentLogo, { adapterId: v.session.adapterId, scene: sessionScene(s, v.session.id), size: 20 }),
             h(
               'div',
               { className: 'am-row-text' },
@@ -1138,6 +1143,11 @@ export function GlobalDefaultsSection() {
           onChange: (e) => setDraft({ ...settings, defaultCwd: e.target.value }),
         }),
       ),
+    ),
+    h('details', { className: 'am-row-hint', 'data-role': 'host-capabilities' },
+      h('summary', null, tr('settings.hostComponents')),
+      ...Object.entries(hostCapabilities()).map(([name, available]) =>
+        h('div', { key: name }, name, ' · ', tr(available ? 'settings.nativeComponent' : 'settings.localComponent'))),
     ),
     h(
       'div',

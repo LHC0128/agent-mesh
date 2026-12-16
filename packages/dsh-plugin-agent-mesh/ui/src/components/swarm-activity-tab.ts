@@ -35,6 +35,7 @@ export function SwarmActivityTab(props: SwarmActivityTabProps) {
     ? selectedVersion
     : activeVersion;
   const history = versionView;
+  const readOnly = props.replaySeq != null || inspectedMember?.state === 'killed' || inspectedMember?.state === 'proposed';
 
   return h(
     'div',
@@ -184,12 +185,13 @@ export function SwarmActivityTab(props: SwarmActivityTabProps) {
                     className: 'am-input',
                     style: { flex: '1', minWidth: '100px', height: '28px' },
                     value: postText,
+                    disabled: readOnly,
                     placeholder: tr('swarm.directInstructPlaceholder', { name: inspectedMember.name }),
                     onChange: (e) => setPostText(e.target.value),
                     onKeyDown: (e) => {
                       if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent?.isComposing) {
                         e.preventDefault();
-                        if (postText.trim()) void sendPost(inspectedMember.name);
+                        if (!readOnly && postText.trim()) void sendPost(inspectedMember.name);
                       }
                     },
                   }),
@@ -198,7 +200,7 @@ export function SwarmActivityTab(props: SwarmActivityTabProps) {
                     {
                       type: 'button',
                       className: 'am-btn tiny primary',
-                      disabled: Boolean(pending) || !postText.trim(),
+                      disabled: readOnly || Boolean(pending) || !postText.trim(),
                       onClick: () => void sendPost(inspectedMember.name),
                     },
                     tr('common.send'),

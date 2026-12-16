@@ -3,6 +3,7 @@
  * Moved verbatim from the former single-file panel client; behaviour is unchanged.
  */
 import type { AmPermissionPolicyOption } from './ui-types.js';
+import { hostLayoutCss } from './host-layout.js';
 import { tr } from './i18n/index.js';
 
 export const STATUS_TONES: Record<string, string> = {
@@ -122,8 +123,7 @@ export function cssTemplate(): string {
   const CSS = `
 :root,.am-root{--am-radius-xs:6px;--am-radius-sm:8px;--am-radius-md:12px;--am-radius-lg:16px;--am-radius-pill:999px;--am-space-1:4px;--am-space-2:6px;--am-space-3:8px;--am-space-4:10px;--am-space-5:12px;--am-space-6:16px;--am-space-7:20px}
 body,.am-root{--am-font-base:var(--dsh-content-font-size,14px);--am-font-delta:calc(var(--am-font-base) - 14px);--am-code-base:var(--dsh-code-font-size,11px);--am-code-delta:calc(var(--am-code-base) - 11px);--am-font-code:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,Consolas,monospace);--am-text-2xs:clamp(9px,calc(10px + var(--am-font-delta) * 0.5),14px);--am-text-xs:clamp(10px,calc(11px + var(--am-font-delta) * 0.75),17px);--am-text-sm:clamp(10px,calc(12px + var(--am-font-delta)),20px);--am-text-md:var(--dsh-content-font-size-secondary,clamp(10px,calc(13px + var(--am-font-delta)),20px));--am-text-lg:var(--am-font-base);--am-text-xl:calc(16px + var(--am-font-delta));--am-text-code:calc(12px + var(--am-code-delta));--am-text-code-block:var(--am-code-base)}
-.am-root{font-family:var(--dsw-font-family-sans,inherit);color:var(--dsw-alias-label-primary,#111827)}
-body .am-root{font-family:var(--dsw-font-family,var(--dsw-font-family-sans,inherit))}
+.am-root{font-family:var(--dsw-font-family,var(--dsw-font-family-sans,inherit));color:var(--dsw-alias-label-primary,#111827)}
 body{
   --am-fill-subtle:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.14));
   --am-fill-strong:var(--dsw-alias-interactive-bg-active,rgba(128,128,128,.2));
@@ -152,33 +152,13 @@ body[data-ds-dark-theme]{
 .am-logo-fallback{display:inline-flex;align-items:center;justify-content:center;border-radius:var(--am-radius-pill);background:var(--am-fill-subtle);color:var(--dsw-alias-label-secondary,#4b5563);font-weight:600;flex:none}
 
 /* takeover: one transcript + one composer, replacing the resident composer */
-.am-mesh{box-sizing:border-box;display:flex;flex-direction:column;gap:var(--am-space-4);width:min(calc(var(--dsh-chat-content-width,720px) + 32px),calc(100% - 16px));margin:0 auto;height:calc(var(--dsh-conversation-viewport-height,70vh) - 20px);min-height:320px}
-/* The composer takeover is a whole conversation, not a composer card. Fill the
-   host scrollport from the top and scroll only the transcript; otherwise the
-   sticky composer seat keeps its content height, docks at the bottom, and
-   leaves the first message halfway down the column. The hero (blank) card is
-   excluded so picking an Agent still lands exactly on the resident composer.
-   DSH renders [data-slot="conversation.session"] with an inline
-   style="display: contents", so !important is required to take its
-   .viewArea (flex: 1 0 auto) out of the flex column; without it, the empty
-   native viewArea steals half the vertical space above the takeover. */
-[data-conversation-content] [data-conversation-scroll]:has(> [data-composer-seat] .am-mesh:not(.am-mesh-blank):not(.am-mesh-pane)){justify-content:flex-start;overflow-y:hidden}
-[data-conversation-content] [data-conversation-scroll] > [data-composer-seat]:has(.am-mesh:not(.am-mesh-blank):not(.am-mesh-pane)){position:relative;bottom:auto;flex:1 1 auto;min-height:0;margin-top:0;background:none}
-[data-conversation-content] [data-conversation-scroll] > [data-composer-seat]:has(.am-mesh:not(.am-mesh-blank):not(.am-mesh-pane)) .am-mesh:not(.am-mesh-blank):not(.am-mesh-pane){flex:1 1 auto;height:auto;min-height:0;margin-top:0;padding-top:12px;padding-bottom:0}
+.am-mesh{box-sizing:border-box;display:flex;flex-direction:column;gap:var(--am-space-4);min-width:0;width:min(var(--dsh-composer-card-max-width,calc(var(--dsh-chat-content-width,720px) + 32px)),calc(100% - 16px));margin:0 auto;height:calc(var(--dsh-conversation-viewport-height,70vh) - 20px);min-height:320px;container:am-chat / inline-size}
+.am-mesh:not(.am-mesh-pane) > :is(.am-plan,.am-scroll-wrap,.am-mesh-body){box-sizing:border-box;width:100%;min-width:0;max-width:var(--dsh-chat-content-width,100%);align-self:center}
 .am-mesh-focus > .am-empty-card{margin:auto 0}
 .am-focus-empty{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;justify-content:center}
-[data-conversation-content]:has(.am-mesh:not(.am-mesh-blank):not(.am-mesh-pane)) [data-slot="conversation.session"]{display:none !important}
  /* A blank conversation is the composer alone, so switching Agent never moves the box. */
  .am-mesh-blank{height:auto;min-height:0;gap:0;width:min(var(--dsh-composer-card-max-width,912px),100%)}
  .am-mesh-blank > *:not(.am-composer){display:none}
-   /* The host hides its own composer bar behind data-chain-overlay-fallback while a takeover is
-      elected. A blank conversation keeps that hero chrome (logo, workspace row, plugin options)
-      and drops only the input card, so the takeover composer sits exactly where the card was.
-      The bar stays mounted (it keeps the draft), merely hidden; the stack keeps its 32px foot
-      padding, so the card is pulled back by the 24px the missing bar left behind. */
-  [data-conversation-content]:has(.am-mesh-blank) [data-chain-overlay-fallback="conversation.composer"]{display:contents !important}
-  [data-conversation-content]:has(.am-mesh-blank) [data-slot="conversation.composer.bar"]{display:none !important}
-  [data-conversation-content][data-content-phase="hero"]:has(.am-mesh-blank) .am-mesh-blank{margin-top:-24px;padding-bottom:32px;width:min(calc(var(--dsh-composer-card-max-width,912px) + 2 * var(--dsh-composer-side-clearance,8px)),100%)}
 .am-mesh-head{display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-4);padding:0 var(--am-space-1);min-height:26px}
 .am-mesh-id{display:inline-flex;align-items:center;gap:7px;min-width:0;font-size:var(--am-text-sm);font-weight:600;color:var(--dsw-alias-label-secondary,#4b5563)}
 .am-mesh-id .am-dim{font-weight:400;color:var(--dsw-alias-label-tertiary,#6b7280);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -265,7 +245,8 @@ body[data-ds-dark-theme]{
 .am-msg.user{position:relative;align-self:flex-end;max-width:min(76%,560px);padding:9px 14px;border-radius:16px 16px 5px 16px;background:rgba(128,128,128,.14);background:var(--am-fill-subtle);color:var(--dsw-alias-label-primary,#111827);white-space:pre-wrap;transition:background .16s ease}
 .am-msg.user:hover{background:rgba(128,128,128,.22);background:color-mix(in srgb,var(--dsw-alias-label-primary,#111827) 10%,transparent)}
 .am-msg-actions{display:flex;justify-content:flex-end;gap:4px;margin-top:4px;opacity:0;transition:opacity .12s}
-.am-msg.user:hover .am-msg-actions,.am-msg.user:focus-within .am-msg-actions{opacity:1}
+.am-native-user{position:relative;align-self:flex-end;max-width:min(calc(var(--dsh-chat-content-width,748px) * .702),82%);white-space:pre-wrap;overflow-wrap:anywhere}
+:is(.am-msg.user,.am-native-user):is(:hover,:focus-within) .am-msg-actions{opacity:1}
 .am-msg-action-btn{border:0;background:transparent;padding:1px 6px;border-radius:var(--am-radius-xs);color:var(--dsw-alias-label-tertiary,#6b7280);font-family:inherit;font-size:var(--am-text-2xs);font-weight:500;cursor:pointer}
 .am-msg-action-btn:hover{background:var(--am-fill-strong);color:var(--dsw-alias-label-primary,#111827)}
 .am-msg.assistant{position:relative;max-width:100%;color:var(--dsw-alias-label-primary,#111827);display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:var(--am-space-4);align-items:start}
@@ -496,7 +477,7 @@ body[data-ds-dark-theme]{
 .am-composer-top .am-dim{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400}
 .am-msg.assistant .am-msg-body{flex:1;min-width:0;padding-top:1px}
 .am-msg.assistant .am-md{overflow-wrap:anywhere}
-.am-msg.user .am-attach-row{justify-content:flex-end;margin-top:6px}
+:is(.am-msg.user,.am-native-user) .am-attach-row{justify-content:flex-end;margin-top:6px}
 
 /* attachments, mention/command menus, queue */
 .am-attach-row{display:flex;flex-wrap:wrap;gap:var(--am-space-2)}
@@ -533,7 +514,9 @@ body[data-ds-dark-theme]{
 .am-queue-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* plan, notices, tool details, usage meter */
-.am-plan{border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));border-radius:var(--am-radius-md);padding:var(--am-space-3) var(--am-space-4);font-size:var(--am-text-sm);display:flex;flex-direction:column;gap:5px}
+.am-plan{border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));border-radius:var(--am-radius-md);padding:var(--am-space-3) var(--am-space-4);font-size:var(--am-text-sm);display:flex;flex-direction:column;gap:5px;max-height:min(25%,25dvh);overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain}
+.am-plan > *{flex:none}
+.am-plan :is(.am-plan-head,.am-plan-disclosure){position:sticky;top:calc(-1 * var(--am-space-3));background:var(--dsw-alias-bg-base,#fff);padding-block:4px}
 .am-plan-head{display:flex;align-items:center;justify-content:space-between;gap:var(--am-space-3);width:100%;border:0;background:transparent;padding:0;font-weight:600;font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563);cursor:pointer;text-align:left}
 .am-plan-item{display:flex;align-items:flex-start;gap:var(--am-space-2);color:var(--dsw-alias-label-secondary,#4b5563)}
 .am-plan-item[data-status="completed"]{color:var(--dsw-alias-label-tertiary,#6b7280)}
@@ -871,10 +854,20 @@ button.am-board-pill:hover{filter:brightness(.96)}
 @media (prefers-reduced-motion:reduce){.am-turn,.am-turn-done,.am-turn-status{animation:none}.am-typing-pulse{animation-duration:2.6s}.am-send-spinner{animation-duration:2400ms}.am-stream-caret{animation:none;opacity:.65}.am-scroll-bottom{transition:none}}
 @media (max-width:720px){.am-mesh{gap:var(--am-space-2)}.am-mesh-body{gap:18px;padding:4px 2px 8px}.am-msg.user{max-width:88%}.am-msg.assistant{column-gap:var(--am-space-3)}.am-turn{gap:var(--am-space-2)}}
 @media (max-width:640px){.am-skill-row{flex-wrap:wrap;gap:4px 8px}.am-skill-name{flex:1 1 100%}.am-skill-desc{flex:1 1 100%}.am-skill-search-wrap{flex:1 1 100%}}
-@media (max-width:560px){.am-bar{flex-wrap:wrap;row-gap:6px;padding:0 var(--am-space-3) var(--am-space-2);min-height:36px}.am-bar > .am-ctrl-group{flex:1 1 auto}.am-bar > .am-ctrl-group:last-child{flex:none;margin-left:auto}.am-bar .am-tool-btn,.am-bar .am-switch{padding:0 6px}.am-code-copy{display:none}}
-@media (max-width:480px){.am-msg.user{max-width:92%;padding:8px 12px;border-radius:14px 14px 5px 14px}.am-msg.assistant{grid-template-columns:minmax(0,1fr)}.am-msg.assistant .am-msg-face{display:none}.am-turn-status,.am-turn-done{margin-left:0}.am-turn-done{font-size:var(--am-text-2xs);gap:4px}}
+@container am-chat (max-width:480px){.am-msg.user{max-width:92%;padding:8px 12px;border-radius:14px 14px 5px 14px}.am-msg.assistant{grid-template-columns:minmax(0,1fr)}.am-msg.assistant .am-msg-face{display:none}.am-turn-status,.am-turn-done{margin-left:0}.am-turn-done{font-size:var(--am-text-2xs);gap:4px}.am-plan{max-height:min(20%,20dvh)}.am-mesh-body{scrollbar-gutter:auto}}
+.am-mesh-body :is(.am-msg,.am-turn-status,.am-turn-done){overflow-wrap:anywhere;min-width:0}
+.am-mesh-body :is(.am-md,.am-md-host) :is(pre,table){max-width:100%;overflow-x:auto}
+.am-mesh-body :is(.am-md,.am-md-host) table{display:block}
 @container am-composer (max-width:760px){.am-bar :is(.am-switch-label,.am-ws-label,.am-swarm-toggle-label,.am-switch .am-switch-caret,[data-role="ws-toggle"] .am-switch-caret){display:none}.am-bar :is(.am-switch,.am-swarm-toggle,[data-role="ws-toggle"]){width:28px;padding:0;justify-content:center}}
 @container am-composer (max-width:560px){.am-bar{gap:6px;padding:0 var(--am-space-4) var(--am-space-3)}.am-bar .am-switch,.am-bar .am-tool-btn{padding:0 6px;gap:4px}.am-swarm-bar{padding:5px 12px 4px;gap:4px}}
+@container am-composer (max-width:560px){
+  .am-textarea{font-size:max(16px,var(--am-text-lg));max-height:min(22dvh,var(--dsh-composer-text-max-height,336px))}
+  .am-bar > .am-ctrl-group:first-child{flex-wrap:wrap;row-gap:4px}
+  .am-bar .am-switch-wrap{position:static}
+  .am-bar [data-role="model-switch"]{flex:1 1 72px;min-width:min(72px,100%)}
+  .am-bar :is(.am-menu,.am-cfg-card){box-sizing:border-box;left:0;right:0;margin-inline:auto;min-width:0;width:100%;max-height:45dvh;overflow:auto}
+  .am-bar :is(.am-switch,.am-tool-btn,.am-swarm-toggle){min-height:32px}
+}
 @container am-composer (max-width:460px){.am-cfg-trigger-effort{display:none}}
 @container am-composer (max-width:360px){.am-perm-label,.am-swarm-bar-count,.am-tool-btn[data-permission] .am-switch-caret{display:none}}
 /* subscription quota cards and details */
@@ -913,5 +906,5 @@ button.am-board-pill:hover{filter:brightness(.96)}
 .am-quota-detail-row-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:var(--am-text-xs);color:var(--dsw-alias-label-secondary,#4b5563)}
 .am-quota-reset{font-size:var(--am-text-2xs);color:var(--dsw-alias-label-tertiary,#6b7280)}
 `;
-  return CSS;
+  return CSS + hostLayoutCss();
 }

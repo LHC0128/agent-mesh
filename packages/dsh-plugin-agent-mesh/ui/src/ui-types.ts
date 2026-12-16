@@ -594,7 +594,6 @@ export interface MeshStore {
   prewarmedAt: Map<string, number>;
   nudgedIds: Set<string>;
   seenInList: Set<string>;
-  recentlyCreatedDshIds: Map<string, number>;
   closingSessionIds: Set<string>;
   closingSwarmIds: Set<string>;
   deletingBindingIds: Set<string>;

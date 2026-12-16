@@ -7,6 +7,7 @@ import type { AmConfigUpdateResponse, AmMergeResult, AmPermissionResolution, AmS
 import type { AmForkResponse, AmRewindResponse, AmSessionCommandResponse, AmSteerResponse } from './ui-composer-types.js';
 import type { AcpPermissionPolicy } from './contracts.js';
 import { tr } from './i18n/index.js';
+import { isCleanMergeResult } from './swarm-safety.js';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -76,7 +77,8 @@ export async function mergeSession(
   sessionId: string,
   options: { dryRun?: boolean; strategy?: string; commitMessage?: string } = {},
 ): Promise<AmMergeResult> {
-  const { dryRun = false, strategy = 'merge', commitMessage } = options;
+  const { strategy = 'merge', commitMessage } = options;
+  const dryRun = options.dryRun !== false;
   return apiJson(sessionUrl(sessionId, '/merge'), {
     method: 'POST',
     body: JSON.stringify({
@@ -101,7 +103,7 @@ export async function closeAcpSession(
 
 
 export function describeMerge(result: AmMergeResult | null | undefined, dryRun: boolean): string {
-  if (result?.ok) {
+  if (result && isCleanMergeResult(result, dryRun)) {
     if (dryRun) return tr('common.mergePreflightOk');
     const branch = result.targetBranch || tr('common.mergeTargetBranchFallback');
     return tr('common.mergedInto', { branch });
@@ -212,14 +214,21 @@ export async function setSessionPermissionPolicy(
 }
 
 
+const deciding = new Set<string>();
+
 export async function decideApproval(
   approvalId: string,
   payload: AmPermissionResolution | AmDict,
 ): Promise<unknown> {
-  return apiJson(`/agent-mesh/api/approvals/${encodeURIComponent(approvalId)}`, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+  if (deciding.has(approvalId)) throw new ApiError(409, tr('chat.submitApproval'));
+  deciding.add(approvalId);
+  try {
+    return await apiJson(`/agent-mesh/api/approvals/${encodeURIComponent(approvalId)}`, {
+      method: 'POST', body: JSON.stringify(payload),
+    });
+  } finally {
+    deciding.delete(approvalId);
+  }
 }
 
 

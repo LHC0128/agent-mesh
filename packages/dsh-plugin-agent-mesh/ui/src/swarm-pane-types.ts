@@ -212,6 +212,7 @@ export interface SwarmMembersTabProps extends SwarmMemberNodeActions {
 }
 
 export interface SwarmActivityTabProps {
+  replaySeq?: number | null;
   orderedMembers: SwarmMemberRecord[];
   inspectedMember: SwarmMemberRecord | null;
   inspectedFeed: AmChatMessage[];

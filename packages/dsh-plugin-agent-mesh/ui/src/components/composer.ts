@@ -1,9 +1,5 @@
-/**
- * the resident mesh composer.
- * Moved verbatim from the former single-file panel client; behaviour is unchanged.
- */
-import type { AmPromptCapabilities, AmPromptContent } from '../ui-models.js';
-import type { AmAttachment, AmCaretTrigger, AmCaretTriggerMention, AmComposerCommandItem, AmComposerMenu, AmComposerMenuItem, AmComposerMenuMention, AmDisplayAttachment, AmMessageSegment, AmQueueItem, AmSerializedEditor, AmSwarmDraft } from '../ui-composer-types.js';
+/** Rich composer view: connects the editable surface to Agent and Swarm controls. */
+import type { AmAttachment, AmCaretTrigger, AmCaretTriggerMention, AmComposerCommandItem, AmComposerMenu, AmComposerMenuItem, AmComposerMenuMention, AmQueueItem, AmSerializedEditor, AmSwarmDraft } from '../ui-composer-types.js';
 import type { AmDomEvent, AmNode } from '../ui-types.js';
 import { store, useMeshStore } from '../store.js';
 import { h, React } from '../runtime.js';
@@ -12,27 +8,23 @@ import { buildSlotMetaSummary, createMentionPillElement, getCaretTriggerInfo, re
 import { focusEditorAtEnd } from '../composer-draft.js';
 import { AgentFace, displayAdapterName, SendIcon, SendSpinnerIcon, StopIcon } from '../marks.js';
 import { commandInsertText, commandLabel, filterCommandsBySigil, matchCommandItems, SKILL_CONFIDENCE_LABELS, SKILL_SCOPE_LABELS, skillCatalogStatusNode } from '../skill-catalog-state.js';
-import { buildPromptContent, formatMention, hostPathFor, MAX_ATTACHMENT_BYTES, readFileAsBase64, searchProjectFiles, TEXT_LIKE, uid } from '../prompt.js';
+import { formatMention, searchProjectFiles } from '../prompt.js';
+import { readAttachments } from './composer-attachments.js';
+import { editorKeyAction, editorSelection, pasteIntoEditor } from './composer-editor.js';
+import { composerCommands, submitDraft, type ComposerActions } from './composer-submit.js';
 import { STATUS_LABELS } from '../theme.js';
 import { AgentSlotPopover, SwarmComposerBar } from './swarm-composer.js';
 import type { AdapterDetailView, SwarmDetailView } from '../contracts.js';
 import { templateFor, tr } from '../i18n/index.js';
 
-interface MeshComposerProps {
-  sessionId: string;
-  adapterId: string;
+interface MeshComposerProps extends ComposerActions {
   adapterTitle?: string;
   pair?: string;
-  busy?: boolean;
-  /** Shows the native Stop button (covers active Swarm turns and reconnected running sessions). */
-  canStop?: boolean;
   /** The initial send/dispatch request is in flight. */
   sending?: boolean;
   /** A stop request is in flight; the button says so instead of silently repeating the click. */
   stopping?: boolean;
   cwd: string;
-  promptCaps?: AmPromptCapabilities | null;
-  commands?: AmComposerCommandItem[];
   queue: AmQueueItem[];
   controls?: AmNode;
   meter?: AmNode;
@@ -40,22 +32,9 @@ interface MeshComposerProps {
   activeSwarm?: SwarmDetailView | null;
   swarmDraft?: AmSwarmDraft | null;
   supportsNativeSteering?: boolean;
-  supportsFork?: boolean;
-  hasRewindableCursor?: boolean;
-  hasBoundSession?: boolean;
-  hasWorktree?: boolean;
   seedDraft?: { seq: number; text: string } | null;
-  onSend: (prompt: string, content: AmPromptContent[], attachments: AmDisplayAttachment[]) => void;
-  onInterject?: (prompt: string, content: AmPromptContent[], attachments: AmDisplayAttachment[]) => void;
-  onQueue: (item: AmQueueItem) => void;
-  onSwarmSend?: (text: string, segments: AmMessageSegment[]) => void;
-  onCancel: () => void;
   onSteer: (itemId: string) => void;
   onDequeue: (itemId: string) => void;
-  onFork?: () => void;
-  onRewindLatest?: () => void;
-  onNewSession?: () => void;
-  onShowDiff?: () => void;
   onOpenSwarmDock?: () => void;
   onExitSwarm?: () => void;
 }
@@ -63,7 +42,7 @@ interface MeshComposerProps {
 
 export function MeshComposer(props: MeshComposerProps) {
   const s = useMeshStore();
-  const { sessionId, adapterId, busy, cwd, promptCaps } = props;
+  const { sessionId, adapterId, busy, cwd } = props;
   const [draft, setDraft] = React.useState('');
   const [attachments, setAttachments] = React.useState<AmAttachment[]>([]);
   const [menu, setMenu] = React.useState<AmComposerMenu | null>(null);
@@ -74,8 +53,8 @@ export function MeshComposer(props: MeshComposerProps) {
   const editorRef = React.useRef<HTMLElement | null>(null);
   const popRef = React.useRef<HTMLElement | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
-  const currentInput = React.useRef({ sessionId, adapterId, attachments });
-  currentInput.current = { sessionId, adapterId, attachments };
+  const currentInput = React.useRef({ sessionId, adapterId, attachments, cwd, draft });
+  currentInput.current = { sessionId, adapterId, attachments, cwd, draft };
   useDismissPopover(
     Boolean(menu),
     (next) => {
@@ -110,16 +89,7 @@ export function MeshComposer(props: MeshComposerProps) {
     setDraft('');
   };
 
-  const saveCurrentSelection = (): void => {
-    if (typeof window === 'undefined') return;
-    const el = editorRef.current;
-    const sel = window.getSelection?.();
-    if (!el || !sel || sel.rangeCount === 0) return;
-    const range = sel.getRangeAt(0);
-    if (el.contains(range.startContainer)) {
-      lastRangeRef.current = range.cloneRange();
-    }
-  };
+  const { saveCurrentSelection, insertNodeIntoEditor, replaceTrigger } = editorSelection(editorRef, lastRangeRef);
 
   const syncFromEditor = (options: { pruneRemovedSlots?: boolean } = {}): AmSerializedEditor => {
     const el = editorRef.current;
@@ -223,54 +193,13 @@ export function MeshComposer(props: MeshComposerProps) {
     [],
   );
 
-  const addFiles = async (fileList: Iterable<File> | null | undefined): Promise<void> => {
-    const next: AmAttachment[] = [];
-    for (const file of Array.from(fileList || [])) {
-      if (file.size > MAX_ATTACHMENT_BYTES) {
-        setError(tr('chat.fileTooLarge', { name: file.name }));
-        continue;
-      }
-      if (file.type.startsWith('image/')) {
-        const data = await readFileAsBase64(file);
-        next.push({
-          id: uid(),
-          kind: 'image',
-          name: file.name,
-          mimeType: file.type,
-          size: file.size,
-          data,
-          preview: `data:${file.type};base64,${data}`,
-        });
-        continue;
-      }
-      const filePath = hostPathFor(file);
-      if (filePath) {
-        next.push({
-          id: uid(),
-          kind: 'file',
-          name: file.name,
-          mimeType: file.type || undefined,
-          size: file.size,
-          path: filePath,
-          cwd,
-        });
-        continue;
-      }
-      if (TEXT_LIKE.test(file.name) && file.size <= 256 * 1024) {
-        next.push({
-          id: uid(),
-          kind: 'file',
-          name: file.name,
-          mimeType: file.type || 'text/plain',
-          size: file.size,
-          text: await file.text(),
-          uri: `attachment://${encodeURIComponent(file.name)}`,
-        });
-        continue;
-      }
-      setError(tr('chat.fileNotAttachable', { name: file.name }));
-    }
-    if (next.length > 0) setAttachments((prev) => [...prev, ...next]);
+  const addFiles = async (files: Iterable<File> | null | undefined): Promise<void> => {
+    const stillHere = () => currentInput.current.sessionId === sessionId &&
+      currentInput.current.adapterId === adapterId && currentInput.current.cwd === cwd;
+    const next = await readAttachments(files, cwd, (message) => {
+      if (stillHere()) setError(message);
+    });
+    if (next.length && stillHere()) setAttachments((prev) => [...prev, ...next]);
   };
 
   const buildMentionCandidates = (query: string): AmComposerMenuItem[] => {
@@ -368,77 +297,9 @@ export function MeshComposer(props: MeshComposerProps) {
     }, 35);
   };
 
-  const buildCommandItems = (): AmComposerCommandItem[] => {
-    const cliCommands = props.commands || [];
-    const cliNames = new Set(
-      cliCommands.map((entry) =>
-        String(entry.displayName || entry.name || '')
-          .replace(/^[\s$/]+/, '')
-          .toLowerCase(),
-      ),
-    );
-    const builtIn: AmComposerCommandItem[] = [
-      {
-        name: 'swarm',
-        displayName: 'swarm',
-        kind: 'command',
-        source: 'plugin',
-        description: activeSwarm
-          ? tr('chat.sendToSwarmDesc')
-          : tr('chat.startSwarmDesc'),
-      },
-    ];
-    if (props.supportsFork && props.hasBoundSession && !cliNames.has('fork')) {
-      builtIn.push({
-        name: 'fork',
-        displayName: 'fork',
-        kind: 'command',
-        source: 'plugin',
-        description: tr('chat.cmdForkDesc'),
-      });
-    }
-    if (props.hasRewindableCursor && props.hasBoundSession && !cliNames.has('rewind')) {
-      builtIn.push({
-        name: 'rewind',
-        displayName: 'rewind',
-        kind: 'command',
-        source: 'plugin',
-        description: tr('chat.cmdRewindDesc'),
-      });
-    }
-    if (showStop && !cliNames.has('stop')) {
-      builtIn.push({
-        name: 'stop',
-        displayName: 'stop',
-        kind: 'command',
-        source: 'plugin',
-        description: tr('chat.cmdStopDesc'),
-      });
-    }
-    if (props.hasBoundSession && !cliNames.has('new')) {
-      builtIn.push({
-        name: 'new',
-        displayName: 'new',
-        kind: 'command',
-        source: 'plugin',
-        description: tr('chat.cmdNewDesc'),
-      });
-    }
-    if (props.hasWorktree && !cliNames.has('diff')) {
-      builtIn.push({
-        name: 'diff',
-        displayName: 'diff',
-        kind: 'command',
-        source: 'plugin',
-        description: tr('chat.cmdDiffDesc'),
-      });
-    }
-    const builtInNames = new Set(builtIn.map((entry) => entry.name.toLowerCase()));
-    return [
-      ...builtIn,
-      ...cliCommands.filter((entry) => !builtInNames.has(entry.name.toLowerCase())),
-    ];
-  };
+  const commands = () => composerCommands(props, Boolean(activeSwarm), () => {
+    if (!activeSwarm) s.setSwarmDraft(sessionId, { active: true });
+  });
 
   const refreshTriggerFromCaret = (): void => {
     const el = editorRef.current;
@@ -454,7 +315,7 @@ export function MeshComposer(props: MeshComposerProps) {
     }
     if (trigger.kind === 'command') {
       const query = trigger.query;
-      const allCommands = filterCommandsBySigil(buildCommandItems(), trigger.sigil);
+      const allCommands = filterCommandsBySigil(commands().items, trigger.sigil);
       // Both the shown name and the advertised one match, prefix-stripped: a catalog entry for
       // codex is advertised as `$v1-full`, so typing `v1` has to find it.
       const matched = matchCommandItems(allCommands, query);
@@ -480,51 +341,6 @@ export function MeshComposer(props: MeshComposerProps) {
     if (!composingRef.current) {
       refreshTriggerFromCaret();
     }
-  };
-
-  const insertNodeIntoEditor = (insertedNode: Node, rangeInfo: AmCaretTrigger | null): void => {
-    const el = editorRef.current;
-    if (!el || typeof document === 'undefined' || !insertedNode) return;
-    el.focus();
-    const sel = window.getSelection?.();
-    let range: Range | null = null;
-    if (
-      rangeInfo &&
-      rangeInfo.node &&
-      el.contains(rangeInfo.node) &&
-      rangeInfo.node.nodeType === 3
-    ) {
-      const maxLen = (rangeInfo.node.nodeValue || '').length;
-      const start = Math.max(0, Math.min(rangeInfo.startOffset, maxLen));
-      const end = Math.max(start, Math.min(rangeInfo.endOffset, maxLen));
-      range = document.createRange();
-      range.setStart(rangeInfo.node, start);
-      range.setEnd(rangeInfo.node, end);
-      range.deleteContents();
-    } else if (sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).startContainer)) {
-      range = sel.getRangeAt(0).cloneRange();
-      range.deleteContents();
-    } else if (lastRangeRef.current && el.contains(lastRangeRef.current.startContainer)) {
-      range = lastRangeRef.current.cloneRange();
-      range.deleteContents();
-    } else {
-      range = document.createRange();
-      range.selectNodeContents(el);
-      range.collapse(false);
-    }
-
-    const spaceNode = document.createTextNode(' ');
-    range.insertNode(spaceNode);
-    range.insertNode(insertedNode);
-
-    const afterRange = document.createRange();
-    afterRange.setStart(spaceNode, 1);
-    afterRange.collapse(true);
-    if (sel) {
-      sel.removeAllRanges();
-      sel.addRange(afterRange);
-    }
-    lastRangeRef.current = afterRange.cloneRange();
   };
 
   const addAdapterMention = (adapter: AdapterDetailView, rangeInfo: AmCaretTrigger | null): void => {
@@ -588,240 +404,67 @@ export function MeshComposer(props: MeshComposerProps) {
     requestAnimationFrame(() => editorRef.current?.focus?.());
   };
 
-  const runPluginCommand = (name: string): boolean => {
-    if (name === 'swarm') {
-      if (!activeSwarm) s.setSwarmDraft(sessionId, { active: true });
-      return true;
-    }
-    if (name === 'fork' && props.onFork) {
-      props.onFork();
-      return true;
-    }
-    if (name === 'rewind' && props.onRewindLatest) {
-      props.onRewindLatest();
-      return true;
-    }
-    if (name === 'stop' && showStop) {
-      props.onCancel();
-      return true;
-    }
-    if (name === 'new' && props.onNewSession) {
-      props.onNewSession();
-      return true;
-    }
-    if (name === 'diff' && props.onShowDiff) {
-      props.onShowDiff();
-      return true;
-    }
-    return false;
-  };
-
   const applyCommand = (command: AmComposerCommandItem, rangeInfo: AmCaretTrigger | null = null): void => {
-    if (!command) return;
-    if (command.source === 'plugin' && runPluginCommand(command.name)) {
+    const run = command.source === 'plugin' && commands().local.get(command.name);
+    if (run) {
+      run();
       clearEditorDom();
-      setMenu(null);
-      requestAnimationFrame(() => editorRef.current?.focus?.());
-      return;
-    }
-    const inserted = commandInsertText(command);
-    const el = editorRef.current;
-    if (
-      el &&
-      rangeInfo &&
-      rangeInfo.node &&
-      el.contains(rangeInfo.node) &&
-      rangeInfo.node.nodeType === 3
-    ) {
-      const maxLen = (rangeInfo.node.nodeValue || '').length;
-      const start = Math.max(0, Math.min(rangeInfo.startOffset, maxLen));
-      const end = Math.max(start, Math.min(rangeInfo.endOffset, maxLen));
-      const range = document.createRange();
-      range.setStart(rangeInfo.node, start);
-      range.setEnd(rangeInfo.node, end);
-      range.deleteContents();
-      const textNode = document.createTextNode(inserted);
-      range.insertNode(textNode);
-      const afterRange = document.createRange();
-      afterRange.setStart(textNode, inserted.length);
-      afterRange.collapse(true);
-      const sel = window.getSelection?.();
-      if (sel) {
-        sel.removeAllRanges();
-        sel.addRange(afterRange);
-      }
-      lastRangeRef.current = afterRange.cloneRange();
-      syncFromEditor({ pruneRemovedSlots: false });
-    } else if (el) {
-      el.textContent = inserted;
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      range.collapse(false);
-      const sel = window.getSelection?.();
-      if (sel) {
-        sel.removeAllRanges();
-        sel.addRange(range);
-      }
-      syncFromEditor({ pruneRemovedSlots: false });
     } else {
-      setDraft(inserted);
+      const inserted = commandInsertText(command);
+      if (replaceTrigger(inserted, rangeInfo)) syncFromEditor({ pruneRemovedSlots: false });
+      else setDraft(inserted);
     }
     setMenu(null);
     requestAnimationFrame(() => editorRef.current?.focus?.());
   };
 
-  const submitAsInterject = (): void => {
-    if (!props.onInterject) return;
-    const serialized = editorRef.current
-      ? serializeEditorNode(editorRef.current, swarmDraft.slots || [], s.adapters)
+  const dispatch = (interject: boolean) => {
+    const editor = editorRef.current;
+    const previous = editor?.textContent;
+    const serialized = editor
+      ? serializeEditorNode(editor, swarmDraft.slots || [], s.adapters)
       : { text: draft, segments: [] };
-    const text = serialized.text.trim();
-    if (!text && attachments.length === 0) return;
-    const built = buildPromptContent(attachments, promptCaps);
-    if (built.error !== undefined) {
-      setError(built.error);
-      return;
-    }
-    const prompt = [text, ...built.mentions].filter(Boolean).join(' ').trim();
-    const display = attachments.map((item) => ({
-      kind: item.kind,
-      name: item.name,
-      ...(item.preview ? { preview: item.preview } : {}),
-    }));
-    setError('');
-    clearEditorDom();
-    setAttachments([]);
-    setMenu(null);
-    props.onInterject(prompt, built.blocks, display);
-  };
-
-  const submit = async (): Promise<void> => {
-    const serialized = editorRef.current
-      ? serializeEditorNode(editorRef.current, swarmDraft.slots || [], s.adapters)
-      : { text: draft, segments: [] };
-    const text = serialized.text.trim();
-    const segments = serialized.segments;
-    if (!text && attachments.length === 0) return;
-    const pluginMatch = /^\/(swarm|fork|rewind|stop|new|diff)(?:\s|$)/i.exec(text);
-    if (pluginMatch) {
-      const cmdName = pluginMatch[1].toLowerCase();
-      const rest = text.slice(pluginMatch[0].length).trim();
-      if (cmdName === 'swarm') {
-        if (!rest) {
-          if (!activeSwarm) s.setSwarmDraft(sessionId, { active: true });
-          clearEditorDom();
-          setMenu(null);
-          return;
-        }
+    return submitDraft(props, s, {
+      ...serialized, attachments, interject, commands,
+      swarm: swarmMode || Boolean(swarmDraft.slots?.length),
+      report: setError,
+      isCurrent() {
+        const current = currentInput.current;
+        return current.sessionId === sessionId && current.adapterId === adapterId &&
+          current.attachments === attachments && current.cwd === cwd && current.draft === draft &&
+          editorRef.current === editor && editor?.textContent === previous;
+      },
+      consume(target) {
+        clearEditorDom();
+        setMenu(null);
+        if (target === 'command') return;
         setError('');
-        clearEditorDom();
         setAttachments([]);
-        setMenu(null);
-        setEditingSlotId(null);
-        props.onSwarmSend?.(rest, segments);
-        return;
-      }
-      const isPluginOwned = buildCommandItems().some(
-        (entry) => entry.source === 'plugin' && entry.name === cmdName,
-      );
-      if (!rest && isPluginOwned && runPluginCommand(cmdName)) {
-        clearEditorDom();
-        setMenu(null);
-        return;
-      }
-    }
-    if ((swarmMode || (swarmDraft.slots || []).length > 0) && props.onSwarmSend) {
-      setError('');
-      clearEditorDom();
-      setAttachments([]);
-      setMenu(null);
-      setEditingSlotId(null);
-      props.onSwarmSend(text, segments);
-      return;
-    }
-    // Do not clear text or attachments until the existing transcript is safe to write.
-    if (!busy && !s.transcriptReady(sessionId, adapterId)) {
-      const editor = editorRef.current;
-      const previous = editor?.textContent;
-      const ready = await s.restoreBeforeSend(sessionId, adapterId);
-      const current = currentInput.current;
-      if (current.sessionId !== sessionId || current.adapterId !== adapterId || current.attachments !== attachments ||
-          editorRef.current !== editor || editor?.textContent !== previous || s.busyPairs.has(`${sessionId}:${adapterId}`)) return;
-      if (!ready) {
-        setError(tr('chat.historyRestoreFailed'));
-        return;
-      }
-    }
-    const built = buildPromptContent(attachments, promptCaps);
-    if (built.error !== undefined) {
-      setError(built.error);
-      return;
-    }
-    const prompt = [text, ...built.mentions].filter(Boolean).join(' ').trim();
-    const display = attachments.map((item) => ({
-      kind: item.kind,
-      name: item.name,
-      ...(item.preview ? { preview: item.preview } : {}),
-    }));
-    setError('');
-    clearEditorDom();
-    setAttachments([]);
-    setMenu(null);
-    if (busy) {
-      props.onQueue({ id: uid(), text: prompt, content: built.blocks, attachments: display });
-      return;
-    }
-    props.onSend(prompt, built.blocks, display);
+        if (target === 'swarm') setEditingSlotId(null);
+      },
+    });
   };
+  const submit = () => dispatch(false);
+  const submitAsInterject = () => dispatch(true);
 
   const onKeyDown = (event: AmDomEvent): void => {
-    const isComposing = Boolean(event.nativeEvent?.isComposing || composingRef.current);
-    if (menu && menu.items.length > 0) {
-      if (event.key === 'ArrowDown') {
-        event.preventDefault();
-        setMenu((prev) =>
-          prev && prev.items.length > 0
-            ? { ...prev, index: (prev.index + 1) % prev.items.length }
-            : prev,
-        );
-        return;
-      }
-      if (event.key === 'ArrowUp') {
-        event.preventDefault();
-        setMenu((prev) =>
-          prev && prev.items.length > 0
-            ? { ...prev, index: (prev.index - 1 + prev.items.length) % prev.items.length }
-            : prev,
-        );
-        return;
-      }
-      if ((event.key === 'Enter' || event.key === 'Tab') && !isComposing) {
-        event.preventDefault();
-        const item = menu.items[Math.min(menu.index, menu.items.length - 1)];
-        if (menu.kind === 'mention') applyMention(item as AmComposerMenuItem);
-        else applyCommand(item as AmComposerCommandItem, menu.rangeInfo || null);
-        return;
-      }
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        setMenu(null);
-        return;
-      }
-    }
-    if (event.key === 'Enter' && !isComposing) {
-      if (!swarmMode && busy && (event.ctrlKey || event.metaKey) && props.onInterject) {
-        event.preventDefault();
-        submitAsInterject();
-        return;
-      }
-      if (!event.shiftKey) {
-        event.preventDefault();
-        if (!swarmMode && busy && props.supportsNativeSteering && props.onInterject) {
-          submitAsInterject();
-        } else {
-          submit();
-        }
-      }
+    const action = editorKeyAction(event, Boolean(composingRef.current), Boolean(menu?.items.length),
+      Boolean(!swarmMode && busy && props.onInterject), Boolean(props.supportsNativeSteering));
+    if (!action) return;
+    event.preventDefault();
+    if (action === 'next' || action === 'previous') {
+      const step = action === 'next' ? 1 : -1;
+      setMenu((prev) => prev && prev.items.length > 0
+        ? { ...prev, index: (prev.index + step + prev.items.length) % prev.items.length }
+        : prev);
+    } else if (action === 'dismiss') {
+      setMenu(null);
+    } else if (action === 'pick' && menu) {
+      const index = Math.min(menu.index, menu.items.length - 1);
+      if (menu.kind === 'mention') applyMention(menu.items[index]);
+      else applyCommand(menu.items[index], menu.rangeInfo);
+    } else if (action === 'submit' || action === 'interject') {
+      void dispatch(action === 'interject');
     }
   };
 
@@ -858,30 +501,7 @@ export function MeshComposer(props: MeshComposerProps) {
   };
 
   const onEditorPaste = (event: AmDomEvent): void => {
-    const files = Array.from(event.clipboardData?.files || []);
-    if (files.length > 0) {
-      event.preventDefault();
-      void addFiles(files);
-      return;
-    }
-    const plain = event.clipboardData?.getData?.('text/plain');
-    if (typeof plain === 'string') {
-      event.preventDefault();
-      if (typeof document !== 'undefined' && editorRef.current) {
-        const sel = window.getSelection?.();
-        if (sel && sel.rangeCount > 0 && editorRef.current.contains(sel.getRangeAt(0).startContainer)) {
-          const range = sel.getRangeAt(0);
-          range.deleteContents();
-          const textNode = document.createTextNode(plain);
-          range.insertNode(textNode);
-          range.setStartAfter(textNode);
-          range.collapse(true);
-          sel.removeAllRanges();
-          sel.addRange(range);
-          handleEditorInput();
-        }
-      }
-    }
+    pasteIntoEditor(editorRef.current, event, addFiles, handleEditorInput);
   };
 
   const renderMenu = (): AmNode => {

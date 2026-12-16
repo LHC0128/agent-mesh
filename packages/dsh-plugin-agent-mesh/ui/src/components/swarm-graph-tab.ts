@@ -11,6 +11,7 @@ import { EFFORT_LABELS } from '../theme.js';
 import { autonomyLabel } from '../swarm-shared.js';
 import { getSwarmTopology } from './topology.js';
 import { directedEdges } from '../swarm-signals.js';
+import { canMergePreview } from '../swarm-safety.js';
 import { SwarmProposalCard } from './swarm-proposal-card.js';
 import { SwarmObjectiveCard } from './swarm-objective-card.js';
 import { SwarmColdResumeNotice, SwarmWorktreeHealthRows } from './swarm-recovered.js';
@@ -193,7 +194,11 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
     idleFoldExpanded,
     onToggleIdleFold,
   } = props;
-  const [mergeConfirming, setMergeConfirming] = React.useState(false);
+  const [confirmingPreview, setConfirmingPreview] = React.useState<typeof diffState | null>(null);
+  const mergeAllowed = canMergePreview(detail, diffState, replaySeq);
+  React.useEffect(() => {
+    if (!mergeAllowed) setConfirmingPreview(null);
+  }, [mergeAllowed]);
   const proposedMembers = proposals.proposedMembers;
   const parkedMembers = proposals.parkedMembers;
   const focusedProposal =
@@ -256,7 +261,7 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
                 type: 'button',
                 className: 'am-btn tiny',
                 onClick: () => {
-                  setMergeConfirming(false);
+                  setConfirmingPreview(null);
                   setDiffState({ member: '', text: '' });
                 },
               },
@@ -268,17 +273,17 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
                 'div',
                 {
                   className: 'am-notice-row',
-                  'data-severity': diffState.precheckOk ? 'info' : 'warning',
+                  'data-severity': diffState.precheckOk || diffState.merged ? 'info' : 'warning',
                 },
                 diffState.precheckVerdict,
               )
             : null,
           h('pre', { className: 'am-diff-box' }, diffState.text),
-          diffState.precheckOk && diffState.sessionId && !diffState.merged && onConfirmMerge
+          mergeAllowed && diffState.sessionId && onConfirmMerge
             ? h(
                 'div',
                 { className: 'am-ctrl-group', 'data-role': 'merge-confirm-bar' },
-                !mergeConfirming
+                confirmingPreview !== diffState
                   ? h(
                       'button',
                       {
@@ -286,7 +291,7 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
                         className: 'am-btn tiny primary',
                         'data-action': 'request-merge',
                         disabled: Boolean(props.pending),
-                        onClick: () => setMergeConfirming(true),
+                        onClick: () => setConfirmingPreview(diffState),
                       },
                       tr('swarm.confirmMergeBack'),
                     )
@@ -302,7 +307,7 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
                           'data-action': 'execute-merge',
                           disabled: Boolean(props.pending),
                           onClick: () => {
-                            setMergeConfirming(false);
+                            setConfirmingPreview(null);
                             onConfirmMerge(diffState.member, diffState.sessionId!);
                           },
                         },
@@ -313,7 +318,7 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
                         {
                           type: 'button',
                           className: 'am-btn tiny',
-                          onClick: () => setMergeConfirming(false),
+                          onClick: () => setConfirmingPreview(null),
                         },
                         tr('common.cancel'),
                       ),

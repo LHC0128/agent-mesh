@@ -64,6 +64,7 @@ export const sseSlice = {
       this.notify();
     };
     es.onmessage = (msg) => {
+      if (this.es !== es) return;
       let ev: AmServerEvent;
       try {
         ev = JSON.parse(msg.data) as AmServerEvent;
@@ -84,10 +85,10 @@ export const sseSlice = {
           const requests: Promise<void>[] = [];
           for (const [id, binding] of Object.entries(ev.bindings ?? {})) {
             if (!previous[id] || previous[id].updatedAt === binding.updatedAt) continue;
-            const live = this.messagesByPair.get(`${id}:${binding.adapterId}`);
-            if (!live?.length) continue;
-            const swarm = binding.acpSessionId && this.swarms.some((d) => d.coordinatorSessionId === binding.acpSessionId);
-            if (swarm || !live.some((m) => m.role === 'user')) requests.push(transcripts.load(this, id));
+            const pair = `${id}:${binding.adapterId}`;
+            if (this.messagesByPair.get(pair)?.length && !this.busyPairs.has(pair)) {
+              requests.push(transcripts.load(this, id));
+            }
           }
           if (requests.length) {
             const loading = Promise.all(requests).then(() => {
@@ -107,7 +108,7 @@ export const sseSlice = {
         }
         if (handleQuotaSseEvent(ev, this)) return;
         if (ev.type === 'bindings_updated') {
-          this.applySnapshot({ bindings: ev.bindings || {} });
+          if (ev.bindings) this.applySnapshot({ bindings: ev.bindings });
           return;
         }
         if (handleRuntimeEvent(ev, this)) return;
@@ -154,8 +155,10 @@ export const sseSlice = {
           if (ev.type === 'session_closed' && ev.sessionId) {
             releaseSession(this, ev.sessionId);
           }
-          if (this.patchSession(ev.sessionId, { status })) this.scheduleNotify();
-          else void this.refreshState();
+          if (status && this.patchSession(ev.sessionId, { status })) {
+            this.syncSessionDerived();
+            this.scheduleNotify();
+          } else void this.refreshState();
           return;
         }
         if (ev.type === 'config_updated' && ev.settings) {

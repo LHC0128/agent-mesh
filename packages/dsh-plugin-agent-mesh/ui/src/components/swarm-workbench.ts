@@ -49,6 +49,7 @@ import { AttentionInbox } from './attention-inbox.js';
 import { SwarmStartForm } from './board.js';
 import { SwarmRecoveredList } from './swarm-recovered.js';
 import { buildHistoryFeed } from '../swarm-history.js';
+import { canMergePreview, isCleanMergeResult, postRecipients } from '../swarm-safety.js';
 import type { RecoveredSwarmView } from '../contracts.js';
 import { tr } from '../i18n/index.js';
 
@@ -77,6 +78,18 @@ export interface SwarmSpawnDraft {
 /** Steps that only read: a failed one may be replayed from its notice. */
 function isReadOnlySwarmStep(label: string): boolean {
   return label === tr('swarm.stepReadDiff') || label === tr('swarm.stepSafetyCheck');
+}
+
+async function previewDiff(member: string, sessionId: string, check: boolean): Promise<SwarmDiffState> {
+  const text = await loadSessionDiff(sessionId);
+  if (!check) return { member, sessionId, text };
+  try {
+    const result = await mergeSession(sessionId, { dryRun: true });
+    const precheckOk = isCleanMergeResult(result, true);
+    return { member, sessionId, text, precheckOk, precheckVerdict: describeMerge({ ...result, ok: precheckOk }, true) };
+  } catch (error) {
+    return { member, sessionId, text, precheckOk: false, precheckVerdict: describeError(error, tr('swarm.precheckFailed')) };
+  }
 }
 
 
@@ -112,11 +125,11 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   const [boardFilter, setBoardFilter] = React.useState('all');
   const [boardMember, setBoardMember] = React.useState<string | null>('');
   const [boardQuery, setBoardQuery] = React.useState('');
-  const [postText, setPostText] = React.useState('');
-  const [postTarget, setPostTarget] = React.useState(SWARM_COORDINATOR);
+  const [drafts, setDrafts] = React.useState<Record<string, string>>({});
+  const [targets, setTargets] = React.useState<Record<string, string>>({});
   const [pending, setPending] = React.useState('');
   const [historyProject, setHistoryProject] = React.useState<string | null>(null);
-  const [diffState, setDiffState] = React.useState<SwarmDiffState>({ member: '', text: '' });
+  const [preview, setDiffState] = React.useState<SwarmDiffState>({ member: '', text: '' });
   const [editingProposalName, setEditingProposalName] = React.useState<string | null>(null);
   const [addOpen, setAddOpen] = React.useState(false);
   const [newAdapterId, setNewAdapterId] = React.useState('');
@@ -153,6 +166,12 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   React.useEffect(() => {
     setReplaySeq(null);
     setIdleFoldExpanded(false);
+    setAddOpen(false);
+    setNewBrief('');
+    setNewName('');
+    setNewParent(SWARM_COORDINATOR);
+    setEditingProposalName(null);
+    setProposalFeedback('');
   }, [detail?.swarm?.id]);
 
   const allBoardPosts = detail?.board || [];
@@ -164,6 +183,8 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   const setTab = (nextTab: string) => s.setRightPaneState({ tab: nextTab });
 
   const orderedMembers = detail ? sortMembersTree(detail.members || []) : [];
+  const diffState = orderedMembers.some(m => m.name === preview.member && m.sessionId === preview.sessionId)
+    ? preview : { member: '', text: '' };
   // The left main conversation owns the focus; the graph and roster highlight the same member.
   const focusMemberName = dshSessionId ? s.focusedMemberName(dshSessionId) : '';
   const focusMember = focusMemberName
@@ -232,8 +253,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     const memberSessionId = member.sessionId;
     if (!memberSessionId) return;
     void run(tr('swarm.stepReadDiff'), async () => {
-      const text = await loadSessionDiff(memberSessionId);
-      setDiffState({ member: member.name, sessionId: memberSessionId, text });
+      setDiffState(await previewDiff(member.name, memberSessionId, false));
     });
   };
 
@@ -245,43 +265,21 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     const memberSessionId = member.sessionId;
     if (!memberSessionId) return;
     void run(tr('swarm.stepSafetyCheck'), async () => {
-      const text = await loadSessionDiff(memberSessionId);
-      let verdict = tr('swarm.precheckNotRun');
-      let precheckOk = false;
-      try {
-        const result = await mergeSession(memberSessionId, { dryRun: true });
-        verdict = describeMerge(result, true);
-        precheckOk = Boolean(
-          result.ok && !(Array.isArray(result.conflicts) && result.conflicts.length > 0),
-        );
-      } catch (error) {
-        verdict = describeError(error, tr('swarm.precheckFailed'));
-      }
-      setDiffState({
-        member: member.name,
-        sessionId: memberSessionId,
-        text: `${verdict}\n\n${text}`,
-        precheckOk,
-        precheckVerdict: verdict,
-        merged: false,
-      });
+      setDiffState(await previewDiff(member.name, memberSessionId, true));
     });
   };
 
   /** Executes a real worktree merge only after explicit operator confirmation on a clean precheck. */
   const confirmMemberMerge = (memberName: string, memberSessionId: string) => {
+    if (!detail || preview.member !== memberName || preview.sessionId !== memberSessionId ||
+        !canMergePreview(detail, preview, replaySeq)) return;
     void run(tr('swarm.mergeWorktree'), async () => {
+      // Consume this precheck even if the HTTP result is lost. Never retry a real merge from a notice.
+      setDiffState({ ...preview, precheckOk: false, precheckVerdict: tr('swarm.precheckNotRun') });
       const result = await mergeSession(memberSessionId, { dryRun: false });
-      const verdict = describeMerge(result, false);
-      const merged = Boolean(result.merged || result.ok);
-      setDiffState((prev) => ({
-        ...prev,
-        member: memberName,
-        sessionId: memberSessionId,
-        precheckOk: false,
-        precheckVerdict: verdict,
-        merged,
-      }));
+      const merged = isCleanMergeResult(result, false);
+      const verdict = describeMerge({ ...result, ok: merged }, false);
+      setDiffState({ ...preview, precheckOk: false, precheckVerdict: verdict, merged });
       await s.refreshSwarms();
       await s.refreshInbox();
     });
@@ -351,39 +349,14 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
       const memberName = action.memberName || SWARM_COORDINATOR;
       focusInboxMember(action.memberName);
       setBoardMember(memberName);
-      setPostTarget(memberName);
-      setPostText('@' + memberName + ' ');
+      setTargets(prev => ({ ...prev, [action.swarmId]: memberName }));
       s.setRightPaneState({ swarmId: action.swarmId, memberName, tab: 'board' });
       return;
     }
     void run(action.kind === 'merge_dry_run' ? tr('swarm.stepMergePrecheck') : tr('swarm.stepReadDiff'), async () => {
-      const text = await loadSessionDiff(action.sessionId);
-      let body = text;
-      let precheckOk = false;
-      let precheckVerdict: string | undefined;
-      if (action.kind === 'merge_dry_run') {
-        let verdict = tr('swarm.precheckNotRun');
-        try {
-          const result = await mergeSession(action.sessionId, { dryRun: true });
-          verdict = describeMerge(result, true);
-          precheckOk = Boolean(
-          result.ok && !(Array.isArray(result.conflicts) && result.conflicts.length > 0),
-        );
-        } catch (error) {
-          verdict = describeError(error, tr('swarm.precheckFailed'));
-        }
-        precheckVerdict = verdict;
-        body = verdict + '\n\n' + text;
-      }
+      const next = await previewDiff(action.memberName, action.sessionId, action.kind === 'merge_dry_run');
       focusInboxMember(action.memberName);
-      setDiffState({
-        member: action.memberName,
-        sessionId: action.sessionId,
-        text: body,
-        precheckOk,
-        precheckVerdict,
-        merged: false,
-      });
+      setDiffState(next);
       s.setRightPaneState({
         swarmId: action.swarmId,
         memberName: action.memberName,
@@ -412,7 +385,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     const archivedIds = getArchivedDshSessionIds();
     const closeRunningSession = (view: MeshSessionView, linkedDshId: string) =>
       void run(tr('common.sourceCloseSession'), async () => {
-        await closeAcpSessionSafe(view.session.id, { worktree: Boolean(view.worktree) });
+        await closeAcpSessionSafe(view.session.id, { worktree: false });
         if (linkedDshId && s.bindings[linkedDshId]?.acpSessionId === view.session.id) {
           await clearBindingAcpSession(linkedDshId, s.bindings[linkedDshId]);
         }
@@ -506,6 +479,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
                       {
                         type: 'button',
                         className: 'am-btn tiny danger',
+                        title: view.worktree ? tr('swarm.closeKeepWorktree') : tr('common.close'),
                         disabled: Boolean(pending),
                         onClick: (e) => {
                           e.stopPropagation();
@@ -663,17 +637,21 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     s.setRightPaneState({ tab: 'activity', memberName });
   };
 
+  // Board and direct instructions never borrow each other's text, even across swarm switches.
+  const postTarget = targets[swarm.id] || SWARM_COORDINATOR;
+  const setPostTarget = (name: string) => setTargets(prev => ({ ...prev, [swarm.id]: name }));
+  const draftKey = JSON.stringify([swarm.id, tab === 'board' ? 'board' : 'direct',
+    tab === 'board' ? postTarget : inspectedMember?.memberId]);
+  const postText = drafts[draftKey] || '';
+  const setPostText = (text: string) => setDrafts(prev => ({ ...prev, [draftKey]: text }));
   const sendPost = (targetOverride?: string) =>
     run(tr('swarm.stepPostMessage'), async () => {
       const body = postText.trim();
-      if (!body) return;
+      if (!body || replaySeq !== null) return;
       const parsed = parseMentionedMembers(body, detail.members || []);
-      const mentions =
-        parsed.length > 0
-          ? parsed
-          : [targetOverride || postTarget || SWARM_COORDINATOR];
+      const mentions = postRecipients(targetOverride, parsed, postTarget);
       await s.swarmAction(swarm.id, '/send', { body, mentions });
-      setPostText('');
+      setDrafts(prev => prev[draftKey] === postText ? { ...prev, [draftKey]: '' } : prev);
     });
 
   const spawnNewMember = () =>
@@ -811,6 +789,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
           postText,
           setPostText,
           pending,
+          replaySeq,
           selectedVersion: selectedMemberVersion,
           versionView,
           versionFeed,
@@ -877,6 +856,12 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
               tr('swarm.enlarge'),
             )
           : null,
+        historyButton,
+      ),
+    ),
+    h('details', { key: swarm.id, 'data-role': 'swarm-management', style: { maxWidth: '100%' } },
+      h('summary', { style: { cursor: 'pointer' } }, tr('swarm.management')),
+      h('div', { className: 'am-ctrl-group', style: { marginTop: '6px' } },
         h(
           'select',
           {
@@ -911,7 +896,6 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
           },
           '+20',
         ),
-        historyButton,
         h('button', {
           type: 'button', className: 'am-btn tiny', 'data-action': 'hibernate-swarm',
           title: tr('swarm.hibernateTitle'),

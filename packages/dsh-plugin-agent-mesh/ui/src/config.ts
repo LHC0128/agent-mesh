@@ -24,7 +24,7 @@ export function asPermissionPolicy(value: unknown): AcpPermissionPolicy | undefi
 
 
 export function swarmPermissionFromPolicy(policy?: AcpPermissionPolicy | null): AmSwarmPermission {
-  return policy === 'read_only' || policy === 'deny_all' ? 'read_only' : 'workspace_full';
+  return policy === 'auto_allow' || policy === 'ask_user' ? 'workspace_full' : 'read_only';
 }
 
 

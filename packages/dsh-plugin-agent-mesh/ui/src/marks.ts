@@ -1,5 +1,6 @@
 import { h } from './runtime.js';
 import { portraits } from './portraits/variants.js';
+import { sceneUrl, type PortraitScene } from './portraits/scenes.js';
 
 export function pixelMascotUrl(adapterId: string): string | undefined {
   const id = adapterId === 'dsh' || adapterId === 'dsh-native' ? 'deepseek' : adapterId;
@@ -8,6 +9,7 @@ export function pixelMascotUrl(adapterId: string): string | undefined {
 
 interface AgentFaceProps {
   adapterId: string;
+  scene?: PortraitScene;
   size?: number;
   className?: string;
   title?: string;
@@ -15,7 +17,7 @@ interface AgentFaceProps {
 
 export function AgentFace(props: AgentFaceProps) {
   const size = props.size || 20;
-  const src = pixelMascotUrl(props.adapterId);
+  const src = (props.scene ? sceneUrl(props.adapterId, props.scene) : undefined) ?? pixelMascotUrl(props.adapterId);
   if (!src) {
     return h(
       'span',
@@ -26,6 +28,7 @@ export function AgentFace(props: AgentFaceProps) {
   return h('img', {
     className: `am-mascot${props.className ? ` ${props.className}` : ''}`,
     'data-portrait': props.adapterId,
+    'data-scene': props.scene,
     title: props.title || displayAdapterName(props.adapterId),
     src, alt: '', draggable: false, width: size, height: size,
   });

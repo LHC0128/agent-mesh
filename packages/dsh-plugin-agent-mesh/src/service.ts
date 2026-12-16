@@ -273,8 +273,8 @@ export class AgentMeshService {
   listBindingSummaries(): Record<string, SessionBindingSummary> {
     const out: Record<string, SessionBindingSummary> = {};
     for (const [id, record] of Object.entries(this.bindings)) {
-      const { messages: _messages, ...summary } = record;
-      out[id] = summary;
+      const { messages, ...summary } = record;
+      out[id] = { ...summary, hasMessages: messages.length > 0 };
     }
     return out;
   }
@@ -291,11 +291,14 @@ export class AgentMeshService {
   ): Promise<SessionBindingRecord> {
     this.assertNotDisposed();
     const existing = this.bindings[dshSessionId];
+    // The UI uses this as a revision for scoped transcript reads, even on back-to-back saves.
+    const previous = Date.parse(existing?.updatedAt ?? '');
+    const now = Date.now();
     const merged = normalizeBindingRecord(dshSessionId, {
       ...existing,
       ...input,
       dshSessionId,
-      updatedAt: new Date().toISOString(),
+      updatedAt: new Date(previous >= now ? previous + 1 : now).toISOString(),
     });
     if (!merged) {
       throw new ValidationError(`Invalid session binding payload for '${dshSessionId}'.`);

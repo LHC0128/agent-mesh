@@ -33,6 +33,7 @@ import { planFocusedSend } from '../swarm-focus-routing.js';
 import type { AmDomEvent } from '../ui-types.js';
 import { ToastStack, shorten, StatusPill, UsageMeter } from './common.js';
 import { memberPill } from './runtime-phase.js';
+import { memberScene } from '../portrait-state.js';
 import { ModelConfigSwitch, PermissionSwitch } from './switches.js';
 import { ApprovalQueueRows, PlanBlock, TranscriptView } from './transcript.js';
 import { tr } from '../i18n/index.js';
@@ -79,6 +80,7 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
   const s = useMeshStore();
   const member = props.member;
   const swarmId = props.swarmId || '';
+  const detail = s.swarms.find((item) => item.swarm.id === swarmId);
   const memberSessionId = member.sessionId || '';
   const [diffText, setDiffText] = React.useState('');
   const [diffPending, setDiffPending] = React.useState(false);
@@ -109,7 +111,7 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
   const isProbing = s.probingIds.has(member.adapterId);
   const effectiveCeiling =
     props.permissionCeiling ||
-    s.swarms.find((entry) => entry.swarm.id === swarmId)?.swarm.permissionCeiling;
+    detail?.swarm.permissionCeiling;
   const controlsDisabled = !liveSessionId || member.state === 'killed';
   const disabledPolicies: AcpPermissionPolicy[] | undefined =
     effectiveCeiling === 'read_only' ? ['auto_allow', 'ask_user'] : undefined;
@@ -339,7 +341,7 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
       h(
         'div',
         { className: 'am-focus-main' },
-        h('span', { className: 'am-focus-face' }, h(AgentFace, { adapterId: member.adapterId, size: 22 })),
+        h('span', { className: 'am-focus-face' }, h(AgentFace, { adapterId: member.adapterId, scene: memberScene(s, detail, member), size: 22 })),
         h(
           'div',
           { className: 'am-focus-text' },
@@ -349,7 +351,7 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
             h('span', null, `@${member.name}`),
             h('span', { className: 'am-tag' }, depthLabel(member.depth)),
             h(StatusPill, { status: member.state }),
-            memberPill(s, s.swarms.find((item) => item.swarm.id === swarmId), member),
+            memberPill(s, detail, member),
             history ? h('span', { className: 'am-tag' }, tr('swarm.readOnlyVersion', { version: history.version })) : null,
             member.branch ? h(BranchIcon, { size: 13 }) : null,
           ),

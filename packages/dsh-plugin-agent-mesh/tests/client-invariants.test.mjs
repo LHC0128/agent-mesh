@@ -57,6 +57,23 @@ test('every built-in agent uses its original 64px portrait at every display size
   }
 });
 
+test('scene portraits use the matching embedded 64px illustration for every agent and state', () => {
+  const { AgentLogo } = loadClientModule().__testables;
+  const files = { dsh: 'DeepSeek', 'dsh-native': 'DeepSeek', deepseek: 'DeepSeek', claude: 'Claude', codex: 'Codex', qoder: 'Qoder', antigravity: 'Antigravity', minimax: 'MiniMax' };
+  for (const [adapterId, name] of Object.entries(files)) {
+    const sources = new Set();
+    for (const scene of ['idle', 'thinking', 'working', 'waiting', 'done', 'error']) {
+      const png = readFileSync(path.join(uiDir, 'src', 'portraits', 'scenes', `${name}-${scene}.png`));
+      assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [64, 64]);
+      const img = renderTree(AgentLogo, { adapterId, scene, size: 36 }).find((el) => el.type === 'img');
+      assert.equal(img.props.src, `data:image/png;base64,${png.toString('base64')}`, `${adapterId}:${scene}`);
+      assert.equal(img.props.width, 36);
+      sources.add(img.props.src);
+    }
+    assert.equal(sources.size, 6);
+  }
+});
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const uiDir = path.resolve(here, '..', 'ui');
 
@@ -67,7 +84,14 @@ function extractCssTemplate(source) {
   const from = start + marker.length;
   const end = source.indexOf('`;', from);
   assert.notEqual(end, -1, 'unterminated CSS template in client.js');
-  return source.slice(from, end);
+  const layout = source.match(/const HOST_LAYOUT = `([\s\S]*?)`;/);
+  assert.ok(layout, 'host selectors must be isolated in the compatibility layer');
+  assert.match(source, /return CSS \+ hostLayoutCss\(\)/);
+  return source.slice(from, end) + layout[1];
+}
+
+function withoutStyles(source) {
+  return source.replace(/const (?:CSS|HOST_LAYOUT) = `[\s\S]*?`;/g, '');
 }
 
 function ruleBody(css, selector) {
@@ -115,11 +139,21 @@ function loadClientModule(options = {}) {
       name === '@deepseek-ai/dsh-client-ui-primitives/client' ||
       name === '@deepseek-ai/dsh-client-ui-primitives'
     ) {
+      if (options.primitives) return options.primitives(name);
       return options.hostMarkdownText ? { MarkdownText: options.hostMarkdownText } : null;
     }
     assert.fail(`unexpected require(${name}) from client.js`);
   });
 }
+
+test('host capabilities combine partial public exports without accepting React elements as components', () => {
+  const { hostCapabilities } = loadClientModule({ primitives: (name) => name.endsWith('/client')
+    ? { MarkdownText: () => null, DisclosureRow: { $$typeof: Symbol.for('react.element') } }
+    : { UserMessageBubble: { $$typeof: Symbol.for('react.forward_ref'), render: () => null } },
+  }).__testables;
+  assert.deepEqual(hostCapabilities(), { MarkdownText: true, UserMessageBubble: true, DisclosureRow: false });
+  assert.deepEqual(loadClientModule().__testables.hostCapabilities(), { MarkdownText: false, UserMessageBubble: false, DisclosureRow: false });
+});
 
 /** Renders a component with the fake React above; hooks restart for every render. */
 function renderComponent(component, props) {
@@ -545,6 +579,63 @@ function seedStore(store) {
   });
 }
 
+test('switch portraits follow only their session; older transcript portraits stay neutral', () => {
+  const { store, AgentSwitch, TranscriptView } = loadClientModule().__testables;
+  seedStore(store);
+  const pair = 'dsh-1:qoder';
+  store.boundSessionByPair.set(pair, 'acp-1');
+  const messages = [{ id: 'prompt', role: 'user', text: 'go' }];
+  store.messagesByPair.set(pair, messages);
+  const scene = () => renderTree(AgentSwitch, { sessionId: 'dsh-1', current: 'qoder' })
+    .find((el) => el.type === 'img').props['data-scene'];
+  assert.equal(scene(), 'idle', 'approval on another Qoder session must not leak');
+  store.busyPairs.add(pair);
+  assert.equal(scene(), 'thinking');
+  messages.push({ id: 'tool', role: 'tool', toolCallId: 't', status: 'in_progress', text: 'read' });
+  assert.equal(scene(), 'working');
+  store.pendingApprovals = [{ sessionId: 'acp-1' }];
+  assert.equal(scene(), 'waiting');
+  store.pendingApprovals = [];
+  messages.push({ id: 'reply', role: 'assistant', text: 'ok', streaming: true });
+  assert.equal(scene(), 'working');
+  const faces = () => renderTree(TranscriptView, { adapterId: 'qoder', messages, busy: store.busyPairs.has(pair) })
+    .filter((el) => el.type === 'img').map((el) => el.props['data-scene']);
+  assert.deepEqual(faces(), ['working']);
+  store.busyPairs.clear();
+  messages.at(-1).streaming = false;
+  assert.equal(scene(), 'done');
+  messages.push({ id: 'next', role: 'user', text: 'again' }, { id: 'reply2', role: 'assistant', text: 'yes' });
+  assert.deepEqual(faces(), [undefined, 'done']);
+  messages.push({ id: 'err', role: 'error', text: 'oops' });
+  assert.equal(scene(), 'error');
+});
+
+test('member card and topology distinguish waiting for teammates from operator approvals', () => {
+  const { store, SwarmTopology, SwarmMemberCard } = loadClientModule().__testables;
+  seedStore(store);
+  const detail = swarmDetail();
+  const member = detail.members[1];
+  detail.board = [{ sender: member.name, seq: 4, mentions: ['coordinator'], kind: 'question', body: 'review?' }];
+  member.pendingWakeSeq = member.deliveredSeq;
+  const check = (expected) => {
+    const props = { s: store, detail, member, swarmId: detail.swarm.id, members: detail.members.slice(0, 2), edges: [] };
+    for (const component of [SwarmTopology, SwarmMemberCard]) {
+      const img = renderTree(component, props).find((el) => el.props['data-portrait'] === 'qoder');
+      assert.equal(img.props['data-scene'], expected);
+    }
+  };
+  check('idle');
+  detail.memberPhases = { [member.name]: 'awaiting_approval' };
+  check('waiting');
+  detail.memberPhases = {};
+  detail.board[0].kind = 'result';
+  check('done');
+  member.state = 'working';
+  check('working');
+  member.state = 'failed';
+  check('error');
+});
+
 const SESSION_SERVICES = {
   sessions: {
     list: {
@@ -657,7 +748,7 @@ test('right-pane tab type registers when sidebarRightTabs appears after apply', 
 
 test('every client request goes through the single apiJson wrapper', async () => {
   const source = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
-  const code = source.split(extractCssTemplate(source)).join('');
+  const code = withoutStyles(source);
   assert.equal(
     (code.match(/\bfetch\(/g) || []).length,
     1,
@@ -698,7 +789,7 @@ test('merge keeps the strategy and commitMessage the console already sends', asy
     'Diff/Merge/Close must have one implementation; a second /merge call is a copy that can drop parameters again',
   );
 
-  const { mergeSession, WorktreeActions } = loadClientModule().__testables;
+  const { mergeSession, WorktreeActions, decideApproval } = loadClientModule().__testables;
   const fetcher = stubFetch(() => jsonResponse({ ok: true, merged: true, targetBranch: 'main' }));
   try {
     await mergeSession('s1', { dryRun: true, strategy: 'squash', commitMessage: 'chore: merge' });
@@ -707,6 +798,13 @@ test('merge keeps the strategy and commitMessage the console already sends', asy
       dryRun: true,
       commitMessage: 'chore: merge',
     });
+    await mergeSession('s1');
+    await mergeSession('s1', { dryRun: 'false' });
+    assert.ok(fetcher.calls.slice(1).every(call => JSON.parse(call.options.body).dryRun === true));
+    const first = decideApproval('one', { outcome: 'cancelled' });
+    await assert.rejects(decideApproval('one', { outcome: 'cancelled' }), { status: 409 });
+    await first;
+    assert.equal(fetcher.calls.filter(call => call.url.endsWith('/approvals/one')).length, 1);
   } finally {
     fetcher.restore();
   }
@@ -719,6 +817,7 @@ test('merge keeps the strategy and commitMessage the console already sends', asy
     onClosed() {},
   });
   const strategy = findElement(elements, (element) => element.type === 'select');
+  assert.equal(findElement(elements, el => el.props.className === 'am-btn tiny primary').props.disabled, true);
   assert.deepEqual(
     strategy.children.map((option) => option.props.value),
     ['merge', 'ff-only', 'squash'],
@@ -841,7 +940,7 @@ test('startup and approval events update visible phases without a refetch', () =
 
 test('every status badge is rendered by the single StatusPill', async () => {
   const source = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
-  const code = source.split(extractCssTemplate(source)).join('');
+  const code = withoutStyles(source);
   for (const marker of ['am-pill', 'am-dot']) {
     assert.equal(
       (code.match(new RegExp(marker, 'g')) || []).length,
@@ -1522,7 +1621,7 @@ test('every registered component renders headlessly against a full snapshot', ()
 test('layout widths stay uniform across settings, tabs, agents, and single-line switcher items', async () => {
   const source = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
   const css = extractCssTemplate(source);
-  const code = source.split(css).join('');
+  const code = withoutStyles(source);
 
   assert.match(ruleBody(css, '.am-page'), /width:100%/, 'settings page must fill width to avoid jumping per tab/agent');
   assert.match(ruleBody(css, '.am-board'), /width:100%/, 'board page must fill width to avoid jumping across tabs');
@@ -2038,7 +2137,7 @@ test('DSH-native styling, right sidebar Swarm dock, and unified Model/Permission
   );
   assert.match(
     css,
-    /\.am-root\{font-family:var\(--dsw-font-family-sans,inherit\)/,
+    /\.am-root\{font-family:var\(--dsw-font-family,var\(--dsw-font-family-sans,inherit\)\)/,
     'UI must inherit DSH native font family instead of overriding with a mismatched system stack',
   );
   assert.match(
@@ -3586,6 +3685,9 @@ test('the conversation takeover fills the native scrollport with the swarm strip
   const source = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
   const css = extractCssTemplate(source);
   const takeover = '[data-conversation-scroll] > [data-composer-seat]:has(.am-mesh:not(.am-mesh-blank):not(.am-mesh-pane))';
+  assert.match(ruleBody(css, '.am-mesh'), /width:min\(var\(--dsh-composer-card-max-width/);
+  assert.match(ruleBody(css, '.am-mesh:not(.am-mesh-pane) > :is(.am-plan,.am-scroll-wrap,.am-mesh-body)'), /max-width:var\(--dsh-chat-content-width/);
+  assert.match(ruleBody(css, '.am-plan'), /max-height:min\(25%,25dvh\);overflow:auto/, 'long plans must scroll independently of the transcript');
   assert.match(
     ruleBody(css, takeover),
     /margin-top:0/,
@@ -3758,6 +3860,33 @@ test('coordinator and worker streams settle independently and a new turn starts 
   assert.equal(store.messagesByPair.get(pair)[0].streaming, false);
   store.appendTurnEvent('acp-2', { type: 'text_delta', text: '第二段' });
   assert.deepEqual(store.messagesByPair.get(pair).map((m) => m.text), ['第一段', '第二段']);
+});
+
+test('a fresh sidebar reveals started agent chats before selection without fetching transcripts', () => {
+  const statusCalls = [];
+  const ctx = createFakeCtx({ sessions: {
+    list: {
+      getSnapshot: () => ({ phase: 'ready', current: 'native', byId: {
+        native: {}, saved: { blank: true }, draft: { blank: true },
+      } }),
+      subscribe: () => () => {},
+    },
+    handleSessionStatus: (id, running) => statusCalls.push([id, running]),
+  } });
+  const client = loadClientModule();
+  client.apply(ctx);
+  const { store } = client.__testables;
+  const bindings = {
+    saved: { adapterId: 'qoder', hasMessages: true },
+    draft: { adapterId: 'codex', hasMessages: false },
+  };
+  store.applySnapshot({ bindings });
+  store.applySnapshot({ bindings });
+  assert.deepEqual(statusCalls, [['saved', true], ['saved', false]]);
+  assert.equal(store.messagesByPair.size, 0);
+  const composer = ctx.slotRegistrations.find(({ meta }) => meta.name === 'conversation.composer');
+  assert.deepEqual(composer.meta.select({ sessionId: 'saved' }), { sessionId: 'saved' });
+  assert.equal(composer.meta.select({ sessionId: 'native' }), null);
 });
 
 test('store.appendMessage is the single owner of hero-to-active row engagement on the first message', () => {
@@ -7608,4 +7737,54 @@ test('native DSH button styling and reactive font-size tokens follow DSH setting
 
   assert.match(ruleBody(css, '.am-msg'), /font-size:var\(--am-text-lg\)/);
   assert.match(stylesCss, /--dsh-content-font-size/);
+});
+
+test('a cold or incomplete DSH catalog is never evidence to close or delete another client’s chat', async () => {
+  let snapshot = { phase: 'ready', byId: {} };
+  const client = loadClientModule();
+  client.apply(createFakeCtx({ sessions: { list: { getSnapshot: () => snapshot } } }));
+  const { store } = client.__testables;
+  const fetcher = stubFetch(() => jsonResponse({ ok: true }));
+  try {
+    store.applySnapshot({ sessions: SESSIONS, bindings: BINDINGS });
+    snapshot = { phase: 'ready', byId: { 'dsh-1': {} } };
+    store.applySnapshot({ bindings: BINDINGS });
+    snapshot = { phase: 'ready' };
+    store.applySnapshot({ bindings: BINDINGS });
+    assert.equal(fetcher.calls.length, 0);
+    assert.equal(store.isExternal('dsh-1'), true);
+    snapshot = { phase: 'ready', byId: {} };
+    store.applySnapshot({ bindings: BINDINGS });
+    await Promise.resolve();
+    assert.equal(fetcher.calls.filter((call) => call.options.method === 'DELETE').length, 1);
+  } finally { fetcher.restore(); }
+});
+
+test('binding snapshots use the bound project and leave a native title and running status intact', async () => {
+  const statuses = [], titles = [];
+  const client = loadClientModule();
+  client.apply(createFakeCtx({
+    sessions: {
+      list: { getSnapshot: () => ({ phase: 'ready', byId: { chat: { title: '用户标题' } } }) },
+      handleSessionStatus: (id, active) => statuses.push([id, active]),
+      binding: () => ({ session: { rename: (title) => titles.push(title) } }),
+    },
+    workspaces: { list: { getSnapshot: () => ({ items: [{ path: 'D:/unrelated' }] }) } },
+  }));
+  const { store } = client.__testables;
+  const binding = { adapterId: 'qoder', title: '旧标题', acpSessionId: 'live', hasMessages: true, cwd: 'D:/bound' };
+  const snapshot = (status) => store.applySnapshot({ bindings: { chat: binding },
+    sessions: [{ session: { id: 'live', adapterId: 'qoder', status } }],
+  });
+  snapshot('running'); snapshot('running'); snapshot('idle');
+  assert.deepEqual(statuses, [['chat', true], ['chat', false]]);
+  assert.deepEqual(titles, []);
+  store.sseState = 'open';
+  const fetcher = stubFetch(() => jsonResponse({ ok: true }));
+  try {
+    await store.setTarget('chat', 'qoder');
+    const save = fetcher.calls.find((call) => call.url.endsWith('/bindings/chat'));
+    assert.equal(JSON.parse(save.options.body).cwd, 'D:/bound');
+    assert.equal(JSON.parse(save.options.body).title, '用户标题');
+  } finally { fetcher.restore(); }
 });

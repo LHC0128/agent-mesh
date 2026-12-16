@@ -164,9 +164,9 @@ export const transcriptSlice = {
 
   transcriptReady(id, adapterId) {
     const binding = this.bindings[id];
-    return !binding || binding.adapterId !== adapterId ||
-      Boolean(this.messagesByPair.get(`${id}:${adapterId}`)?.some((m) => m.role === 'user')) ||
-      (binding.updatedAt ? transcripts.ready(this, id) : this.transcriptsLoaded);
+    if (!binding || binding.adapterId !== adapterId) return true;
+    if (binding.updatedAt) return transcripts.ready(this, id);
+    return this.transcriptsLoaded || Boolean(this.messagesByPair.get(`${id}:${adapterId}`)?.some((m) => m.role === 'user'));
   },
 
   async restoreBeforeSend(id, adapterId) {
@@ -184,7 +184,7 @@ export const transcriptSlice = {
     const id = pair.slice(0, pair.lastIndexOf(':'));
     const binding = this.bindings[id];
     if (!binding || pair !== `${id}:${binding.adapterId}` || !this.isExternal(id)) return;
-    if (this.messagesByPair.get(pair)?.some((m) => m.role === 'user')) return;
+    if (this.busyPairs.has(pair) || this.transcriptReady(id, binding.adapterId)) return;
     if (binding.updatedAt) void transcripts.load(this, id);
     else void this.hydrateTranscripts();
   },

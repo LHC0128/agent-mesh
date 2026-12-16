@@ -53,6 +53,7 @@ import { turnTimers } from './turn-timer.js';
 import { getMarkdown, parseMarkdownProgress } from './markdown.js';
 import { streamReveal } from './stream-reveal.js';
 import { applyAgentMesh } from './app.js';
+import { hostCapabilities } from './runtime.js';
 import type { AmPluginExports } from './ui-types.js';
 
 /**
@@ -64,6 +65,7 @@ import type { AmPluginExports } from './ui-types.js';
 function buildTestables(): Record<string, unknown> {
   return {
     store,
+    hostCapabilities,
     i18n: { currentLang, dictionaries, hostDictionaries, normalizeLang, templateFor, tr },
     trimTranscriptMessages,
     buildHistoryFeed,

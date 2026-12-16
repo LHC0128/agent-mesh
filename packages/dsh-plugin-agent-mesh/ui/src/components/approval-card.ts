@@ -84,7 +84,7 @@ function ApprovalCard(props: {
     h(
       'div',
       { className: 'am-approval-head' },
-      h(AgentFace, { adapterId: ap.adapterId, size: 16 }),
+      h(AgentFace, { adapterId: ap.adapterId, scene: 'waiting', size: 16 }),
       h('strong', { className: 'am-approval-agent' }, displayAdapterName(ap.adapterId)),
       h(
         'span',
@@ -153,7 +153,10 @@ export function ApprovalQueueRows(props: { approvals?: PendingPermissionView[] }
       await decideApproval(approvalId, payload);
       store.clearErrors(tr('chat.submitApproval'));
     } catch (error) {
-      store.reportError(tr('chat.submitApproval'), error, { retry: () => decide(approvalId, payload) });
+      // A different device may have answered already. Refresh, never replay a permission decision.
+      store.reportError(tr('chat.submitApproval'), error, {});
+      await store.refreshState();
+      return;
     } finally {
       setSubmittingId((current) => (current === approvalId ? '' : current));
     }

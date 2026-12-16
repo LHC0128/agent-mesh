@@ -1,5 +1,8 @@
 /** zh copy for the settings domain; en/settings.ts must mirror every key. */
 export const settings = {
+  hostComponents: 'DSH 组件兼容性',
+  nativeComponent: '原生组件可用',
+  localComponent: '使用本地兼容显示',
   pageSubtitle: '管理本机已安装的官方 Agent CLI、默认配置与 Skill 同步。',
   tabAgents: '智能体',
   tabDefaults: '全局默认',

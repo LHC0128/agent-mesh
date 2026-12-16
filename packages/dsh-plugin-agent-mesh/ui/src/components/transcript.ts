@@ -8,31 +8,41 @@
  * once it stops.
  */
 import type { AmPlanEntry } from '../ui-models.js';
-import { h, memoComponent, React } from '../runtime.js';
+import { DisclosureRow, h, memoComponent, React, UserMessageBubble } from '../runtime.js';
 import { measuredTurnDuration, noteTurnActive, noteTurnFinished, turnStartedAt } from '../turn-timer.js';
 import { readStreamText, seedStreamText, streamBacklog, subscribeStream } from '../stream-reveal.js';
 import type { AmChatMessage } from '../ui-composer-types.js';
 import { getMarkdown, getThoughtBlock } from '../markdown.js';
 import { AgentFace, AgentLogo } from '../marks.js';
+import { runningScene } from '../portrait-state.js';
 import { describeToolContent } from '../prompt.js';
 import type { AmNode } from '../ui-types.js';
 import { renderSystemAwareMarkdown, renderSystemAwareText } from './swarm-wrappers.js';
 import { tr } from '../i18n/index.js';
 
+import {
+  clip, groupTranscriptItems, groupTranscriptTurns, projectActivity, projectPlan,
+  summarizeTurn, toolState, turnHasOutcome,
+} from '../projection/transcript.js';
+import type { AmTranscriptItem, AmTurnSummary, AmTurnView } from '../projection/transcript.js';
+
+export { groupTranscriptItems, groupTranscriptTurns };
+
 export function PlanBlock(props: { entries?: AmPlanEntry[] }) {
   const entries = props.entries || [];
-  const [open, setOpen] = React.useState(true);
+  const [open, setOpen] = React.useState<boolean>(() =>
+    typeof matchMedia === 'undefined' || !matchMedia('(max-width: 560px)').matches);
   if (entries.length === 0) return null;
-  const done = entries.filter((entry) => entry.status === 'completed').length;
+  const { done, total, active } = projectPlan(entries);
+  const progress = tr('chat.planProgress', { done, total });
+  const title = !open && active ? `${progress} · ${active}` : progress;
+  const onToggle = () => setOpen((value) => !value);
   return h(
     'div',
     { className: 'am-plan' },
-    h(
-      'button',
-      { type: 'button', className: 'am-plan-head', onClick: () => setOpen((value) => !value) },
-      h('span', null, tr('chat.planProgress', { done, total: entries.length })),
-      h('span', null, open ? '▾' : '▸'),
-    ),
+    DisclosureRow
+      ? h(DisclosureRow, { className: 'am-plan-disclosure', icon: null, title, open, expandable: true, expandOnRowClick: true, onToggle })
+      : h('button', { type: 'button', className: 'am-plan-head', 'aria-expanded': open, onClick: onToggle }, title, h('span', null, open ? '▾' : '▸')),
     open
       ? entries.map((entry, index) =>
           h(
@@ -52,157 +62,6 @@ export function PlanBlock(props: { entries?: AmPlanEntry[] }) {
         )
       : null,
   );
-}
-
-
-const PANEL_NOTICE_KINDS: ReadonlySet<string> = new Set(['swarm_receipt', 'panel_notice']);
-const LEGACY_PANEL_NOTICE_PATTERN =
-  /^(?:已向 |已发送至 |已启动 Swarm |预检通过|预检未通过|已合并到 |合并失败)/;
-
-function isPanelNotice(message: AmChatMessage): boolean {
-  if (message.role !== 'tool' || message.toolCallId) return false;
-  if (message.kind && PANEL_NOTICE_KINDS.has(message.kind)) return true;
-  return LEGACY_PANEL_NOTICE_PATTERN.test(message.text.trim());
-}
-
-/**
- * Low-level agent activity belongs in the collapsed execution log. Agent-emitted tool calls,
- * ACP permission events, and legacy restored tool rows fold into the execution log; active
- * `ask_user` prompts render in `ApprovalQueueRows`. Only the panel's own status notices
- * (e.g. "已向 @x 派发任务", "已合并到 ...") stay directly in the timeline.
- */
-function isLowLevelRecord(message: AmChatMessage): boolean {
-  if (message.role === 'thought') return true;
-  return message.role === 'tool' && !isPanelNotice(message);
-}
-
-/** Tool statuses that must surface as an error badge on the collapsed log header. */
-const FAILED_TOOL_STATUSES: ReadonlySet<string> = new Set(['failed', 'error']);
-
-export interface AmTranscriptLogItem {
-  kind: 'log';
-  key: string;
-  entries: AmChatMessage[];
-  failed: number;
-}
-
-export interface AmTranscriptMessageItem {
-  kind: 'message';
-  key: string;
-  message: AmChatMessage;
-}
-
-export type AmTranscriptItem = AmTranscriptLogItem | AmTranscriptMessageItem;
-
-
-/**
- * Folds every contiguous run of low-level records (tool calls and thinking) into one collapsible
- * log item, so a turn shows its answers instead of dozens of raw tool rows.
- *
- * The key is the first record's id: while a burst is still streaming, the item keeps its identity,
- * so React keeps the user's expanded/collapsed choice instead of remounting the log.
- */
-export function groupTranscriptItems(messages: AmChatMessage[]): AmTranscriptItem[] {
-  const items: AmTranscriptItem[] = [];
-  let burst: AmChatMessage[] = [];
-  const flush = (): void => {
-    if (burst.length === 0) return;
-    items.push({
-      kind: 'log',
-      key: `log:${burst[0].id}`,
-      entries: burst,
-      failed: burst.filter((entry) => FAILED_TOOL_STATUSES.has(String(entry.status || ''))).length,
-    });
-    burst = [];
-  };
-  for (const message of messages) {
-    if (isLowLevelRecord(message)) {
-      burst.push(message);
-      continue;
-    }
-    flush();
-    items.push({ kind: 'message', key: `msg:${message.id}`, message });
-  }
-  flush();
-  return items;
-}
-
-
-/** One user prompt plus every answer/record that belongs to it. */
-export interface AmTurnView {
-  key: string;
-  items: AmTranscriptItem[];
-  user?: AmChatMessage;
-}
-
-
-/**
- * Groups timeline items into turns. A user message always starts a new turn; records that arrive
- * without a preceding prompt (a panel notice, a restored error) form their own leading turn, so no
- * message is ever dropped by the grouping.
- */
-export function groupTranscriptTurns(items: AmTranscriptItem[]): AmTurnView[] {
-  const turns: AmTurnView[] = [];
-  for (const item of items) {
-    const user = item.kind === 'message' && item.message.role === 'user' ? item.message : null;
-    let turn = turns[turns.length - 1];
-    if (!turn || user) {
-      turn = { key: `turn:${item.key}`, items: [] };
-      turns.push(turn);
-    }
-    turn.items.push(item);
-    if (user) turn.user = user;
-  }
-  return turns;
-}
-
-
-interface AmTurnSummary {
-  tools: number;
-  failed: number;
-  chars: number;
-  errored: boolean;
-}
-
-
-/** What the turn actually did, used by the completion row ("结果摘要"). */
-function summarizeTurn(turn: AmTurnView): AmTurnSummary {
-  const summary: AmTurnSummary = { tools: 0, failed: 0, chars: 0, errored: false };
-  for (const item of turn.items) {
-    if (item.kind === 'log') {
-      for (const entry of item.entries) {
-        if (entry.role !== 'tool') continue;
-        summary.tools += 1;
-        if (FAILED_TOOL_STATUSES.has(String(entry.status || ''))) summary.failed += 1;
-      }
-      continue;
-    }
-    const message = item.message;
-    if (message.role === 'tool' && !isPanelNotice(message)) {
-      summary.tools += 1;
-      if (FAILED_TOOL_STATUSES.has(String(message.status || ''))) summary.failed += 1;
-    } else if (message.role === 'assistant') {
-      summary.chars += message.text.length;
-    } else if (message.role === 'error') {
-      summary.errored = true;
-    }
-  }
-  return summary;
-}
-
-
-/** Turns that already produced something worth a completion row (a bare prompt is not a task). */
-function turnHasOutcome(turn: AmTurnView): boolean {
-  return turn.items.some(
-    (item) => item.kind === 'log' ||
-      (item.message.role !== 'user' && item.message.kind !== 'swarm_receipt'),
-  );
-}
-
-
-function clip(value: unknown, max: number): string {
-  const text = String(value ?? '').replace(/\s+/g, ' ').trim();
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
 
@@ -237,7 +96,7 @@ function describeLivePhase(turn: AmTurnView): string {
     return record.streaming ? tr('chat.streamingReply') : tr('chat.wrappingUp');
   }
   if (record.role === 'tool') {
-    if (record.status === 'pending' || record.status === 'in_progress') {
+    if (toolState(record.status) === 'running') {
       return tr('chat.executing', { text: clip(record.text, 40) });
     }
     return tr('chat.processingResult');
@@ -388,7 +247,7 @@ function TurnRunning(props: {
     return h(
       'div',
       { className: 'am-msg assistant', 'data-typing': 'true' },
-      h('span', { className: 'am-msg-face' }, h(AgentFace, { adapterId: props.adapterId, size: 32 })),
+      h('span', { className: 'am-msg-face' }, h(AgentFace, { adapterId: props.adapterId, scene: 'thinking', size: 32 })),
       h('div', { className: 'am-msg-body' }, h(TypingDots, { label: phase, liveMs })),
     );
   }
@@ -542,6 +401,7 @@ export function TranscriptView(props: {
     if (item.kind === 'log') {
       return h(ExecutionLog, {
         key: item.key,
+        activity: item,
         entries: item.entries,
         failed: item.failed,
         running: item.key === runningKey,
@@ -552,8 +412,8 @@ export function TranscriptView(props: {
     if (m.role === 'user') {
       const hasSegments = Array.isArray(m.segments) && m.segments.length > 0;
       return h(
-        'div',
-        { key: item.key, className: 'am-msg user' },
+        UserMessageBubble || 'div',
+        { key: item.key, className: UserMessageBubble ? 'am-native-user user' : 'am-msg user' },
         ...(hasSegments
           ? m.segments!.map((seg, idx) =>
               seg.type === 'agent' || seg.type === 'member'
@@ -622,7 +482,10 @@ export function TranscriptView(props: {
         className: 'am-msg assistant',
         'data-streaming': m.streaming ? 'true' : 'false',
       },
-      h('span', { className: 'am-msg-face' }, h(AgentFace, { adapterId: m.boardSource?.adapterId ?? props.adapterId, size: 32 })),
+      h('span', { className: 'am-msg-face' }, h(AgentFace, {
+        adapterId: m.boardSource?.adapterId ?? props.adapterId, size: 32,
+        scene: item === lastItem && !m.boardSource ? (props.waitingApproval ? 'waiting' : props.busy ? runningScene(m) : 'done') : undefined,
+      })),
       h(
         'div',
         { className: 'am-msg-body' },
@@ -720,10 +583,9 @@ const ToolRowInner = function ToolRow(props: { message: AmChatMessage; detailed?
   // Inside an expanded execution log the record is already fully visible; standalone rows stay closed.
   const [open, setOpen] = React.useState(Boolean(props.detailed));
   const detail = describeToolContent(message.content);
-  const failed = message.status === 'failed' || message.status === 'error';
-  const running = message.status === 'pending' || message.status === 'in_progress';
+  const state = toolState(message.status);
   // Status glyph, not an expand caret: the detail button below owns that affordance.
-  const icon = failed ? '✕' : running ? '◐' : message.status === 'completed' ? '✓' : '▸';
+  const icon = state === 'failed' ? '✕' : state === 'running' ? '◐' : state === 'completed' ? '✓' : '▸';
   return h(
     'div',
     { className: 'am-tool', 'data-status': message.status || '' },
@@ -759,10 +621,22 @@ export function getToolRow(): typeof ToolRowInner {
 
 export interface AmExecutionLogProps {
   entries: AmChatMessage[];
+  activity?: ReturnType<typeof projectActivity>;
   failed: number;
   running?: boolean;
 }
 
+const ACTIVITY_LABELS = {
+  read: 'chat.logRead', edit: 'chat.logEdit', execute: 'chat.logExecute',
+  search: 'chat.logSearch', fetch: 'chat.logFetch',
+} as const;
+
+function activityTitle({ groups, remaining }: ReturnType<typeof projectActivity>): string {
+  if (!groups.length) return tr('chat.execLog');
+  const parts = groups.map(({ kind, count }) => tr(ACTIVITY_LABELS[kind], { count }));
+  if (remaining) parts.push(`+${remaining}`);
+  return parts.join(' · ');
+}
 
 /**
  * The one collapsible area for raw agent activity. Execution logs default to collapsed both while
@@ -779,6 +653,8 @@ export function ExecutionLog(props: AmExecutionLogProps) {
   const running = Boolean(props.running);
   const count = props.entries.length;
   const failed = props.failed;
+  const activity = props.activity ?? projectActivity(props.entries);
+  const total = tr('chat.execLogCount', { count });
   const lastEntry = props.entries[count - 1];
   const bodyRef = React.useRef<HTMLDivElement | null>(null);
   const stickyRef = React.useRef<boolean | null>(null);
@@ -809,14 +685,12 @@ export function ExecutionLog(props: AmExecutionLogProps) {
         type: 'button',
         className: 'am-exec-log-head',
         'aria-expanded': String(open),
-        title: open
-          ? tr('chat.collapseExecLog')
-          : tr('chat.expandExecLog'),
+        title: `${open ? tr('chat.collapseExecLog') : tr('chat.expandExecLog')} ${total}`,
         onClick: () => setOpen((prev) => !prev),
       },
       h('span', { className: 'am-exec-log-caret' }, open ? '▾' : '▸'),
-      h('span', { className: 'am-exec-log-title' }, tr('chat.execLog')),
-      h('span', { className: 'am-exec-log-meta' }, tr('chat.execLogCount', { count })),
+      h('span', { className: 'am-exec-log-title' }, activityTitle(activity)),
+      activity.groups.length ? null : h('span', { className: 'am-exec-log-meta' }, total),
       failed > 0
         ? h(
             'span',

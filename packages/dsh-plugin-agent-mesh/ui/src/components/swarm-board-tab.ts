@@ -7,6 +7,7 @@ import { BoardAgentCapsule, POST_KIND_LABELS, SWARM_COORDINATOR } from './board.
 import type { SwarmBoardTabProps } from '../swarm-pane-types.js';
 import type { SwarmBoardMessage, SwarmSkippedWake } from '../contracts.js';
 import { tr } from '../i18n/index.js';
+import { parseMentionedMembers } from './editor.js';
 
 const SKIP_WAKE_LABELS: Record<string, string> = {
   get killed() { return tr('swarm.skipKilled'); },
@@ -57,6 +58,11 @@ export function SwarmBoardTab(props: SwarmBoardTabProps) {
   } = props;
 
   const timelinePosts = allBoardPosts ?? detail.board ?? [];
+  const parsed = parseMentionedMembers(postText, orderedMembers);
+  const targets = parsed.length ? parsed : [postTarget];
+  const invalid = targets.some(name => name !== 'all' && name !== SWARM_COORDINATOR &&
+    (!memberByName.has(name) || ['killed', 'proposed'].includes(memberByName.get(name)?.state || '')));
+  const canSend = replaySeq === null && !invalid && !pending && Boolean(postText.trim());
   const minSeq = timelinePosts[0]?.seq ?? 0;
   const maxSeq = timelinePosts[timelinePosts.length - 1]?.seq ?? 0;
   const showTimeline = Boolean(setReplaySeq && timelinePosts.length >= 2 && maxSeq > minSeq);
@@ -256,33 +262,38 @@ export function SwarmBoardTab(props: SwarmBoardTabProps) {
             );
           }),
         ),
+    replaySeq !== null || invalid || parsed.length ? h('div', { className: 'am-notice', role: 'status' },
+      replaySeq !== null ? tr('swarm.replayReadOnly') : invalid ? tr('swarm.targetUnavailable') :
+        tr('swarm.mentionRouting', { names: parsed.map(name => '@' + name).join(', ') })) : null,
     h(
       'div',
-      { className: 'am-ctrl-group', style: { flexWrap: 'nowrap', marginTop: 'auto', paddingTop: '6px' } },
+      { className: 'am-ctrl-group', style: { flexWrap: 'wrap', marginTop: 'auto', paddingTop: '6px' } },
       h(
         'select',
         {
           className: 'am-select',
           style: { width: '104px', flex: 'none', height: '28px' },
           value: postTarget,
+          disabled: replaySeq !== null,
           onChange: (e) => setPostTarget(e.target.value),
         },
         h('option', { value: SWARM_COORDINATOR }, '@coordinator'),
         h('option', { value: 'all' }, '@all'),
         ...orderedMembers
-          .filter((m) => m.name !== SWARM_COORDINATOR && m.state !== 'killed')
+          .filter((m) => m.name !== SWARM_COORDINATOR && m.state !== 'killed' && m.state !== 'proposed')
           .map((m) => h('option', { key: m.name, value: m.name }, `@${m.name}`)),
       ),
       h('input', {
         className: 'am-input',
         style: { flex: '1', minWidth: '80px', height: '28px' },
         value: postText,
+        disabled: replaySeq !== null,
         placeholder: tr('swarm.boardComposerPlaceholder'),
         onChange: (e) => setPostText(e.target.value),
         onKeyDown: (e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent?.isComposing) {
             e.preventDefault();
-            if (postText.trim()) void sendPost();
+            if (canSend) void sendPost();
           }
         },
       }),
@@ -291,7 +302,7 @@ export function SwarmBoardTab(props: SwarmBoardTabProps) {
         {
           type: 'button',
           className: 'am-btn tiny primary',
-          disabled: Boolean(pending) || !postText.trim(),
+          disabled: !canSend,
           onClick: () => void sendPost(),
         },
         tr('common.send'),
