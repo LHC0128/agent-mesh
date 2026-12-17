@@ -5239,7 +5239,7 @@ test('a focused worker banner offers Diff and returns to the coordinator without
 });
 
 
-test('a focused worker sends one board /send with its own mention, and explicit @member / @all always win', async () => {
+test('a focused worker sends one board /send to itself, and body @ is only a reference', async () => {
   const moduleExports = loadClientModule();
   moduleExports.apply(createFakeCtx(SESSION_SERVICES));
   const { store, SwarmMemberFocusView } = moduleExports.__testables;
@@ -5293,19 +5293,19 @@ test('a focused worker sends one board /send with its own mention, and explicit 
     input = view.find((element) => element.props['data-role'] === 'member-focus-input');
     assert.equal(input.props.value, '', 'a successful send clears the draft');
 
-    // 2. An explicit @member wins over the focus, still without any spawn.
+    // 2. A body @member is a reference: the focused worker stays the recipient.
     input.props.onChange({ target: { value: '@worker-b 请接手接口' } });
     view = rerenderComponent(SwarmMemberFocusView, propsFor(worker));
     await sendOnce(view);
-    assert.deepEqual(lastBody(), { body: '@worker-b 请接手接口', mentions: ['worker-b'] });
+    assert.deepEqual(lastBody(), { body: '@worker-b 请接手接口', mentions: ['worker-a'] });
 
-    // 3. @all is forwarded verbatim; the backend owns the broadcast expansion.
+    // 3. @all is plain text too; no broadcast is derived from the body.
     view = rerenderComponent(SwarmMemberFocusView, propsFor(worker));
     input = view.find((element) => element.props['data-role'] === 'member-focus-input');
     input.props.onChange({ target: { value: '@all 汇总一下进度' } });
     view = rerenderComponent(SwarmMemberFocusView, propsFor(worker));
     await sendOnce(view);
-    assert.deepEqual(lastBody(), { body: '@all 汇总一下进度', mentions: ['all'] });
+    assert.deepEqual(lastBody(), { body: '@all 汇总一下进度', mentions: ['worker-a'] });
     assert.ok(
       fetcher.calls.every((call) => !call.url.endsWith('/members')),
       'no direct-dispatch route may fire for any focused send',
@@ -5363,7 +5363,7 @@ test('focused send state gates: working queues, killed/stopped block with a retu
     view = rerenderComponent(SwarmMemberFocusView, propsFor(worker));
     assert.ok(feedbackText(view).includes('消息已入队'), feedbackText(view));
 
-    // killed: a bare draft is blocked with one-click way back; an explicit active mention escapes.
+    // killed: every draft is blocked with one-click way back; a body @name cannot route around it.
     worker.state = 'killed';
     view = renderComponent(SwarmMemberFocusView, propsFor(worker));
     assert.ok(feedbackText(view).includes('已被终止'), feedbackText(view));
@@ -5378,7 +5378,7 @@ test('focused send state gates: working queues, killed/stopped block with a retu
     input = view.find((element) => element.props['data-role'] === 'member-focus-input');
     input.props.onChange({ target: { value: '还能发吗' } });
     view = rerenderComponent(SwarmMemberFocusView, killedProps);
-    assert.equal(sendButton(view).props.disabled, true, 'a killed member cannot receive a bare send');
+    assert.equal(sendButton(view).props.disabled, true, 'a killed member cannot receive a send');
     view.find((element) => element.props['data-role'] === 'member-focus-return').props.onClick();
     assert.equal(back, 1, 'the blocked composer returns to the coordinator in one click');
     input = view.find((element) => element.props['data-role'] === 'member-focus-input');
@@ -5386,15 +5386,9 @@ test('focused send state gates: working queues, killed/stopped block with a retu
     view = rerenderComponent(SwarmMemberFocusView, killedProps);
     assert.equal(
       sendButton(view).props.disabled,
-      false,
-      'an explicit active @member still routes even when the focused member is gone',
+      true,
+      'a body @name stays a reference and cannot escape a killed focus',
     );
-    sendButton(view).props.onClick();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.deepEqual(JSON.parse(sendCalls().at(-1).options.body), {
-      body: '@worker-b 接替收尾',
-      mentions: ['worker-b'],
-    });
 
     // stopped: same hard block, distinct wording.
     worker.state = 'stopped';
@@ -5424,7 +5418,7 @@ test('focused send state gates: working queues, killed/stopped block with a retu
 });
 
 
-test('coordinator focus keeps one @Agent chip as /send slots addressed to the coordinator, never a spawn', async () => {
+test('coordinator focus sends to the coordinator with one @Agent chip as slots, and body @ is only a reference', async () => {
   const moduleExports = loadClientModule();
   moduleExports.apply(createFakeCtx(SESSION_SERVICES));
   const { store, MeshConversation } = moduleExports.__testables;
@@ -5484,23 +5478,31 @@ test('coordinator focus keeps one @Agent chip as /send slots addressed to the co
       'a working coordinator reports the queued-after-turn feedback',
     );
 
-    // Explicit mentions still win over the coordinator focus.
+    // A body @member stays a reference: the coordinator remains the recipient.
     composer.props.onSwarmSend('@worker-a 补充边界用例');
     await new Promise((resolve) => setTimeout(resolve, 20));
-    const explicit = JSON.parse(
+    const referenced = JSON.parse(
       fetcher.calls.filter((call) => call.url === '/agent-mesh/api/swarms/swarm_1/send').at(-1)
         .options.body,
     );
-    assert.deepEqual(explicit.mentions, ['worker-a']);
-    assert.equal(explicit.slots.length, 1, 'coordinator focus still applies the slot preference');
+    assert.deepEqual(referenced.mentions, ['coordinator']);
+    assert.equal(referenced.body, '@worker-a 补充边界用例');
+    assert.equal(referenced.slots.length, 1, 'coordinator focus still applies the slot preference');
 
+    // @all is plain text too; it never broadcasts from the conversation composer.
     composer.props.onSwarmSend('@all 汇总阻塞项');
     await new Promise((resolve) => setTimeout(resolve, 20));
     const broadcast = JSON.parse(
       fetcher.calls.filter((call) => call.url === '/agent-mesh/api/swarms/swarm_1/send').at(-1)
         .options.body,
     );
-    assert.deepEqual(broadcast.mentions, ['all']);
+    assert.deepEqual(broadcast.mentions, ['coordinator']);
+    assert.equal(broadcast.body, '@all 汇总阻塞项');
+    assert.equal(
+      fetcher.calls.some((call) => call.url === '/agent-mesh/api/swarms/swarm_1/members'),
+      false,
+      'the lone chip must never become a spawnSwarmMember direct dispatch',
+    );
   } finally {
     fetcher.restore();
   }

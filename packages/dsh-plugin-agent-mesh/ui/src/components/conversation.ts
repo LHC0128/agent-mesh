@@ -608,14 +608,14 @@ export function MeshConversation(props: MeshConversationProps) {
         return;
       }
 
-      // #15: one board `/send` for every operator message. The focus (or the explicit mention)
-      // decides the recipient; a single @Agent chip only travels as `slots` and never spawns.
+      // #15: one board `/send` for every operator message. The focus decides the recipient;
+      // text in the body is only a reference, and a single @Agent chip only travels as `slots`.
       const focusMember = s.focusedSwarmMember(sessionId);
       const focusIsCoordinator =
         !focusMember ||
         focusMember.role === 'coordinator' ||
         focusMember.name === SWARM_COORDINATOR;
-      const plan = planFocusedSend(cleanText, activeSwarm.members || [], focusMember);
+      const plan = planFocusedSend(activeSwarm.members || [], focusMember);
       if (plan.gate === 'blocked') {
         s.showError(tr('chat.sendSwarmInstruction'), plan.hint, { level: 'warning' });
         return;

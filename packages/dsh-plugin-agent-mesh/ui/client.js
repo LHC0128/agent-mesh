@@ -82,7 +82,7 @@
     permissionErrorPrefix: "Approval error: ",
     permissionPendingPrefix: "Awaiting approval: ",
     effortConfigFallback: "Reasoning effort",
-    chipMemberTitle: "Selected Swarm member: @{member}",
+    chipMemberTitle: "References member: @{member}",
     chipAgentTitle: "Selected agent: {label} (click to configure model, reasoning effort and permissions)",
     readFileFailed: "Failed to read file: {name}",
     searchFilesFailed: "Failed to search project files",
@@ -214,10 +214,8 @@
     srcOpenSwarmPage: "Open full-screen Swarm page",
     pillTitle: "Selected agent: {label}{meta}; click to rename or configure model/reasoning effort",
     pillMeta: " ({meta})",
-    mentionAllAlias: "everyone",
     fileTooLarge: '"{name}" exceeds the 8 MB limit and was not attached.',
     fileNotAttachable: '"{name}" cannot be attached: the browser has no local path for it and it is not an embeddable text file.',
-    wakeAllMembers: "Wake all members",
     assignAgentHint: "Assign this agent (click the chip to adjust the model)",
     pickAgentHint: "Pick this agent (turns on Swarm automatically)",
     projectFile: "Project file",
@@ -682,13 +680,12 @@
   var swarm = {
     boardTitle: "Swarm Board",
     boardDescription: "View the Swarm collaboration graph, message board and live member activity",
-    allActiveMembers: "all active members",
     blockedKilled: "has been terminated",
     blockedStopped: "is paused (stopped)",
     blockedProposed: "is still a proposal pending approval",
     blockedUnwakeable: "cannot be woken right now",
     blockedTargetFallback: "This target",
-    routeBlockedHint: '{subject} {label}, so the message cannot be delivered. Click "Back to coordinator" to return to the coordinator session, or explicitly @ another active member.',
+    routeBlockedHint: '{subject} {label}, so the message cannot be delivered. Click "Back to coordinator" to return to the coordinator session.',
     reasonUnrecorded: "reason not recorded",
     routeFailedHint: "{member} failed its last turn: {reason}. Sending will try to wake this member.",
     routeFailedConfirm: "Sent to {target}; trying to wake {member} (last failure: {reason}).",
@@ -1216,7 +1213,7 @@
     permissionErrorPrefix: "授权异常：",
     permissionPendingPrefix: "等待授权：",
     effortConfigFallback: "思考强度",
-    chipMemberTitle: "已选协同成员：@{member}",
+    chipMemberTitle: "引用成员：@{member}",
     chipAgentTitle: "已选智能体：{label}（点击配置模型、推理强度与权限）",
     readFileFailed: "读取文件失败：{name}",
     searchFilesFailed: "搜索项目文件失败",
@@ -1348,10 +1345,8 @@
     srcOpenSwarmPage: "打开全屏协同页",
     pillTitle: "已选智能体：{label}{meta}，点击重命名或配置模型/推理强度",
     pillMeta: "（{meta}）",
-    mentionAllAlias: "全体",
     fileTooLarge: "「{name}」超过 8 MB 上限，未附加。",
     fileNotAttachable: "「{name}」无法附加：浏览器端没有本机路径，且不是可内嵌的文本文件。",
-    wakeAllMembers: "唤醒全部成员",
     assignAgentHint: "指派此 Agent（可点击胶囊调模型）",
     pickAgentHint: "选择此 Agent（自动开启协同）",
     projectFile: "项目文件",
@@ -1816,13 +1811,12 @@
   var swarm2 = {
     boardTitle: "协同看板",
     boardDescription: "查看 Swarm 协作图、留言板与成员实时过程",
-    allActiveMembers: "全部活跃成员",
     blockedKilled: "已被终止",
     blockedStopped: "已暂停（stopped）",
     blockedProposed: "仍是待审批提案",
     blockedUnwakeable: "当前不可唤醒",
     blockedTargetFallback: "该目标",
-    routeBlockedHint: "{subject} {label}，消息无法送达。请点击「返回协调者」回到协调者会话，或显式 @ 其他活跃成员。",
+    routeBlockedHint: "{subject} {label}，消息无法送达。请点击「返回协调者」回到协调者会话。",
     reasonUnrecorded: "原因未记录",
     routeFailedHint: "{member} 上次回合失败：{reason}。继续发送将尝试唤醒该成员。",
     routeFailedConfirm: "已发送至 {target}，正在尝试唤醒 {member}（上次失败：{reason}）。",
@@ -11391,16 +11385,6 @@ ${newText.slice(0, 4e3)}`);
       const items = [];
       if (canMentionAgents) {
         if (activeSwarm) {
-          if (!q || "all".startsWith(q) || ["zh", "en"].some((lang) => templateFor(lang, "chat.mentionAllAlias")?.toLowerCase().includes(q))) {
-            items.push({
-              entryKind: "member",
-              key: "member:all",
-              name: "all",
-              label: "@all",
-              hint: tr("chat.wakeAllMembers"),
-              adapterId
-            });
-          }
           for (const member of sortMembersTree(activeSwarm.members || [])) {
             if (member.state === "killed") continue;
             const adapterName = displayAdapterName(member.adapterId);
@@ -16473,65 +16457,50 @@ ${newText.slice(0, 4e3)}`);
     return text.length > 120 ? `${text.slice(0, 117)}…` : text;
   }
   __name(oneLine, "oneLine");
-  function planFocusedSend(body, members, focusMember) {
+  function planFocusedSend(members, focusMember) {
     const roster = Array.isArray(members) ? [...members] : [];
     const coordinator = roster.find((member) => member.role === "coordinator") || roster.find((member) => member.name === SWARM_COORDINATOR) || null;
     const focused = focusMember && roster.some((member) => member.name === focusMember.name) ? focusMember : coordinator;
-    const explicit = parseMentionedMembers(String(body || ""), roster);
-    const mentions = explicit.length > 0 ? explicit : [focused?.name || coordinator?.name || SWARM_COORDINATOR];
-    const addressedMembers = [];
-    for (const name of mentions) {
-      if (name === "all") {
-        addressedMembers.push(...roster);
-        continue;
-      }
-      const member = roster.find((entry) => entry.name === name);
-      if (member) addressedMembers.push(member);
-    }
-    const wakeable = addressedMembers.filter(canWakeMember);
-    const primary = wakeable[0] || addressedMembers[0] || null;
-    const targetText = mentions.includes("all") ? tr("swarm.allActiveMembers") : mentions.map((name) => name === SWARM_COORDINATOR ? "@coordinator" : `@${name}`).join(tr("common.listSeparator"));
-    if (addressedMembers.length > 0 && wakeable.length === 0) {
-      const blockedMember = addressedMembers.find((member) => blockReasonOf(member)) || primary;
-      const reason = blockedMember ? blockReasonOf(blockedMember) : null;
+    const mentions = [focused?.name || SWARM_COORDINATOR];
+    const targetText = focused ? addressed(focused) : "@coordinator";
+    if (focused && !canWakeMember(focused)) {
+      const reason = blockReasonOf(focused);
       const label = reason === "killed" ? tr("swarm.blockedKilled") : reason === "stopped" ? tr("swarm.blockedStopped") : reason === "proposed" ? tr("swarm.blockedProposed") : tr("swarm.blockedUnwakeable");
-      const subject = blockedMember ? addressed(blockedMember) : tr("swarm.blockedTargetFallback");
       return {
         mentions,
         gate: "blocked",
         blockReason: reason,
-        target: blockedMember,
-        hint: tr("swarm.routeBlockedHint", { subject, label }),
+        target: focused,
+        hint: tr("swarm.routeBlockedHint", { subject: addressed(focused), label }),
         confirmation: ""
       };
     }
-    const failed = addressedMembers.find((member) => member.state === "failed") || null;
-    if (failed) {
-      const reason = oneLine(failed.lastError, tr("swarm.reasonUnrecorded"));
+    if (focused && focused.state === "failed") {
+      const reason = oneLine(focused.lastError, tr("swarm.reasonUnrecorded"));
       return {
         mentions,
         gate: "ready",
         blockReason: null,
-        target: failed,
-        hint: tr("swarm.routeFailedHint", { member: addressed(failed), reason }),
-        confirmation: tr("swarm.routeFailedConfirm", { target: targetText, member: addressed(failed), reason })
+        target: focused,
+        hint: tr("swarm.routeFailedHint", { member: addressed(focused), reason }),
+        confirmation: tr("swarm.routeFailedConfirm", { target: targetText, member: addressed(focused), reason })
       };
     }
-    if (mentions.length === 1 && primary && (primary.state === "working" || primary.state === "queued")) {
+    if (focused && (focused.state === "working" || focused.state === "queued")) {
       return {
         mentions,
         gate: "queued",
         blockReason: null,
-        target: primary,
-        hint: tr("swarm.routeBusyHint", { member: addressed(primary) }),
-        confirmation: tr("swarm.routeBusyConfirm", { member: addressed(primary) })
+        target: focused,
+        hint: tr("swarm.routeBusyHint", { member: addressed(focused) }),
+        confirmation: tr("swarm.routeBusyConfirm", { member: addressed(focused) })
       };
     }
     return {
       mentions,
       gate: "ready",
       blockReason: null,
-      target: primary,
+      target: focused,
       hint: tr("swarm.routeWakeHint", { target: targetText }),
       confirmation: tr("swarm.routeSentConfirm", { target: targetText })
     };
@@ -16666,7 +16635,7 @@ ${newText.slice(0, 4e3)}`);
       }
     }, "cancelMemberTurn");
     const effectiveMembers = props.members && props.members.length > 0 ? props.members : [member];
-    const routePlan = planFocusedSend(draft, effectiveMembers, member);
+    const routePlan = planFocusedSend(effectiveMembers, member);
     const canSend = Boolean(draft.trim()) && !sendPending && routePlan.gate !== "blocked";
     const submit = /* @__PURE__ */ __name(async () => {
       const text = draft.trim();
@@ -16724,7 +16693,7 @@ ${newText.slice(0, 4e3)}`);
       className: "am-mesh-body"
     }) : h("div", { className: "am-focus-empty" }, h("div", { className: "am-empty-card" }, emptyText));
     const transcriptShown = history ? !history.loading && !history.error && versionFeed.length > 0 : feed.length > 0;
-    const routeTargetLabel = routePlan.mentions.length > 0 ? routePlan.mentions.map((name) => `@${name}`).join(" ") : `@${member.name}`;
+    const routeTargetLabel = `@${routePlan.mentions[0] || member.name}`;
     const statusHint = feedback || routePlan.hint;
     const modelLabel = formatModelLabel(currentModelId || member.model, caps);
     return h(
@@ -17446,7 +17415,7 @@ ${newText.slice(0, 4e3)}`);
         }
         const focusMember = s.focusedSwarmMember(sessionId);
         const focusIsCoordinator = !focusMember || focusMember.role === "coordinator" || focusMember.name === SWARM_COORDINATOR;
-        const plan2 = planFocusedSend(cleanText, activeSwarm.members || [], focusMember);
+        const plan2 = planFocusedSend(activeSwarm.members || [], focusMember);
         if (plan2.gate === "blocked") {
           s.showError(tr("chat.sendSwarmInstruction"), plan2.hint, { level: "warning" });
           return;

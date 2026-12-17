@@ -17,7 +17,7 @@ import { STATUS_LABELS } from '../theme.js';
 import { AgentSlotPopover, SwarmComposerBar } from './swarm-composer.js';
 import { HandoffCard } from './handoff-card.js';
 import type { AdapterDetailView, HandoffBundle, SwarmDetailView } from '../contracts.js';
-import { templateFor, tr } from '../i18n/index.js';
+import { tr } from '../i18n/index.js';
 
 interface MeshComposerProps extends ComposerActions {
   adapterTitle?: string;
@@ -213,16 +213,6 @@ export function MeshComposer(props: MeshComposerProps) {
     const items: AmComposerMenuItem[] = [];
     if (canMentionAgents) {
       if (activeSwarm) {
-        if (!q || 'all'.startsWith(q) || (['zh', 'en'] as const).some((lang) => templateFor(lang, 'chat.mentionAllAlias')?.toLowerCase().includes(q))) {
-          items.push({
-            entryKind: 'member',
-            key: 'member:all',
-            name: 'all',
-            label: '@all',
-            hint: tr('chat.wakeAllMembers'),
-            adapterId,
-          });
-        }
         for (const member of sortMembersTree(activeSwarm.members || [])) {
           if (member.state === 'killed') continue;
           const adapterName = displayAdapterName(member.adapterId);

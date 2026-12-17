@@ -2,9 +2,9 @@
  * The left main conversation while a swarm worker holds focus: that member's own session feed,
  * session version history switcher, focus header, and a DSH-native `.am-composer` input card.
  *
- * Every message routes through the swarm board (`/send`) with the focused member as the default
- * mention (#15). Explicit `@member` / `@all` mentions win; a killed or paused target blocks the
- * send with a way back to the coordinator.
+ * Every message routes through the swarm board (`/send`) to the focused member (#15); text in
+ * the body never changes the recipient. A killed or paused target blocks the send with a way
+ * back to the coordinator.
  */
 import type { AcpPermissionPolicy, SwarmMemberRecord } from '../contracts.js';
 import { h, React } from '../runtime.js';
@@ -221,9 +221,9 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
     }
   };
 
-  // Re-planned on every keystroke: an explicit @member can make an otherwise parked target usable.
+  // Re-planned on every keystroke: only the focus decides the recipient.
   const effectiveMembers = props.members && props.members.length > 0 ? props.members : [member];
-  const routePlan = planFocusedSend(draft, effectiveMembers, member);
+  const routePlan = planFocusedSend(effectiveMembers, member);
   const canSend = Boolean(draft.trim()) && !sendPending && routePlan.gate !== 'blocked';
 
   const submit = async (): Promise<void> => {
@@ -310,10 +310,7 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
     ? !history.loading && !history.error && versionFeed.length > 0
     : feed.length > 0;
 
-  const routeTargetLabel =
-    routePlan.mentions.length > 0
-      ? routePlan.mentions.map((name) => `@${name}`).join(' ')
-      : `@${member.name}`;
+  const routeTargetLabel = `@${routePlan.mentions[0] || member.name}`;
   const statusHint = feedback || routePlan.hint;
   const modelLabel = formatModelLabel(currentModelId || member.model, caps);
 
