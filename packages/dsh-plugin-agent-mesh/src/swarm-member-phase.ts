@@ -4,6 +4,7 @@ import { SwarmError } from '@agent-mesh/swarm';
 import type { SwarmToolView } from './swarm-permissions.js';
 import type {
   SwarmColdMemberResumeResult,
+  SwarmObjectiveDelivery,
   SwarmPauseResult,
   SwarmWorktreeHealth,
 } from './swarm-types.js';
@@ -74,6 +75,8 @@ export interface MemberPromptCursor {
   toolView: SwarmToolView;
   revision: number;
   reviewTask: number | undefined;
+  /** Objective fields the member has seen; unchanged fields are not re-sent on later revisions. */
+  objective: SwarmObjectiveDelivery;
 }
 
 /** Review scope that may already have reached the model, even when the turn was interrupted. */

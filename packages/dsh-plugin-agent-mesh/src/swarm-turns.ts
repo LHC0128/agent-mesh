@@ -465,7 +465,7 @@ async function executeTurn(
       charterBlock: includeProtocol ? formatSwarmCharterBlock(snapshot, memberName) : null,
       objective: snapshot,
       readAssignment: seq => rt.store.readMessage(seq),
-      ...(cursor ? { seenRevision: cursor.revision } : {}),
+      ...(cursor ? { seenRevision: cursor.revision, previousObjective: cursor.objective } : {}),
       ...(reviewTask !== undefined && priorTask !== undefined ? { previousReviewTask: priorTask } : {}),
       handoffBlock,
       boardPath: includeProtocol ? rt.boardRelativePath : null,
@@ -511,7 +511,18 @@ async function executeTurn(
     }
     if (turn.stopReason === 'end_turn') {
       // A write during send belongs to the next turn. Cancellation or failure never acknowledges it.
-      runtime.promptCursor = { sessionId, revision: snapshot.objective.revision, reviewTask, toolView };
+      runtime.promptCursor = {
+        sessionId,
+        revision: snapshot.objective.revision,
+        reviewTask,
+        toolView,
+        objective: {
+          goal: snapshot.goal,
+          focus: snapshot.objective.focus,
+          result: snapshot.objective.result,
+          locked: snapshot.objective.locked,
+        },
+      };
     }
     emitMember(host, rt, settled.member);
     host.emit({

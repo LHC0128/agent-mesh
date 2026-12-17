@@ -192,6 +192,57 @@ test('objective projection: recovery, worker cap, markup, reminders and locked o
   assert.match(worker, /No change to assigned scope or permissions/);
 });
 
+test('objective revisions after the first delivery carry only changed fields', () => {
+  const coord = { role: 'coordinator', name: 'coordinator', depth: 0 };
+  const envelope = { fromSeq: 9, toSeq: 9, foldedCount: 0, messages: [] };
+  const snapshot = {
+    goal: 'Unified telemetry pipeline',
+    objective: {
+      originalGoal: 'Unified telemetry pipeline',
+      revision: 5,
+      locked: false,
+      focus: 'wire exporters',
+      result: null,
+    },
+  };
+  const full = buildTurnPrompt(coord, envelope, { objective: snapshot });
+  assert.match(full, /"goal":"Unified telemetry pipeline"/);
+  assert.match(full, /"focus":"wire exporters"/);
+  assert.match(full, /No change to assigned scope or permissions/);
+
+  const focusOnly = buildTurnPrompt(coord, envelope, {
+    includeProtocol: false,
+    seenRevision: 4,
+    previousObjective: {
+      goal: 'Unified telemetry pipeline',
+      focus: 'draft exporters',
+      result: null,
+      locked: false,
+    },
+    objective: snapshot,
+  });
+  assert.match(focusOnly, /<swarm_objective revision="5" locked="false">/);
+  assert.match(focusOnly, /Changed fields only; omitted fields unchanged/);
+  assert.equal(focusOnly.match(/"focus":"wire exporters"/)?.length, 1);
+  assert.doesNotMatch(focusOnly, /Unified telemetry pipeline/);
+  assert.doesNotMatch(focusOnly, /"goal"|"result"|"locked"/);
+
+  const lockedOnly = buildTurnPrompt(coord, envelope, {
+    includeProtocol: false,
+    seenRevision: 4,
+    previousObjective: {
+      goal: 'Unified telemetry pipeline',
+      focus: 'wire exporters',
+      result: null,
+      locked: false,
+    },
+    objective: { goal: 'Unified telemetry pipeline', objective: { ...snapshot.objective, locked: true } },
+  });
+  assert.match(lockedOnly, /<swarm_objective revision="5" locked="true">/);
+  assert.match(lockedOnly, /"locked":true/);
+  assert.doesNotMatch(lockedOnly, /"goal"|"focus"|"result"/);
+});
+
 test('workers receive slim <swarm_charter> on turn 1 only without leaking peer scopes, narrow inbox filters peer chatter, and rollover re-injects charter', async () => {
   const { root, repo } = await createTempRepo();
   const logDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-ctx-log-'));

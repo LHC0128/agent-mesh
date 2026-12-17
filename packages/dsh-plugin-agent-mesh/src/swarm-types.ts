@@ -51,6 +51,14 @@ export const WARM_WORKTREE_LABEL = 'swarm-prewarm';
 /** Safety net for `idle()`; it throws when it expires instead of silently returning. */
 export const IDLE_TIMEOUT_MS = 60_000;
 
+/** Objective fields delivered on a member's last successful turn; later revisions send only changes. */
+export interface SwarmObjectiveDelivery {
+  goal: string | null;
+  focus: string | null;
+  result: string | null;
+  locked: boolean;
+}
+
 export interface SwarmSlotPreference {
   adapterId: string;
   name?: string;
