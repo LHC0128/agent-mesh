@@ -16,7 +16,8 @@
     "typecheck:ui": "tsc -p packages/dsh-plugin-agent-mesh/ui/tsconfig.json --noEmit",
     "check:ui": "node tools/check-ui.mjs",
     "web": "node tools/host.mjs --target web",
-    "desktop": "node tools/host.mjs --target desktop"
+    "desktop": "node tools/host.mjs --target desktop",
+    "pack:beta": "node tools/pack-beta.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

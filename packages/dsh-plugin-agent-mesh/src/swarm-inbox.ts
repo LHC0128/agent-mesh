@@ -82,6 +82,8 @@ export interface SwarmInboxItem {
   /** Stable category rank; lower is more urgent. */
   priority: number;
   swarmId: string | null;
+  /** ACP session of a permission approval (null on swarm-anchored kinds); scopes host approvals. */
+  sessionId: string | null;
   /** The member this item is about (approval owner, asker, proposed node, deliverer). */
   memberName: string | null;
   /** Who raised the item; differs from `memberName` only for proposals. */
@@ -286,6 +288,7 @@ function permissionItems(input: SwarmInboxBuildInput): SwarmInboxItem[] {
       kind: 'permission',
       priority: SWARM_INBOX_PRIORITY.permission,
       swarmId: owner?.source.swarmId ?? null,
+      sessionId: approval.sessionId,
       memberName: member?.name ?? null,
       requestedBy: member?.name ?? null,
       adapterId: approval.adapterId || member?.adapterId || null,
@@ -313,6 +316,7 @@ function proposalItems(source: SwarmInboxSwarmSource): SwarmInboxItem[] {
       kind: 'proposal',
       priority: SWARM_INBOX_PRIORITY.proposal,
       swarmId: source.swarmId,
+      sessionId: null,
       memberName: member.name,
       requestedBy,
       adapterId: member.adapterId,
@@ -366,6 +370,7 @@ function blockerItems(source: SwarmInboxSwarmSource): SwarmInboxItem[] {
       kind: 'blocker',
       priority: SWARM_INBOX_PRIORITY.blocker,
       swarmId: source.swarmId,
+      sessionId: null,
       memberName: message.sender,
       requestedBy: message.sender,
       adapterId: member?.adapterId ?? null,
@@ -414,6 +419,7 @@ function breakerItems(source: SwarmInboxSwarmSource): SwarmInboxItem[] {
         kind: 'blocker',
         priority: SWARM_INBOX_PRIORITY.blocker,
         swarmId: source.swarmId,
+        sessionId: null,
         memberName: focus,
         requestedBy: null,
         adapterId: null,
@@ -446,6 +452,7 @@ function deliverableItems(source: SwarmInboxSwarmSource): SwarmInboxItem[] {
       kind: 'deliverable',
       priority: SWARM_INBOX_PRIORITY.deliverable,
       swarmId: source.swarmId,
+      sessionId: null,
       memberName,
       requestedBy: memberName,
       adapterId: member.adapterId,

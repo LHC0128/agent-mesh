@@ -114,14 +114,14 @@ const POST_TOOL: SwarmMcpToolDefinition = {
       mentions: {
         type: 'array',
         items: { type: 'string' },
-        description: 'Member names to wake. "all" is only allowed for the coordinator.',
+        description: 'Member names to wake. "all" is only allowed for the coordinator. Blocker/question posts must mention someone (usually coordinator).',
       },
       priority: { type: 'string', enum: ['normal', 'urgent'] },
       reply_to_seq: { type: 'integer', description: 'Board sequence this message replies to.' },
       reviewer: { type: 'string', description: 'Optional coordinator directive: mention one owner and name a separate read_only reviewer. Put acceptance criteria in body.' },
       review_action: { type: 'string', enum: ['submit', 'changes', 'pass'],
         description: 'For assigned reviews only: reply_to_seq=current step, omit mentions. submit=review_request, changes=handoff, pass=result.' },
-      artifact_ref: { type: 'string', description: 'Required on submit: unique revision ID, preferably immutable commit hash.' },
+      artifact_ref: { type: 'string', description: 'Only with review_action=submit on a review step assigned by the coordinator: unique revision ID, preferably an immutable commit hash. Plain results put the hash in the body.' },
       wake: {
         type: 'string',
         enum: ['each', 'all'],

@@ -8,6 +8,7 @@ import {
   SWARM_BUDGET_REFILL_DEFAULT,
   SWARM_COORDINATOR_NAME,
   SWARM_MAX_MENTIONS,
+  SWARM_NON_WAKING_KINDS,
   SWARM_STATE_FILE_VERSION,
   SWARM_STRUCTURE_DETAIL_MAX_CHARS,
   SWARM_STRUCTURE_EVENT_MAX,
@@ -490,6 +491,26 @@ export class SwarmStore {
     const step = resolveReview(input, this.membersByName, this.swarm.boardHeadSeq + 1,
       (seq) => this.readMessage(seq), (seq) => this.boardReads.reviewAdvanced(seq));
     const target = step && !input.reviewGateFailed ? step.target : undefined;
+    const effectiveMentions = target ? [target] : mentions;
+    if (caller !== null && !input.reviewGateFailed &&
+        !SWARM_NON_WAKING_KINDS.includes(input.kind)) {
+      const addressed = effectiveMentions.filter((name) => name !== caller);
+      if (addressed.length === 0) {
+        throw new SwarmError(
+          'INVALID_REQUEST',
+          input.kind === 'blocker' || input.kind === 'question'
+            ? `A ${input.kind} must mention at least one member to wake (for example mentions: ["coordinator"]); without mentions nobody receives it.`
+            : `A ${input.kind} post must mention at least one member to wake (for example mentions: ["coordinator"]); use kind "status_update" or "ack" for a non-waking note.`,
+        );
+      }
+      if (input.kind === 'blocker' && senderMember?.role === 'worker' &&
+          !addressed.includes(SWARM_COORDINATOR_NAME)) {
+        throw new SwarmError(
+          'INVALID_REQUEST',
+          'A worker blocker must mention coordinator so the coordinator is woken to resolve it.',
+        );
+      }
+    }
     // Route the draft before committing it: routePost validates mentions and scopes before it
     // mutates anything, so a rejected post consumes no sequence, no board row and no intent key.
     const message = this.createMessage({
@@ -497,11 +518,21 @@ export class SwarmStore {
       senderDepth: senderMember?.depth ?? null,
       kind: input.kind,
       priority: input.priority ?? 'normal',
-      mentions: target ? [target] : mentions,
+      mentions: effectiveMentions,
       replyToSeq: input.replyToSeq ?? null,
       body,
     });
     const routed = this.route(message, caller === null);
+    if (!SWARM_NON_WAKING_KINDS.includes(input.kind) && !input.reviewGateFailed &&
+        routed.planned.length === 0 &&
+        !routed.skipped.some((item) => item.reason === 'join_barrier')) {
+      const reasons = routed.skipped
+        .filter((item) => item.reason !== 'non_waking_kind')
+        .map((item) => `${item.memberName}:${item.reason}`);
+      routed.warnings.push(
+        `Woke nobody${reasons.length > 0 ? ` (${reasons.join(', ')})` : ''}. Mention a reachable member or use kind "status_update"/"ack" for a non-waking note.`,
+      );
+    }
     if (step && !target) message.reviewUndelivered = true;
     if (step && target) {
       const blocked = routed.skipped.find((s) => s.memberName === target && s.reason !== 'join_barrier');

@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { AcpPromptTurnResult, AcpTurnEvent } from '@agent-mesh/acp-core';
 import {
+  SWARM_COORDINATOR_NAME,
   SwarmError,
   hasPendingSwarmWake,
+  openCoordinatorBlockers,
   sanitizeMemberSummary,
   type SwarmMemberRecord,
   type SwarmPlannedWake,
@@ -15,6 +17,7 @@ import type { SwarmHost } from './swarm-host.js';
 import { turnJournal } from './swarm-journal.js';
 import { rotateForReview } from './swarm-rollover.js';
 import { qoderToolView } from './swarm-permissions.js';
+import { extractAdapterFeatures } from './session-controls.js';
 import {
   PromptOverlayResolver,
   builtinPromptOverlay,
@@ -24,6 +27,7 @@ import {
 import {
   buildTurnPrompt,
   formatSwarmCharterBlock,
+  formatWorkingBoardNotice,
   hadExternalEvidence,
 } from './swarm-prompt.js';
 import { scheduleBoardRefresh } from './swarm-board-file.js';
@@ -48,7 +52,7 @@ export function scheduleWakes(
   host: SwarmHost,
   rt: SwarmRuntime, wakes: SwarmPlannedWake[]): void {
   for (const wake of wakes) {
-    scheduleWake(host, rt, wake.memberName, wake.delayMs);
+    scheduleWake(host, rt, wake.memberName, wake.delayMs, wake.penetrate === true);
   }
 }
 
@@ -130,6 +134,111 @@ function unblockWaitingMember(
   void host.service
     .cancel(sessionId)
     .catch((error) => host.service.reportCleanupFailure('cancel-host-wait-turn', error));
+}
+
+const BLOCKER_LOOKBACK_POSTS = 200;
+
+/** Latest open coordinator-addressed blocker/question raised by this member, if any. */
+function openBlockerSeq(rt: SwarmRuntime, memberName: string): number | null {
+  if (memberName === SWARM_COORDINATOR_NAME) return null;
+  const head = rt.store.readBoardStats().headSeq;
+  if (head <= 0) return null;
+  const board = rt.store.readBoard({
+    fromSeq: Math.max(1, head - BLOCKER_LOOKBACK_POSTS + 1),
+    limit: BLOCKER_LOOKBACK_POSTS,
+  });
+  const open = openCoordinatorBlockers(board, memberName);
+  return open.length > 0 ? open[open.length - 1].seq : null;
+}
+
+/**
+ * Delivers pending board messages into a working turn without waiting for it to finish:
+ * - adapters that advertise `_meta.steering.supported === true` get a minimal host notice
+ *   (pointer to swarm_read_board) injected mid-turn; the turn keeps running and its formal
+ *   delta still arrives on the next turn;
+ * - other adapters get a native `session/cancel`; the existing endTurn → queued → requeue path
+ *   then starts the next turn immediately with the backlog, including the urgent message.
+ */
+function penetrateWorkingMember(
+  host: SwarmHost,
+  rt: SwarmRuntime, memberName: string): void {
+  if (rt.closing || host.isDisposed()) return;
+  const runtime = rt.members.peek(memberName);
+  if (!runtime || runtime.phase !== 'working' || runtime.penetrating) return;
+  let member: SwarmMemberRecord;
+  try {
+    member = rt.store.readMember(memberName);
+  } catch {
+    return;
+  }
+  const targetSeq = member.pendingWakeSeq;
+  if (targetSeq <= runtime.penetratedThroughSeq) return;
+  const sessionId = rt.members.sessionOf(memberName) ?? member.sessionId;
+  if (!sessionId) return;
+  runtime.penetrating = true;
+  // Mark the attempt before awaiting so a failed cancel/steer cannot spin in the recheck below.
+  runtime.penetratedThroughSeq = targetSeq;
+  void deliverToWorkingMember(host, rt, runtime, member, sessionId, targetSeq)
+    .catch((error) => {
+      host.emitWarning(
+        rt.id,
+        `Could not deliver pending board messages to working member "${memberName}": ${errorMessage(error)}`,
+      );
+    })
+    .finally(() => {
+      runtime.penetrating = false;
+      host.notifyIdleChanged();
+      if (rt.closing || host.isDisposed() || runtime.phase !== 'working') return;
+      let latest: number;
+      try {
+        latest = rt.store.readMember(memberName).pendingWakeSeq;
+      } catch {
+        return;
+      }
+      if (latest > runtime.penetratedThroughSeq) penetrateWorkingMember(host, rt, memberName);
+    });
+}
+
+async function deliverToWorkingMember(
+  host: SwarmHost,
+  rt: SwarmRuntime,
+  runtime: MemberRuntime,
+  member: SwarmMemberRecord,
+  sessionId: string,
+  targetSeq: number,
+): Promise<void> {
+  const fromSeq = Math.min(member.deliveredSeq + 1, targetSeq);
+  const view = host.service.getSession(sessionId, { includeEvents: false });
+  const features = extractAdapterFeatures(view?.session.initMeta, view?.session.agentCapabilities);
+  if (features?.steering === true) {
+    try {
+      const result = await host.service.steerSession(
+        sessionId,
+        formatWorkingBoardNotice(fromSeq, targetSeq),
+        { idleBehavior: 'promptRequired' },
+      );
+      if (result.outcome === 'injected' || result.outcome === 'promptRequired') {
+        return;
+      }
+      host.emitWarning(
+        rt.id,
+        `Native steering for working member "${member.name}" returned "${result.outcome}"; its pending board delta stays queued for the next turn.`,
+      );
+      return;
+    } catch (error) {
+      host.emitWarning(
+        rt.id,
+        `Native steering failed for working member "${member.name}"; interrupting the turn to deliver the pending board messages: ${errorMessage(error)}`,
+      );
+    }
+  }
+  runtime.interruptedForUrgent = true;
+  try {
+    await host.service.cancel(sessionId);
+  } catch (error) {
+    runtime.interruptedForUrgent = false;
+    host.service.reportCleanupFailure('swarm-penetrate-cancel', error);
+  }
 }
 
 /**
@@ -281,17 +390,30 @@ export function wakeBlocker(
 
 export function scheduleWake(
   host: SwarmHost,
-  rt: SwarmRuntime, memberName: string, delayMs: number): void {
+  rt: SwarmRuntime, memberName: string, delayMs: number, penetrate = false): void {
   const blocker = wakeBlocker(host, rt, memberName, 'schedule');
   if (blocker === 'working') {
     // A member deadlocked inside a host-side `wait_agent` (which cannot observe Agent Mesh board
     // posts) gets its idle wait cancelled right away, so the wake lands immediately.
     if (rt.members.peek(memberName)?.isBlockedInHostWait()) unblockWaitingMember(host, rt, memberName);
+    else if (penetrate) penetrateWorkingMember(host, rt, memberName);
     return;
   }
   if (blocker) return;
 
   const member = rt.members.ensure(memberName);
+  const heldBlocker = openBlockerSeq(rt, memberName);
+  if (heldBlocker !== null) {
+    if (member.heldBlockerSeq !== heldBlocker) {
+      member.heldBlockerSeq = heldBlocker;
+      host.emitWarning(
+        rt.id,
+        `Member "${memberName}" stays idle until the coordinator answers its #${heldBlocker} blocker/question; its queued wake(s) stay pending.`,
+      );
+    }
+    return;
+  }
+  member.heldBlockerSeq = null;
   const due = Date.now() + Math.max(0, delayMs);
   const existing = member.wake;
   if (existing && existing.due <= due) return;
@@ -459,6 +581,11 @@ async function executeTurn(
     const reviewTask = member.permission === 'read_only' && promptOverlay.sources.review_contract === 'builtin' &&
       request?.review?.action === 'submit' && request.mentions.includes(memberName)
       ? request.review.taskSeq : undefined;
+    const interrupted = runtime.interruptedForUrgent;
+    runtime.interruptedForUrgent = false;
+    const interruptNote = interrupted
+      ? 'Host note: your previous turn was cancelled because urgent board messages arrived while it was running. Review the board delta below and reconcile any in-flight edits before continuing.'
+      : null;
     const prompt = buildTurnPrompt(member, envelope, {
       includeProtocol,
       toolView,
@@ -468,6 +595,7 @@ async function executeTurn(
       ...(cursor ? { seenRevision: cursor.revision, previousObjective: cursor.objective } : {}),
       ...(reviewTask !== undefined && priorTask !== undefined ? { previousReviewTask: priorTask } : {}),
       handoffBlock,
+      ...(interruptNote ? { interruptNote } : {}),
       boardPath: includeProtocol ? rt.boardRelativePath : null,
       promptOverlay: promptOverlay.blocks,
     });

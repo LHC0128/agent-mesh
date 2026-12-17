@@ -1,4 +1,5 @@
 export * from './contracts.js';
+export * from './blockers.js';
 export { SwarmGoalConflictError, parseSwarmGoalUpdate } from './store-goal.js';
 export * from './router.js';
 export * from './store.js';

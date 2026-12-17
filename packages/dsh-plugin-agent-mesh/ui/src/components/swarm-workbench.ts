@@ -49,6 +49,7 @@ import { SwarmBoardTab } from './swarm-board-tab.js';
 import { SwarmPaneHeader } from './swarm-efficiency.js';
 import { SwarmGraphTab } from './swarm-graph-tab.js';
 import { AttentionInbox } from './attention-inbox.js';
+import { scopeInboxForSwarm } from '../swarm-inbox-scope.js';
 import { PairCapSelect } from './pair-cap-select.js';
 import { SwarmStartForm } from './board.js';
 import { SwarmRecoveredList } from './swarm-recovered.js';
@@ -131,6 +132,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   const [boardFilter, setBoardFilter] = React.useState('all');
   const [boardMember, setBoardMember] = React.useState<string | null>('');
   const [boardQuery, setBoardQuery] = React.useState('');
+  const [boardKind, setBoardKind] = React.useState('');
   const [drafts, setDrafts] = React.useState<Record<string, string>>({});
   const [targets, setTargets] = React.useState<Record<string, string>>({});
   const [pending, setPending] = React.useState('');
@@ -159,6 +161,9 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   // Each kept-mounted dock resolves its own session's swarm on every render. A global selection
   // from the previously visible conversation must never leak into this conversation's board.
   const detail = s.selectedSwarmForSession(dshSessionId);
+  // The inbox is pushed globally over SSE; scope it to the swarm selected in this workbench
+  // (including a manual dropdown switch) so other swarms' pending items never appear or count.
+  const inbox = scopeInboxForSwarm(s.inbox, detail);
   const updatePane = (patch: AmRightPanePatch): void => {
     s.setRightPaneState({
       ...patch,
@@ -168,6 +173,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
 
   React.useEffect(() => {
     setReplaySeq(null);
+    setBoardKind('');
     setIdleFoldExpanded(false);
     setAddOpen(false);
     setNewBrief('');
@@ -792,6 +798,8 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     setBoardMember,
     boardQuery,
     setBoardQuery,
+    boardKind,
+    setBoardKind,
     postText,
     setPostText,
     postTarget,
@@ -969,7 +977,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
         ),
       ),
     ),
-    h(AttentionInbox, { inbox: s.inbox, pending, onAction: runInboxAction }),
+    h(AttentionInbox, { inbox, pending, onAction: runInboxAction }),
     h(SwarmRecoveredList, { recovered, pending, onResume: resumeRecovered }),
     ...warnings.map((msg, i) =>
       h('div', { key: i, className: 'am-notice-row', 'data-severity': 'warning' }, msg),

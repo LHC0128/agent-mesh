@@ -213,11 +213,18 @@ describe('swarm store durability', () => {
 describe('swarm store idempotency', () => {
   it('replays an idempotent post without writing the board twice', async () => {
     const { store, filePath } = await makeStore();
+    await store.spawnMember({
+      caller: SWARM_COORDINATOR_NAME,
+      name: 'w1',
+      brief: 'brief for w1',
+      adapterId: 'qoder',
+      permission: 'workspace_full',
+    });
     const input = {
       caller: SWARM_COORDINATOR_NAME,
       kind: 'directive',
       body: 'do it',
-      mentions: [SWARM_COORDINATOR_NAME],
+      mentions: ['w1'],
       idempotencyKey: 'k1',
     };
 
@@ -227,7 +234,7 @@ describe('swarm store idempotency', () => {
 
     assert.deepEqual(second, first);
     assert.equal(await countLogLines(filePath), linesAfterFirst, 'the replay wrote nothing');
-    assert.equal(store.readBoard({ limit: 200 }).length, 1);
+    assert.equal(store.readBoard({ limit: 200 }).length, 2, 'the brief plus the directive');
 
     const state = JSON.parse(await fs.readFile(filePath, 'utf8'));
     assert.equal(state.intents, undefined, 'the state file no longer carries intent records');

@@ -109,6 +109,8 @@ async function createHarness(options = {}) {
 
   let clock = Date.parse('2026-12-11T00:00:00.000Z');
   const now = () => new Date(clock);
+  const steeringEnv = options.steering ? { FAKE_SWARM_ENABLE_STEERING: '1' } : null;
+  const specEnv = steeringEnv ? { env: steeringEnv } : {};
 
   const service = new AgentMeshService({
     configFile: options.persistBindings ? path.join(swarmDir, 'config.json') : null,
@@ -119,6 +121,7 @@ async function createHarness(options = {}) {
         tier: 'native-acp',
         command: process.execPath,
         args: [fakeSwarmAgent],
+        ...specEnv,
       },
       worker: {
         id: 'worker',
@@ -126,6 +129,7 @@ async function createHarness(options = {}) {
         tier: 'native-acp',
         command: process.execPath,
         args: [fakeSwarmAgent],
+        ...specEnv,
       },
       dshLike: {
         id: 'dshLike',
@@ -133,6 +137,7 @@ async function createHarness(options = {}) {
         tier: 'native-acp',
         command: process.execPath,
         args: [fakeSwarmAgent, '--model-config-option'],
+        ...specEnv,
       },
     },
   });
@@ -486,6 +491,308 @@ test('a mention that arrives mid-turn requeues the member for an immediate next 
     );
     assert.equal(workerPrompts.length, 2, 'the mid-turn mention produced a second turn');
     assert.ok(workerPrompts[1].text.includes('also update the README'));
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('native steering reaches a working member mid-turn without cancelling its turn', async () => {
+  const harness = await createHarness({ steering: true });
+  try {
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'auto_allow',
+    });
+    const started = await harness.swarm.start({
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'steering check\nNATIVE_TOOL@coordinator',
+      allowedAdapters: ['coord', 'worker'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+
+    const args = {
+      idempotency_key: 'spawn-steer-w1',
+      name: 'w1',
+      brief: 'long work\nSLEEP_MS@w1:1200',
+      adapter_id: 'worker',
+      permission: 'workspace_full',
+      workspace_mode: 'inherit',
+    };
+    await harness.swarm.send(started.swarm.id, {
+      body: `NATIVE_TOOL@coordinator\nSWARM_CALL@coordinator:swarm_spawn:${JSON.stringify(args)}`,
+      mentions: ['coordinator'],
+    });
+    const worker = await waitFor(
+      async () =>
+        harness.swarm
+          .detail(started.swarm.id)
+          .members.find((member) => member.name === 'w1' && member.sessionId),
+      { label: 'the worker session' },
+    );
+    const workerAcpSessionId = harness.service.getSession(worker.sessionId).session.acpSessionId;
+    await waitFor(
+      async () =>
+        (await harness.logs()).find(
+          (record) => record.type === 'prompt' && record.sessionId === workerAcpSessionId,
+        ),
+      { label: 'the worker turn to start' },
+    );
+
+    await harness.swarm.send(started.swarm.id, {
+      body: 'urgent: change direction now',
+      mentions: ['w1'],
+      priority: 'urgent',
+    });
+
+    const steered = await waitFor(
+      async () =>
+        (await harness.logs()).find(
+          (record) => record.type === 'steering' && record.sessionId === workerAcpSessionId,
+        ),
+      { label: 'native steering injection' },
+    );
+    assert.equal(steered.outcome, 'injected');
+    assert.match(steered.text, /<swarm_board_notice>/);
+    assert.match(steered.text, /swarm_read_board/);
+
+    await harness.swarm.idle(started.swarm.id);
+    const logs = await harness.logs();
+    assert.equal(
+      logs.some((record) => record.type === 'cancel' && record.sessionId === workerAcpSessionId),
+      false,
+      'native steering must not cancel the running turn',
+    );
+    const workerPrompts = logs.filter(
+      (record) => record.type === 'prompt' && record.sessionId === workerAcpSessionId,
+    );
+    assert.equal(workerPrompts.length, 2, 'the formal delta still arrives on the next turn');
+    assert.ok(workerPrompts[1].text.includes('urgent: change direction now'));
+    assert.equal(
+      workerPrompts[1].text.includes('<swarm_turn_notice>'),
+      false,
+      'a steered turn was not interrupted',
+    );
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('an urgent message interrupts and requeues a working member when steering is unsupported', async () => {
+  const harness = await createHarness();
+  try {
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'auto_allow',
+    });
+    const started = await harness.swarm.start({
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'interrupt check\nNATIVE_TOOL@coordinator',
+      allowedAdapters: ['coord', 'worker'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+
+    const args = {
+      idempotency_key: 'spawn-interrupt-w1',
+      name: 'w1',
+      brief: 'long work\nSLEEP_MS@w1:1500',
+      adapter_id: 'worker',
+      permission: 'workspace_full',
+      workspace_mode: 'inherit',
+    };
+    await harness.swarm.send(started.swarm.id, {
+      body: `NATIVE_TOOL@coordinator\nSWARM_CALL@coordinator:swarm_spawn:${JSON.stringify(args)}`,
+      mentions: ['coordinator'],
+    });
+    const worker = await waitFor(
+      async () =>
+        harness.swarm
+          .detail(started.swarm.id)
+          .members.find((member) => member.name === 'w1' && member.sessionId),
+      { label: 'the worker session' },
+    );
+    const workerAcpSessionId = harness.service.getSession(worker.sessionId).session.acpSessionId;
+    await waitFor(
+      async () =>
+        (await harness.logs()).find(
+          (record) => record.type === 'prompt' && record.sessionId === workerAcpSessionId,
+        ),
+      { label: 'the worker turn to start' },
+    );
+
+    await harness.swarm.send(started.swarm.id, {
+      body: 'stop now: revert the parser change',
+      mentions: ['w1'],
+      priority: 'urgent',
+    });
+    await waitFor(
+      async () =>
+        (await harness.logs()).find(
+          (record) => record.type === 'cancel' && record.sessionId === workerAcpSessionId,
+        ),
+      { label: 'the worker turn to be cancelled' },
+    );
+    await harness.swarm.idle(started.swarm.id);
+
+    const logs = await harness.logs();
+    assert.equal(
+      logs.some((record) => record.type === 'steering' && record.sessionId === workerAcpSessionId),
+      false,
+      'an adapter without native steering must not receive _session/steering',
+    );
+    const workerPrompts = logs.filter(
+      (record) => record.type === 'prompt' && record.sessionId === workerAcpSessionId,
+    );
+    assert.equal(workerPrompts.length, 2, 'the interrupted member is requeued immediately');
+    assert.ok(workerPrompts[1].text.includes('stop now: revert the parser change'));
+    assert.match(workerPrompts[1].text, /<swarm_turn_notice>/);
+    assert.match(workerPrompts[1].text, /previous turn was cancelled/);
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('a member holding an open coordinator blocker keeps queued wakes pending until answered', async () => {
+  const harness = await createHarness();
+  try {
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'auto_allow',
+    });
+    const started = await harness.swarm.start({
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'blocker hold\nNATIVE_TOOL@coordinator',
+      allowedAdapters: ['coord', 'worker'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+
+    const args = {
+      idempotency_key: 'spawn-hold-w1',
+      name: 'w1',
+      brief:
+        'work then escalate\nSLEEP_MS@w1:600\nSWARM_CALL@w1:swarm_post:{"idempotency_key":"hold-blocker","kind":"blocker","body":"need coordinator ruling","mentions":["coordinator"]}',
+      adapter_id: 'worker',
+      permission: 'workspace_full',
+      workspace_mode: 'inherit',
+    };
+    await harness.swarm.send(started.swarm.id, {
+      body: `NATIVE_TOOL@coordinator\nSWARM_CALL@coordinator:swarm_spawn:${JSON.stringify(args)}`,
+      mentions: ['coordinator'],
+    });
+    const worker = await waitFor(
+      async () =>
+        harness.swarm
+          .detail(started.swarm.id)
+          .members.find((member) => member.name === 'w1' && member.sessionId),
+      { label: 'the worker session' },
+    );
+    const workerAcpSessionId = harness.service.getSession(worker.sessionId).session.acpSessionId;
+    await waitFor(
+      async () =>
+        (await harness.logs()).find(
+          (record) => record.type === 'prompt' && record.sessionId === workerAcpSessionId,
+        ),
+      { label: 'the worker turn to start' },
+    );
+    await harness.swarm.send(started.swarm.id, {
+      body: 'queued follow-up while busy',
+      mentions: ['w1'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+
+    const board = harness.swarm.detail(started.swarm.id).board;
+    const blocker = board.find((message) => message.kind === 'blocker' && message.sender === 'w1');
+    assert.ok(blocker, 'the worker posted its blocker');
+    assert.ok(
+      harness.events.some(
+        (event) =>
+          event.type === 'swarm_warning' &&
+          /stays idle until the coordinator answers/.test(event.message) &&
+          event.message.includes(`#${blocker.seq}`),
+      ),
+      'the hold emits a diagnostic swarm_warning',
+    );
+    const heldPrompts = (await harness.logs()).filter(
+      (record) => record.type === 'prompt' && record.sessionId === workerAcpSessionId,
+    );
+    assert.equal(heldPrompts.length, 1, 'the queued wake is held while the blocker is open');
+
+    await harness.swarm.send(started.swarm.id, {
+      body: 'coordinator ruling: proceed with plan B',
+      mentions: ['w1'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+    const workerPrompts = (await harness.logs()).filter(
+      (record) => record.type === 'prompt' && record.sessionId === workerAcpSessionId,
+    );
+    assert.equal(workerPrompts.length, 2, 'the answer resumes the held member');
+    assert.ok(workerPrompts[1].text.includes('queued follow-up while busy'));
+    assert.ok(workerPrompts[1].text.includes('coordinator ruling: proceed with plan B'));
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('swarm_post rejects headless waking posts and guides plain results', async () => {
+  const harness = await createHarness();
+  try {
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'auto_allow',
+    });
+    const started = await harness.swarm.start({
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'post guard\nNATIVE_TOOL@coordinator',
+      allowedAdapters: ['coord', 'worker'],
+    });
+    await harness.swarm.idle(started.swarm.id);
+
+    const worker = await spawnWorker(harness, started.swarm.id, {
+      name: 'w1',
+      brief: 'ready',
+      workspaceMode: 'inherit',
+    });
+    const workerAcpId = harness.service.getSession(worker.sessionId).session.acpSessionId;
+    const workerEntry = swarmEntry(
+      (await harness.logs()).find(
+        (record) => record.type === 'session_new' && record.sessionId === workerAcpId,
+      ),
+    );
+    assert.ok(workerEntry);
+
+    const headless = await mcpTool(workerEntry, 'swarm_post', {
+      idempotency_key: 'no-mention-blocker',
+      kind: 'blocker',
+      body: 'need a decision',
+      mentions: [],
+    });
+    assert.equal(headless.isError, true, 'a blocker with no mention is rejected');
+    assert.match(headless.text, /must mention at least one member/);
+    assert.match(headless.text, /coordinator/);
+
+    const mistakenArtifact = await mcpTool(workerEntry, 'swarm_post', {
+      idempotency_key: 'plain-result-with-artifact',
+      kind: 'result',
+      body: 'done; commits abc123',
+      mentions: ['coordinator'],
+      artifact_ref: 'abc123',
+    });
+    assert.equal(mistakenArtifact.isError, true, 'artifact_ref outside a review step is rejected');
+    assert.match(mistakenArtifact.text, /artifact_ref only applies to a review step/);
+    assert.match(mistakenArtifact.text, /plain result/);
+
+    const plain = await mcpTool(workerEntry, 'swarm_post', {
+      idempotency_key: 'plain-result-ok',
+      kind: 'result',
+      body: 'done; commits abc123',
+      mentions: ['coordinator'],
+    });
+    assert.equal(plain.isError, false);
+    assert.deepEqual(plain.json.plannedWakes.map((wake) => wake.memberName), ['coordinator']);
+    await harness.swarm.idle(started.swarm.id);
   } finally {
     await harness.dispose();
   }

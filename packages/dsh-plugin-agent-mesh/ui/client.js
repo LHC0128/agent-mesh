@@ -776,13 +776,24 @@
     skipProposed: "Pending approval, not started",
     filterAll: "All",
     filterAttention: "Needs attention",
+    filterAllKinds: "All types",
+    kindFilterAria: "Filter messages by type",
     searchPostsPlaceholder: "Search messages…",
+    replayToggle: "Replay",
     replayLive: "Live",
     replayPosition: "Replay #{seq} / #{max}",
     replayAria: "Message board timeline replay",
     backToLive: "Back to live",
     noMatchingPosts: "No matching messages.",
     urgent: "Urgent",
+    postExpand: "Show full text ({count} chars)",
+    postCollapse: "Collapse",
+    jumpToPost: "Jump to post #{seq}",
+    reviewAssign: "Review assigned",
+    reviewSubmit: "Review submitted",
+    reviewChanges: "Changes requested",
+    reviewPass: "Review passed",
+    reviewDetail: "Task #{taskSeq} · @{reviewer}",
     reviewUndelivered: "Review submission not delivered",
     undelivered: "Not delivered",
     deferred: "Deferred",
@@ -1899,13 +1910,24 @@
     skipProposed: "待审批未启动",
     filterAll: "全部",
     filterAttention: "需关注",
+    filterAllKinds: "全部类型",
+    kindFilterAria: "按留言类型筛选",
     searchPostsPlaceholder: "搜索留言…",
+    replayToggle: "回放",
     replayLive: "实时",
     replayPosition: "回放 #{seq} / #{max}",
     replayAria: "留言板时间线回放",
     backToLive: "回到实时",
     noMatchingPosts: "没有匹配的留言。",
     urgent: "紧急",
+    postExpand: "展开全文（{count} 字）",
+    postCollapse: "收起",
+    jumpToPost: "跳到原帖 #{seq}",
+    reviewAssign: "评审指派",
+    reviewSubmit: "已提交评审",
+    reviewChanges: "评审需修改",
+    reviewPass: "评审通过",
+    reviewDetail: "任务 #{taskSeq} · @{reviewer}",
     reviewUndelivered: "送审未生效",
     undelivered: "未送达",
     deferred: "暂缓",
@@ -7027,6 +7049,7 @@ body[data-ds-dark-theme]{
 .am-timeline-label{font-size:var(--am-text-xs);font-weight:500;color:var(--dsw-alias-label-secondary,#4b5563);white-space:nowrap}
 .am-timeline-range{flex:1;min-width:80px;accent-color:var(--am-accent,#2563eb);cursor:pointer}
 .am-post-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:var(--dsw-alias-label-tertiary,#6b7280);font-size:var(--am-text-xs)}
+.am-post-head .am-arrow{opacity:.8;font-weight:600}
 .am-post-seq{font-family:var(--am-font-code);font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#9ca3af)}
 .am-post-meta-right{margin-left:auto;display:inline-flex;align-items:center;gap:5px;flex:none}
 .am-board-pill{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px 0 5px;border-radius:var(--am-radius-pill);border:1px solid rgba(128,128,128,.24);background:rgba(128,128,128,.08);color:var(--dsw-alias-label-primary,#111827);font-size:var(--am-text-xs);font-weight:500;line-height:1;white-space:nowrap;transition:background .12s,border-color .12s}
@@ -7046,6 +7069,20 @@ button.am-board-pill:hover{filter:brightness(.96)}
 .am-post-kind[data-kind="brief"],.am-post-kind[data-kind="directive"]{background:var(--am-accent-tint);color:var(--am-accent)}
 .am-arrow{opacity:.55;font-size:var(--am-text-xs)}
 .am-post-body{white-space:pre-wrap;word-break:break-word;line-height:1.55;color:var(--dsw-alias-label-primary,#111827)}
+.am-post-summary{display:flex;flex-direction:column;gap:3px;line-height:1.5;color:var(--dsw-alias-label-primary,#111827)}
+.am-post-summary-title{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-post-summary-text{color:var(--dsw-alias-label-secondary,#4b5563);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.am-post-toggle{align-self:flex-start;border:0;background:transparent;padding:0;color:var(--am-accent);font-family:inherit;font-size:var(--am-text-xs);font-weight:500;cursor:pointer}
+.am-post-toggle:hover{text-decoration:underline}
+.am-post-reply{display:inline-flex;align-items:center;height:19px;padding:0 5px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.26));border-radius:var(--am-radius-pill);background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-family:var(--am-font-code);font-size:var(--am-text-2xs);cursor:pointer;white-space:nowrap}
+.am-post-reply:hover{color:var(--dsw-alias-label-primary,#111827);border-color:var(--dsw-alias-label-tertiary,#6b7280)}
+.am-post-review{display:inline-flex;align-items:center;height:19px;padding:0 6px;border-radius:var(--am-radius-xs);background:var(--am-fill-subtle);color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-2xs);font-weight:500;white-space:nowrap}
+.am-post-review[data-action="pass"]{background:var(--am-ok-tint);color:var(--am-ok)}
+.am-post-review[data-action="changes"]{background:var(--am-warn-tint);color:var(--am-warn)}
+.am-post-review[data-action="submit"]{background:var(--am-accent-tint);color:var(--am-accent)}
+.am-post-time{font-size:var(--am-text-2xs);color:var(--dsw-alias-label-tertiary,#9ca3af);font-variant-numeric:tabular-nums;white-space:nowrap}
+.am-post-hit{outline:2px solid var(--am-accent);outline-offset:1px}
+.am-toolbar-count{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:var(--am-radius-pill);background:var(--am-fill-subtle);color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-2xs);font-weight:500;font-variant-numeric:tabular-nums;line-height:1}
 .am-restores{padding:8px 10px;border-radius:var(--am-radius-md);border:0.5px solid color-mix(in srgb,var(--am-warn) 50%,transparent);background:var(--am-warn-tint);font-size:var(--am-text-sm);color:var(--am-warn);display:flex;flex-direction:column;gap:2px}
 
 /* swarm composer bar, @Agent slot capsules & popover */
@@ -12673,6 +12710,33 @@ ${newText.slice(0, 4e3)}`);
       return tr("swarm.skipProposed");
     }
   };
+  var REVIEW_ACTION_LABELS = {
+    get assign() {
+      return tr("swarm.reviewAssign");
+    },
+    get submit() {
+      return tr("swarm.reviewSubmit");
+    },
+    get changes() {
+      return tr("swarm.reviewChanges");
+    },
+    get pass() {
+      return tr("swarm.reviewPass");
+    }
+  };
+  var POST_KIND_ORDER = [
+    "brief",
+    "directive",
+    "handoff",
+    "question",
+    "blocker",
+    "review_request",
+    "result",
+    "ack",
+    "status_update"
+  ];
+  var COLLAPSE_CHAR_THRESHOLD = 160;
+  var ATTENTION_KINDS = /* @__PURE__ */ new Set(["blocker", "question", "review_request"]);
   function isDeliveryFailureReason(reason) {
     return reason !== "join_barrier" && reason !== "proposed" && reason !== "non_waking_kind";
   }
@@ -12683,6 +12747,157 @@ ${newText.slice(0, 4e3)}`);
     return { skipped, hasDeliveryFailure };
   }
   __name(deliveryIssues, "deliveryIssues");
+  function postAttention(post) {
+    const { hasDeliveryFailure } = deliveryIssues(post);
+    return post.priority === "urgent" || ATTENTION_KINDS.has(post.kind) || hasDeliveryFailure;
+  }
+  __name(postAttention, "postAttention");
+  function plainPostText(text) {
+    return text.replace(/```[^\n]*/g, " ").replace(/`([^`\n]*)`/g, "$1").replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^\s{0,3}#{1,6}\s+/gm, "").replace(/^\s{0,3}>\s?/gm, "").replace(/^\s{0,3}(?:[-*+]|\d{1,3}[.)])\s+/gm, "").replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/\s+/g, " ").trim();
+  }
+  __name(plainPostText, "plainPostText");
+  function boardPostSummary(body) {
+    const plain = plainPostText(body);
+    if (!plain) return { title: "", excerpt: "" };
+    const firstLine = body.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
+    const firstPlain = plainPostText(firstLine);
+    const titleSource = !firstPlain || /^[-=*_`#>~\s]+$/.test(firstPlain) ? plain : firstPlain;
+    const rest = plain.startsWith(titleSource) ? plain.slice(titleSource.length).trim() : "";
+    return { title: shorten(titleSource, 60), excerpt: shorten(rest, 150) };
+  }
+  __name(boardPostSummary, "boardPostSummary");
+  function postTime(createdAt) {
+    const date = new Date(createdAt);
+    if (Number.isNaN(date.getTime())) return "";
+    return date.toLocaleTimeString(intlLocale(), { hour: "2-digit", minute: "2-digit", hour12: false });
+  }
+  __name(postTime, "postTime");
+  function scrollToBoardPost(seq, event) {
+    const root = event?.currentTarget?.closest?.(".am-swarm-board");
+    const target = root?.querySelector(`[data-post-seq="${seq}"]`) ?? null;
+    if (!target) return;
+    const scroller = target.closest(".am-dock-body");
+    if (scroller) {
+      const offset = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+      const top = offset - (scroller.clientHeight - target.offsetHeight) / 2;
+      scroller.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+    }
+    target.classList.add("am-post-hit");
+    setTimeout(() => target.classList.remove("am-post-hit"), 1200);
+  }
+  __name(scrollToBoardPost, "scrollToBoardPost");
+  function BoardPostCard({ post, senderMember, memberByName, setBoardMember }) {
+    const { skipped, hasDeliveryFailure } = deliveryIssues(post);
+    const charCount = post.body.trim().length;
+    const collapsible = charCount > COLLAPSE_CHAR_THRESHOLD;
+    const [expanded, setExpanded] = React.useState(() => !collapsible || postAttention(post));
+    const collapsed = collapsible && !expanded;
+    const summary = collapsed ? boardPostSummary(post.body) : null;
+    const replyToSeq = typeof post.replyToSeq === "number" ? post.replyToSeq : null;
+    const review = post.review;
+    const time = post.createdAt ? postTime(post.createdAt) : "";
+    return h(
+      "div",
+      {
+        className: "am-post",
+        "data-seq": post.seq,
+        "data-post-seq": String(post.seq),
+        "data-kind": post.kind || "",
+        "data-urgent": String(post.priority === "urgent"),
+        "data-undelivered": String(hasDeliveryFailure),
+        "data-collapsed": String(collapsed)
+      },
+      h(
+        "div",
+        { className: "am-post-head" },
+        h("span", { className: "am-post-seq" }, `#${post.seq}`),
+        replyToSeq !== null ? h(
+          "button",
+          {
+            type: "button",
+            className: "am-post-reply",
+            title: tr("swarm.jumpToPost", { seq: replyToSeq }),
+            onClick: /* @__PURE__ */ __name((event) => scrollToBoardPost(replyToSeq, event), "onClick")
+          },
+          `↳ #${replyToSeq}`
+        ) : null,
+        h(BoardAgentCapsule, {
+          name: post.sender,
+          adapterId: senderMember?.adapterId || "",
+          onClick: post.sender ? () => setBoardMember(post.sender) : void 0
+        }),
+        h("span", { className: "am-arrow" }, "→"),
+        ...(post.mentions || []).map((target) => {
+          const targetMember = target !== "all" ? memberByName.get(target) : null;
+          return h(BoardAgentCapsule, {
+            key: target,
+            name: target,
+            adapterId: targetMember?.adapterId || "",
+            onClick: target !== "all" ? () => setBoardMember(target) : void 0
+          });
+        }),
+        h(
+          "span",
+          { className: "am-post-meta-right" },
+          h(
+            "span",
+            { className: "am-post-kind", "data-kind": post.kind || "" },
+            POST_KIND_LABELS[post.kind] || post.kind
+          ),
+          review ? h(
+            "span",
+            {
+              className: "am-post-review",
+              "data-action": review.action,
+              title: tr("swarm.reviewDetail", { taskSeq: review.taskSeq, reviewer: review.reviewer })
+            },
+            REVIEW_ACTION_LABELS[review.action] || review.action
+          ) : null,
+          post.priority === "urgent" ? h(StatusPill, { tone: "err", label: tr("swarm.urgent") }) : null,
+          time ? h("span", { className: "am-post-time", title: post.createdAt }, time) : null
+        )
+      ),
+      post.reviewUndelivered || skipped.length > 0 ? h(
+        "div",
+        { className: "am-post-delivery" },
+        post.reviewUndelivered ? h(
+          "span",
+          { className: "am-delivery-pill", "data-tone": "err" },
+          tr("swarm.reviewUndelivered")
+        ) : null,
+        ...skipped.map((item) => {
+          const failed = isDeliveryFailureReason(item.reason);
+          const reasonLabel = SKIP_WAKE_LABELS[item.reason] || item.reason;
+          return h(
+            "span",
+            {
+              key: `${item.memberName}:${item.reason}`,
+              className: "am-delivery-pill",
+              "data-tone": failed ? "err" : "warn"
+            },
+            `${failed ? tr("swarm.undelivered") : tr("swarm.deferred")} @${item.memberName} · ${reasonLabel}`
+          );
+        })
+      ) : null,
+      collapsed && summary ? h(
+        "div",
+        { className: "am-post-summary" },
+        summary.title ? h("div", { className: "am-post-summary-title" }, summary.title) : null,
+        summary.excerpt ? h("div", { className: "am-post-summary-text" }, summary.excerpt) : null
+      ) : h("div", { className: "am-post-body" }, h(getMarkdown(), { text: post.body })),
+      collapsible ? h(
+        "button",
+        {
+          type: "button",
+          className: "am-post-toggle",
+          "aria-expanded": String(expanded),
+          onClick: /* @__PURE__ */ __name(() => setExpanded((prev) => !prev), "onClick")
+        },
+        expanded ? tr("swarm.postCollapse") : tr("swarm.postExpand", { count: charCount })
+      ) : null
+    );
+  }
+  __name(BoardPostCard, "BoardPostCard");
   function SwarmBoardTab(props) {
     const {
       detail,
@@ -12694,6 +12909,8 @@ ${newText.slice(0, 4e3)}`);
       setBoardMember,
       boardQuery,
       setBoardQuery,
+      boardKind = "",
+      setBoardKind,
       postText,
       setPostText,
       postTarget,
@@ -12704,6 +12921,7 @@ ${newText.slice(0, 4e3)}`);
       setReplaySeq,
       allBoardPosts
     } = props;
+    const [scrubberOpen, setScrubberOpen] = React.useState(false);
     const timelinePosts = allBoardPosts ?? detail.board ?? [];
     const parsed = parseMentionedMembers(postText, orderedMembers);
     const targets = parsed.length ? parsed : [postTarget];
@@ -12712,12 +12930,9 @@ ${newText.slice(0, 4e3)}`);
     const minSeq = timelinePosts[0]?.seq ?? 0;
     const maxSeq = timelinePosts[timelinePosts.length - 1]?.seq ?? 0;
     const showTimeline = Boolean(setReplaySeq && timelinePosts.length >= 2 && maxSeq > minSeq);
-    const filteredPosts = (detail.board || []).filter((post) => {
-      if (boardFilter === "attention") {
-        const { hasDeliveryFailure } = deliveryIssues(post);
-        const important = post.priority === "urgent" || post.kind === "blocker" || post.kind === "question" || post.kind === "review_request" || hasDeliveryFailure;
-        if (!important) return false;
-      }
+    const scrubbing = replaySeq !== null;
+    const timelineVisible = showTimeline && (scrubbing || scrubberOpen);
+    const scopedPosts = (detail.board || []).filter((post) => {
       if (boardMember) {
         const hit = post.sender === boardMember || (post.mentions || []).includes(boardMember) || (post.mentions || []).includes("all");
         if (!hit) return false;
@@ -12729,6 +12944,16 @@ ${newText.slice(0, 4e3)}`);
       }
       return true;
     });
+    const allCount = scopedPosts.length;
+    const attentionCount = scopedPosts.filter(postAttention).length;
+    const filteredPosts = scopedPosts.filter((post) => {
+      if (boardFilter === "attention" && !postAttention(post)) return false;
+      if (boardKind && post.kind !== boardKind) return false;
+      return true;
+    });
+    const kindOptions = POST_KIND_ORDER.filter(
+      (kind) => kind === boardKind || timelinePosts.some((post) => post.kind === kind)
+    );
     return h(
       "div",
       { className: "am-dock-body" },
@@ -12743,7 +12968,8 @@ ${newText.slice(0, 4e3)}`);
             "data-on": String(boardFilter === "all"),
             onClick: /* @__PURE__ */ __name(() => setBoardFilter("all"), "onClick")
           },
-          tr("swarm.filterAll")
+          tr("swarm.filterAll"),
+          h("span", { className: "am-toolbar-count" }, String(allCount))
         ),
         h(
           "button",
@@ -12753,7 +12979,24 @@ ${newText.slice(0, 4e3)}`);
             "data-on": String(boardFilter === "attention"),
             onClick: /* @__PURE__ */ __name(() => setBoardFilter("attention"), "onClick")
           },
-          tr("swarm.filterAttention")
+          tr("swarm.filterAttention"),
+          h("span", { className: "am-toolbar-count" }, String(attentionCount))
+        ),
+        h(
+          "select",
+          {
+            className: "am-select",
+            style: { width: "92px", flex: "none", height: "24px" },
+            "data-role": "kind-filter",
+            value: boardKind,
+            "aria-label": tr("swarm.kindFilterAria"),
+            title: tr("swarm.kindFilterAria"),
+            onChange: /* @__PURE__ */ __name((e) => setBoardKind?.(e.target.value), "onChange")
+          },
+          h("option", { value: "" }, tr("swarm.filterAllKinds")),
+          ...kindOptions.map(
+            (kind) => h("option", { key: kind, value: kind }, POST_KIND_LABELS[kind] || kind)
+          )
         ),
         boardMember ? (() => {
           const filterMember = memberByName.get(boardMember);
@@ -12778,15 +13021,34 @@ ${newText.slice(0, 4e3)}`);
           value: boardQuery,
           placeholder: tr("swarm.searchPostsPlaceholder"),
           onChange: /* @__PURE__ */ __name((e) => setBoardQuery(e.target.value), "onChange")
-        })
+        }),
+        showTimeline ? h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            "data-role": "replay-toggle",
+            "data-on": String(timelineVisible),
+            "aria-expanded": String(timelineVisible),
+            onClick: /* @__PURE__ */ __name(() => {
+              if (timelineVisible) {
+                setScrubberOpen(false);
+                if (scrubbing) setReplaySeq?.(null);
+              } else {
+                setScrubberOpen(true);
+              }
+            }, "onClick")
+          },
+          tr("swarm.replayToggle")
+        ) : null
       ),
-      showTimeline ? h(
+      timelineVisible ? h(
         "div",
         { className: "am-timeline-bar", "data-role": "timeline-scrubber" },
         h(
           "span",
           { className: "am-timeline-label" },
-          replaySeq === null ? tr("swarm.replayLive") : tr("swarm.replayPosition", { seq: replaySeq, max: maxSeq })
+          scrubbing ? tr("swarm.replayPosition", { seq: replaySeq, max: maxSeq }) : tr("swarm.replayLive")
         ),
         h("input", {
           type: "range",
@@ -12802,13 +13064,16 @@ ${newText.slice(0, 4e3)}`);
             setReplaySeq?.(next >= maxSeq ? null : next);
           }, "onChange")
         }),
-        replaySeq !== null ? h(
+        scrubbing ? h(
           "button",
           {
             type: "button",
             className: "am-btn tiny",
             "data-action": "exit-replay",
-            onClick: /* @__PURE__ */ __name(() => setReplaySeq?.(null), "onClick")
+            onClick: /* @__PURE__ */ __name(() => {
+              setScrubberOpen(false);
+              setReplaySeq?.(null);
+            }, "onClick")
           },
           tr("swarm.backToLive")
         ) : null
@@ -12817,71 +13082,14 @@ ${newText.slice(0, 4e3)}`);
         "div",
         { className: "am-swarm-board" },
         ...filteredPosts.map((post) => {
-          const senderMember = post.sender ? memberByName.get(post.sender) : null;
-          const { skipped, hasDeliveryFailure } = deliveryIssues(post);
-          return h(
-            "div",
-            {
-              key: post.seq,
-              className: "am-post",
-              "data-kind": post.kind || "",
-              "data-urgent": String(post.priority === "urgent"),
-              "data-undelivered": String(hasDeliveryFailure)
-            },
-            h(
-              "div",
-              { className: "am-post-head" },
-              h("span", { className: "am-post-seq" }, `#${post.seq}`),
-              h(BoardAgentCapsule, {
-                name: post.sender,
-                adapterId: senderMember?.adapterId || "",
-                onClick: post.sender ? () => setBoardMember(post.sender) : void 0
-              }),
-              h("span", { className: "am-arrow" }, "→"),
-              ...(post.mentions || []).map((target) => {
-                const targetMember = target !== "all" ? memberByName.get(target) : null;
-                return h(BoardAgentCapsule, {
-                  key: target,
-                  name: target,
-                  adapterId: targetMember?.adapterId || "",
-                  onClick: target !== "all" ? () => setBoardMember(target) : void 0
-                });
-              }),
-              h(
-                "span",
-                { className: "am-post-meta-right" },
-                h(
-                  "span",
-                  { className: "am-post-kind", "data-kind": post.kind || "" },
-                  POST_KIND_LABELS[post.kind] || post.kind
-                ),
-                post.priority === "urgent" ? h(StatusPill, { tone: "err", label: tr("swarm.urgent") }) : null
-              )
-            ),
-            post.reviewUndelivered || skipped.length > 0 ? h(
-              "div",
-              { className: "am-post-delivery" },
-              post.reviewUndelivered ? h(
-                "span",
-                { className: "am-delivery-pill", "data-tone": "err" },
-                tr("swarm.reviewUndelivered")
-              ) : null,
-              ...skipped.map((item) => {
-                const failed = isDeliveryFailureReason(item.reason);
-                const reasonLabel = SKIP_WAKE_LABELS[item.reason] || item.reason;
-                return h(
-                  "span",
-                  {
-                    key: `${item.memberName}:${item.reason}`,
-                    className: "am-delivery-pill",
-                    "data-tone": failed ? "err" : "warn"
-                  },
-                  `${failed ? tr("swarm.undelivered") : tr("swarm.deferred")} @${item.memberName} · ${reasonLabel}`
-                );
-              })
-            ) : null,
-            h("div", { className: "am-post-body" }, h(getMarkdown(), { text: post.body }))
-          );
+          const senderMember = post.sender ? memberByName.get(post.sender) || null : null;
+          return h(BoardPostCard, {
+            key: post.seq,
+            post,
+            senderMember,
+            memberByName,
+            setBoardMember
+          });
         })
       ),
       replaySeq !== null || invalid || parsed.length ? h(
@@ -15334,6 +15542,31 @@ ${newText.slice(0, 4e3)}`);
   }
   __name(AttentionInbox, "AttentionInbox");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/swarm-inbox-scope.ts
+  function scopeInboxForSwarm(inbox, swarm3) {
+    if (!inbox) return null;
+    if (!swarm3) return inbox;
+    const swarmId = swarm3.swarm.id;
+    const ownSessions = /* @__PURE__ */ new Set();
+    if (swarm3.coordinatorSessionId) ownSessions.add(swarm3.coordinatorSessionId);
+    for (const member of swarm3.members) {
+      if (member.sessionId) ownSessions.add(member.sessionId);
+    }
+    const items = inbox.items.filter(
+      (item) => item.swarmId !== null ? item.swarmId === swarmId : item.sessionId !== null && ownSessions.has(item.sessionId)
+    );
+    const counts = {
+      permission: 0,
+      blocker: 0,
+      proposal: 0,
+      deliverable: 0,
+      total: items.length
+    };
+    for (const item of items) counts[item.kind] += 1;
+    return { items, counts, generatedAt: inbox.generatedAt };
+  }
+  __name(scopeInboxForSwarm, "scopeInboxForSwarm");
+
   // packages/dsh-plugin-agent-mesh/ui/src/components/pair-cap-select.ts
   var DEFAULT_VALUE = "default";
   var PRESETS = [40, 80, 160];
@@ -15412,6 +15645,7 @@ ${newText.slice(0, 4e3)}`);
     const [boardFilter, setBoardFilter] = React.useState("all");
     const [boardMember, setBoardMember] = React.useState("");
     const [boardQuery, setBoardQuery] = React.useState("");
+    const [boardKind, setBoardKind] = React.useState("");
     const [drafts, setDrafts] = React.useState({});
     const [targets, setTargets] = React.useState({});
     const [pending, setPending] = React.useState("");
@@ -15436,6 +15670,7 @@ ${newText.slice(0, 4e3)}`);
       void s.refreshInbox();
     }, []);
     const detail = s.selectedSwarmForSession(dshSessionId);
+    const inbox = scopeInboxForSwarm(s.inbox, detail);
     const updatePane = /* @__PURE__ */ __name((patch) => {
       s.setRightPaneState({
         ...patch,
@@ -15444,6 +15679,7 @@ ${newText.slice(0, 4e3)}`);
     }, "updatePane");
     React.useEffect(() => {
       setReplaySeq(null);
+      setBoardKind("");
       setIdleFoldExpanded(false);
       setAddOpen(false);
       setNewBrief("");
@@ -15969,6 +16205,8 @@ ${newText.slice(0, 4e3)}`);
       setBoardMember,
       boardQuery,
       setBoardQuery,
+      boardKind,
+      setBoardKind,
       postText,
       setPostText,
       postTarget,
@@ -16140,7 +16378,7 @@ ${newText.slice(0, 4e3)}`);
           )
         )
       ),
-      h(AttentionInbox, { inbox: s.inbox, pending, onAction: runInboxAction }),
+      h(AttentionInbox, { inbox, pending, onAction: runInboxAction }),
       h(SwarmRecoveredList, { recovered, pending, onResume: resumeRecovered }),
       ...warnings.map(
         (msg, i) => h("div", { key: i, className: "am-notice-row", "data-severity": "warning" }, msg)
@@ -21861,6 +22099,7 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
       SwarmSection,
       SwarmWorkbench,
       AttentionInbox,
+      scopeInboxForSwarm,
       buildSpawnPayload,
       SwarmStartForm,
       SwarmMemberCard,
@@ -21915,6 +22154,8 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
       summarizeSystemWrapper,
       SwarmGraphTab,
       SwarmBoardTab,
+      BoardPostCard,
+      boardPostSummary,
       SwarmObjectiveCard,
       SwarmMembersTab,
       SwarmRecoveredList,

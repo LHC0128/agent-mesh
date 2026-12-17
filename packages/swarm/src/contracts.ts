@@ -491,6 +491,12 @@ export interface SwarmPlannedWake {
   delayMs: number;
   reason: 'brief' | 'user' | 'urgent' | 'mention' | 'breaker' | 'join';
   fromSeq: number;
+  /**
+   * The message must reach a working member before its turn ends: the host steers it into the
+   * running turn (native steering) or interrupts and requeues with the backlog when unsupported.
+   * Ordinary mentions/handoffs stay queued on the cursor until the turn settles.
+   */
+  penetrate?: true;
 }
 
 export interface SwarmSkippedWake {

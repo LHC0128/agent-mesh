@@ -11,6 +11,8 @@ const disableLoadSession = process.env.FAKE_SWARM_DISABLE_LOAD_SESSION === '1';
 // Opt-in `session/resume` (context reattach without history replay); FAIL simulates a lost session.
 const enableResume = process.env.FAKE_SWARM_ENABLE_RESUME === '1';
 const failResume = process.env.FAKE_SWARM_FAIL_RESUME === '1';
+// Opt-in native steering (`_session/steering`): initialize advertises `_meta.steering.supported`.
+const enableSteering = process.env.FAKE_SWARM_ENABLE_STEERING === '1';
 // Opt-in: advertise the model as a config option (like dsh) instead of only `models`.
 const modelConfigOption = process.argv.includes('--model-config-option');
 // Opt-in delays so tests can prove that N sessions are created / closed in parallel.
@@ -353,7 +355,29 @@ async function handleRequest(id, method, params) {
         sessionCapabilities: { close: {}, ...(enableResume ? { resume: {} } : {}) },
         promptCapabilities: { image: false, embeddedContext: true },
       },
+      ...(enableSteering ? { _meta: { steering: { supported: true } } } : {}),
     });
+    return;
+  }
+
+  if (method === '_session/steering') {
+    if (!enableSteering) {
+      sendError(id, -32601, `Method not found: ${method}`);
+      return;
+    }
+    const promptBlocks = Array.isArray(params?.prompt) ? params.prompt : [];
+    const text = promptBlocks
+      .filter((block) => block && block.type === 'text')
+      .map((block) => block.text)
+      .join('\n');
+    const running = pendingPrompts.has(params?.sessionId);
+    const outcome = running
+      ? 'injected'
+      : params?._meta?.steering?.idleBehavior === 'promptRequired'
+        ? 'promptRequired'
+        : 'startedNewTurn';
+    await log({ type: 'steering', sessionId: params?.sessionId, text, outcome });
+    sendResult(id, { outcome });
     return;
   }
 

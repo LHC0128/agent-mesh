@@ -138,6 +138,20 @@ function resolveTargets(
   return { targets, skipped };
 }
 
+function penetratesWorking(
+  message: SwarmBoardMessage,
+  sender: SwarmMemberRecord | null | undefined,
+  userOrigin: boolean,
+): boolean {
+  if (message.kind === 'blocker' || message.kind === 'question') return true;
+  const urgent = message.priority === 'urgent';
+  if (userOrigin || message.sender === null) return urgent;
+  if (sender?.role === 'coordinator') {
+    return urgent || message.kind === 'directive' || message.kind === 'handoff';
+  }
+  return false;
+}
+
 export function routePost(input: SwarmRouteInput): SwarmRouteResult {
   const { swarm, members, edges, message, now, userOrigin } = input;
   const joinGroups = input.joinGroups ?? [];
@@ -307,11 +321,13 @@ export function routePost(input: SwarmRouteInput): SwarmRouteResult {
         ? 0
         : SWARM_PEER_WAKE_DEBOUNCE_MS;
 
+    const penetrate = penetratesWorking(message, sender, userOrigin);
     planned.push({
       memberName: target.name,
       delayMs,
       reason,
       fromSeq: target.deliveredSeq,
+      ...(penetrate ? { penetrate: true as const } : {}),
     });
   }
 

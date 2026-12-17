@@ -353,7 +353,7 @@ describe('board protocol', () => {
     await store.post({ caller: 'c', kind: 'question', mentions: ['b'], body: 'clarify' });
     await store.post({ caller: 'b', kind: 'ack', mentions: [], replyToSeq: assignment.message.seq, body: 'reply' });
     await store.post({ caller: null, kind: 'directive', mentions: ['all'], body: 'scope' });
-    await store.post({ caller: 'c', kind: 'blocker', mentions: [], body: 'blocked' });
+    await store.post({ caller: 'c', kind: 'blocker', mentions: [owner], body: 'blocked' });
     await store.post({ caller: 'c', kind: 'result', mentions: [owner], body: 'done' });
     const turn = await store.beginTurn(owner, 'inbox');
     assert.deepEqual(turn.messages.map((m) => m.body), ['reply', 'scope', 'blocked', 'done']);

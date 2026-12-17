@@ -277,7 +277,7 @@ export async function memberPost(
     reviewer: input.reviewer,
     reviewAction: input.review_action,
     artifactRef: input.artifact_ref,
-    ...(input.review_action && gateReport && !gateReport.passed ? { reviewGateFailed: true } : {}),
+    ...(gateReport && !gateReport.passed ? { reviewGateFailed: true } : {}),
     ...(input.priority ? { priority: input.priority as SwarmPriority } : {}),
     ...(input.reply_to_seq !== undefined ? { replyToSeq: input.reply_to_seq } : {}),
     ...(wakeBatchId !== undefined ? { joinGroup: wakeBatchId } : {}),

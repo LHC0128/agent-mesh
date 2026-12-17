@@ -169,6 +169,22 @@ pnpm web --check
 
 桌面版用 `pnpm desktop` / `pnpm desktop --check`，判定规则相同，只是核对 `~/.dsh/profiles/desktop` 和桌面进程。
 
+### 打包内测版（不公开仓库）
+
+```powershell
+pnpm pack:beta                                    # 版本默认为下一个次版本的 -beta.1
+pnpm pack:beta --version 0.4.0-beta.1             # 或显式指定
+```
+
+产物在 `dist-beta/`：`agent-mesh-beta-<version>.zip`（附 `.sha256`）解压后是自包含插件目录（已内置全部运行依赖并做过仓库外加载自检，含 `INSTALL-beta.txt`）。内测者不需要 Git 或构建，只需 Node.js 22+、pnpm、DSH 和一个已登录的 ACP CLI：
+
+```powershell
+$plugin = (Resolve-Path ".\agent-mesh-dsh-plugin-<version>").Path
+dsh plugin --profile web add "link:$plugin"
+```
+
+私有分发用 GitHub 私有仓库即可：把 zip 传到私有仓库的 GitHub Release（加 `--prerelease`），只有拥有仓库读权限的人能查看和下载附件。若不想让内测者看到源码，单独建一个只放 Release 附件的私有仓库并邀请只读协作者（Collaborators → Read）；也可以在仓库 Collaborators 里直接邀请内测者只读访问源码。GitHub Packages 私有 npm 源也能用，但需要给每个内测者配置 `.npmrc` 和 token，不如 zip 直接。
+
 开发者可执行 `pnpm run hooks:install` 启用提交前护栏。CI 配置见 [check.yml](.github/workflows/check.yml)。
 
 ### 只读检测主力 ACP CLI（零模型推理）

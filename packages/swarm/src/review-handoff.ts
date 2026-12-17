@@ -39,12 +39,32 @@ export function resolveReview(
     }
     return { review: { taskSeq: nextSeq, owner, reviewer, action: 'assign' }, target: owner };
   }
-  if (!replyToSeq || !Number.isSafeInteger(replyToSeq) || replyToSeq < 1 || input.mentions?.length) {
-    invalid('Use reply_to_seq of the current review step and omit mentions.');
+  if (!replyToSeq || !Number.isSafeInteger(replyToSeq) || replyToSeq < 1) {
+    if (artifactRef !== undefined && reviewAction === undefined) {
+      invalid(
+        'artifact_ref only applies to a review step assigned by the coordinator. ' +
+        'For a plain result, omit artifact_ref/review_action, use kind=result with mentions=["coordinator"], and put the commit hash in the body.',
+      );
+    }
+    invalid(
+      'Review steps require reply_to_seq of the current review step (omit mentions). ' +
+      'For a plain result, omit artifact_ref/review_action and mention the recipient (usually coordinator).',
+    );
+  }
+  if (input.mentions?.length) {
+    invalid(
+      'Review replies omit mentions and use reply_to_seq of the current review step. ' +
+      'For a plain result, omit artifact_ref/review_action and mention the recipient (usually coordinator).',
+    );
   }
   const parent = read(replyToSeq);
   const prior = parent?.review;
   if (!parent || !prior || !parent.mentions.includes(caller) || prior.action === 'pass') {
+    if (!prior) {
+      invalid(
+        `reply_to_seq #${replyToSeq} is not an assigned review step; plain results omit review_action/artifact_ref and mention the recipient (usually coordinator).`,
+      );
+    }
     throw new SwarmError('SCOPE_DENIED', 'Not your actionable review step.');
   }
   if (advanced(replyToSeq)) throw new SwarmError('CONFLICT', 'Review step already consumed.');

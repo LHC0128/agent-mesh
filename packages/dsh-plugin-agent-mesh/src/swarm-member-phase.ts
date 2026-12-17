@@ -103,6 +103,14 @@ export class MemberRuntime {
   reviewContext: MemberReviewContext | null = null;
   /** The cancel of a host wait tool is in flight for the current turn. */
   unblockingWait = false;
+  /** A mid-turn steer/cancel for the working turn is in flight (coalesces a burst of wakes). */
+  penetrating = false;
+  /** Highest pending board seq already pushed into a working turn by steer or cancel. */
+  penetratedThroughSeq = 0;
+  /** Set when the host cancelled a working turn to deliver urgent board messages. */
+  interruptedForUrgent = false;
+  /** Open coordinator blocker seq that currently holds this member's queued wakes. */
+  heldBlockerSeq: number | null = null;
   /** Host-generated batch shared by wake="all" dispatches from this member's current turn. */
   private dispatchWakeBatch: string | null = null;
   private readonly hostWaits = new Set<string>();

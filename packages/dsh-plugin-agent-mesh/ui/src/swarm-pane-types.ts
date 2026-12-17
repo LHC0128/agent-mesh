@@ -138,6 +138,8 @@ export interface SwarmBoardTabProps {
   setBoardMember: (next: string | null) => void;
   boardQuery: string;
   setBoardQuery: (next: string) => void;
+  boardKind?: string;
+  setBoardKind?: (next: string) => void;
   postText: string;
   setPostText: (next: string) => void;
   postTarget: string;

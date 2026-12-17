@@ -9,3 +9,5 @@ Thumbs.db
 bench/results/
 # Local collaboration boards may contain private project or session data.
 /.agent-mesh/swarm/
+# Closed-beta plugin bundles are release artifacts, never committed.
+dist-beta/

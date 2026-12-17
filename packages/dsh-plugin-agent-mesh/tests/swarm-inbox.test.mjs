@@ -351,6 +351,11 @@ test('the attention inbox aggregates permissions, proposals, open blockers and p
     const permission = inbox.items[0];
     assert.equal(permission.memberName, 'coordinator');
     assert.equal(permission.adapterId, 'coord');
+    assert.equal(
+      permission.sessionId,
+      coordinator.session.id,
+      'the permission item keeps its ACP session so a conversation can scope host approvals',
+    );
     assert.ok(
       permission.actions.some((action) => action.kind === 'approval' && action.tone === 'allow'),
       'a permission item must expose the allow option directly',
@@ -366,6 +371,7 @@ test('the attention inbox aggregates permissions, proposals, open blockers and p
     const blocker = inbox.items[1];
     assert.equal(blocker.memberName, 'w1');
     assert.equal(blocker.adapterId, 'worker');
+    assert.equal(blocker.sessionId, null, 'swarm-anchored rows carry no approval session');
     assert.ok(blocker.summary.includes('接口签名定了吗？'));
     assert.deepEqual(
       blocker.actions.map((action) => action.kind),
@@ -374,12 +380,14 @@ test('the attention inbox aggregates permissions, proposals, open blockers and p
     const proposal = inbox.items[2];
     assert.equal(proposal.memberName, 'ghost');
     assert.equal(proposal.requestedBy, 'coordinator');
+    assert.equal(proposal.sessionId, null);
     assert.deepEqual(
       proposal.actions.map((action) => action.label),
       ['批准并启动', '仅创建停驻', '驳回', '定位节点'],
     );
     const deliverable = inbox.items[3];
     assert.equal(deliverable.memberName, 'w1');
+    assert.equal(deliverable.sessionId, null);
     assert.deepEqual(
       deliverable.actions.map((action) => action.kind),
       ['view_diff', 'merge_dry_run', 'locate'],

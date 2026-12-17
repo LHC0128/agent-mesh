@@ -1283,6 +1283,121 @@ test('the attention inbox bar shows the total and every category at both workben
   assert.equal(store.inbox.counts.total, 4);
 });
 
+test('the attention inbox follows the selected swarm, including a manual dropdown switch', async () => {
+  const moduleExports = loadClientModule();
+  const { store, SwarmWorkbench, scopeInboxForSwarm } = moduleExports.__testables;
+  seedStore(store);
+
+  const makeSwarm = (id, conversationId, coordinatorSessionId, memberSessionId) => {
+    const detail = swarmDetail();
+    detail.swarm.id = id;
+    detail.conversationId = conversationId;
+    detail.coordinatorSessionId = coordinatorSessionId;
+    detail.members = detail.members.map((member, index) => ({
+      ...member,
+      sessionId: index === 0 ? coordinatorSessionId : index === 1 ? memberSessionId : `${memberSessionId}-b`,
+    }));
+    return detail;
+  };
+  const swarmA = makeSwarm('swarm_a', 'dsh-A', 'acp-a', 'acp-a-worker');
+  const swarmB = makeSwarm('swarm_b', 'dsh-B', 'acp-b', 'acp-b-worker');
+  store.swarms = [swarmA, swarmB];
+  store.targetBySession.clear();
+  store.boundSessionByPair.clear();
+  store.rightSwarmId = null;
+  store.rightSwarmBySession.clear();
+  store.rightSwarmOwnerSessionId = null;
+  store.rightSwarmTab = 'graph';
+  store.rightInspectMember = null;
+
+  const row = (id, kind, swarmId, sessionId) => ({
+    id,
+    kind,
+    priority: kind === 'permission' ? 0 : kind === 'blocker' ? 1 : 3,
+    swarmId,
+    sessionId,
+    memberName: swarmId ? 'worker-a' : null,
+    requestedBy: swarmId ? 'worker-a' : null,
+    adapterId: 'qoder',
+    title: id,
+    summary: id,
+    createdAt: '2026-12-11T00:00:00.000Z',
+    actions: [],
+  });
+  const globalInbox = {
+    generatedAt: '2026-12-11T00:06:00.000Z',
+    counts: { permission: 5, blocker: 2, proposal: 0, deliverable: 1, total: 8 },
+    items: [
+      row('permission:swarm_a', 'permission', 'swarm_a', 'acp-a'),
+      row('blocker:swarm_a:1', 'blocker', 'swarm_a', null),
+      row('deliverable:swarm_a:worker-a', 'deliverable', 'swarm_a', null),
+      row('permission:swarm_b', 'permission', 'swarm_b', 'acp-b'),
+      row('blocker:swarm_b:2', 'blocker', 'swarm_b', null),
+      row('permission:host-a-member', 'permission', null, 'acp-a-worker'),
+      row('permission:host-stranger', 'permission', null, 'acp-stranger'),
+      row('permission:host-pending', 'permission', null, 'pending'),
+    ],
+  };
+  store.inbox = globalInbox;
+
+  // Pure scoping: rows follow their swarm; an unmapped approval follows the selected swarm's
+  // coordinator/member sessions; another swarm's or an unattributed row never appears.
+  assert.equal(scopeInboxForSwarm(null, swarmA), null);
+  assert.equal(
+    scopeInboxForSwarm(globalInbox, null),
+    globalInbox,
+    'no selected swarm keeps the global projection',
+  );
+  const scopedA = scopeInboxForSwarm(globalInbox, swarmA);
+  assert.deepEqual(
+    scopedA.items.map((item) => item.id),
+    ['permission:swarm_a', 'blocker:swarm_a:1', 'deliverable:swarm_a:worker-a', 'permission:host-a-member'],
+    'only rows of the selected swarm and its own sessions remain',
+  );
+  assert.deepEqual(scopedA.counts, { permission: 2, blocker: 1, proposal: 0, deliverable: 1, total: 4 });
+  assert.deepEqual(
+    scopeInboxForSwarm(globalInbox, swarmB).items.map((item) => item.id),
+    ['permission:swarm_b', 'blocker:swarm_b:2'],
+  );
+
+  // The workbench renders the selected swarm's inbox; a dropdown switch moves both together.
+  const fetcher = stubFetch(() => jsonResponse({}));
+  try {
+    const treeFor = () => renderTree(SwarmWorkbench, { variant: 'dock', sessionId: 'dsh-A' });
+    const idsFor = (tree) =>
+      tree
+        .filter((element) => element.props.className === 'am-inbox-item')
+        .map((element) => element.props['data-id']);
+    assert.deepEqual(idsFor(treeFor()), [
+      'permission:swarm_a',
+      'blocker:swarm_a:1',
+      'deliverable:swarm_a:worker-a',
+      'permission:host-a-member',
+    ]);
+    const badge = findElement(treeFor(), (element) => element.props.className === 'am-inbox-badge');
+    assert.equal(textOf(badge), '4', 'the total badge counts only the selected swarm');
+    const chips = treeFor().filter((element) => element.props.className === 'am-inbox-chip');
+    assert.deepEqual(chips.map((element) => element.props['data-count']), ['2', '1', '0', '1']);
+
+    const picker = findElement(
+      treeFor(),
+      (element) => element.type === 'select' && element.props.value === 'swarm_a',
+    );
+    assert.ok(picker, 'the swarm dropdown must be present for a manual switch');
+    picker.props.onChange({ target: { value: 'swarm_b' } });
+    assert.equal(store.selectedSwarmForSession('dsh-A')?.swarm.id, 'swarm_b');
+    assert.deepEqual(
+      idsFor(treeFor()),
+      ['permission:swarm_b', 'blocker:swarm_b:2'],
+      'the inbox follows the swarm picked in the dropdown',
+    );
+    const switchedBadge = findElement(treeFor(), (element) => element.props.className === 'am-inbox-badge');
+    assert.equal(textOf(switchedBadge), '2');
+  } finally {
+    fetcher.restore();
+  }
+});
+
 test('inbox actions reuse the existing routes and locate the matching work-graph node', async () => {
   const moduleExports = loadClientModule();
   const { store, SwarmWorkbench } = moduleExports.__testables;
@@ -7923,6 +8038,218 @@ test('SwarmBoardTab renders delivery failure badges, includes them in attention 
   nextReplay = 2;
   exitBtn.props.onClick();
   assert.equal(nextReplay, null);
+});
+
+test('board posts collapse long reference bodies to a summary while attention posts stay open', () => {
+  const { SwarmBoardTab, BoardPostCard, boardPostSummary } = loadClientModule().__testables;
+
+  const summary = boardPostSummary('# 迁移任务\n\n把 parser 拆成三个模块，并保留 **旧接口**。');
+  assert.equal(summary.title, '迁移任务', 'the first heading line becomes the collapsed title');
+  assert.equal(summary.excerpt, '把 parser 拆成三个模块，并保留 旧接口。', 'markdown markers are stripped from the excerpt');
+  const singleLine = boardPostSummary('很长的单行正文'.repeat(40));
+  assert.ok(singleLine.title.endsWith('…') && singleLine.title.length <= 60, 'a single long line is truncated to a title');
+  assert.equal(singleLine.excerpt, '', 'a single-line body has no separate excerpt');
+
+  const members = [
+    { name: 'coordinator', role: 'coordinator', depth: 0, adapterId: 'antigravity', state: 'waiting' },
+    { name: 'w1', role: 'worker', depth: 1, adapterId: 'qoder', state: 'waiting' },
+    { name: 'w2', role: 'worker', depth: 1, adapterId: 'dsh', state: 'waiting' },
+  ];
+  const memberByName = new Map(members.map((m) => [m.name, m]));
+  const longBrief = '# 迁移任务\n\n' + '派发正文很长。'.repeat(40);
+  const longQuestion = '接口签名定了吗？' + '细节'.repeat(100);
+  const posts = [
+    { seq: 1, sender: 'coordinator', kind: 'brief', priority: 'normal', mentions: ['w1'], body: longBrief, createdAt: '2026-12-11T00:00:00.000Z' },
+    { seq: 2, sender: 'w1', kind: 'question', priority: 'normal', mentions: ['coordinator'], body: longQuestion, createdAt: '2026-12-11T00:01:00.000Z' },
+    { seq: 3, sender: 'w2', kind: 'ack', priority: 'normal', mentions: ['w1'], body: '收到', createdAt: '2026-12-11T00:02:00.000Z' },
+  ];
+  const detail = { swarm: { id: 'swarm_1', status: 'active', boardHeadSeq: 3 }, members, board: posts };
+  const els = renderTree(SwarmBoardTab, {
+    detail,
+    orderedMembers: members,
+    memberByName,
+    boardFilter: 'all',
+    setBoardFilter: () => {},
+    boardMember: '',
+    setBoardMember: () => {},
+    boardQuery: '',
+    setBoardQuery: () => {},
+    postText: '',
+    setPostText: () => {},
+    postTarget: 'coordinator',
+    setPostTarget: () => {},
+    pending: '',
+    sendPost: () => {},
+  });
+
+  assert.deepEqual(
+    els.filter((el) => el.props.className === 'am-post').map((el) => el.props['data-collapsed']),
+    ['true', 'false', 'false'],
+    'the long brief starts collapsed; the attention question and the short ack start open',
+  );
+  assert.equal(els.filter((el) => el.props.className === 'am-post-summary').length, 1);
+  assert.equal(els.filter((el) => el.props.className === 'am-post-body').length, 2);
+  assert.equal(
+    els.find((el) => el.props.className === 'am-post-summary-title')?.children.join(''),
+    '迁移任务',
+  );
+  const toggleLabels = els
+    .filter((el) => el.props.className === 'am-post-toggle')
+    .map((el) => textOf(el));
+  assert.ok(toggleLabels.includes(`展开全文（${longBrief.trim().length} 字）`), 'collapsed posts offer "show full text" with the char count');
+  assert.ok(toggleLabels.includes('收起'), 'expanded long posts can be folded');
+
+  // Flipping the toggle swaps the summary for the full markdown body and back.
+  const cardProps = { post: posts[0], senderMember: members[0], memberByName, setBoardMember: () => {} };
+  const collapsed = renderComponent(BoardPostCard, cardProps);
+  const toggle = collapsed.find((el) => el.props.className === 'am-post-toggle');
+  assert.equal(toggle.props['aria-expanded'], 'false');
+  assert.ok(collapsed.some((el) => el.props.className === 'am-post-summary'));
+  assert.ok(!collapsed.some((el) => el.props.className === 'am-post-body'));
+  toggle.props.onClick();
+  const expanded = rerenderComponent(BoardPostCard, cardProps);
+  assert.equal(expanded.find((el) => el.props.className === 'am-post-toggle').props['aria-expanded'], 'true');
+  assert.ok(expanded.some((el) => el.props.className === 'am-post-body'));
+  assert.ok(!expanded.some((el) => el.props.className === 'am-post-summary'));
+  expanded.find((el) => el.props.className === 'am-post-toggle').props.onClick();
+  assert.ok(rerenderComponent(BoardPostCard, cardProps).some((el) => el.props.className === 'am-post-summary'));
+
+  // Attention posts stay open by default even when long.
+  const questionCard = renderComponent(BoardPostCard, { ...cardProps, post: posts[1] });
+  assert.equal(questionCard.find((el) => el.props.className === 'am-post-toggle').props['aria-expanded'], 'true');
+  assert.ok(questionCard.some((el) => el.props.className === 'am-post-body'));
+});
+
+test('board post header exposes reply link, review state and time', () => {
+  const { SwarmBoardTab } = loadClientModule().__testables;
+  const members = [
+    { name: 'coordinator', role: 'coordinator', depth: 0, adapterId: 'antigravity', state: 'waiting' },
+    { name: 'w1', role: 'worker', depth: 1, adapterId: 'qoder', state: 'waiting' },
+  ];
+  const memberByName = new Map(members.map((m) => [m.name, m]));
+  const post = {
+    seq: 7,
+    sender: 'w1',
+    kind: 'review_request',
+    priority: 'normal',
+    mentions: ['coordinator'],
+    replyToSeq: 5,
+    review: { taskSeq: 3, owner: 'w1', reviewer: 'coordinator', action: 'pass' },
+    body: '已提交',
+    createdAt: '2026-12-11T08:05:00.000Z',
+  };
+  const els = renderTree(SwarmBoardTab, {
+    detail: { swarm: { id: 'swarm_1', status: 'active', boardHeadSeq: 7 }, members, board: [post] },
+    orderedMembers: members,
+    memberByName,
+    boardFilter: 'all',
+    setBoardFilter: () => {},
+    boardMember: '',
+    setBoardMember: () => {},
+    boardQuery: '',
+    setBoardQuery: () => {},
+    postText: '',
+    setPostText: () => {},
+    postTarget: 'coordinator',
+    setPostTarget: () => {},
+    pending: '',
+    sendPost: () => {},
+  });
+
+  const reply = els.find((el) => el.props.className === 'am-post-reply');
+  assert.ok(reply, 'a reply post links back to the post it answers');
+  assert.equal(textOf(reply), '↳ #5');
+  assert.equal(reply.props.title, '跳到原帖 #5');
+  assert.equal(reply.type, 'button');
+
+  const review = els.find((el) => el.props.className === 'am-post-review');
+  assert.ok(review, 'a review post shows its review state');
+  assert.equal(review.props['data-action'], 'pass');
+  assert.equal(textOf(review), '评审通过');
+  assert.equal(review.props.title, '任务 #3 · @coordinator');
+
+  const time = els.find((el) => el.props.className === 'am-post-time');
+  assert.match(textOf(time), /^\d{2}:\d{2}$/, 'the header shows local HH:mm');
+  assert.equal(time.props.title, post.createdAt);
+});
+
+test('board toolbar shows counts, filters by kind, and folds the replay scrubber behind a toggle', () => {
+  const { SwarmBoardTab } = loadClientModule().__testables;
+  const members = [
+    { name: 'coordinator', role: 'coordinator', depth: 0, adapterId: 'antigravity', state: 'waiting' },
+    { name: 'w1', role: 'worker', depth: 1, adapterId: 'qoder', state: 'waiting' },
+  ];
+  const memberByName = new Map(members.map((m) => [m.name, m]));
+  const posts = [
+    { seq: 1, sender: 'coordinator', kind: 'brief', priority: 'normal', mentions: ['w1'], body: '任务一', createdAt: '2026-12-11T00:00:00.000Z' },
+    { seq: 2, sender: 'w1', kind: 'question', priority: 'normal', mentions: ['coordinator'], body: '疑问', createdAt: '2026-12-11T00:01:00.000Z' },
+    { seq: 3, sender: 'coordinator', kind: 'result', priority: 'normal', mentions: ['coordinator'], body: '完成', createdAt: '2026-12-11T00:02:00.000Z' },
+  ];
+  const props = {
+    detail: { swarm: { id: 'swarm_1', status: 'active', boardHeadSeq: 3 }, members, board: posts },
+    orderedMembers: members,
+    memberByName,
+    boardFilter: 'all',
+    setBoardFilter: () => {},
+    boardMember: '',
+    setBoardMember: () => {},
+    boardQuery: '',
+    setBoardQuery: () => {},
+    boardKind: '',
+    setBoardKind: () => {},
+    postText: '',
+    setPostText: () => {},
+    postTarget: 'coordinator',
+    setPostTarget: () => {},
+    pending: '',
+    sendPost: () => {},
+    replaySeq: null,
+    setReplaySeq: () => {},
+  };
+
+  const els = renderTree(SwarmBoardTab, props);
+  assert.deepEqual(
+    els.filter((el) => el.props.className === 'am-toolbar-count').map((el) => textOf(el)),
+    ['3', '1'],
+    'All counts every scoped post; Needs attention counts only attention posts',
+  );
+  const kindSelect = els.find((el) => el.type === 'select' && el.props['data-role'] === 'kind-filter');
+  assert.ok(kindSelect, 'the toolbar exposes a kind filter');
+  assert.deepEqual(
+    kindSelect.children.map((option) => option.props.value),
+    ['', 'brief', 'question', 'result'],
+    'kind options follow the canonical order and list only kinds present on the board',
+  );
+  let pickedKind = 'unset';
+  const withSpy = renderTree(SwarmBoardTab, { ...props, setBoardKind: (v) => { pickedKind = v; } });
+  withSpy.find((el) => el.type === 'select' && el.props['data-role'] === 'kind-filter')
+    .props.onChange({ target: { value: 'question' } });
+  assert.equal(pickedKind, 'question');
+
+  const filtered = renderTree(SwarmBoardTab, { ...props, boardKind: 'question' });
+  assert.deepEqual(
+    filtered.filter((el) => el.props.className === 'am-post').map((el) => el.props['data-seq']),
+    [2],
+    'the kind filter narrows the rendered posts',
+  );
+
+  // The scrubber row is hidden while live; the 回放 toggle reveals it.
+  assert.ok(!els.some((el) => el.props.className === 'am-timeline-bar'), 'live mode does not spend a row on the scrubber');
+  const toggle = els.find((el) => el.props['data-role'] === 'replay-toggle');
+  assert.ok(toggle, 'live mode offers a compact replay toggle');
+  assert.equal(toggle.props['aria-expanded'], 'false');
+  const live = renderComponent(SwarmBoardTab, props);
+  live.find((el) => el.props['data-role'] === 'replay-toggle').props.onClick();
+  const opened = rerenderComponent(SwarmBoardTab, props);
+  const bar = opened.find((el) => el.props['data-role'] === 'timeline-scrubber');
+  assert.ok(bar, 'clicking the toggle opens the timeline scrubber');
+  assert.equal(textOf(opened.find((el) => el.props.className === 'am-timeline-label')), '实时');
+  assert.ok(opened.some((el) => el.type === 'input' && el.props.type === 'range'));
+  opened.find((el) => el.props['data-role'] === 'replay-toggle').props.onClick();
+  assert.ok(
+    !rerenderComponent(SwarmBoardTab, props).some((el) => el.props['data-role'] === 'timeline-scrubber'),
+    'toggling it off hides the scrubber again',
+  );
 });
 
 

@@ -32,7 +32,8 @@ import { planFocusedSend } from './swarm-focus-routing.js';
 import { SYSTEM_WRAPPER_LABELS, SystemWrapperCard, splitSystemWrappers, summarizeSystemWrapper } from './components/swarm-wrappers.js';
 import { SwarmSection, SwarmWorkbench, buildSpawnPayload } from './components/swarm-workbench.js';
 import { AttentionInbox } from './components/attention-inbox.js';
-import { SwarmBoardTab } from './components/swarm-board-tab.js';
+import { scopeInboxForSwarm } from './swarm-inbox-scope.js';
+import { BoardPostCard, SwarmBoardTab, boardPostSummary } from './components/swarm-board-tab.js';
 import { SwarmGraphTab } from './components/swarm-graph-tab.js';
 import { SwarmObjectiveCard } from './components/swarm-objective-card.js';
 import { SwarmMembersTab } from './components/swarm-members-tab.js';
@@ -140,6 +141,7 @@ function buildTestables(): Record<string, unknown> {
     SwarmSection,
     SwarmWorkbench,
     AttentionInbox,
+    scopeInboxForSwarm,
     buildSpawnPayload,
     SwarmStartForm,
     SwarmMemberCard,
@@ -194,6 +196,8 @@ function buildTestables(): Record<string, unknown> {
     summarizeSystemWrapper,
     SwarmGraphTab,
     SwarmBoardTab,
+    BoardPostCard,
+    boardPostSummary,
     SwarmObjectiveCard,
     SwarmMembersTab,
     SwarmRecoveredList,
