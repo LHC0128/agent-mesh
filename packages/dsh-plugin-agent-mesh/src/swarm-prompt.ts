@@ -282,6 +282,7 @@ export function buildTurnPrompt(
           ...(canSpawn ? [
             'Delegate by expertise and scope. Independent reviewers get criteria and evidence, not peer verdicts.',
             'Role only: standby=true, no wake="all". Assign before ending the turn.',
+            'swarm_retire: retire a worker you spawned (cascades). swarm_restart: bring a retired worker back (reattaches its session when possible).',
           ] : []),
           ...(options.toolView === 'none' ? [] : ['Review: directive + criteria, mentions=[owner], reviewer=distinct read_only worker. Require pass, not ack.']),
           ...(canEditGoal ? COORDINATOR_OBJECTIVE_POLICY : ['Report results in chat only; no goal/focus edits.']),

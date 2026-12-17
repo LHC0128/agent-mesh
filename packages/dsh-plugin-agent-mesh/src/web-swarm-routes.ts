@@ -623,5 +623,12 @@ export function buildSwarmRoutes(swarmService: SwarmService | undefined): ApiRou
         sendJson(res, 200, await swarm().retireMember(swarmId, memberName));
       },
     },
+    {
+      method: 'POST',
+      path: memberPath('/restart'),
+      handler: async ({ res, params: [swarmId, memberName] }) => {
+        sendJson(res, 200, await swarm().restartMember(swarmId, memberName));
+      },
+    },
   ];
 }

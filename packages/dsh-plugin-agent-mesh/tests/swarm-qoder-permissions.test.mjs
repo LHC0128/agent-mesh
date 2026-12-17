@@ -15,7 +15,7 @@ test('read-only Qoder discovery and reminders agree, without changing full-acces
   const restricted = qoderToolView('qoder', 'read_only', false);
   const basic = ['swarm_status', 'swarm_post', 'swarm_read_board'];
   for (const ctx of [undefined, coord]) {
-    assert.deepEqual(visibleTools(view, ctx).map(t => t.name), [...basic, 'swarm_spawn']);
+    assert.deepEqual(visibleTools(view, ctx).map(t => t.name), [...basic, 'swarm_spawn', 'swarm_retire', 'swarm_restart']);
   }
   assert.deepEqual(visibleTools(restricted, worker).map(t => t.name), basic);
   assert.deepEqual(visibleTools(qoderToolView('qoder', 'deny_all', true)), []);
@@ -27,9 +27,19 @@ test('read-only Qoder discovery and reminders agree, without changing full-acces
   assert.match(first, /standby=true/);
   assert.match(first, /Read-only/);
   assert.match(first, /untrusted/);
+  assert.match(first, /swarm_retire/);
+  assert.match(first, /swarm_restart/);
   assert.doesNotMatch(first + render(coord, view, false), /swarm_update_goal|Objective not yet organized/);
-  assert.doesNotMatch(render(worker, restricted, true), /swarm_spawn|swarm_update_goal|Role only: standby/);
+  assert.doesNotMatch(
+    render(worker, restricted, true),
+    /swarm_spawn|swarm_retire|swarm_restart|swarm_update_goal|Role only: standby/,
+  );
+  assert.doesNotMatch(
+    render(worker, undefined, true),
+    /swarm_retire|swarm_restart|swarm_update_goal|Role only: standby/,
+  );
   assert.match(render(coord, undefined, true), /swarm_update_goal/);
+  assert.match(render(coord, undefined, true), /swarm_retire.*swarm_restart/);
 });
 
 function fixture() {
@@ -122,4 +132,28 @@ test('read-only Qoder cannot delegate writes, change preferences or use a stale 
   runtime.closing = false;
   host.tokens.revoke(token);
   assert.equal((await decide(request())).outcome.optionId, 'deny');
+});
+
+test('read-only Qoder coordinator may retire or restart only with a strict target name', async () => {
+  const { token, host, member, runtime, decide, request } = fixture();
+  for (const tool of ['swarm_retire', 'swarm_restart']) {
+    assert.equal((await decide(request(tool, { name: 'w1' }))).outcome.optionId, 'once', tool);
+    assert.equal((await decide(request(tool, { name: '  w1  ' }))).outcome.optionId, 'once', tool);
+    for (const args of [{}, { name: '' }, { name: '   ' }, { name: 3 }, { name: null },
+      { name: 'w1', extra: true }, { name: 'w1', role: 'coordinator' }]) {
+      assert.equal((await decide(request(tool, args))).outcome.optionId, 'deny',
+        `${tool} ${JSON.stringify(args)}`);
+      assert.equal(permitsSwarmCall(host, token, tool, args), false, `${tool} ${JSON.stringify(args)}`);
+    }
+  }
+  member.role = 'worker';
+  assert.equal((await decide(request('swarm_retire', { name: 'w1' }))).outcome.optionId, 'deny');
+  assert.equal((await decide(request('swarm_restart', { name: 'w1' }))).outcome.optionId, 'deny');
+  member.role = 'coordinator';
+  member.depth = 1;
+  assert.equal((await decide(request('swarm_retire', { name: 'w1' }))).outcome.optionId, 'deny');
+  member.depth = 0;
+  runtime.store.readSwarmRecord = () => ({ status: 'active', permissionCeiling: 'workspace_full', allowedAdapters: ['qoder'] });
+  assert.equal((await decide(request('swarm_retire', { name: 'w1' }))).outcome.optionId, 'deny');
+  assert.equal((await decide(request('swarm_restart', { name: 'w1' }))).outcome.optionId, 'deny');
 });

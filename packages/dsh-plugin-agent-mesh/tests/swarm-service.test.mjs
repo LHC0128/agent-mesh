@@ -295,7 +295,7 @@ test('swarm start attaches the swarm MCP and dispatches a coordinator turn with 
     const idle = await mcpRpc(entry, 'tools/list');
     assert.deepEqual(
       idle.body.result.tools.map((tool) => tool.name),
-      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn', 'swarm_update_goal'],
+      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn', 'swarm_update_goal', 'swarm_retire', 'swarm_restart'],
       'the tool list stays visible before a swarm is bound, so an agent that caches it at connect time still sees it',
     );
     const idleCall = await mcpTool(entry, 'swarm_status', {});
@@ -313,7 +313,7 @@ test('swarm start attaches the swarm MCP and dispatches a coordinator turn with 
     const bound = await mcpRpc(entry, 'tools/list');
     assert.deepEqual(
       bound.body.result.tools.map((tool) => tool.name),
-      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn', 'swarm_update_goal'],
+      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn', 'swarm_update_goal', 'swarm_retire', 'swarm_restart'],
       'the coordinator token now exposes the swarm tools',
     );
 
@@ -326,6 +326,7 @@ test('swarm start attaches the swarm MCP and dispatches a coordinator turn with 
 
     const detail = harness.swarm.detail(started.swarm.id);
     assert.equal(detail.swarm.status, 'active');
+    assert.equal(detail.swarm.maxActiveWorkers, 10, 'an omitted limit picks up the default ceiling');
     assert.equal(detail.swarm.goal, 'ship the feature\nNATIVE_TOOL@coordinator');
     assert.equal(detail.board.length, 1);
     assert.equal(detail.members[0].state, 'waiting');
@@ -334,6 +335,32 @@ test('swarm start attaches the swarm MCP and dispatches a coordinator turn with 
 
     assert.ok(harness.events.some((event) => event.type === 'swarm_started'));
     assert.ok(harness.events.some((event) => event.type === 'swarm_board_posted'));
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('swarm start inherits the configured worker ceiling when the request omits maxActiveWorkers', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.service.updateSettings({ maxActiveWorkers: 3 });
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'ask_user',
+    });
+    const started = await harness.swarm.start({
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'ceiling from settings',
+      allowedAdapters: ['coord', 'worker'],
+    });
+    assert.equal(started.swarm.maxActiveWorkers, 3);
+    await harness.swarm.idle(started.swarm.id);
+    const entry = swarmEntry(await coordinatorRecord(harness, coordinator.session.acpSessionId));
+    const status = await mcpTool(entry, 'swarm_status', {});
+    assert.equal(status.isError, false, status.text);
+    assert.equal(status.json.maxActiveWorkers, 3);
+    assert.match(status.json.workerQuotaHint, /0\/3 active workers/);
   } finally {
     await harness.dispose();
   }
@@ -1983,7 +2010,7 @@ test('one @Agent capsule fans out homogeneous workers: warm adoption, parallel c
     const toolList = await mcpRpc(entry, 'tools/list');
     assert.deepEqual(
       toolList.body.result.tools.map((tool) => tool.name),
-      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn', 'swarm_update_goal'],
+      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn', 'swarm_update_goal', 'swarm_retire', 'swarm_restart'],
       'the coordinator gets the goal tool',
     );
 

@@ -12,7 +12,6 @@ import {
   assertPostBody,
   computeEpochWakeLimit,
   hasPendingSwarmWake,
-  normalizeMaxActiveWorkers,
   permissionRank,
   sanitizeMemberSummary,
   summarizeBriefScope,
@@ -58,6 +57,11 @@ import {
   type SwarmBoardMessageInput,
 } from './store-records.js';
 import type { SwarmBoardLogEntry, SwarmIntentRecord } from './store-types.js';
+import {
+  assertActiveWorkerCapacity,
+  countActiveWorkers,
+  restartMember as restartMemberOp,
+} from './store-worker-control.js';
 
 /** Everything the member transitions need from the store; the store owns the live instances. */
 export interface SwarmMemberDeps {
@@ -137,7 +141,7 @@ export class SwarmMemberOps {
     }
     // Hard concurrency gate: a rejected spawn leaves no member, structure event, board row or
     // idempotency record behind, so a later retry after a retire starts from a clean slate.
-    this.assertActiveWorkerCapacity(1);
+    assertActiveWorkerCapacity(this.deps, 1);
 
     const iso = this.deps.now().toISOString();
     const headSeq = this.deps.swarm.boardHeadSeq;
@@ -200,7 +204,7 @@ export class SwarmMemberOps {
       this.registerJoinMembers(parent.name, joinGroup, [member.name]);
     }
 
-    const activeWorkers = this.countActiveWorkers();
+    const activeWorkers = countActiveWorkers(this.deps);
     this.deps.swarm.epochWakeLimit = Math.max(
       this.deps.swarm.epochWakeLimit,
       computeEpochWakeLimit(activeWorkers),
@@ -525,7 +529,8 @@ export class SwarmMemberOps {
     // Approval is the other member-start path: apply the batch capacity gate before any target
     // changes state, so operator approval can never bypass the hard worker limit (#12). Targets
     // still in `proposed` add a slot; parked `waiting` targets are already counted.
-    this.assertActiveWorkerCapacity(
+    assertActiveWorkerCapacity(
+      this.deps,
       targets.filter((member) => member.state === 'proposed').length,
     );
     const briefMessages: SwarmBoardMessage[] = [];
@@ -570,7 +575,7 @@ export class SwarmMemberOps {
     }
 
     if (mode === 'start') {
-      const activeWorkers = this.countActiveWorkers();
+      const activeWorkers = countActiveWorkers(this.deps);
       this.deps.swarm.epochWakeLimit = Math.max(
         this.deps.swarm.epochWakeLimit,
         computeEpochWakeLimit(activeWorkers),
@@ -687,37 +692,7 @@ export class SwarmMemberOps {
 
   /** Read-only projection shared by the hard gate and `swarm_status` (#12). */
   readActiveWorkerCount(): number {
-    return this.countActiveWorkers();
-  }
-
-  /**
-   * Active workers own (or will own) an ACP session and therefore consume a concurrency slot.
-   * `killed` members are retired and release their slot (#12); bare `proposed` members have no
-   * session or worktree yet, so they must not consume one (#3). Parked manual-step approvals keep
-   * the historical roster semantics and are counted here, which is why approval is gated as well.
-   */
-  private countActiveWorkers(): number {
-    return this.deps.members.filter(
-      (member) =>
-        member.role === 'worker' &&
-        member.state !== 'killed' &&
-        member.state !== 'proposed',
-    ).length;
-  }
-
-  /**
-   * Hard guardrail for synchronous and batch worker creation (#12). Runs before any mutation and
-   * reports both the current active count and the configured ceiling so the error is actionable.
-   */
-  private assertActiveWorkerCapacity(additional: number): void {
-    const limit = normalizeMaxActiveWorkers(this.deps.swarm.maxActiveWorkers);
-    const active = this.countActiveWorkers();
-    const projected = active + additional;
-    if (projected <= limit) return;
-    throw new SwarmError(
-      'BUDGET_EXHAUSTED',
-      `Active worker capacity exhausted: ${active}/${limit} active workers; this operation would add ${additional} more (reaching ${projected}). Retire a worker before spawning or approving another.`,
-    );
+    return countActiveWorkers(this.deps);
   }
 
   /** A pending proposal is either untouched (`proposed`) or parked by a manual_step approval. */
@@ -1007,6 +982,16 @@ export class SwarmMemberOps {
     this.deps.markDirty();
     await this.deps.persist();
     return cloneMember(member);
+  }
+
+  /**
+   * Reopens a retired (`killed`) worker slot for a new ACP session attempt. The host owns the
+   * session and must put the member back into `killed` when that fails; the kernel only decides
+   * the lifecycle: the active-worker capacity is claimed again, the member enters `spawning` and
+   * a `resumed` topology event records the comeback.
+   */
+  async restartMember(name: string): Promise<SwarmMemberRecord> {
+    return restartMemberOp(this.deps, name);
   }
 
   /** Shared fail-closed gate of the single-member pause/resume control plane. */

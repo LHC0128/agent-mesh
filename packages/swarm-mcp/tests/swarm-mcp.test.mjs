@@ -40,6 +40,14 @@ const backend = {
     calls.push({ tool: 'spawn', ctx, input });
     return { name: input.name, depth: ctx.depth + 1 };
   },
+  async retire(ctx, input) {
+    calls.push({ tool: 'retire', ctx, input });
+    return { retired: [input.name] };
+  },
+  async restart(ctx, input) {
+    calls.push({ tool: 'restart', ctx, input });
+    return { name: input.name, state: 'waiting' };
+  },
 };
 
 let server;
@@ -137,6 +145,58 @@ describe('swarm mcp tool exposure', () => {
     assert.equal(calls.filter((c) => c.tool === 'spawn').length, 0);
   });
 
+  it('exposes retire and restart only to the depth-0 coordinator', async () => {
+    const coord = await rpc('tok-coord', { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+    assert.deepEqual(
+      coord.body.result.tools.map((t) => t.name),
+      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn', 'swarm_update_goal', 'swarm_retire', 'swarm_restart'],
+    );
+    calls.length = 0;
+    for (const token of ['tok-worker', 'tok-helper']) {
+      for (const toolName of ['swarm_retire', 'swarm_restart']) {
+        const res = await callTool(token, toolName, { name: 'w1' });
+        assert.equal(res.body.result.isError, true, `${token} ${toolName}`);
+        assert.match(res.body.result.content[0].text, /not available/);
+        await assert.rejects(
+          callSwarmTool(backend, members.get(token), toolName, { name: 'w1' }),
+          /not available/,
+        );
+      }
+    }
+    const disguised = await callTool('tok-helper', 'swarm_retire', { name: 'w1', role: 'coordinator', depth: 0 });
+    assert.equal(disguised.body.result.isError, true);
+    assert.equal(calls.length, 0);
+  });
+
+  it('validates retire/restart targets strictly and forwards the trimmed name', async () => {
+    calls.length = 0;
+    const invalid = [
+      {}, [], 'w1', { name: '' }, { name: '  ' }, { name: 7 }, { name: null },
+      { name: 'w1', extra: true }, { name: 'w1', force: true }, { name: 'w1', role: 'coordinator' },
+    ];
+    for (const toolName of ['swarm_retire', 'swarm_restart']) {
+      for (const args of invalid) {
+        const res = await callTool('tok-coord', toolName, args);
+        assert.equal(res.body.result.isError, true, `${toolName} ${JSON.stringify(args)}`);
+      }
+      await assert.rejects(
+        callSwarmTool(backend, members.get('tok-coord'), toolName, { name: 'w1', swarmId: 's2' }),
+        /Unexpected/,
+      );
+    }
+    assert.equal(calls.length, 0, 'rejected calls must never reach the backend');
+    const retired = await callTool('tok-coord', 'swarm_retire', { name: ' w1 ' });
+    assert.equal(retired.body.result.isError, false, retired.body.result.content[0].text);
+    const restarted = await callTool('tok-coord', 'swarm_restart', { name: 'w1' });
+    assert.equal(restarted.body.result.isError, false, restarted.body.result.content[0].text);
+    assert.deepEqual(
+      calls.map((call) => [call.tool, call.input]),
+      [['retire', { name: 'w1' }], ['restart', { name: 'w1' }]],
+    );
+    assert.deepEqual(JSON.parse(retired.body.result.content[0].text), { retired: ['w1'] });
+    assert.deepEqual(JSON.parse(restarted.body.result.content[0].text), { name: 'w1', state: 'waiting' });
+  });
+
   it('refuses unknown tool names', async () => {
     const res = await callTool('tok-coord', 'swarm_kill', {});
     assert.equal(res.body.result.isError, true);
@@ -164,7 +224,7 @@ describe('swarm mcp tool exposure', () => {
     }
 
     const after = await rpc('tok-coord', { jsonrpc: '2.0', id: 2, method: 'tools/list' });
-    assert.equal(after.body.result.tools.length, 5);
+    assert.equal(after.body.result.tools.length, 7);
     assert.deepEqual(after.body.result.tools, before.body.result.tools);
     assert.ok(Object.isFrozen(SWARM_MCP_TOOLS), 'the tool list is a frozen constant');
     assert.ok(Object.isFrozen(SWARM_MCP_TOOLS[0].inputSchema));

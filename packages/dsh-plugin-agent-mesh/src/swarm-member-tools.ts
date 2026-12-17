@@ -2,6 +2,7 @@ import {
   SWARM_DEFAULT_ROLLOVER_SUGGEST_TURNS,
   SWARM_MAX_BODY_CHARS,
   SWARM_POST_KINDS,
+  SwarmError,
   hasPendingSwarmWake,
   normalizeMaxActiveWorkers,
   type SwarmJoinGroup,
@@ -14,12 +15,16 @@ import type {
   SwarmMcpMemberContext,
   SwarmMcpPostInput,
   SwarmMcpReadBoardInput,
+  SwarmMcpRestartInput,
+  SwarmMcpRetireInput,
   SwarmMcpSpawnInput,
   SwarmWakeMode,
 } from '@agent-mesh/swarm-mcp';
 
 import { scheduleBoardRefresh } from './swarm-board-file.js';
+import { retireMember } from './swarm-lifecycle.js';
 import { bindMemberSession, createMemberSession, failMemberSession } from './swarm-members.js';
+import { restartMember } from './swarm-restart.js';
 import { matchSlotPreference, resolveMemberDefaults } from './swarm-slots.js';
 import type { SwarmHost } from './swarm-host.js';
 import { afterPost, emitBoardPost, emitBudgetIfChanged, emitMember, scheduleWake, scheduleWakes } from './swarm-turns.js';
@@ -134,6 +139,7 @@ export function memberStatus(
       name: member.name,
       role: member.role,
       depth: member.depth,
+      spawnedBy: member.spawnedBy,
       adapterId: member.adapterId,
       model: member.model,
       permission: member.permission,
@@ -154,7 +160,7 @@ export function memberStatus(
           permissionCeiling: swarm.permissionCeiling,
           activeWorkerCount,
           maxActiveWorkers,
-          workerQuotaHint: `Respect the worker concurrency quota: ${activeWorkerCount}/${maxActiveWorkers} active workers. A full quota rejects new spawns and approvals; retire a worker to free a slot.`,
+          workerQuotaHint: `Respect the worker concurrency quota: ${activeWorkerCount}/${maxActiveWorkers} active workers. A full quota rejects new spawns, approvals and restarts; retire one with swarm_retire to free a slot.`,
         }
       : {}),
   };
@@ -537,6 +543,95 @@ export async function memberSpawn(
     // The roster changed (spawned/ready/failed): refresh the read-only board once, coalesced.
     scheduleBoardRefresh(host, rt);
   }
+}
+
+/** Coordinator-only lifecycle control plane: retire a spawned worker or bring a retired one back. */
+function requireCoordinatorControl(host: SwarmHost, ctx: SwarmMcpMemberContext): SwarmRuntime {
+  const rt = requireMemberContext(host, ctx);
+  if (ctx.role !== 'coordinator' || ctx.depth !== 0) {
+    throw new SwarmError('SCOPE_DENIED', 'Only the coordinator can retire or restart workers.');
+  }
+  const caller = rt.store.getMember(ctx.memberName);
+  if (caller.role !== 'coordinator' || caller.depth !== 0 || caller.state === 'killed') {
+    throw new SwarmError('SCOPE_DENIED', 'Only the coordinator can retire or restart workers.');
+  }
+  return rt;
+}
+
+function requireOwnedWorker(
+  rt: SwarmRuntime,
+  ctx: SwarmMcpMemberContext,
+  targetName: string,
+  action: 'retire' | 'restart',
+): SwarmMemberRecord {
+  const target = rt.store.getMember(targetName);
+  if (target.role === 'coordinator') {
+    throw new SwarmError('INVALID_REQUEST', `Cannot ${action} the coordinator.`);
+  }
+  if (target.spawnedBy !== ctx.memberName) {
+    throw new SwarmError(
+      'SCOPE_DENIED',
+      `Member "${target.name}" was not spawned by "${ctx.memberName}"; only its spawner can ${action} it.`,
+    );
+  }
+  return target;
+}
+
+export async function memberRetire(
+  host: SwarmHost,
+  ctx: SwarmMcpMemberContext,
+  input: SwarmMcpRetireInput,
+): Promise<unknown> {
+  const rt = requireCoordinatorControl(host, ctx);
+  const target = requireOwnedWorker(rt, ctx, input.name, 'retire');
+  if (target.state === 'proposed') {
+    throw new SwarmError(
+      'STATE_CONFLICT',
+      `Member "${target.name}" is still a proposal; only the operator can approve or discard it.`,
+    );
+  }
+  if (rt.closing || host.isDisposed()) {
+    throw new SwarmError('STATE_CONFLICT', `Swarm ${rt.id} is closing.`);
+  }
+  if (target.state === 'killed') {
+    return {
+      swarmId: rt.id,
+      name: target.name,
+      alreadyRetired: true,
+      retired: [],
+      closedSessions: [],
+      keptWorktrees: target.worktreePath ? [target.worktreePath] : [],
+      nextStep: `"${target.name}" is already retired; use swarm_restart to bring it back.`,
+    };
+  }
+  const result = await retireMember(host, rt.id, target.name);
+  return {
+    ...result,
+    nextStep: `Retired [${result.retired.join(', ')}]. Their worktrees were kept; use swarm_restart to bring a worker back.`,
+  };
+}
+
+export async function memberRestart(
+  host: SwarmHost,
+  ctx: SwarmMcpMemberContext,
+  input: SwarmMcpRestartInput,
+): Promise<unknown> {
+  const rt = requireCoordinatorControl(host, ctx);
+  const target = requireOwnedWorker(rt, ctx, input.name, 'restart');
+  if (rt.closing || host.isDisposed()) {
+    throw new SwarmError('STATE_CONFLICT', `Swarm ${rt.id} is closing.`);
+  }
+  const result = await restartMember(host, rt.id, target.name);
+  return {
+    swarmId: result.swarmId,
+    name: result.member.name,
+    state: result.member.state,
+    sessionId: result.sessionId,
+    worktreePath: result.worktreePath,
+    branch: result.branch,
+    reattached: result.reattached === true,
+    nextStep: `"${result.member.name}" is back with a fresh session; its worktree and board cursor were preserved. Dispatch work with swarm_post (mentions=["${result.member.name}"]).`,
+  };
 }
 
 /** Result shape of one `swarm_spawn`; the idempotent replay path reuses it with live member state. */

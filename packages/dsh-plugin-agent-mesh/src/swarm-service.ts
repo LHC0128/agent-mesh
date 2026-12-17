@@ -35,8 +35,17 @@ import {
 import type { SwarmHost } from './swarm-host.js';
 import { permitsQoderRequest, qoderToolView } from './swarm-permissions.js';
 import { memberUpdateGoal, updateSwarmGoal } from './swarm-objective.js';
-import { memberPost, memberReadBoard, memberSpawn, memberStatus, resolveMemberToken } from './swarm-member-tools.js';
+import {
+  memberPost,
+  memberReadBoard,
+  memberRestart,
+  memberRetire,
+  memberSpawn,
+  memberStatus,
+  resolveMemberToken,
+} from './swarm-member-tools.js';
 import { pauseMember, resumeMember } from './swarm-pause.js';
+import { restartMember } from './swarm-restart.js';
 import {
   approveProposals,
   discardProposal,
@@ -552,6 +561,8 @@ export class SwarmService implements SessionMcpProvider {
       post: async (ctx, input) => memberPost(this.host, ctx, input),
       readBoard: async (ctx, input) => memberReadBoard(this.host, ctx, input),
       spawn: async (ctx, input) => memberSpawn(this.host, ctx, input),
+      retire: async (ctx, input) => memberRetire(this.host, ctx, input),
+      restart: async (ctx, input) => memberRestart(this.host, ctx, input),
     };
   }
 
@@ -916,6 +927,14 @@ export class SwarmService implements SessionMcpProvider {
    */
   async retireMember(swarmId: string, memberName: string): Promise<SwarmRetireResult> {
     return retireMember(this.host, swarmId, memberName);
+  }
+
+  /**
+   * Brings a retired (`killed`) worker back by reopening its slot and reattaching its agent
+   * session when the CLI supports it (otherwise a fresh context on the retained worktree).
+   */
+  async restartMember(swarmId: string, memberName: string): Promise<SwarmColdMemberResumeResult> {
+    return restartMember(this.host, swarmId, memberName);
   }
 
   /**

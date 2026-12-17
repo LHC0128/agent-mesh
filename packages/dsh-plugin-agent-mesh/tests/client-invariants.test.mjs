@@ -3152,6 +3152,57 @@ test('AgentRoster uses Plan A card gallery with auto-save profile drawer, collap
 });
 
 
+test('global defaults edit and save the swarm worker ceiling with the other defaults', async () => {
+  const { store, GlobalDefaultsSection } = loadClientModule().__testables;
+  store.settings = {
+    interactiveWarmMode: 'balanced',
+    defaultPermissionPolicy: 'ask_user',
+    defaultWorkspaceMode: 'inherit',
+    defaultCwd: '',
+    maxActiveWorkers: 10,
+    adapters: {},
+  };
+  const fetcher = stubFetch(() => jsonResponse({
+    settings: { ...store.settings, maxActiveWorkers: 12 },
+    adapters: [],
+  }));
+  try {
+    const findInput = (tree) => tree.find(
+      (el) => el.type === 'input' && el.props['aria-label'] === 'Worker 数量上限',
+    );
+    const initial = renderComponent(GlobalDefaultsSection, {});
+    assert.ok(
+      initial.some((el) => el.props.className === 'am-row-title' && textOf(el) === 'Worker 数量上限'),
+      'the worker ceiling row belongs to the global defaults list',
+    );
+    const input = findInput(initial);
+    assert.equal(input.props.type, 'number');
+    assert.equal(input.props.min, 1);
+    assert.equal(input.props.value, '10', 'the default ceiling renders as 10');
+
+    input.props.onChange({ target: { value: '0' } });
+    findInput(rerenderComponent(GlobalDefaultsSection, {})).props.onBlur();
+    assert.equal(
+      findInput(rerenderComponent(GlobalDefaultsSection, {})).props.value,
+      '10',
+      'an invalid entry falls back to the saved draft value on blur',
+    );
+
+    findInput(rerenderComponent(GlobalDefaultsSection, {}))
+      .props.onChange({ target: { value: '12' } });
+    const edited = rerenderComponent(GlobalDefaultsSection, {});
+    assert.equal(findInput(edited).props.value, '12');
+    edited.find((el) => el.type === 'button' && textOf(el) === '保存更改').props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const saveCall = fetcher.calls.find((c) => c.url === '/agent-mesh/api/config' && c.options.method === 'POST');
+    assert.ok(saveCall, 'saving global defaults posts the settings');
+    assert.equal(JSON.parse(saveCall.options.body).maxActiveWorkers, 12);
+    assert.equal(store.settings.maxActiveWorkers, 12, 'the saved ceiling replaces the store settings');
+  } finally {
+    fetcher.restore();
+  }
+});
+
 test('raw tool calls and thinking fold into one collapsed execution log per burst and stay stable while the agent streams', async () => {
   const moduleExports = loadClientModule();
   const ctx = createFakeCtx(SESSION_SERVICES);

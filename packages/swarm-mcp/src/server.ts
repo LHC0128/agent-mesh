@@ -53,6 +53,14 @@ export interface SwarmMcpSpawnInput {
   wake?: SwarmWakeMode;
 }
 
+export interface SwarmMcpRetireInput {
+  name: string;
+}
+
+export interface SwarmMcpRestartInput {
+  name: string;
+}
+
 export interface SwarmMcpBackend {
   resolve(token: string): SwarmMcpMemberContext | null;
   status(ctx: SwarmMcpMemberContext): Promise<unknown>;
@@ -60,6 +68,8 @@ export interface SwarmMcpBackend {
   post(ctx: SwarmMcpMemberContext, input: SwarmMcpPostInput): Promise<unknown>;
   readBoard(ctx: SwarmMcpMemberContext, input: SwarmMcpReadBoardInput): Promise<unknown>;
   spawn(ctx: SwarmMcpMemberContext, input: SwarmMcpSpawnInput): Promise<unknown>;
+  retire(ctx: SwarmMcpMemberContext, input: SwarmMcpRetireInput): Promise<unknown>;
+  restart(ctx: SwarmMcpMemberContext, input: SwarmMcpRestartInput): Promise<unknown>;
 }
 
 export interface SwarmMcpToolDefinition {
@@ -154,7 +164,7 @@ const READ_BOARD_TOOL: SwarmMcpToolDefinition = {
 const SPAWN_TOOL: SwarmMcpToolDefinition = {
   name: 'swarm_spawn',
   description:
-    'Spawn a worker member with a brief (non-blocking). The swarm enforces a hard active-worker concurrency quota: check swarm_status for activeWorkerCount/maxActiveWorkers and retire a worker before exceeding it (an over-quota spawn is rejected without creating anything). wake defaults to "each" (wake on each reply); set wake="all" on every spawn in the same turn to batch them (0-token wait until all workers settle, then wake once). Urgent, blocker and question posts still wake immediately. End your turn after dispatching; never call wait_agent or poll for swarm replies. Depth is limited to 2; members at depth 2 cannot spawn.',
+    'Spawn a worker member with a brief (non-blocking). The swarm enforces a hard active-worker concurrency quota: check swarm_status for activeWorkerCount/maxActiveWorkers and retire one with swarm_retire before exceeding it (an over-quota spawn is rejected without creating anything). wake defaults to "each" (wake on each reply); set wake="all" on every spawn in the same turn to batch them (0-token wait until all workers settle, then wake once). Urgent, blocker and question posts still wake immediately. End your turn after dispatching; never call wait_agent or poll for swarm replies. Depth is limited to 2; members at depth 2 cannot spawn.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -179,6 +189,34 @@ const SPAWN_TOOL: SwarmMcpToolDefinition = {
   },
 };
 
+const RETIRE_TOOL: SwarmMcpToolDefinition = {
+  name: 'swarm_retire',
+  description:
+    'Coordinator only. Retire a worker you spawned (cascades to its descendants): closes its ACP session, frees its active-worker slot and keeps its worktree. Retired members stay on the roster and can be brought back with swarm_restart.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      name: { type: 'string', description: 'Worker you spawned.' },
+    },
+    required: ['name'],
+    additionalProperties: false,
+  },
+};
+
+const RESTART_TOOL: SwarmMcpToolDefinition = {
+  name: 'swarm_restart',
+  description:
+    'Coordinator only. Restart a retired (killed) worker you spawned: reuses its worktree and board cursors, reattaches its previous agent session when the CLI supports it (otherwise starts a fresh context), and respects the active-worker quota. Dispatch work afterwards with swarm_post mentions=[name].',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      name: { type: 'string', description: 'Retired worker you spawned.' },
+    },
+    required: ['name'],
+    additionalProperties: false,
+  },
+};
+
 function deepFreeze<T>(value: T): T {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     Object.freeze(value);
@@ -199,11 +237,15 @@ export const SWARM_MCP_TOOLS: readonly SwarmMcpToolDefinition[] = deepFreeze([
   READ_BOARD_TOOL,
   SPAWN_TOOL,
   UPDATE_GOAL_TOOL,
+  RETIRE_TOOL,
+  RESTART_TOOL,
 ]);
 
 export function toolsForMember(ctx: SwarmMcpMemberContext): SwarmMcpToolDefinition[] {
+  const coordinator = ctx.role === 'coordinator' && ctx.depth === 0;
   return SWARM_MCP_TOOLS.filter((tool) => {
-    if (tool.name === UPDATE_GOAL_TOOL.name) return ctx.role === 'coordinator' && ctx.depth === 0;
+    if (tool.name === UPDATE_GOAL_TOOL.name) return coordinator;
+    if (tool.name === RETIRE_TOOL.name || tool.name === RESTART_TOOL.name) return coordinator;
     if (tool.name === 'swarm_spawn') return ctx.depth < 2;
     return true;
   });
@@ -273,6 +315,23 @@ function optionalWake(args: Record<string, unknown>): SwarmWakeMode | undefined 
   throw new Error(`"wake" must be "each" or "all" (got ${JSON.stringify(value)}).`);
 }
 
+function parseMemberTarget(
+  args: Record<string, unknown>,
+  toolName: string,
+): SwarmMcpRetireInput {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) {
+    throw new Error(`${toolName} arguments must be an object.`);
+  }
+  for (const key of Object.keys(args)) {
+    if (key !== 'name') throw new Error(`Unexpected ${toolName} field "${key}".`);
+  }
+  const raw = args.name;
+  if (typeof raw !== 'string' || !raw.trim()) {
+    throw new Error('"name" must be a non-empty string.');
+  }
+  return { name: raw.trim() };
+}
+
 /** Shared HTTP and gateway dispatch. The transport must resolve ctx from the bearer token. */
 export async function callSwarmTool(
   backend: SwarmMcpBackend,
@@ -340,6 +399,10 @@ export async function callSwarmTool(
         ...(wake !== undefined ? { wake } : {}),
       });
     }
+    case 'swarm_retire':
+      return backend.retire(ctx, parseMemberTarget(args, 'swarm_retire'));
+    case 'swarm_restart':
+      return backend.restart(ctx, parseMemberTarget(args, 'swarm_restart'));
     default:
       throw new Error(`Unhandled tool "${name}".`);
   }

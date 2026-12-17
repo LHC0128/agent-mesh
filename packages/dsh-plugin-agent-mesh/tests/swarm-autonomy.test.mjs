@@ -344,7 +344,7 @@ test('supervised swarm_spawn only records a proposed ghost member: no session, w
     const call = logs.find((record) => record.type === 'swarm_call' && record.tool === 'swarm_spawn');
     assert.ok(call, 'the fake coordinator must have called swarm_spawn through its own MCP endpoint');
     assert.equal(call.isError, false, call.text);
-    assert.deepEqual(call.toolNames, ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn', 'swarm_update_goal']);
+    assert.deepEqual(call.toolNames, ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn', 'swarm_update_goal', 'swarm_retire', 'swarm_restart']);
     const toolResult = JSON.parse(call.text);
     assert.equal(toolResult.state, 'proposed');
     assert.equal(toolResult.proposed, true);
@@ -389,7 +389,7 @@ test('supervised swarm_spawn only records a proposed ghost member: no session, w
     const list = await mcpRpc(entry, 'tools/list');
     assert.deepEqual(
       list.body.result.tools.map((tool) => tool.name),
-      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn', 'swarm_update_goal'],
+      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn', 'swarm_update_goal', 'swarm_retire', 'swarm_restart'],
       'the coordinator can maintain the goal even in supervised mode',
     );
 
@@ -1051,7 +1051,7 @@ test('autonomy can switch mid-run, validates enums fail-closed and keeps autonom
     const list = await mcpRpc(entry, 'tools/list');
     assert.deepEqual(
       list.body.result.tools.map((tool) => tool.name),
-      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn', 'swarm_update_goal'],
+      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn', 'swarm_update_goal', 'swarm_retire', 'swarm_restart'],
     );
   } finally {
     await harness.dispose();

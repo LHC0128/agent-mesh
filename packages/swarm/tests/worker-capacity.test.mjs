@@ -183,4 +183,51 @@ describe('swarm active worker concurrency gate', () => {
     assert.equal(store.getMember('w2').state, 'proposed');
     assert.equal(store.readSwarmRecord().structureSeq, structureSeq, 'the rejected approval wrote no event');
   });
+
+  it('restartMember reopens only a retired worker and reclaims its slot', async () => {
+    const { store } = await makeStore(2);
+    await store.spawnMember(spawnInput('w1'));
+    await assert.rejects(
+      () => store.restartMember('w1'),
+      (error) =>
+        error instanceof SwarmError &&
+        error.code === 'STATE_CONFLICT' &&
+        /only a retired \(killed\) worker can be restarted/.test(error.message),
+    );
+    await assert.rejects(
+      () => store.restartMember(SWARM_COORDINATOR_NAME),
+      (error) =>
+        error instanceof SwarmError &&
+        error.code === 'INVALID_REQUEST' &&
+        /coordinator/.test(error.message),
+    );
+    await assert.rejects(
+      () => store.restartMember('ghost'),
+      (error) => error instanceof SwarmError && error.code === 'NOT_FOUND',
+    );
+
+    await store.killMember('w1');
+    assert.equal(store.getMember('w1').state, 'killed');
+    assert.equal(store.readActiveWorkerCount(), 0);
+    const reopened = await store.restartMember('w1');
+    assert.equal(reopened.state, 'spawning');
+    assert.equal(reopened.lastError, null);
+    assert.equal(store.readActiveWorkerCount(), 1, 'restart claims a slot again');
+    const event = store.readSwarmRecord().structureEvents?.at(-1);
+    assert.equal(event.kind, 'resumed');
+    assert.equal(event.memberName, 'w1');
+    assert.equal(event.detail, 'restarted');
+  });
+
+  it('rejects restartMember at the active-worker limit without mutating the member', async () => {
+    const { store } = await makeStore(1);
+    await store.spawnMember(spawnInput('w1'));
+    await store.killMember('w1');
+    await store.spawnMember(spawnInput('w2'));
+    const before = store.snapshot();
+    await assert.rejects(() => store.restartMember('w1'), isQuotaError(1, 1));
+    assert.equal(store.getMember('w1').state, 'killed');
+    assert.equal(store.readActiveWorkerCount(), 1);
+    assert.equal(store.readSwarmRecord().structureSeq, before.swarm.structureSeq);
+  });
 });

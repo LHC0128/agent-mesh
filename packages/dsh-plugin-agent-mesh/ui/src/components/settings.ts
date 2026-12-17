@@ -1031,6 +1031,7 @@ export function GlobalDefaultsSection() {
   const s = useMeshStore();
   const [draft, setDraft] = React.useState<AgentMeshSettings | null>(null);
   const [saveMsg, setSaveMsg] = React.useState('');
+  const [limitText, setLimitText] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     if (s.settings && !draft) setDraft(structuredClone(s.settings));
@@ -1129,6 +1130,35 @@ export function GlobalDefaultsSection() {
         }, h('option', { value: 'economy' }, tr('settings.prewarmEconomyOption')),
         h('option', { value: 'balanced' }, tr('settings.prewarmBalancedOption')),
         h('option', { value: 'responsive' }, tr('settings.prewarmResponsiveOption'))),
+      ),
+      h(
+        'div',
+        { className: 'am-row' },
+        h(
+          'div',
+          { className: 'am-row-text' },
+          h('div', { className: 'am-row-title' }, tr('settings.maxActiveWorkers')),
+          h('div', { className: 'am-row-hint', style: { whiteSpace: 'normal' } },
+            tr('settings.maxActiveWorkersDesc')),
+        ),
+        h('input', {
+          className: 'am-input',
+          style: { width: '88px' },
+          type: 'number',
+          min: 1,
+          step: 1,
+          'aria-label': tr('settings.maxActiveWorkers'),
+          value: limitText ?? String(settings.maxActiveWorkers),
+          onChange: (e) => {
+            const raw = e.target.value;
+            setLimitText(raw);
+            const parsed = Number(raw);
+            if (Number.isSafeInteger(parsed) && parsed >= 1) {
+              setDraft({ ...settings, maxActiveWorkers: parsed });
+            }
+          },
+          onBlur: () => setLimitText(null),
+        }),
       ),
       h(
         'div',

@@ -142,6 +142,8 @@ export const settings: DictShape<typeof zh> = {
   defaultWorkspaceModeDesc: 'A single task can run in the current directory; isolated worktrees are recommended for parallel work',
   chatPrewarm: 'Chat prewarm',
   chatPrewarmDesc: 'Opens sessions ahead of time for current-directory mode only; no prompt is sent. After saving, idle processes are recycled to the limit; sessions in use are not closed. See the hit rate under "Active sessions".',
+  maxActiveWorkers: 'Worker limit',
+  maxActiveWorkersDesc: 'Active workers a newly started swarm may run at once; once full, the coordinator must retire a worker before dispatching more',
   prewarmEconomyOption: 'Save resources · no prewarm',
   prewarmBalancedOption: 'Balanced · up to 2',
   prewarmResponsiveOption: 'Responsiveness first · up to 4',

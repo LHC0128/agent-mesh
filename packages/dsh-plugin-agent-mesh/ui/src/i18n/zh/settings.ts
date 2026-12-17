@@ -140,6 +140,8 @@ export const settings = {
   defaultWorkspaceModeDesc: '单任务可直接在当前目录执行，并行开发推荐独立工作树',
   chatPrewarm: '对话预热',
   chatPrewarmDesc: '仅为当前目录模式提前建会话，不发送提问。保存后按额度回收空闲进程，不关闭已用会话。在「活跃会话」查看命中率。',
+  maxActiveWorkers: 'Worker 数量上限',
+  maxActiveWorkersDesc: '新启动的协同最多可同时活跃的 Worker 数；达到上限后协调者需先回收 Worker 才能继续派发',
   prewarmEconomyOption: '节省资源 · 不预热',
   prewarmBalancedOption: '均衡 · 最多 2 个',
   prewarmResponsiveOption: '响应优先 · 最多 4 个',

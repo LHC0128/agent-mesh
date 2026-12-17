@@ -46,11 +46,22 @@ export function permitsSwarmCall(
     return member.role === 'coordinator' || (args.reviewer === undefined && args.kind !== 'directive' &&
       args.kind !== 'brief' && (!Array.isArray(args.mentions) || !args.mentions.includes('all')));
   }
+  if (name === 'swarm_retire' || name === 'swarm_restart') {
+    return member.role === 'coordinator' && member.depth === 0 &&
+      swarm.permissionCeiling === 'read_only' && permitsMemberControl(args);
+  }
   return name === 'swarm_spawn' && member.role === 'coordinator' && member.depth === 0 &&
     swarm.permissionCeiling === 'read_only' && args.permission === 'read_only' &&
     args.adapter_id === 'qoder' && swarm.allowedAdapters.includes(args.adapter_id) &&
     (args.workspace_mode === undefined || args.workspace_mode === 'inherit') &&
     !args.model && !args.reasoning_effort;
+}
+
+/** Read-only Qoder coordinator lifecycle control: strict `{ name }` only, never extra fields. */
+function permitsMemberControl(args: Record<string, unknown>): boolean {
+  const keys = Object.keys(args);
+  return keys.length === 1 && keys[0] === 'name' &&
+    typeof args.name === 'string' && args.name.trim().length > 0;
 }
 
 export function permitsQoderRequest(host: SwarmHost, id: string, request: RequestPermissionRequest): boolean {

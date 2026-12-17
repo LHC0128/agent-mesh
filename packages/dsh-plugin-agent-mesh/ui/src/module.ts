@@ -15,7 +15,7 @@ import { HandoffCard, formatHandoffReceipt, handoffQuoteSummary } from './compon
 import { carryRowsAcrossSwitch, returnToNativeInPlace, switchAgentInPlace, takeOverNativeInPlace } from './agent-switch.js';
 import { composerCommands } from './components/composer-submit.js';
 import { getCaretTriggerInfo, matchDollarTrigger, matchMentionTrigger, parseMentionedMembers, resolveSwarmSlots, sortMembersTree } from './components/editor.js';
-import { ActiveSessionsSection, AgentProfileCard, AgentRoster, SkillSyncSection } from './components/settings.js';
+import { ActiveSessionsSection, AgentProfileCard, AgentRoster, GlobalDefaultsSection, SkillSyncSection } from './components/settings.js';
 import { StartupActivity } from './components/startup-activity.js';
 import { AdapterQuotaDetails, AdapterQuotaSummary } from './components/quota.js';
 import {
@@ -238,6 +238,7 @@ function buildTestables(): Record<string, unknown> {
     openRightPane,
     searchProjectFiles,
     ActiveSessionsSection,
+    GlobalDefaultsSection,
     StartupActivity,
     ToastStack,
     ConnectionIndicator,

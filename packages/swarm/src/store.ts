@@ -766,6 +766,11 @@ export class SwarmStore {
     return this.memberOps.resumeMember(name);
   }
 
+  /** Reopens a retired (`killed`) worker slot for a new session attempt; the host binds the session. */
+  async restartMember(name: string): Promise<SwarmMemberRecord> {
+    return this.memberOps.restartMember(name);
+  }
+
   async killMember(name: string): Promise<{
     member: SwarmMemberRecord;
     killed: SwarmMemberRecord[];

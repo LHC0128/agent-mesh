@@ -620,6 +620,8 @@
     defaultWorkspaceModeDesc: "A single task can run in the current directory; isolated worktrees are recommended for parallel work",
     chatPrewarm: "Chat prewarm",
     chatPrewarmDesc: 'Opens sessions ahead of time for current-directory mode only; no prompt is sent. After saving, idle processes are recycled to the limit; sessions in use are not closed. See the hit rate under "Active sessions".',
+    maxActiveWorkers: "Worker limit",
+    maxActiveWorkersDesc: "Active workers a newly started swarm may run at once; once full, the coordinator must retire a worker before dispatching more",
     prewarmEconomyOption: "Save resources · no prewarm",
     prewarmBalancedOption: "Balanced · up to 2",
     prewarmResponsiveOption: "Responsiveness first · up to 4",
@@ -1751,6 +1753,8 @@
     defaultWorkspaceModeDesc: "单任务可直接在当前目录执行，并行开发推荐独立工作树",
     chatPrewarm: "对话预热",
     chatPrewarmDesc: "仅为当前目录模式提前建会话，不发送提问。保存后按额度回收空闲进程，不关闭已用会话。在「活跃会话」查看命中率。",
+    maxActiveWorkers: "Worker 数量上限",
+    maxActiveWorkersDesc: "新启动的协同最多可同时活跃的 Worker 数；达到上限后协调者需先回收 Worker 才能继续派发",
     prewarmEconomyOption: "节省资源 · 不预热",
     prewarmBalancedOption: "均衡 · 最多 2 个",
     prewarmResponsiveOption: "响应优先 · 最多 4 个",
@@ -20159,6 +20163,7 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
     const s = useMeshStore();
     const [draft, setDraft] = React.useState(null);
     const [saveMsg, setSaveMsg] = React.useState("");
+    const [limitText, setLimitText] = React.useState(null);
     React.useEffect(() => {
       if (s.settings && !draft) setDraft(structuredClone(s.settings));
     }, [s.settings]);
@@ -20264,6 +20269,38 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
             h("option", { value: "balanced" }, tr("settings.prewarmBalancedOption")),
             h("option", { value: "responsive" }, tr("settings.prewarmResponsiveOption"))
           )
+        ),
+        h(
+          "div",
+          { className: "am-row" },
+          h(
+            "div",
+            { className: "am-row-text" },
+            h("div", { className: "am-row-title" }, tr("settings.maxActiveWorkers")),
+            h(
+              "div",
+              { className: "am-row-hint", style: { whiteSpace: "normal" } },
+              tr("settings.maxActiveWorkersDesc")
+            )
+          ),
+          h("input", {
+            className: "am-input",
+            style: { width: "88px" },
+            type: "number",
+            min: 1,
+            step: 1,
+            "aria-label": tr("settings.maxActiveWorkers"),
+            value: limitText ?? String(settings3.maxActiveWorkers),
+            onChange: /* @__PURE__ */ __name((e) => {
+              const raw = e.target.value;
+              setLimitText(raw);
+              const parsed = Number(raw);
+              if (Number.isSafeInteger(parsed) && parsed >= 1) {
+                setDraft({ ...settings3, maxActiveWorkers: parsed });
+              }
+            }, "onChange"),
+            onBlur: /* @__PURE__ */ __name(() => setLimitText(null), "onBlur")
+          })
         ),
         h(
           "div",
@@ -22165,6 +22202,7 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
       openRightPane,
       searchProjectFiles,
       ActiveSessionsSection,
+      GlobalDefaultsSection,
       StartupActivity,
       ToastStack,
       ConnectionIndicator,

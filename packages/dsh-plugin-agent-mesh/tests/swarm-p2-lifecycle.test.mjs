@@ -450,6 +450,32 @@ test('web panel exposes member rollover and retire endpoints with proper HTTP st
     const retireBody = await okRetire.json();
     assert.deepEqual(retireBody.retired, ['w1']);
 
+    const badCoordRestart = await fetch(
+      `${baseUrl}/agent-mesh/api/swarms/${swarmId}/members/coordinator/restart`,
+      { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' },
+    );
+    assert.equal(badCoordRestart.status, 400);
+    const missingRestart = await fetch(
+      `${baseUrl}/agent-mesh/api/swarms/${swarmId}/members/ghost/restart`,
+      { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' },
+    );
+    assert.equal(missingRestart.status, 404);
+    const okRestart = await fetch(
+      `${baseUrl}/agent-mesh/api/swarms/${swarmId}/members/w1/restart`,
+      { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' },
+    );
+    assert.equal(okRestart.status, 200);
+    const restartBody = await okRestart.json();
+    assert.equal(restartBody.member.name, 'w1');
+    assert.equal(restartBody.member.state, 'waiting');
+    assert.ok(restartBody.sessionId);
+    assert.notEqual(restartBody.sessionId, rolloverBody.sessionId);
+    const conflictRestart = await fetch(
+      `${baseUrl}/agent-mesh/api/swarms/${swarmId}/members/w1/restart`,
+      { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' },
+    );
+    assert.equal(conflictRestart.status, 409);
+
     // Direct host member spawn via POST /api/swarms/:id/members
     const hostSpawnRes = await fetch(`${baseUrl}/agent-mesh/api/swarms/${swarmId}/members`, {
       method: 'POST',

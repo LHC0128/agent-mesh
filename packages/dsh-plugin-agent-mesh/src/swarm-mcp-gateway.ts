@@ -90,7 +90,9 @@ export function visibleTools(view: SwarmToolView, ctx?: SwarmMcpMemberContext) {
   if (view === 'none') return [];
   if (!view) return tools;
   return tools.filter(({ name }) => name === 'swarm_status' || name === 'swarm_post' ||
-    name === 'swarm_read_board' || (name === 'swarm_spawn' && view === 'readonly-coordinator'));
+    name === 'swarm_read_board' ||
+    ((name === 'swarm_spawn' || name === 'swarm_retire' || name === 'swarm_restart') &&
+      view === 'readonly-coordinator'));
 }
 
 function dispatchIdle(message: SwarmMcpJsonRpcMessage, view?: SwarmToolView): Record<string, unknown> {

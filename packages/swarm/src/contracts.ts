@@ -22,7 +22,7 @@ export const SWARM_MAX_BODY_CHARS = 16_000;
 export const SWARM_MAX_CHARTER_CHARS = 4_000;
 export const SWARM_SCOPE_SUMMARY_MAX_CHARS = 120;
 export const SWARM_MAX_MENTIONS = 32;
-export const SWARM_DEFAULT_MAX_ACTIVE_WORKERS = 6;
+export const SWARM_DEFAULT_MAX_ACTIVE_WORKERS = 10;
 export const SWARM_DELTA_MAX_POSTS = 20;
 export const SWARM_DELTA_MAX_CHARS = 16_000;
 export const SWARM_DELTA_KEEP_RECENT_POSTS = 5;
@@ -695,8 +695,8 @@ export function normalizeAutonomyMode(value: unknown): SwarmAutonomyMode {
 
 /**
  * Concurrency ceiling gate: an explicit value must be a positive integer, while an absent one
- * (state files written before the hard guardrail, or a caller that omits it) keeps the historical
- * default instead of turning the cap off.
+ * (state files written before the hard guardrail, or a caller that omits it) keeps the default
+ * ceiling instead of turning the cap off.
  */
 export function normalizeMaxActiveWorkers(value: unknown): number {
   if (value === undefined) return SWARM_DEFAULT_MAX_ACTIVE_WORKERS;

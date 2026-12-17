@@ -471,6 +471,7 @@ export interface AmSettingsPayload {
   defaultWorkspaceMode?: AmWorkspaceMode;
   defaultCwd?: string;
   defaultEnableCollabBoard?: boolean;
+  maxActiveWorkers?: number;
   adapters?: Record<string, AgentMeshAdapterOverride | AmAdapterOverridePatch>;
 }
 

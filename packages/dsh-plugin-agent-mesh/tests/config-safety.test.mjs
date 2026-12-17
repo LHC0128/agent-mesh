@@ -42,6 +42,43 @@ test('a corrupt bindings file is quarantined and treated as empty', async () => 
   }
 });
 
+test('worker ceiling setting defaults to 10 and only accepts positive integers', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'am-worker-limit-'));
+  try {
+    const configFile = path.join(dir, 'config.json');
+    assert.equal(loadSettingsSync(configFile).maxActiveWorkers, 10, 'a first run gets the default 10');
+
+    await fs.writeFile(configFile, JSON.stringify({ maxActiveWorkers: 16 }), 'utf8');
+    assert.equal(loadSettingsSync(configFile).maxActiveWorkers, 16);
+
+    for (const invalid of [0, -3, 2.5, '12', null, true]) {
+      await fs.writeFile(configFile, JSON.stringify({ maxActiveWorkers: invalid }), 'utf8');
+      assert.equal(
+        loadSettingsSync(configFile).maxActiveWorkers,
+        10,
+        `invalid persisted value ${JSON.stringify(invalid)} falls back to the default`,
+      );
+    }
+
+    const service = new AgentMeshService({ configFile: path.join(dir, 'service.json') });
+    try {
+      assert.equal(service.getSettings().maxActiveWorkers, 10);
+      await service.updateSettings({ maxActiveWorkers: 4 });
+      assert.equal(service.getSettings().maxActiveWorkers, 4);
+      await service.updateSettings({ maxActiveWorkers: 0 });
+      assert.equal(
+        service.getSettings().maxActiveWorkers,
+        4,
+        'an invalid patch keeps the saved ceiling instead of dropping to zero',
+      );
+    } finally {
+      await service.dispose();
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('project file listing supplied by tools/HTTP is confined to allowed roots', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'am-project-confinement-'));
   const service = new AgentMeshService({ configFile: path.join(dir, 'config.json') });

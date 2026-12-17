@@ -17,6 +17,7 @@ import type {
   AdapterQuotaStatus,
   AdapterQuotaSupport,
 } from '@agent-mesh/adapters';
+import { SWARM_DEFAULT_MAX_ACTIVE_WORKERS } from '@agent-mesh/swarm';
 import { isAcpPermissionPolicy } from './permissions.js';
 import { parseContextLimit } from './context-limit.js';
 
@@ -44,6 +45,8 @@ export interface AgentMeshSettings {
   defaultPermissionPolicy: AcpPermissionPolicy;
   defaultWorkspaceMode: 'worktree' | 'inherit';
   defaultCwd: string;
+  /** Active-worker ceiling for newly started swarms; the coordinator allocates workers within it. */
+  maxActiveWorkers: number;
   adapters: Record<string, AdapterOverrideConfig>;
 }
 
@@ -92,6 +95,7 @@ export function createDefaultSettings(): AgentMeshSettings {
     defaultPermissionPolicy: 'ask_user',
     defaultWorkspaceMode: 'inherit',
     defaultCwd: '',
+    maxActiveWorkers: SWARM_DEFAULT_MAX_ACTIVE_WORKERS,
     adapters: {},
   };
 }
@@ -202,6 +206,12 @@ export function normalizeSettings(
       typeof obj.defaultCwd === 'string'
         ? obj.defaultCwd.trim()
         : fallback.defaultCwd ?? base.defaultCwd,
+    maxActiveWorkers:
+      typeof obj.maxActiveWorkers === 'number' &&
+      Number.isSafeInteger(obj.maxActiveWorkers) &&
+      obj.maxActiveWorkers >= 1
+        ? obj.maxActiveWorkers
+        : fallback.maxActiveWorkers ?? base.maxActiveWorkers,
     adapters,
   };
 }

@@ -36,7 +36,7 @@ import type { WorktreeGateReport } from './worktree-gate.js';
 /** Shared state/event/request contracts and tuning constants of the swarm layer. */
 
 export const SWARM_MCP_SERVER_NAME = 'agent-mesh-swarm';
-export const SWARM_TOOL_TITLE_RE = /\bswarm_(status|post|read_board|spawn|update_goal)\b/i;
+export const SWARM_TOOL_TITLE_RE = /\bswarm_(status|post|read_board|spawn|update_goal|retire|restart)\b/i;
 /** Host-native wait tools (e.g. DSH `wait_agent`) that cannot see Agent Mesh board wakes. */
 export const HOST_WAIT_TOOL_RE = /\bwait(?:[_ ]+for)?[_ ]+agents?\b/i;
 /**
@@ -310,6 +310,8 @@ export interface SwarmColdMemberResumeResult {
   sessionId: string;
   worktreePath: string | null;
   branch: string | null;
+  /** Retired-worker restart only: true when the previous agent-side session was reattached. */
+  reattached?: boolean;
 }
 
 /**

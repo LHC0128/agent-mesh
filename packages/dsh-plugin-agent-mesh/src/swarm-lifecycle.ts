@@ -149,7 +149,7 @@ export async function start(
         allowedAdapters,
         autonomyMode:
           input.autonomyMode === undefined ? 'autonomous' : assertAutonomyMode(input.autonomyMode),
-        ...(input.maxActiveWorkers ? { maxActiveWorkers: input.maxActiveWorkers } : {}),
+        maxActiveWorkers: input.maxActiveWorkers ?? settings.maxActiveWorkers,
         ...(input.loopPolicy ? { loopPolicy: input.loopPolicy } : {}),
       },
     );

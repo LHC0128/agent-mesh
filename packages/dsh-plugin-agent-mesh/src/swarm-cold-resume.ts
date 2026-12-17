@@ -308,7 +308,7 @@ async function releaseFailedResume(
   rt: SwarmRuntime,
   memberName: string,
   view: MeshSessionView | null,
-  token: string,
+  token: string | null,
   error: unknown,
 ): Promise<void> {
   const message = errorMessage(error);
@@ -316,7 +316,7 @@ async function releaseFailedResume(
     rt.id,
     `Resume of member "${memberName}" failed; it stays parked and no session stays bound: ${message}`,
   );
-  host.tokens.unbindMember(token);
+  if (token) host.tokens.unbindMember(token);
   const bound = rt.members.unbindSession(memberName);
   const sessionId = view?.session.id ?? bound ?? null;
   if (memberName === SWARM_COORDINATOR_NAME) rt.coordinatorSessionId = '';
@@ -387,6 +387,131 @@ async function publishPendingBrief(
 }
 
 /**
+ * Refuses to start a session when the member's recorded worktree is missing or unusable. Shared
+ * by cold resume and retired-worker restart so neither can silently fall back to the project root.
+ */
+export async function assertMemberWorktreeUsable(
+  host: SwarmHost,
+  rt: SwarmRuntime,
+  memberName: string,
+  member: SwarmMemberRecord,
+  action: 'start' | 'restart',
+  checkOwnership?: () => void,
+): Promise<void> {
+  const health = await inspectWorktreeHealth(member, rt.projectRoot);
+  checkOwnership?.();
+  if (health) {
+    rt.members.ensure(memberName).worktreeHealth = health;
+    if (health.state !== 'ok') {
+      host.emitWarning(rt.id, worktreeWarning(memberName, health));
+      throw new SwarmError(
+        'STATE_CONFLICT',
+        `Refusing to ${action} "${memberName}": ${health.message ?? 'its worktree is not usable'}. ` +
+          'Repair the worktree; a missing one is never silently replaced by the project root.',
+      );
+    }
+  }
+  if (member.workspaceMode === 'worktree' && !existingWorktree(rt, member)) {
+    throw new SwarmError(
+      'STATE_CONFLICT',
+      `Refusing to ${action} "${memberName}": its worktree is not usable, and a replacement is never created automatically.`,
+    );
+  }
+}
+
+export interface ExistingMemberSessionOptions {
+  /** Extra metadata merged into the managed session record (e.g. `coldResume` or `restart`). */
+  metadata: Record<string, unknown>;
+  /** Throws when the attempt lost ownership (member retired, swarm closing). */
+  checkOwnership: () => void;
+  /** Warning emitted when the member has no recorded agent session to reattach. */
+  missingSessionWarning: string;
+  /** Builds the warning emitted when the native reattach fails and a fresh session starts. */
+  failedReattachWarning: (detail: string) => string;
+}
+
+/**
+ * Creates the replacement ACP session of an existing member: reuses its recorded worktree,
+ * issues a fresh swarm MCP token and prefers a native reattach of the previous agent session.
+ * Shared by explicit cold resume and retired-worker restart; the caller binds the returned
+ * session through `bindMemberSession`. A failed spawn cleans its own token/session and rethrows.
+ */
+export async function startExistingMemberSession(
+  host: SwarmHost,
+  rt: SwarmRuntime,
+  member: SwarmMemberRecord,
+  options: ExistingMemberSessionOptions,
+): Promise<{ view: MeshSessionView; token: string; reattached: boolean }> {
+  options.checkOwnership();
+  let baseUrl: string;
+  try {
+    baseUrl = await host.ensureGateway();
+  } catch (error) {
+    throw new SwarmError(
+      'STATE_CONFLICT',
+      `Cannot start "${member.name}": the swarm MCP gateway is unavailable: ${errorMessage(error)}`,
+    );
+  }
+  options.checkOwnership();
+  const token = host.tokens.issue({ swarmId: rt.id, memberName: member.name });
+  let view: MeshSessionView | null = null;
+  let reattached = false;
+  const worktree = existingWorktree(rt, member);
+  const started = performance.now();
+  try {
+    const spawn = (resumeSessionId: string | null) => host.service.spawnSession({
+      signal: rt.coldAbort?.signal,
+      adapterId: member.adapterId,
+      cwd: rt.projectRoot,
+      workspaceMode: member.workspaceMode,
+      ...(worktree ? { worktree } : {}),
+      label: `swarm-${member.name}`,
+      permissionPolicy: toAcpPermission(member.permission),
+      mcpServers: [createSwarmMcpServerEntry({ baseUrl, token, adapterId: member.adapterId })],
+      ...(resumeSessionId ? { resumeSessionId, resumeStrategy: 'resume-or-load' as const } : {}),
+      metadata: {
+        swarmId: rt.id,
+        memberName: member.name,
+        ...options.metadata,
+        ...(resumeSessionId ? { reattachedFrom: resumeSessionId } : {}),
+      },
+      // Model / reasoning effort are applied by the swarm itself, exactly like a rollover.
+      applySessionPreferences: false,
+    });
+    // Native reattach first: the agent's own persisted context survives the interruption, so
+    // the member keeps its version. Only when that is impossible does it start over in an
+    // empty context, on a new version, and it says so.
+    const native = nativeSessionToReattach(member);
+    if (native) {
+      try {
+        view = await spawn(native);
+        reattached = true;
+      } catch (error) {
+        options.checkOwnership();
+        if (rt.coldAbort?.signal.aborted) throw error;
+        host.emitWarning(rt.id, options.failedReattachWarning(errorMessage(error)));
+      }
+    } else {
+      host.emitWarning(rt.id, options.missingSessionWarning);
+    }
+    view ??= await spawn(null);
+    options.checkOwnership();
+    rt.metrics.recordStartup(member, performance.now() - started);
+    return { view, token, reattached };
+  } catch (error) {
+    host.tokens.unbindMember(token);
+    if (view) {
+      await host.service
+        .closeSession(view.session.id)
+        .catch((cleanupError) =>
+          host.service.reportCleanupFailure('close-failed-start-session', cleanupError),
+        );
+    }
+    throw error;
+  }
+}
+
+/**
  * Starts the ACP session of ONE cold-resumed member, reusing its existing worktree (never creating
  * a new one) and binding the swarm MCP token. Refuses rather than falling back to the project root
  * when the worktree is missing/invalid. Only an explicit operator action reaches this function.
@@ -431,95 +556,29 @@ async function resumeColdMember(
       throw new SwarmError('STATE_CONFLICT', `Resume of ${memberName} was cancelled.`);
     }
   };
-  const health = await inspectWorktreeHealth(member, rt.projectRoot);
-  checkOwnership();
-  if (health) {
-    rt.members.ensure(memberName).worktreeHealth = health;
-    if (health.state !== 'ok') {
-      host.emitWarning(rt.id, worktreeWarning(memberName, health));
-      throw new SwarmError(
-        'STATE_CONFLICT',
-        `Refusing to start "${memberName}": ${health.message ?? 'its worktree is not usable'}. ` +
-          'Repair the worktree; a missing one is never silently replaced by the project root.',
-      );
-    }
-  }
-
-  const worktree = existingWorktree(rt, member);
-  if (member.workspaceMode === 'worktree' && !worktree) {
-    // Never let spawnSession create a fresh worktree here: the recovered member owns this one.
-    throw new SwarmError(
-      'STATE_CONFLICT',
-      `Refusing to start "${memberName}": its worktree is not usable, and a replacement is never created automatically.`,
-    );
-  }
+  await assertMemberWorktreeUsable(host, rt, memberName, member, 'start', checkOwnership);
   // A proposal's brief must reach the board before the session starts, so the first turn
   // carries the assignment through the normal delta path.
   await publishPendingBrief(host, rt, member);
   checkOwnership();
-  let baseUrl: string;
-  try {
-    baseUrl = await host.ensureGateway();
-  } catch (error) {
-    throw new SwarmError(
-      'STATE_CONFLICT',
-      `Cannot resume "${memberName}": the swarm MCP gateway is unavailable: ${errorMessage(error)}`,
-    );
-  }
-  checkOwnership();
-  const token = host.tokens.issue({ swarmId: rt.id, memberName });
   let view: MeshSessionView | null = null;
+  let token: string | null = null;
   try {
-    const started = performance.now();
-    const spawn = (resumeSessionId: string | null) => host.service.spawnSession({
-      signal: rt.coldAbort?.signal,
-      adapterId: member.adapterId,
-      cwd: rt.projectRoot,
-      workspaceMode: member.workspaceMode,
-      ...(worktree ? { worktree } : {}),
-      label: `swarm-${member.name}`,
-      permissionPolicy: toAcpPermission(member.permission),
-      mcpServers: [createSwarmMcpServerEntry({ baseUrl, token, adapterId: member.adapterId })],
-      ...(resumeSessionId ? { resumeSessionId, resumeStrategy: 'resume-or-load' as const } : {}),
-      metadata: {
-        swarmId: rt.id,
-        memberName: member.name,
-        coldResume: true,
-        ...(resumeSessionId ? { reattachedFrom: resumeSessionId } : {}),
-      },
-      // Model / reasoning effort are applied by the swarm itself, exactly like a rollover.
-      applySessionPreferences: false,
-    });
-    // Native reattach first: the agent's own persisted context survives the hibernation, so the
-    // member keeps its version (vN stays vN). Only when that is impossible does it start over in
-    // an empty context, on a new version, and it says so.
-    const native = nativeSessionToReattach(member);
-    let reattached = false;
-    if (native) {
-      try {
-        view = await spawn(native);
-        reattached = true;
-      } catch (error) {
-        checkOwnership();
-        if (rt.coldAbort?.signal.aborted) throw error;
-        host.emitWarning(
-          rt.id,
-          `Could not reattach the previous session of "${memberName}"; it continues in a new, empty context: ${errorMessage(error)}`,
-        );
-      }
-    } else {
-      host.emitWarning(
-        rt.id,
+    const started = await startExistingMemberSession(host, rt, member, {
+      metadata: { coldResume: true },
+      checkOwnership,
+      missingSessionWarning:
         `No agent session of "${memberName}" was recorded to reattach; it continues in a new, empty context.`,
-      );
-    }
-    view ??= await spawn(null);
+      failedReattachWarning: (detail) =>
+        `Could not reattach the previous session of "${memberName}"; it continues in a new, empty context: ${detail}`,
+    });
+    view = started.view;
+    token = started.token;
     checkOwnership();
-    rt.metrics.recordStartup(member, performance.now() - started);
     const bound = await bindMemberSession(host, rt, member.name, {
       view,
       token,
-      ...(reattached ? { continueVersion: true } : { reason: 'cold_restart' }),
+      ...(started.reattached ? { continueVersion: true } : { reason: 'cold_restart' }),
     });
     checkOwnership();
     if (member.name === SWARM_COORDINATOR_NAME) {
