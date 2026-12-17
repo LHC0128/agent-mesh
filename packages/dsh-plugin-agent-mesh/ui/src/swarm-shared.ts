@@ -6,6 +6,12 @@ export const SWARM_COORDINATOR = 'coordinator';
 
 export const AUTONOMY_STORAGE_KEY = 'agent-mesh:swarm-autonomy-mode';
 
+/** Mirrors SWARM_DEFAULT_PAIR_HARD_CAP / SWARM_PAIR_HOP_WINDOW_MS of @agent-mesh/swarm. */
+export const PAIR_CAP_DEFAULT = 20;
+export const PAIR_CAP_WINDOW_HOURS = 2;
+/** `loopPolicy.pairHardCap` value meaning "no pair cap". */
+export const PAIR_CAP_UNLIMITED = 0;
+
 /** Depth label used by every member row and the activity header. */
 export function depthLabel(depth: number): string {
   return depth === 0 ? tr('swarm.roleCoordinator') : depth === 1 ? tr('swarm.roleMember') : tr('swarm.roleSubAgent');

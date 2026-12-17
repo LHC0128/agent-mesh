@@ -3,7 +3,7 @@
  * Moved verbatim from the former single-file panel client; behaviour is unchanged.
  */
 import type { AmNode, AmSwarmPermission } from './ui-types.js';
-import type { AmCapOption, AmCaps, AmConfigOptionEntry, AmEffortCaps, AmModeCaps, AmModelCaps } from './ui-models.js';
+import type { AmCapOption, AmCaps, AmConfigOptionEntry, AmEffortCaps, AmExtraConfigOption, AmModeCaps, AmModelCaps } from './ui-models.js';
 import { h } from './runtime.js';
 import type { AcpPermissionPolicy, AdapterDetailView, ManagedAcpSession } from './contracts.js';
 import { tr } from './i18n/index.js';
@@ -164,10 +164,9 @@ export function extractCaps(
   }
 
   let efforts: AmEffortCaps | null = null;
-  const effortCfg = configOptionsOf(caps).find(
-    (o) => o.category === 'thought_level' || /reason|thought|effort/i.test(String(o.id || '')),
-  );
-  const effortCfgOptions = effortCfg ? flattenConfigOptions(effortCfg.options) : [];
+  const effortCfg = configOptionsOf(caps).find(isEffortOption);
+  // Agents list levels in any order (one reports xhigh, high, low, max, medium); show them by strength.
+  const effortCfgOptions = effortCfg ? sortEfforts(flattenConfigOptions(effortCfg.options)) : [];
   if (effortCfg && effortCfgOptions.length > 0) {
     efforts = {
       configId: effortCfg.id,
@@ -189,5 +188,62 @@ export function extractCaps(
     };
   }
 
-  return { models, efforts, modes };
+  const approvalCfg = configOptionsOf(caps).find((o) => o.category === '_permission');
+  const approvalOptions = approvalCfg ? flattenConfigOptions(approvalCfg.options) : [];
+  const approval: AmEffortCaps | null = approvalCfg && approvalOptions.length
+    ? { configId: approvalCfg.id, label: String(approvalCfg.name || approvalCfg.id || ''), currentId: String(approvalCfg.currentValue || ''), options: approvalOptions }
+    : null;
+
+  return { models, efforts, modes, approval, extras: extraConfigOptions(configOptionsOf(caps)) };
+}
+
+
+const isEffortOption = (o: AmConfigOptionEntry): boolean =>
+  o.category === 'thought_level' || /reason|thought|effort/i.test(String(o.id || ''));
+
+/** Categories with a dedicated control; every other select option is an "extra" (context window, speed...). */
+const DEDICATED_CATEGORIES = new Set(['model', 'thought_level', 'mode', '_permission']);
+
+function extraConfigOptions(entries: AmConfigOptionEntry[]): AmExtraConfigOption[] {
+  const extras: AmExtraConfigOption[] = [];
+  for (const entry of entries) {
+    if (DEDICATED_CATEGORIES.has(String(entry.category || '')) || entry.id === 'model' || isEffortOption(entry)) continue;
+    if (entry.type !== undefined && entry.type !== 'select') continue;
+    const options = flattenConfigOptions(entry.options);
+    if (!entry.id || options.length < 2) continue;
+    extras.push({
+      id: String(entry.id),
+      ...(entry.category ? { category: String(entry.category) } : {}),
+      label: entry.name || String(entry.id),
+      ...(entry.description ? { description: entry.description } : {}),
+      currentId: String(entry.currentValue ?? ''),
+      options,
+    });
+  }
+  return extras;
+}
+
+/** Weakest to strongest; `default` (the agent decides) first, unknown levels keep their order at the end. */
+const EFFORT_ORDER = ['default', 'off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+
+export function sortEfforts(options: AmCapOption[]): AmCapOption[] {
+  const rank = (id: string) => {
+    const at = EFFORT_ORDER.indexOf(id.toLowerCase());
+    return at < 0 ? EFFORT_ORDER.length : at;
+  };
+  return options.map((option, index) => ({ option, index }))
+    .sort((a, b) => rank(a.option.id) - rank(b.option.id) || a.index - b.index)
+    .map(({ option }) => option);
+}
+
+/**
+ * The model list a picker shows: the adapter's chosen subset (settings), never hiding the ids in
+ * `keep` (the live or default model). An empty or stale subset shows every model.
+ */
+export function pickableCaps(caps: AmCaps, visibleModelIds: readonly string[] | undefined, keep: Array<string | undefined>): AmCaps {
+  if (!caps.models || !visibleModelIds?.length) return caps;
+  const shown = new Set([...visibleModelIds, ...keep.filter((id): id is string => Boolean(id))]);
+  const options = caps.models.options.filter((option) => shown.has(option.id));
+  if (!options.some((option) => visibleModelIds.includes(option.id))) return caps;
+  return { ...caps, models: { ...caps.models, options } };
 }

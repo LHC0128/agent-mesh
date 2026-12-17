@@ -7,6 +7,7 @@ import {
   permissionRank,
   type SwarmBoardMessage,
   type SwarmGoalUpdate,
+  type SwarmLoopPolicyPatch,
   type SwarmMemberRecord,
   type SwarmPermission,
   type SwarmProposalUpdateInput,
@@ -72,6 +73,11 @@ import {
   type SwarmBlockersForSessionOptions,
 } from './swarm-inbox-resolve.js';
 import { afterPost, emitBudgetIfChanged, emitMember, saveSwarmMessage } from './swarm-turns.js';
+import {
+  releaseSwarmEdge,
+  updateSwarmLoopPolicy,
+  type SwarmEdgesResult,
+} from './swarm-loop-edges.js';
 import { NotFoundError } from './mesh-errors.js';
 import { errorMessage, resolveSwarmDir } from './swarm-util.js';
 import {
@@ -839,6 +845,16 @@ export class SwarmService implements SessionMcpProvider {
     memberName: string,
   ): Promise<SwarmDiscardProposalsResult> {
     return discardProposal(this.host, swarmId, memberName);
+  }
+
+  /** Operator release of one paused loop edge (pair breaker). */
+  async releaseEdge(swarmId: string, pairKey: string): Promise<SwarmEdgesResult> {
+    return releaseSwarmEdge(this.host, swarmId, pairKey);
+  }
+
+  /** Runtime loop-policy change; edges the new pair cap no longer trips reopen in the same write. */
+  async updateLoopPolicy(swarmId: string, patch: SwarmLoopPolicyPatch): Promise<SwarmEdgesResult> {
+    return updateSwarmLoopPolicy(this.host, swarmId, patch);
   }
 
   async refill(swarmId: string, extra: number = SWARM_BUDGET_REFILL_DEFAULT): Promise<SwarmSnapshot> {

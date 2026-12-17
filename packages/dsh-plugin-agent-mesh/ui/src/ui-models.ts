@@ -22,6 +22,9 @@ export interface AgentMeshAdapterOverride {
   defaultModeId?: string;
   permissionPolicy?: AcpPermissionPolicy;
   workspaceMode?: AmWorkspaceMode;
+  visibleModelIds?: string[];
+  defaultConfigOptions?: Record<string, string>;
+  defaultContextLimit?: number;
 }
 
 
@@ -110,10 +113,24 @@ export interface AmModeCaps {
 }
 
 
+/** A select-type ACP config option with no dedicated control (context window, speed, ...). */
+export interface AmExtraConfigOption {
+  id: string;
+  category?: string;
+  label: string;
+  description?: string;
+  currentId: string;
+  options: AmCapOption[];
+}
+
+
 export interface AmCaps {
   models: AmModelCaps | null;
   efforts: AmEffortCaps | null;
   modes: AmModeCaps | null;
+  /** The agent's own approval setting, when it is a config option rather than a mode (category `_permission`). */
+  approval?: AmEffortCaps | null;
+  extras?: AmExtraConfigOption[];
 }
 
 
@@ -191,6 +208,7 @@ export interface AmSwarmStartInput {
   coordinatorModeId?: string;
   coordinatorPermissionPolicy?: AcpPermissionPolicy;
   goal: string;
+  coordinatorHandoff?: string;
   autonomyMode?: SwarmAutonomyMode;
   charter?: string;
   title?: string;

@@ -46,7 +46,7 @@ export function composerCommands(actions: ComposerActions, activeSwarm: boolean,
   if (actions.hasBoundSession && actions.supportsFork) register('fork', tr('chat.cmdForkDesc'), actions.onFork);
   if (actions.hasBoundSession && actions.hasRewindableCursor) register('rewind', tr('chat.cmdRewindDesc'), actions.onRewindLatest);
   if (actions.busy || actions.canStop) register('stop', tr('chat.cmdStopDesc'), actions.onCancel);
-  if (actions.hasBoundSession) register('new', tr('chat.cmdNewDesc'), actions.onNewSession);
+  register('new', tr('chat.cmdNewDesc'), actions.onNewSession);
   if (actions.hasWorktree) register('diff', tr('chat.cmdDiffDesc'), actions.onShowDiff);
   items.push(...cli.filter((entry) => !local.has(entry.name.toLowerCase())));
   return { items, local };

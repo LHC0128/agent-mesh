@@ -146,6 +146,7 @@ export class SessionLifecycle {
           onPermissionRequest: permissionHandler,
           mcpServers,
           resumeSessionId: options.resumeSessionId,
+          ...(options.resumeStrategy ? { resumeStrategy: options.resumeStrategy } : {}),
           metadata: {
             ...(options.metadata ?? {}),
             workspaceMode,
@@ -173,6 +174,10 @@ export class SessionLifecycle {
           modeId: options.modeId ?? override?.defaultModeId,
           modelId: options.modelId ?? override?.defaultModelId,
           reasoningEffort: options.reasoningEffort ?? override?.defaultReasoningEffort,
+          ...(override?.defaultConfigOptions ? { configOptions: override.defaultConfigOptions } : {}),
+          ...(override?.defaultContextLimit !== undefined
+            ? { contextLimit: override.defaultContextLimit }
+            : {}),
         });
       }
       this.deps.assertNotDisposed();

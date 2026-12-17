@@ -3,6 +3,7 @@ import type { AmAttachment, AmCaretTrigger, AmCaretTriggerMention, AmComposerCom
 import type { AmDomEvent, AmNode } from '../ui-types.js';
 import { store, useMeshStore } from '../store.js';
 import { h, React } from '../runtime.js';
+import { glyph } from '../host-ui.js';
 import { ToastStack, useDismissPopover } from './common.js';
 import { buildSlotMetaSummary, createMentionPillElement, getCaretTriggerInfo, resolveSwarmSlots, serializeEditorNode, sortMembersTree, updateMentionPillElement } from './editor.js';
 import { focusEditorAtEnd } from '../composer-draft.js';
@@ -14,7 +15,8 @@ import { editorKeyAction, editorSelection, pasteIntoEditor } from './composer-ed
 import { composerCommands, submitDraft, type ComposerActions } from './composer-submit.js';
 import { STATUS_LABELS } from '../theme.js';
 import { AgentSlotPopover, SwarmComposerBar } from './swarm-composer.js';
-import type { AdapterDetailView, SwarmDetailView } from '../contracts.js';
+import { HandoffCard } from './handoff-card.js';
+import type { AdapterDetailView, HandoffBundle, SwarmDetailView } from '../contracts.js';
 import { templateFor, tr } from '../i18n/index.js';
 
 interface MeshComposerProps extends ComposerActions {
@@ -27,16 +29,20 @@ interface MeshComposerProps extends ComposerActions {
   cwd: string;
   queue: AmQueueItem[];
   controls?: AmNode;
+  trailingControls?: AmNode;
   meter?: AmNode;
   swarmMode?: boolean;
   activeSwarm?: SwarmDetailView | null;
   swarmDraft?: AmSwarmDraft | null;
+  handoff?: HandoffBundle | null;
+  reuseLiveSwarmContext?: boolean;
   supportsNativeSteering?: boolean;
   seedDraft?: { seq: number; text: string } | null;
   onSteer: (itemId: string) => void;
   onDequeue: (itemId: string) => void;
   onOpenSwarmDock?: () => void;
   onExitSwarm?: () => void;
+  onDismissHandoff?: () => void;
 }
 
 
@@ -661,6 +667,7 @@ export function MeshComposer(props: MeshComposerProps) {
           sessionId,
           activeSwarm,
           draftState: swarmDraft,
+          reuseLiveContext: props.reuseLiveSwarmContext,
           editingSlotId,
           onEditSlot: (nextId) => {
             if (nextId) setMenu(null);
@@ -669,6 +676,12 @@ export function MeshComposer(props: MeshComposerProps) {
           onOpenDock: props.onOpenSwarmDock,
           onAddAgent: (adapter) => addAdapterMention(adapter, null),
           onExitSwarm: props.onExitSwarm,
+        })
+      : null,
+    props.handoff
+      ? h(HandoffCard, {
+          handoff: props.handoff,
+          onRemove: () => props.onDismissHandoff?.(),
         })
       : null,
     attachments.length > 0
@@ -690,7 +703,7 @@ export function MeshComposer(props: MeshComposerProps) {
                   onClick: () =>
                     setAttachments((prev) => prev.filter((entry) => entry.id !== item.id)),
                 },
-                '×',
+                glyph('close'),
               ),
             ),
           ),
@@ -785,6 +798,7 @@ export function MeshComposer(props: MeshComposerProps) {
         return h(
           'div',
           { className: 'am-ctrl-group' },
+          props.trailingControls || null,
           !swarmMode && busy && hasDraft && props.onInterject
             ? h(
                 'button',

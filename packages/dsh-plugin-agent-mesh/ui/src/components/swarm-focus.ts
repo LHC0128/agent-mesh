@@ -15,7 +15,6 @@ import {
   describeError,
   loadSessionDiff,
   setSessionConfigOption,
-  setSessionMode,
   setSessionModel,
   setSessionPermissionPolicy,
 } from '../api.js';
@@ -26,7 +25,9 @@ import {
   extractCaps,
   formatModelLabel,
   localizeOption,
+  pickableCaps,
 } from '../config.js';
+import { agentApproval } from '../permission-modes.js';
 import { depthLabel } from '../swarm-shared.js';
 import { buildHistoryFeed, shortCommit } from '../swarm-history.js';
 import { planFocusedSend } from '../swarm-focus-routing.js';
@@ -36,7 +37,9 @@ import { memberPill } from './runtime-phase.js';
 import { memberScene } from '../portrait-state.js';
 import { ModelConfigSwitch, PermissionSwitch } from './switches.js';
 import { ApprovalQueueRows, PlanBlock, TranscriptView } from './transcript.js';
+import { ConversationWidthHandles } from './conversation-width.js';
 import { tr } from '../i18n/index.js';
+import { tagLabel } from '../host-ui.js';
 
 export interface SwarmMemberFocusViewProps {
   member: SwarmMemberRecord;
@@ -173,21 +176,6 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
     }
   };
 
-  const handleModeChange = async (nextMode: string): Promise<void> => {
-    if (!liveSessionId) return;
-    try {
-      const res = await setSessionMode(liveSessionId, nextMode);
-      if (res?.session) {
-        s.mergeSessionView(res.session);
-        s.notify();
-      }
-      s.clearErrors(tr('swarm.stepSwitchMode'));
-      if (s.sseState !== 'open') await s.refreshSwarms();
-    } catch (error) {
-      s.reportError(tr('swarm.stepSwitchMode'), error, { retry: () => handleModeChange(nextMode) });
-    }
-  };
-
   const handlePermissionChange = async (nextPolicy: AcpPermissionPolicy): Promise<void> => {
     if (!liveSessionId) return;
     try {
@@ -318,6 +306,9 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
           className: 'am-mesh-body',
         })
       : h('div', { className: 'am-focus-empty' }, h('div', { className: 'am-empty-card' }, emptyText));
+  const transcriptShown = history
+    ? !history.loading && !history.error && versionFeed.length > 0
+    : feed.length > 0;
 
   const routeTargetLabel =
     routePlan.mentions.length > 0
@@ -349,10 +340,10 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
             'div',
             { className: 'am-focus-title' },
             h('span', null, `@${member.name}`),
-            h('span', { className: 'am-tag' }, depthLabel(member.depth)),
+            tagLabel(depthLabel(member.depth)),
             h(StatusPill, { status: member.state }),
             memberPill(s, detail, member),
-            history ? h('span', { className: 'am-tag' }, tr('swarm.readOnlyVersion', { version: history.version })) : null,
+            history ? tagLabel(tr('swarm.readOnlyVersion', { version: history.version })) : null,
             member.branch ? h(BranchIcon, { size: 13 }) : null,
           ),
           h(
@@ -500,22 +491,9 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
               h(
                 'div',
                 { className: 'am-ctrl-group am-focus-bar-left' },
-                h(ModelConfigSwitch, {
-                  caps,
-                  isProbing,
-                  disabled: controlsDisabled,
-                  title: controlsDisabled
-                    ? tr('swarm.noSessionNoModel')
-                    : tr('swarm.adjustMemberModel', { member: member.name }),
-                  currentModelId,
-                  currentEffortId,
-                  currentModeId,
-                  onModelChange: (nextModel) => void handleModelChange(nextModel),
-                  onEffortChange: (nextEffort) => void handleEffortChange(nextEffort),
-                  onModeChange: (nextMode) => void handleModeChange(nextMode),
-                }),
                 h(PermissionSwitch, {
                   value: currentPermissionPolicy,
+                  agentApproval: agentApproval(caps, currentModeId),
                   disabled: controlsDisabled,
                   disabledPolicies,
                   disabledReason: tr('swarm.readOnlyCeiling'),
@@ -530,6 +508,18 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
               h(
                 'div',
                 { className: 'am-ctrl-group' },
+                h(ModelConfigSwitch, {
+                  caps: pickableCaps(caps, adapter?.visibleModelIds, [currentModelId]),
+                  isProbing,
+                  disabled: controlsDisabled,
+                  title: controlsDisabled
+                    ? tr('swarm.noSessionNoModel')
+                    : tr('swarm.adjustMemberModel', { member: member.name }),
+                  currentModelId,
+                  currentEffortId,
+                  onModelChange: (nextModel) => void handleModelChange(nextModel),
+                  onEffortChange: (nextEffort) => void handleEffortChange(nextEffort),
+                }),
                 memberRunning && liveSessionId && !sendPending
                   ? h(
                       'button',
@@ -575,5 +565,6 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
           ),
         )
       : null,
+    transcriptShown ? h(ConversationWidthHandles) : null,
   );
 }

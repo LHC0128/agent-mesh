@@ -7,7 +7,7 @@
  *   2. build                - tsc per package (types + unused locals/params = dead code)
  *   3. guardrail scan       - package boundaries, red lines, dangerous defaults,
  *                             orphan modules, test freshness, AI doc surface/budget, ratchet
- *   4. tools tests          - desktop install/build/runtime verdicts
+ *   4. tools tests          - host (dsh web / desktop) install/build/runtime verdicts
  *   5. UI build             - strict UI types + generated client.js
  *   6. tests                - every package test suite (each has a pretest build)
  *
@@ -42,10 +42,10 @@ const steps = [
   },
   {
     id: 'tools',
-    title: '工具判定测试（desktop 安装/构建/运行态）',
+    title: '工具判定测试（dsh web/桌面版 安装/构建/运行态）',
     cmd: process.execPath,
     args: ['--test', 'tools/tests/*.test.mjs'],
-    fix: '修 tools/lib/desktop-status.mjs 或测试；判定错误会让下一次安装重复给错指令。',
+    fix: '修 tools/lib/desktop-status.mjs、tools/lib/dsh-host.mjs 或测试；判定错误会让下一次安装重复给错指令。',
   },
   {
     id: 'ui',

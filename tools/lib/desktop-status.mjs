@@ -1,5 +1,6 @@
 /**
- * `pnpm desktop` 的纯判定层：只把事实映射成结论，不碰文件系统、进程或控制台。
+ * `pnpm web` / `pnpm desktop` 的纯判定层：只把事实映射成结论，不碰文件系统、进程或控制台。
+ * 宿主目标（dsh web 或桌面版）只决定停止/重启的文案，判定顺序两者完全相同。
  *
  * 背景（2026-12-13 的真实故障）：宿主 12:22 启动，15:30 给 skill-sync 新增了一个导出，
  * 22:08 构建完成后在插件页把 Agent Mesh 关闭再启用，报
@@ -10,6 +11,8 @@
  *   安装态（profile 是否声明并解析） / 构建态（源码 vs 产物） / 运行态（进程 vs 各包产物）。
  * 判定直接决定下一步文案；测试锁住「依赖包更新不得再建议热重载」。
  */
+
+import { resolveHostTarget } from './dsh-host.mjs';
 
 export const PLUGIN_PACKAGE_NAME = '@agent-mesh/dsh-plugin-agent-mesh';
 export const PLUGIN_PACKAGE_DIR = 'dsh-plugin-agent-mesh';
@@ -28,8 +31,13 @@ function packagesAhead(hostPackages, startedMs) {
  * @param {number|null} input.startedMs
  * @param {{name: string, builtMs: number|null}[]} input.hostPackages
  * @param {number|null} input.uiBuiltMs
+ * @param {'web'|'desktop'} [input.target] 宿主目标，缺省 web（日常联调用 dsh web）
+ * @param {{pid?: number, restartCommand?: string|null}|null} [input.host] 选中的宿主进程
  */
 export function decideDesktopState(input) {
+  const target = resolveHostTarget(input.target ?? 'web');
+  const host = input.host ?? null;
+  const recheck = 'pnpm ' + target.id + ' --check';
   const install = input.install;
   const build = input.build;
   const load = input.load;
@@ -58,9 +66,10 @@ export function decideDesktopState(input) {
     }
     if (install.detail) reasons.push(install.detail);
     const steps = [
-      '完全退出 DeepSeek Harness（含托盘），确认任务管理器里没有 "DeepSeek Harness.exe"。',
-      'pnpm dsh:profile-install --dir "' + (install.profileDir || '<desktop profile 的绝对路径>') + '" --apply',
-      '再运行 pnpm desktop，构建并重新核对。',
+      target.stop(host),
+      'pnpm dsh:profile-install --dir "' + (install.profileDir || '<' + target.profile + ' profile 的绝对路径>') + '" --apply',
+      target.start(host),
+      '再运行 pnpm ' + target.id + '，构建并重新核对。',
     ];
     return finish(
       'fix-install',
@@ -77,7 +86,7 @@ export function decideDesktopState(input) {
       '在当前工作树构建产物不会生效到该 profile（常见原因：当前在 Git Worktree，或 profile 用了副本而非 link:）。',
     ];
     const steps = [
-      '若这是预期（在 Worktree 开发，desktop 挂主仓库）：合并回主工作树后再在主工作树跑 pnpm desktop。',
+      '若这是预期（在 Worktree 开发，' + target.label + ' 挂主仓库）：合并回主工作树后再在主工作树跑 pnpm ' + target.id + '。',
       '若要把该 profile 切到当前工作树：改用 link: 指向当前插件目录后执行 pnpm dsh:profile-install --dir "' +
         (install.profileDir || '<profile 绝对路径>') +
         '" --apply --force。',
@@ -85,7 +94,7 @@ export function decideDesktopState(input) {
     return finish(
       'link-mismatch',
       false,
-      'profile 的插件挂载目标不是当前工作树：本次构建不会被该桌面实例加载。',
+      'profile 的插件挂载目标不是当前工作树：本次构建不会被该 ' + target.label + ' 实例加载。',
       reasons,
       steps,
     );
@@ -98,7 +107,7 @@ export function decideDesktopState(input) {
     if (build.uiStale) reasons.push('ui/src 比 ui/client.js 新，客户端产物过期。');
     const steps = ['pnpm run build'];
     if (build.uiStale) steps.push('pnpm run build:ui');
-    steps.push('再运行 pnpm desktop --check 核对。');
+    steps.push('再运行 ' + recheck + ' 核对。');
     return finish(
       'fix-build',
       false,
@@ -112,7 +121,7 @@ export function decideDesktopState(input) {
     const reasons = ['从 profile 目录 fresh import 失败：' + (load.detail || '无详细错误')];
     const steps = [
       '先修构建或导出错误（pnpm run build），重启宿主不会让无法 import 的 dist 变好。',
-      '修好后重新运行 pnpm desktop --check。',
+      '修好后重新运行 ' + recheck + '。',
     ];
     return finish(
       'fix-load',
@@ -124,8 +133,8 @@ export function decideDesktopState(input) {
   }
 
   if (startedMs === null) {
-    const reasons = ['读不到 DeepSeek Harness 进程启动时间（可能未运行，或不是 Windows）。'];
-    const steps = ['启动或重启 DSH 后运行 pnpm desktop --check；或从任务管理器确认进程启动时间。'];
+    const reasons = ['读不到 ' + target.label + ' 进程启动时间（可能未运行，或不是 Windows）。'];
+    const steps = ['启动或重启 ' + target.label + ' 后运行 ' + recheck + '；或从任务管理器确认进程启动时间。'];
     return finish(
       'unknown',
       true,
@@ -146,11 +155,12 @@ export function decideDesktopState(input) {
       'Node 的模块缓存属于进程：插件行可以重新 import，已加载的依赖模块不会；典型报错是 “does not provide an export named ...”。',
     ];
     const steps = [
-      '完全退出 DeepSeek Harness（含托盘），确认没有残留 "DeepSeek Harness.exe" 进程。',
-      '重新启动；不要用插件页「关闭再启用」代替——它不能替换进程里已缓存的依赖模块。',
-      '重启后运行 pnpm desktop --check 复验。',
+      target.stop(host),
+      target.start(host),
+      '不要用插件页「关闭再启用」代替完全重启：它不能替换进程里已缓存的依赖模块。',
+      '重启后运行 ' + recheck + ' 复验。',
     ];
-    if (uiAhead) steps.splice(2, 0, '刷新页面加载新的客户端产物。');
+    if (uiAhead) steps.splice(steps.length - 1, 0, '刷新页面加载新的客户端产物。');
     return {
       verdict: 'restart',
       ok: true,
@@ -164,7 +174,7 @@ export function decideDesktopState(input) {
   if (pluginAhead) {
     const steps = ['在插件页把 Agent Mesh 关闭再启用（HMR），宿主代码会重新 import。'];
     if (uiAhead) steps.push('刷新页面加载新的客户端产物。');
-    steps.push('仍无变化再运行 pnpm desktop --check。');
+    steps.push('仍无变化再运行 ' + recheck + '。');
     return {
       verdict: 'toggle',
       ok: true,

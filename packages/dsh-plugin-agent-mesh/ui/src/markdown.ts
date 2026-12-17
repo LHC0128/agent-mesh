@@ -9,7 +9,8 @@
  */
 import type { AmInlineToken, AmMarkdownBlock } from './ui-composer-types.js';
 import type { AmNode } from './ui-types.js';
-import { getHostMarkdownText, h, memoComponent, React } from './runtime.js';
+import { CODE_TOOLBAR_LABELS } from './host-ui.js';
+import { getHostMarkdownText, h, hostEl, hostUiComponent, memoComponent, React } from './runtime.js';
 import { tr } from './i18n/index.js';
 
 /** Small markdown subset with an LRU parse cache and one-click code copy. */
@@ -21,11 +22,7 @@ const HOST_MARKDOWN_LABELS = {
   code: {
     get copyLabel() { return tr('chat.copy'); },
     get copiedLabel() { return tr('chat.copied'); },
-    toolbarLabels: {
-      get codeLabel() { return tr('chat.code'); },
-      get wrapLabel() { return tr('chat.wrapLines'); },
-      get unwrapLabel() { return tr('chat.unwrapLines'); },
-    },
+    toolbarLabels: CODE_TOOLBAR_LABELS,
   },
   footnotes: '',
 };
@@ -382,11 +379,17 @@ const MarkdownInner = function Markdown(props: { text: string; streaming?: boole
     if (!props.text && props.streaming) {
       return h('div', { className: 'am-md' }, h('p', null, streamCaret('stream-caret')));
     }
+    // The host parser only freezes finished blocks and re-parses the tail while `streaming` is
+    // set; without it every revealed frame re-parses the whole answer and re-renders its code
+    // fences and math. The caret rides on that flag: a sibling span would land on the next line.
     return h(
       'div',
       { className: 'am-md-host' },
-      h(HostMarkdownText, { text: props.text, labels: HOST_MARKDOWN_LABELS }),
-      props.streaming ? streamCaret('stream-caret') : null,
+      h(HostMarkdownText, {
+        text: props.text,
+        streaming: Boolean(props.streaming),
+        labels: HOST_MARKDOWN_LABELS,
+      }),
     );
   }
   const progress = parseMarkdownProgress(props.text, progressRef.current);
@@ -423,6 +426,20 @@ const ThoughtBlockInner = function ThoughtBlock(props: {
 }) {
   // Expanded inside the execution log (defaultOpen) so one click on the log reveals the whole record.
   const [open, setOpen] = React.useState(Boolean(props.defaultOpen));
+  const DisclosureRow = hostUiComponent('DisclosureRow');
+  if (DisclosureRow) {
+    // The native thinking row: chevron and shimmer come from the host, so the label carries no glyph.
+    return hostEl(DisclosureRow, {
+      className: 'am-think',
+      icon: null,
+      title: props.streaming ? tr('chat.thinkingLive') : tr('chat.thinkingFinished'),
+      open,
+      expandable: true,
+      expandOnRowClick: true,
+      running: Boolean(props.streaming),
+      onToggle: () => setOpen((v) => !v),
+    }, open ? h('div', { className: 'am-think-body' }, props.text) : null);
+  }
   const label = props.streaming
     ? open
       ? tr('chat.thinkingOpen')

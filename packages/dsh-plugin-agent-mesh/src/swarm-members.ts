@@ -1,9 +1,12 @@
 import type { AcpPrewarmedSession, McpServer } from '@agent-mesh/acp-core';
 import { getAdapterDefinition } from '@agent-mesh/adapters';
 import type { SwarmMemberRecord, SwarmWorkspaceMode } from '@agent-mesh/swarm';
+import { hasPendingSwarmWake } from '@agent-mesh/swarm';
 import { createWorktree, removeWorktree, type ManagedWorktree } from '@agent-mesh/worktree-manager';
 
 import { toAcpPermission } from './permissions.js';
+import { isContextWindowConfigId, isValidContextLimit, supportsContextLimit } from './context-limit.js';
+import { offersValue } from './session-preferences.js';
 import type { MeshSessionView } from './service.js';
 import type { SwarmHost } from './swarm-host.js';
 import { createSwarmMcpServerEntry } from './swarm-mcp-gateway.js';
@@ -268,10 +271,10 @@ export async function bindMemberSession(
   host: SwarmHost,
   rt: SwarmRuntime,
   memberName: string,
-  created: { view: MeshSessionView; token: string },
+  created: { view: MeshSessionView; token: string; reason?: string; continueVersion?: boolean },
   options: ApplyMemberPreferenceOptions = {},
 ): Promise<SwarmMemberRecord> {
-  const { view, token } = created;
+  const { view, token, reason, continueVersion } = created;
   if (rt.closing || host.isDisposed()) {
     // A spawn can finish after the teardown took its session snapshot. Never register it then.
     await host.service.closeSession(view.session.id).catch((error) =>
@@ -284,12 +287,15 @@ export async function bindMemberSession(
   rt.members.bindSession(memberName, view.session.id);
   await rt.store.setMemberSession(memberName, {
     sessionId: view.session.id,
+    nativeSessionId: view.session.acpSessionId,
     worktreePath: view.worktree?.worktreePath ?? null,
     branch: view.worktree?.branch ?? null,
+    ...(reason ? { reason } : {}),
+    ...(continueVersion ? { continueVersion } : {}),
   });
   await applyMemberPreferences(host, rt, memberName, view.session.id, options);
   const state = rt.store.getMember(memberName);
-  const readyState = state.pendingWakeSeq > state.deliveredSeq ? 'queued' : 'waiting';
+  const readyState = hasPendingSwarmWake(state) ? 'queued' : 'waiting';
   return rt.store.setMemberState(memberName, readyState);
 }
 
@@ -400,6 +406,77 @@ export async function applyMemberPreferences(
       });
     }
   }
+  await applyMemberConfigDefaults(host, rt, memberName, sessionId);
+}
+
+/**
+ * Per-Agent defaults such as a context window, set in the Agent's profile card. Applied last
+ * because they are scoped to the model chosen above; a value the session no longer offers is
+ * skipped, exactly like an interactive session.
+ */
+async function applyMemberConfigDefaults(
+  host: SwarmHost,
+  rt: SwarmRuntime,
+  memberName: string,
+  sessionId: string,
+): Promise<void> {
+  const member = rt.store.getMember(memberName);
+  const override = host.service.getSettings().adapters[member.adapterId];
+  const contextLimit = override?.defaultContextLimit;
+  if (
+    contextLimit !== undefined &&
+    member.adapterId === 'minimax' &&
+    isValidContextLimit(member.adapterId, contextLimit)
+  ) {
+    const value = String(contextLimit);
+    const option = host.service.getSession(sessionId)?.session.configOptions?.find(
+      (opt) => isContextWindowConfigId(opt.id) && opt.type === 'select',
+    );
+    if (
+      option &&
+      option.type === 'select' &&
+      option.currentValue !== value &&
+      offersValue(option.options, value)
+    ) {
+      await host.service.setConfigOption(sessionId, option.id, value);
+      recordRestore(host, rt, {
+        swarmId: rt.id,
+        memberName,
+        sessionId,
+        adapterId: member.adapterId,
+        kind: 'config_option',
+        configId: option.id,
+        previousValue: typeof option.currentValue === 'string' ? option.currentValue : null,
+        appliedValue: value,
+        createdAt: host.timestamp(),
+      });
+    }
+  }
+  const defaults = override?.defaultConfigOptions ?? {};
+  for (const [configId, value] of Object.entries(defaults)) {
+    if (
+      contextLimit !== undefined &&
+      supportsContextLimit(member.adapterId) &&
+      isValidContextLimit(member.adapterId, contextLimit) &&
+      isContextWindowConfigId(configId)
+    ) {
+      continue;
+    }
+    const option = host.service.getSession(sessionId)?.session.configOptions?.find((opt) => opt.id === configId);
+    if (!option || option.type !== 'select' || option.currentValue === value || !offersValue(option.options, value)) continue;
+    await host.service.setConfigOption(sessionId, configId, value);
+    recordRestore(host, rt, {
+      swarmId: rt.id,
+      memberName,
+      sessionId,
+      adapterId: member.adapterId,
+      kind: 'config_option',
+      configId,
+      previousValue: typeof option.currentValue === 'string' ? option.currentValue : null,
+      appliedValue: value,
+      createdAt: host.timestamp(),
+    });
+  }
 }
 
 export function recordRestore(
@@ -428,7 +505,7 @@ export async function restorePreferences(
   const failures: SwarmRestoreFailure[] = [];
   const groups = new Map<string, SwarmPendingRestore[]>();
   for (const restore of rt.restores) {
-    const key = `${restore.kind}:${restore.adapterId}`;
+    const key = `${restore.kind}:${restore.adapterId}:${restore.configId ?? ''}`;
     const bucket = groups.get(key) ?? [];
     bucket.push(restore);
     groups.set(key, bucket);
@@ -468,7 +545,7 @@ export async function restorePreferences(
       } else if (first.configId) {
         await host.service.setConfigOption(liveSessionId, first.configId, first.previousValue);
       } else {
-        throw new Error('Missing config option id for the reasoning-effort restore.');
+        throw new Error(`Missing config option id for the ${first.kind} restore.`);
       }
       restored.push(...bucket);
     } catch (error) {

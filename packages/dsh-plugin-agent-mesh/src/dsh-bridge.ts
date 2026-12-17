@@ -1,3 +1,4 @@
+import type { NativeHandoffStage } from './native-handoff.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import type { AcpPermissionPolicy } from '@agent-mesh/acp-core';
@@ -40,8 +41,51 @@ export interface DshCommandDefinition {
   handler(ctx: DshCommandContext): Promise<DshCommandResult>;
 }
 
+export interface DshSessionMessageLike {
+  readonly role?: string;
+  readonly content?: unknown;
+  readonly source?: { readonly kind?: string };
+}
+
+export interface DshSessionLike {
+  readonly id?: string;
+  readonly header?: { readonly cwd?: string };
+  deriveMessages?(): readonly DshSessionMessageLike[];
+}
+
+export interface DshSessionStoreLike {
+  get?(id: string): DshSessionLike | undefined;
+}
+
+export interface DshSurfaceEventLike {
+  readonly type?: string;
+  readonly data?: {
+    readonly content?: unknown;
+    readonly source?: { readonly kind?: string };
+    readonly message?: { readonly content?: unknown };
+  };
+}
+
+export interface DshSurfaceSnapshotLike {
+  readonly session?: { readonly id?: string; readonly cwd?: string };
+  readonly events?: readonly DshSurfaceEventLike[];
+}
+
+export interface DshSessionQueryLike {
+  readSurface?(sessionId: string): Promise<DshSurfaceSnapshotLike>;
+}
+
+export interface DshSessionReader {
+  getDshSessionQuery?: () => DshSessionQueryLike | undefined;
+  getDshSessions?: () => DshSessionStoreLike | undefined;
+  /** Handoffs staged for a native DSH session's next turn; absent when the host has no agents hook. */
+  nativeHandoffs?: NativeHandoffStage;
+}
+
 export interface CordisLikeContext {
-  get?(key: 'agents' | 'userQuestions'): unknown;
+  get?(key: 'agents' | 'userQuestions' | 'sessions' | 'sessionQuery'): unknown;
+  sessions?: DshSessionStoreLike;
+  sessionQuery?: DshSessionQueryLike;
   on(event: 'dispose', listener: () => void | Promise<void>): () => void;
   inject?: (deps: string[], callback: (ctx: CordisLikeContext) => void) => () => void;
   provide?: (name: string, value: unknown) => void;

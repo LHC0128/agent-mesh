@@ -30,6 +30,16 @@ export const SWARM_PEER_WAKE_DEBOUNCE_MS = 50;
 export const SWARM_TEXT_ONLY_SOFT_WARN_HOPS = 4;
 export const SWARM_TEXT_ONLY_HARD_PAUSE_HOPS = 6;
 export const SWARM_DEFAULT_PAIR_HARD_CAP = 20;
+/** `loopPolicy.pairHardCap` value that turns the per-pair hop cap off (operator opt-in only). */
+export const SWARM_PAIR_HARD_CAP_UNLIMITED = 0;
+/**
+ * The per-pair hop cap counts hops inside one rolling window, not over the swarm's lifetime: a
+ * runaway ping-pong burns 20 hops in well under two hours, while a long-running swarm's steady
+ * coordination must never accumulate into a false breaker.
+ */
+export const SWARM_PAIR_HOP_WINDOW_MS = 2 * 60 * 60 * 1000;
+/** Leading text of the host blocker a pair breaker posts; the edge itself is the live state. */
+export const SWARM_BREAKER_BODY_PREFIX = 'Circuit breaker on pair ';
 export const SWARM_DEFAULT_MAX_REVIEW_ROUNDS_PER_PAIR = 2;
 export const SWARM_DEFAULT_ROLLOVER_SUGGEST_TURNS = 8;
 export const SWARM_RATE_LIMIT_WINDOW_MS = 60_000;
@@ -43,6 +53,8 @@ export const SWARM_LAST_SUMMARY_MAX_CHARS = 200;
 export const SWARM_STRUCTURE_DETAIL_MAX_CHARS = 120;
 /** Upper bound of retained structure-change events; the oldest are dropped first. */
 export const SWARM_STRUCTURE_EVENT_MAX = 100;
+/** Upper bound of undelivered Fork-Join completion notices retained for one owner. */
+export const SWARM_PENDING_JOIN_COMPLETIONS_MAX = 64;
 /** Upper bound of structure-change lines appended to one `<swarm_board_delta>` tail. */
 export const SWARM_BOARD_DELTA_MAX_STRUCTURE_EVENTS = 8;
 /** On-disk state file format written by `SwarmStore` (board messages live in a separate JSONL log). */
@@ -101,6 +113,21 @@ export type SwarmStatus = 'active' | 'paused' | 'needs_attention' | 'closed';
 export type SwarmTurnOutcome = 'succeeded' | 'failed' | 'cancelled';
 
 /**
+ * How a worker left a Fork-Join barrier without posting a barrier-closing board message.
+ * A posted result already wakes the owner through the board delta and needs no such notice.
+ */
+export type SwarmJoinCompletionOutcome = SwarmTurnOutcome | 'killed';
+
+/** One silent/failed/cancelled/killed worker completion waiting to be shown to the group owner. */
+export interface SwarmJoinCompletion {
+  memberName: string;
+  outcome: SwarmJoinCompletionOutcome;
+  /** Sanitized and capped last progress summary or error available at settlement, if any. */
+  detail: string | null;
+  completedAt: string;
+}
+
+/**
  * Roster topology change recorded by the host with zero model calls. A member receives the
  * events that happened after its own cursor as a short tail on its next turn, so the fixed
  * protocol/charter prefix of the conversation is never rewritten (KV-cache friendly).
@@ -146,6 +173,12 @@ export interface SwarmSessionVersion {
   /** 1-based, strictly increasing within one member's history. */
   version: number;
   sessionId: string;
+  /**
+   * The agent-side ACP session id behind `sessionId` (a Mesh-managed id). Lets a cold resume
+   * reattach the agent's own persisted context through `session/resume` / `session/load`.
+   * Absent on rows written before it was recorded.
+   */
+  nativeSessionId?: string;
   /** HEAD commit of the member's worktree captured when this attempt ended, or null. */
   worktreeCommit: string | null;
   /** Why this attempt ended / why the next attempt started (operator supplied or "rollover"). */
@@ -187,6 +220,11 @@ export interface SwarmMemberRecord {
   structureSeenSeq?: number;
   /** Full assignment brief kept on a proposal until the operator approves (and it is posted). */
   brief?: string | null;
+  /**
+   * Join-barrier completion notices not yet consumed by `beginTurn`. They wake the owner even
+   * when no board sequence advanced (a silent/failed/killed worker), independently of wake seq.
+   */
+  pendingJoinCompletions?: SwarmJoinCompletion[];
   /** The initial brief describes a role only. It does not schedule a turn. */
   standby?: boolean;
   /** Fork-Join barrier id carried by a proposal, registered on approval. */
@@ -198,6 +236,14 @@ export interface SwarmMemberRecord {
   lastError: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** Board backlog or a join-barrier completion notice still needs this member's next turn. */
+export function hasPendingSwarmWake(
+  member: Pick<SwarmMemberRecord, 'pendingWakeSeq' | 'deliveredSeq' | 'pendingJoinCompletions'>,
+): boolean {
+  return member.pendingWakeSeq > member.deliveredSeq ||
+    (member.pendingJoinCompletions?.length ?? 0) > 0;
 }
 
 export interface SwarmReview {
@@ -230,6 +276,7 @@ export interface SwarmBoardMessage {
 export interface SwarmLoopPolicy {
   textOnlySoftWarnHops?: number;
   textOnlyHardPauseHops?: number;
+  /** Hops one pair may take inside one hop window; `SWARM_PAIR_HARD_CAP_UNLIMITED` (0) = no cap. */
   pairHardCap?: number;
   maxReviewRoundsPerPair?: number;
 }
@@ -237,7 +284,10 @@ export interface SwarmLoopPolicy {
 export interface SwarmLoopEdge {
   pairKey: string;
   textOnlyStreak: number;
+  /** Hops inside the current window (see `SWARM_PAIR_HOP_WINDOW_MS`), not a lifetime total. */
   totalHops: number;
+  /** Start of the current hop window; absent on edges written before windows existed. */
+  hopWindowStartedAt?: string;
   reviewRounds?: number;
   paused: boolean;
   pauseReason: string | null;
@@ -255,6 +305,11 @@ export interface SwarmJoinGroup {
   pendingMembers: string[];
   completedMembers: string[];
   heldWakeSeq: number;
+  /**
+   * Silent/failed/cancelled/killed completions recorded for this barrier, oldest first. Absent
+   * only on records written before completion notices existed; fresh groups initialize to [].
+   */
+  unpostedCompletions?: SwarmJoinCompletion[];
   createdAt: string;
   updatedAt: string;
 }
@@ -296,6 +351,8 @@ export interface SwarmRecord {
   id: string;
   projectId: string;
   hostSessionId: string;
+  /** Stable chat identity, independent of coordinator ACP attempts. */
+  conversationId?: string;
   title: string | null;
   goal: string | null;
   objective: SwarmObjective;
@@ -385,6 +442,7 @@ export interface SwarmCreateInput {
   id?: string;
   projectId: string;
   hostSessionId: string;
+  conversationId?: string;
   coordinatorAdapterId: string;
   coordinatorModel?: string | null;
   coordinatorReasoningEffort?: string | null;
@@ -544,12 +602,24 @@ export interface SwarmTurnEnvelope {
   structureEvents?: SwarmStructureEvent[];
   /** Structure sequence the envelope was built from (the cursor to record after delivery). */
   structureThroughSeq?: number;
+  /**
+   * Host-reported join-barrier completions consumed by this turn. Present even when the board
+   * delta is empty, so an owner woken by a silent worker knows who finished and what was reported.
+   */
+  joinCompletions?: SwarmJoinCompletion[];
 }
 
 export interface SwarmTurnSettleInput {
   outcome: SwarmTurnOutcome;
-  /** Restore the claimed cursor only when host setup failed before ACP dispatch. */
-  undelivered?: { fromSeq: number; toSeq: number };
+  /**
+   * Restore the claimed cursor only when host setup failed before ACP dispatch. Completion
+   * notices consumed by that same `beginTurn` are restored alongside the board cursor.
+   */
+  undelivered?: {
+    fromSeq: number;
+    toSeq: number;
+    joinCompletions?: SwarmJoinCompletion[];
+  };
   hadExternalEvidence?: boolean;
   error?: string | null;
   /** Raw per-turn progress summary; the store sanitizes and caps it before persisting. */
@@ -565,6 +635,8 @@ export interface SwarmTurnSettleResult {
 /** Input of `SwarmStore.appendSessionVersion()`; the version number is assigned by the store. */
 export interface SwarmSessionVersionInput {
   sessionId: string;
+  /** Agent-side ACP session id, recorded once and never overwritten. */
+  nativeSessionId?: string | null;
   worktreeCommit?: string | null;
   reason?: string | null;
   /** Point the member's `activeVersion`/`sessionId` at this record after writing it. */

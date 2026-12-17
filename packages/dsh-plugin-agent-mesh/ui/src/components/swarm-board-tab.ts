@@ -1,5 +1,6 @@
 /** Board tab: filters, the message list and the composer that posts back to the swarm. */
 import { h } from '../runtime.js';
+import { glyph } from '../host-ui.js';
 import { AgentFace } from '../marks.js';
 import { StatusPill } from './common.js';
 import { getMarkdown } from '../markdown.js';
@@ -134,8 +135,8 @@ export function SwarmBoardTab(props: SwarmBoardTabProps) {
               h('span', null, `@${boardMember}`),
               h(
                 'button',
-                { type: 'button', className: 'am-chip-x', onClick: () => setBoardMember('') },
-                '×',
+                { type: 'button', className: 'am-chip-x', 'aria-label': tr('common.close'), onClick: () => setBoardMember('') },
+                glyph('close'),
               ),
             );
           })()

@@ -30,6 +30,7 @@ import type {
   AcpForkSessionResult,
   AcpLaunchSpec,
   AcpLoadSessionResult,
+  AcpResumeSessionResult,
   AcpModelState,
   AcpNewSessionResult,
   AcpPermissionDecisionHandler,
@@ -333,6 +334,11 @@ export class AcpConnection {
     return Boolean(this.initInfo?.agentCapabilities?.sessionCapabilities?.fork);
   }
 
+  /** `session/resume`: reattach a persisted session without replaying its history. */
+  get supportsResume(): boolean {
+    return Boolean(this.initInfo?.agentCapabilities?.sessionCapabilities?.resume);
+  }
+
   getPermissionPolicy(): AcpPermissionPolicy {
     return this.policy;
   }
@@ -407,6 +413,31 @@ export class AcpConnection {
       this.conn.loadSession({ sessionId, cwd, mcpServers }),
       this.requestTimeoutMs,
       `${this.spec.id}.session/load`,
+    );
+    const maybeWithModels = raw as typeof raw & { models?: AcpModelState | null };
+    return {
+      sessionId,
+      modes: raw.modes ?? null,
+      models: maybeWithModels.models ?? null,
+      configOptions: raw.configOptions ?? null,
+      _meta: raw._meta ?? null,
+    };
+  }
+
+  async resumeSession(
+    sessionId: string,
+    cwd = this.cwd,
+    mcpServers: McpServer[] = [],
+  ): Promise<AcpResumeSessionResult> {
+    if (!this.supportsResume) {
+      throw new Error(
+        `${this.spec.id} does not support session/resume (agentCapabilities.sessionCapabilities.resume is absent)`,
+      );
+    }
+    const raw = await withTimeout(
+      this.conn.resumeSession({ sessionId, cwd, mcpServers }),
+      this.requestTimeoutMs,
+      `${this.spec.id}.session/resume`,
     );
     const maybeWithModels = raw as typeof raw & { models?: AcpModelState | null };
     return {

@@ -1,7 +1,7 @@
 /**
  * The right-pane swarm dock. It is a thin host for the shared `SwarmWorkbench`, so the dock and
- * the full-canvas page render the same work graph and share `rightSwarmId` / `rightInspectMember`
- * (selected swarm and node) through the store (#5).
+ * the full-canvas page render the same work graph. Each dock follows its own DSH conversation's
+ * selected swarm, while the inspected node stays in the shared store (#5).
  */
 import { h } from '../runtime.js';
 import { SwarmWorkbench } from './swarm-workbench.js';

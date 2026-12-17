@@ -8,6 +8,9 @@ import readline from 'node:readline';
 const logDir = process.env.FAKE_SWARM_LOG_DIR;
 const logFile = logDir ? path.join(logDir, `agent-${process.pid}.jsonl`) : null;
 const disableLoadSession = process.env.FAKE_SWARM_DISABLE_LOAD_SESSION === '1';
+// Opt-in `session/resume` (context reattach without history replay); FAIL simulates a lost session.
+const enableResume = process.env.FAKE_SWARM_ENABLE_RESUME === '1';
+const failResume = process.env.FAKE_SWARM_FAIL_RESUME === '1';
 // Opt-in: advertise the model as a config option (like dsh) instead of only `models`.
 const modelConfigOption = process.argv.includes('--model-config-option');
 // Opt-in delays so tests can prove that N sessions are created / closed in parallel.
@@ -347,7 +350,7 @@ async function handleRequest(id, method, params) {
       agentInfo: { name: 'fake-swarm-agent', version: '0.1.0' },
       agentCapabilities: {
         loadSession: !disableLoadSession,
-        sessionCapabilities: { close: {} },
+        sessionCapabilities: { close: {}, ...(enableResume ? { resume: {} } : {}) },
         promptCapabilities: { image: false, embeddedContext: true },
       },
     });
@@ -382,6 +385,20 @@ async function handleRequest(id, method, params) {
     });
     textChunk(params.sessionId, `loaded:${params.sessionId}`);
     sendResult(id, { ...sessionView(state), _meta: { resumed: true, cwd: params.cwd } });
+    return;
+  }
+
+  if (method === 'session/resume') {
+    await log({ type: 'session_resume', sessionId: params.sessionId, cwd: params.cwd });
+    if (failResume) {
+      sendError(id, -32000, `session ${params.sessionId} not found`);
+      return;
+    }
+    const state = sessions.get(params.sessionId) ?? createSessionState(params.sessionId, params);
+    // A reattach reconnects the MCP servers it is given now (fresh swarm token).
+    if (Array.isArray(params.mcpServers)) state.mcpServers = params.mcpServers;
+    sessions.set(params.sessionId, state);
+    sendResult(id, { ...sessionView(state), _meta: { reattached: true, cwd: params.cwd } });
     return;
   }
 

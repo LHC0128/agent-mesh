@@ -8,7 +8,10 @@
  * once it stops.
  */
 import type { AmPlanEntry } from '../ui-models.js';
-import { DisclosureRow, h, memoComponent, React, UserMessageBubble } from '../runtime.js';
+import { h, hostEl, hostUiComponent, memoComponent, React } from '../runtime.js';
+import type { HostStateDotState } from '../runtime.js';
+import { glyph, shimmerText, stateDot } from '../host-ui.js';
+import { renderToolResult } from './tool-result.js';
 import { measuredTurnDuration, noteTurnActive, noteTurnFinished, turnStartedAt } from '../turn-timer.js';
 import { readStreamText, seedStreamText, streamBacklog, subscribeStream } from '../stream-reveal.js';
 import type { AmChatMessage } from '../ui-composer-types.js';
@@ -37,11 +40,12 @@ export function PlanBlock(props: { entries?: AmPlanEntry[] }) {
   const progress = tr('chat.planProgress', { done, total });
   const title = !open && active ? `${progress} · ${active}` : progress;
   const onToggle = () => setOpen((value) => !value);
+  const DisclosureRow = hostUiComponent('DisclosureRow');
   return h(
     'div',
     { className: 'am-plan' },
     DisclosureRow
-      ? h(DisclosureRow, { className: 'am-plan-disclosure', icon: null, title, open, expandable: true, expandOnRowClick: true, onToggle })
+      ? hostEl(DisclosureRow, { className: 'am-plan-disclosure', icon: null, title, open, expandable: true, expandOnRowClick: true, onToggle })
       : h('button', { type: 'button', className: 'am-plan-head', 'aria-expanded': open, onClick: onToggle }, title, h('span', null, open ? '▾' : '▸')),
     open
       ? entries.map((entry, index) =>
@@ -55,7 +59,11 @@ export function PlanBlock(props: { entries?: AmPlanEntry[] }) {
             h(
               'span',
               null,
-              entry.status === 'completed' ? '✓' : entry.status === 'in_progress' ? '◐' : '○',
+              stateDot(
+                entry.status === 'completed' ? 'done' : entry.status === 'in_progress' ? 'ongoing' : 'idle',
+                entry.status === 'completed' ? '✓' : entry.status === 'in_progress' ? '◐' : '○',
+                { appearance: 'step', size: 12 },
+              ),
             ),
             h('span', null, entry.content),
           ),
@@ -165,14 +173,14 @@ function TypingDots(props: { label: string; liveMs?: number }) {
   return h(
     'span',
     { className: 'am-typing' },
-    h(
+    stateDot('ongoing', h(
       'span',
       { className: 'am-typing-dots', 'aria-hidden': 'true' },
       h('span'),
       h('span'),
       h('span'),
-    ),
-    h('span', { className: 'am-typing-label' }, props.label),
+    )),
+    shimmerText(props.label, true, 'am-typing-label'),
     props.liveMs && props.liveMs > 0
       ? h('span', { className: 'am-turn-status-time' }, formatDuration(props.liveMs))
       : null,
@@ -254,8 +262,8 @@ function TurnRunning(props: {
   return h(
     'div',
     { className: 'am-turn-status', role: 'status', 'aria-live': 'polite' },
-    h('span', { className: 'am-typing-pulse', 'aria-hidden': 'true' }),
-    h('span', { className: 'am-turn-status-phase' }, phase),
+    stateDot('ongoing', h('span', { className: 'am-typing-pulse', 'aria-hidden': 'true' })),
+    shimmerText(phase, true, 'am-turn-status-phase'),
     liveMs > 0
       ? h('span', { className: 'am-turn-status-time' }, formatDuration(liveMs))
       : null,
@@ -411,6 +419,7 @@ export function TranscriptView(props: {
     const streamKey = `${streamScope}\u0000${m.id}`;
     if (m.role === 'user') {
       const hasSegments = Array.isArray(m.segments) && m.segments.length > 0;
+      const UserMessageBubble = hostUiComponent('UserMessageBubble');
       return h(
         UserMessageBubble || 'div',
         { key: item.key, className: UserMessageBubble ? 'am-native-user user' : 'am-msg user' },
@@ -468,6 +477,14 @@ export function TranscriptView(props: {
           : null,
       );
     }
+    if (m.role === 'tool' && m.kind === 'agent_switch') {
+      return h(
+        'div',
+        { key: item.key, className: 'am-agent-switch', role: 'separator', 'data-adapter': m.adapterId || '' },
+        h(AgentFace, { adapterId: m.adapterId || props.adapterId, size: 22 }),
+        h('span', null, m.text),
+      );
+    }
     if (m.role === 'tool') {
       // Panel notices have no toolCallId, so they are not folded into the execution log.
       return h(getToolRow(), { key: item.key, message: m });
@@ -483,7 +500,7 @@ export function TranscriptView(props: {
         'data-streaming': m.streaming ? 'true' : 'false',
       },
       h('span', { className: 'am-msg-face' }, h(AgentFace, {
-        adapterId: m.boardSource?.adapterId ?? props.adapterId, size: 32,
+        adapterId: m.boardSource?.adapterId ?? m.adapterId ?? props.adapterId, size: 32,
         scene: item === lastItem && !m.boardSource ? (props.waitingApproval ? 'waiting' : props.busy ? runningScene(m) : 'done') : undefined,
       })),
       h(
@@ -578,21 +595,47 @@ export function TranscriptView(props: {
 }
 
 
+const TOOL_DOT: Record<ReturnType<typeof toolState>, HostStateDotState> = {
+  failed: 'error', running: 'ongoing', completed: 'done', unknown: 'idle',
+};
+const TOOL_GLYPH: Record<ReturnType<typeof toolState>, string> = {
+  failed: '✕', running: '◐', completed: '✓', unknown: '▸',
+};
+
 const ToolRowInner = function ToolRow(props: { message: AmChatMessage; detailed?: boolean }) {
   const message = props.message;
   // Inside an expanded execution log the record is already fully visible; standalone rows stay closed.
   const [open, setOpen] = React.useState(Boolean(props.detailed));
   const detail = describeToolContent(message.content);
   const state = toolState(message.status);
+  const body = open && detail ? renderToolResult({ content: message.content, fallback: detail.body, kind: message.kind, title: message.text, status: message.status }) : null;
+  const onToggle = () => setOpen((value) => !value);
+  const DisclosureRow = hostUiComponent('DisclosureRow');
+  if (DisclosureRow) {
+    return h(
+      'div',
+      { className: 'am-tool', 'data-status': message.status || '', 'data-host': 'true' },
+      hostEl(DisclosureRow, {
+        icon: stateDot(TOOL_DOT[state], TOOL_GLYPH[state], { size: 12 }),
+        title: detail
+          ? h(React.Fragment, null, h('span', null, message.text), h('span', { className: 'am-tool-summary' }, detail.summary))
+          : message.text,
+        open,
+        expandable: Boolean(detail),
+        expandOnRowClick: true,
+        running: state === 'running',
+        onToggle,
+      }, body),
+    );
+  }
   // Status glyph, not an expand caret: the detail button below owns that affordance.
-  const icon = state === 'failed' ? '✕' : state === 'running' ? '◐' : state === 'completed' ? '✓' : '▸';
   return h(
     'div',
     { className: 'am-tool', 'data-status': message.status || '' },
     h(
       'div',
       { className: 'am-tool-main' },
-      h('span', null, icon),
+      h('span', null, stateDot(TOOL_DOT[state], TOOL_GLYPH[state], { size: 12 })),
       h('span', null, message.text),
       detail
         ? h(
@@ -601,13 +644,13 @@ const ToolRowInner = function ToolRow(props: { message: AmChatMessage; detailed?
               type: 'button',
               className: 'am-tool-toggle',
               title: open ? tr('chat.collapseToolResult') : tr('chat.expandToolResult', { summary: detail.summary }),
-              onClick: () => setOpen((value) => !value),
+              onClick: onToggle,
             },
             open ? tr('chat.collapseResult') : detail.summary,
           )
         : null,
     ),
-    open && detail ? h('pre', { className: 'am-tool-detail' }, detail.body) : null,
+    body,
   );
 };
 
@@ -672,13 +715,48 @@ export function ExecutionLog(props: AmExecutionLogProps) {
     el.scrollTop = el.scrollHeight;
   }, [open, running, count, lastEntry?.text, lastEntry?.status]);
 
+  const alert = failed > 0
+    ? h(
+        'span',
+        {
+          className: 'am-exec-log-alert',
+          role: 'alert',
+          title: tr('chat.execLogFailedTitle', { failed }),
+        },
+        tr('chat.execLogFailed', { failed }),
+      )
+    : null;
+  const body = open
+    ? h(
+        'div',
+        { ref: bodyRef, className: 'am-exec-log-body', onScroll: handleBodyScroll },
+        ...props.entries.map((entry, index) =>
+          renderLogRecord(entry, index, running && index === count - 1),
+        ),
+      )
+    : null;
+  const rootProps = { className: 'am-exec-log', 'data-open': String(open), 'data-failed': String(failed > 0) };
+  const DisclosureRow = hostUiComponent('DisclosureRow');
+  if (DisclosureRow) {
+    // Native process row: the header shimmers while the burst runs, the error badge stays visible.
+    return h('div', { ...rootProps, 'data-host': 'true' }, hostEl(DisclosureRow, {
+      icon: running ? stateDot('ongoing', null, { size: 12 }) : null,
+      title: h(
+        React.Fragment, null,
+        h('span', { className: 'am-exec-log-title' }, activityTitle(activity)),
+        activity.groups.length ? null : h('span', { className: 'am-exec-log-meta' }, total),
+      ),
+      open,
+      expandable: true,
+      expandOnRowClick: true,
+      running,
+      headerAccessory: alert,
+      onToggle: () => setOpen((prev) => !prev),
+    }, body));
+  }
   return h(
     'div',
-    {
-      className: 'am-exec-log',
-      'data-open': String(open),
-      'data-failed': String(failed > 0),
-    },
+    rootProps,
     h(
       'button',
       {
@@ -688,20 +766,10 @@ export function ExecutionLog(props: AmExecutionLogProps) {
         title: `${open ? tr('chat.collapseExecLog') : tr('chat.expandExecLog')} ${total}`,
         onClick: () => setOpen((prev) => !prev),
       },
-      h('span', { className: 'am-exec-log-caret' }, open ? '▾' : '▸'),
-      h('span', { className: 'am-exec-log-title' }, activityTitle(activity)),
+      h('span', { className: 'am-exec-log-caret' }, hostUiComponent('IconChevronDownOutlineRegular') ? glyph(open ? 'chevronUp' : 'chevronDown', 12) : open ? '▾' : '▸'),
+      shimmerText(activityTitle(activity), running, 'am-exec-log-title'),
       activity.groups.length ? null : h('span', { className: 'am-exec-log-meta' }, total),
-      failed > 0
-        ? h(
-            'span',
-            {
-              className: 'am-exec-log-alert',
-              role: 'alert',
-              title: tr('chat.execLogFailedTitle', { failed }),
-            },
-            tr('chat.execLogFailed', { failed }),
-          )
-        : null,
+      alert,
       running
         ? h(
             'span',
@@ -711,15 +779,7 @@ export function ExecutionLog(props: AmExecutionLogProps) {
           )
         : null,
     ),
-    open
-      ? h(
-          'div',
-          { ref: bodyRef, className: 'am-exec-log-body', onScroll: handleBodyScroll },
-          ...props.entries.map((entry, index) =>
-            renderLogRecord(entry, index, running && index === count - 1),
-          ),
-        )
-      : null,
+    body,
   );
 }
 

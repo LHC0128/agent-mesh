@@ -4,6 +4,7 @@ import { h, React } from '../runtime.js';
 import { updateObjective } from '../swarm-objective.js';
 import type { SwarmGraphTabProps } from '../swarm-pane-types.js';
 import { intlLocale, tr } from '../i18n/index.js';
+import { CheckField } from '../host-ui.js';
 
 type ObjectiveProps = Pick<SwarmGraphTabProps, 's' | 'swarm' | 'goalExpanded' | 'setGoalExpanded'>;
 type Panel = 'history' | 'original' | null;
@@ -114,12 +115,10 @@ export function SwarmObjectiveCard({ swarm, s, goalExpanded, setGoalExpanded }: 
           onChange: (e) => setDraft({ ...edit, reason: e.target.value }),
         }),
       ),
-      h('label', { className: 'am-goal-row' },
-        h('input', { type: 'checkbox', checked: edit.locked, disabled: pending,
-          onChange: (e) => setDraft({ ...edit, locked: e.target.checked }),
-        }),
-        tr('swarm.lockObjectiveHint'),
-      ),
+      CheckField({
+        className: 'am-goal-row', checked: edit.locked, disabled: pending, label: tr('swarm.lockObjectiveHint'),
+        onChange: (locked) => setDraft({ ...edit, locked }),
+      }),
       h('div', { className: 'am-goal-row' },
         button(tr('common.cancel'), () => reset()),
         stale

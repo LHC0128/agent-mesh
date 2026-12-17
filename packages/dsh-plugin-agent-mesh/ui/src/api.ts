@@ -5,7 +5,7 @@
 import type { AmDict, AmHttpOptions, AmSettingsPayload } from './ui-types.js';
 import type { AmConfigUpdateResponse, AmMergeResult, AmPermissionResolution, AmSessionDiff, AmSkillSyncOptions, AmSkillSyncResult } from './ui-models.js';
 import type { AmForkResponse, AmRewindResponse, AmSessionCommandResponse, AmSteerResponse } from './ui-composer-types.js';
-import type { AcpPermissionPolicy } from './contracts.js';
+import type { AcpPermissionPolicy, HandoffBundle, HandoffMessage } from './contracts.js';
 import { tr } from './i18n/index.js';
 import { isCleanMergeResult } from './swarm-safety.js';
 
@@ -252,4 +252,46 @@ export async function deleteBinding(dshSessionId: string): Promise<unknown> {
   return apiJson(`/agent-mesh/api/bindings/${encodeURIComponent(dshSessionId)}`, {
     method: 'DELETE',
   });
+}
+
+
+export interface AmHandoffRequest {
+  sourceSessionId: string;
+  sourceAdapterId?: string;
+  sourceTitle?: string;
+  cwd?: string;
+  workspaceMode?: 'inherit' | 'worktree';
+}
+
+
+export async function prepareHandoff(input: AmHandoffRequest): Promise<HandoffBundle | null> {
+  return (await requestHandoff(input)).handoff;
+}
+
+
+/** Same zero-inference handoff, plus the source turns for display after an in-place switch. */
+export async function requestHandoff(
+  input: AmHandoffRequest & { includeTranscript?: boolean; stageNative?: boolean; nativeSummary?: string },
+): Promise<{ handoff: HandoffBundle | null; transcript: HandoffMessage[]; staged: boolean }> {
+  const data = await apiJson<{ handoff?: HandoffBundle | null; transcript?: HandoffMessage[]; staged?: boolean }>(
+    '/agent-mesh/api/handoff',
+    { method: 'POST', body: JSON.stringify(input) },
+  );
+  return {
+    handoff: data.handoff ?? null,
+    transcript: Array.isArray(data.transcript) ? data.transcript : [],
+    staged: data.staged === true,
+  };
+}
+
+/** The handoff the server still holds for a native DSH session, or null once a turn took it. */
+export async function fetchNativeHandoff(dshSessionId: string): Promise<HandoffBundle | null> {
+  const data = await apiJson<{ handoff?: HandoffBundle | null }>(
+    `/agent-mesh/api/handoff/native?dshSessionId=${encodeURIComponent(dshSessionId)}`,
+  );
+  return data.handoff ?? null;
+}
+
+export async function cancelNativeHandoff(dshSessionId: string): Promise<void> {
+  await apiJson('/agent-mesh/api/handoff/native/cancel', { method: 'POST', body: JSON.stringify({ dshSessionId }) });
 }

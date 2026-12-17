@@ -107,7 +107,8 @@ export class SwarmMetrics {
       c.foldedBodyChars += envelope.foldedBodyChars ?? 0;
       c.posts += envelope.messages.length;
       c.foldedPosts += envelope.foldedCount;
-      if (!envelope.messages.length && !envelope.structureEvents?.length) c.emptyDeltas++;
+      if (!envelope.messages.length && !envelope.structureEvents?.length &&
+          !envelope.joinCompletions?.length) c.emptyDeltas++;
     }
     const start = this.clock();
     const active = new Set<string>();

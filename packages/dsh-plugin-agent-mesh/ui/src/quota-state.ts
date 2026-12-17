@@ -10,6 +10,7 @@ import type {
 } from './contracts.js';
 import type { AmServerEvent, MeshStore } from './ui-types.js';
 import { tr } from './i18n/index.js';
+import { formatAgo } from './host-ui.js';
 
 interface AmQuotaRefreshResponse {
   quota?: AdapterQuotaSnapshot;
@@ -170,15 +171,5 @@ export function formatQuotaResetCountdown(resetAt?: string, nowMs = Date.now()):
 }
 
 export function formatQuotaFetchedAgo(fetchedAt?: string, nowMs = Date.now()): string {
-  if (!fetchedAt) return '';
-  const ms = Date.parse(fetchedAt);
-  if (!Number.isFinite(ms)) return '';
-  const diffSec = Math.max(0, Math.floor((nowMs - ms) / 1000));
-  if (diffSec < 60) return tr('quota.justNow');
-  const mins = Math.floor(diffSec / 60);
-  if (mins < 60) return tr('quota.minsAgo', { mins });
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return tr('quota.hoursAgo', { hours });
-  const days = Math.floor(hours / 24);
-  return tr('quota.daysAgo', { days });
+  return formatAgo(fetchedAt, nowMs);
 }

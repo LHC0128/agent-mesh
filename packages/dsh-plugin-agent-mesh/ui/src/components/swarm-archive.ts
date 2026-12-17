@@ -7,6 +7,7 @@ import { STATUS_LABELS } from '../theme.js';
 import { POST_KIND_LABELS } from './board.js';
 import { shorten } from './common.js';
 import { tr } from '../i18n/index.js';
+import { formatAgo } from '../host-ui.js';
 
 const STATUS = {
   get closed() { return tr('swarm.archiveClosed'); },
@@ -102,7 +103,7 @@ export function SwarmArchive(props: ArchiveProps) {
       ...data.items.map((item) => h('div', { key: item.swarmId, className: 'am-row' },
         h('div', { className: 'am-row-text', title: item.swarmId },
           h('div', { className: 'am-row-title' }, shorten(item.title || item.goal || item.swarmId, 60)),
-          h('div', { className: 'am-dim' }, tr('swarm.archiveRowMeta', { status: STATUS[item.displayStatus], members: item.memberCount, seq: item.boardHeadSeq, time: timestamp(item.updatedAt) })),
+          h('div', { className: 'am-dim', title: timestamp(item.updatedAt) }, tr('swarm.archiveRowMeta', { status: STATUS[item.displayStatus], members: item.memberCount, seq: item.boardHeadSeq, time: formatAgo(item.updatedAt) })),
           !projectId ? h('button', { type: 'button', className: 'am-btn tiny', title: item.projectId,
             style: { maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' },
             onClick: () => switchProject(item.projectId) }, tr('swarm.filterProject', { project: item.projectId })) : null,

@@ -5,13 +5,16 @@
  *
  * Four human-interruption sources are aggregated:
  *  - permission: pending ACP tool approvals (mapped back to a swarm member when possible);
- *  - blocker: open question/blocker board posts addressed to the coordinator (or `all`);
+ *  - blocker: open question/blocker board posts addressed to the coordinator (or `all`), plus one
+ *    item per paused loop edge (pair breaker) that only an operator release reopens;
  *  - proposal: supervised/manual_step proposals still waiting for the operator;
  *  - deliverable: a passed WorktreeGate whose worktree still holds unmerged work.
  */
 import {
+  SWARM_BREAKER_BODY_PREFIX,
   SWARM_COORDINATOR_NAME,
   type SwarmBoardMessage,
+  type SwarmLoopEdge,
   type SwarmMemberRecord,
 } from '@agent-mesh/swarm';
 
@@ -67,6 +70,7 @@ export type SwarmInboxAction =
       memberName: string | null;
       seq: number;
     }
+  | { kind: 'release_breaker'; label: string; swarmId: string; pairKey: string }
   | { kind: 'view_diff'; label: string; swarmId: string; memberName: string; sessionId: string }
   | { kind: 'merge_dry_run'; label: string; swarmId: string; memberName: string; sessionId: string }
   | { kind: 'locate'; label: string; swarmId: string; memberName: string | null };
@@ -111,6 +115,8 @@ export interface SwarmInboxSwarmSource {
   board: readonly SwarmBoardMessage[];
   gates: ReadonlyMap<string, SwarmMemberGate>;
   memberSessions: ReadonlyMap<string, string>;
+  /** Loop edges; a paused one is a breaker item. Absent = none. */
+  edges?: readonly SwarmLoopEdge[];
 }
 
 export interface SwarmInboxBuildInput {
@@ -143,6 +149,7 @@ export function toInboxSwarmSource(rt: SwarmRuntime): SwarmInboxSwarmSource {
     board: readInboxBoard(rt),
     gates: rt.gates,
     memberSessions: rt.members.sessions,
+    edges: rt.store.readEdges(),
   };
 }
 
@@ -181,6 +188,9 @@ export function findInboxMemberForSession(
 
 function isInboxBlocker(message: SwarmBoardMessage): boolean {
   if (message.kind !== 'question' && message.kind !== 'blocker') return false;
+  // A breaker's host post is history; the paused edge is the live state and has its own item
+  // (see breakerItems), which survives the board window and closes exactly on release.
+  if (message.sender === null && message.body.startsWith(SWARM_BREAKER_BODY_PREFIX)) return false;
   // The operator watches the coordinator seat: a post is an interruption only when it is
   // addressed there (or to everyone), never when members just talk to each other.
   return (
@@ -383,6 +393,44 @@ function blockerItems(source: SwarmInboxSwarmSource): SwarmInboxItem[] {
   });
 }
 
+const BREAKER_REASON_TEXT: Readonly<Record<string, (edge: SwarmLoopEdge) => string>> = {
+  PAIR_HARD_CAP: (edge) => `窗口内互相唤醒 ${edge.totalHops} 次，超过对子上限`,
+  PING_PONG_TEXT_ONLY: (edge) => `连续 ${edge.textOnlyStreak} 轮只有文字、没有外部证据`,
+  REVIEW_ROUND_CAP: (edge) => `评审往返 ${edge.reviewRounds ?? 0} 轮，超过评审轮次上限`,
+};
+
+/** One item per paused loop edge; it leaves the inbox exactly when the edge is released. */
+function breakerItems(source: SwarmInboxSwarmSource): SwarmInboxItem[] {
+  return (source.edges ?? [])
+    .filter((edge) => edge.paused)
+    .map((edge): SwarmInboxItem => {
+      const names = edge.pairKey.split('|');
+      // Locate the worker side: the coordinator seat is always on screen already.
+      const focus = names.find((name) => name !== SWARM_COORDINATOR_NAME) ?? names[0] ?? null;
+      const reason = edge.pauseReason ?? '';
+      const describe = BREAKER_REASON_TEXT[reason];
+      return {
+        id: `breaker:${source.swarmId}:${edge.pairKey}`,
+        kind: 'blocker',
+        priority: SWARM_INBOX_PRIORITY.blocker,
+        swarmId: source.swarmId,
+        memberName: focus,
+        requestedBy: null,
+        adapterId: null,
+        title: `熔断：${names.map((name) => `@${name}`).join(' ↔ ')}`,
+        summary: clipText(
+          `${describe ? describe(edge) : reason || '已暂停'}；这对成员之间的自动唤醒已暂停，解除后计数清零。`,
+          SWARM_INBOX_SUMMARY_MAX_CHARS,
+        ),
+        createdAt: edge.updatedAt,
+        actions: [
+          { kind: 'release_breaker', label: '解除熔断', swarmId: source.swarmId, pairKey: edge.pairKey },
+          { kind: 'locate', label: '定位节点', swarmId: source.swarmId, memberName: focus },
+        ],
+      };
+    });
+}
+
 function deliverableItems(source: SwarmInboxSwarmSource): SwarmInboxItem[] {
   const items: SwarmInboxItem[] = [];
   for (const [memberName, gate] of source.gates) {
@@ -441,6 +489,7 @@ export function buildSwarmInbox(input: SwarmInboxBuildInput): SwarmInboxView {
   const items: SwarmInboxItem[] = [
     ...permissionItems(input),
     ...input.swarms.flatMap((source) => blockerItems(source)),
+    ...input.swarms.flatMap((source) => breakerItems(source)),
     ...input.swarms.flatMap((source) => proposalItems(source)),
     ...input.swarms.flatMap((source) => deliverableItems(source)),
   ];

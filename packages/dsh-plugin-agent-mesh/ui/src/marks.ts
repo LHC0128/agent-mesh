@@ -1,10 +1,36 @@
 import { h } from './runtime.js';
 import { portraits } from './portraits/variants.js';
-import { sceneUrl, type PortraitScene } from './portraits/scenes.js';
+import type { PortraitScene } from './portraits/scenes.js';
+import type { AmNode } from './ui-types.js';
 
-export function pixelMascotUrl(adapterId: string): string | undefined {
+export function avatarUrl(adapterId: string): string | undefined {
   const id = adapterId === 'dsh' || adapterId === 'dsh-native' ? 'deepseek' : adapterId;
   return portraits.get(id);
+}
+
+/** Corner glyph of the state badge; the ring around the avatar carries the same state in colour. */
+function badgeGlyph(scene: PortraitScene): AmNode {
+  const shape = (props: Record<string, unknown>, ...children: AmNode[]) =>
+    h('svg', { viewBox: '0 0 12 12', 'aria-hidden': true, ...props }, ...children);
+  if (scene === 'thinking') {
+    return shape({ fill: 'currentColor' },
+      h('circle', { cx: 2.6, cy: 6, r: 1.2 }), h('circle', { cx: 6, cy: 6, r: 1.2 }), h('circle', { cx: 9.4, cy: 6, r: 1.2 }));
+  }
+  if (scene === 'working') {
+    return shape({ fill: 'currentColor' }, h('path', { d: 'M7.2 1 2.4 7h3L4.8 11 9.6 5h-3L7.2 1z' }));
+  }
+  if (scene === 'waiting') {
+    return shape({ fill: 'currentColor' }, h('rect', { x: 5, y: 1.4, width: 2, height: 6.2, rx: 1 }), h('circle', { cx: 6, cy: 10, r: 1.2 }));
+  }
+  if (scene === 'done') {
+    return shape({ fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' },
+      h('path', { d: 'M2.4 6.4 5 9l4.6-5.6' }));
+  }
+  if (scene === 'error') {
+    return shape({ fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round' },
+      h('path', { d: 'M3.2 3.2l5.6 5.6M8.8 3.2 3.2 8.8' }));
+  }
+  return null;
 }
 
 interface AgentFaceProps {
@@ -17,7 +43,7 @@ interface AgentFaceProps {
 
 export function AgentFace(props: AgentFaceProps) {
   const size = props.size || 20;
-  const src = (props.scene ? sceneUrl(props.adapterId, props.scene) : undefined) ?? pixelMascotUrl(props.adapterId);
+  const src = avatarUrl(props.adapterId);
   if (!src) {
     return h(
       'span',
@@ -25,13 +51,27 @@ export function AgentFace(props: AgentFaceProps) {
       String(props.adapterId || '?').slice(0, 1).toUpperCase(),
     );
   }
-  return h('img', {
-    className: `am-mascot${props.className ? ` ${props.className}` : ''}`,
-    'data-portrait': props.adapterId,
-    'data-scene': props.scene,
-    title: props.title || displayAdapterName(props.adapterId),
-    src, alt: '', draggable: false, width: size, height: size,
-  });
+  const scene = props.scene;
+  const glyph = scene ? badgeGlyph(scene) : null;
+  // font-size carries the size, so the ring thickness and badge scale with the avatar in em.
+  return h(
+    'span',
+    {
+      className: `am-face${props.className ? ` ${props.className}` : ''}`,
+      'data-portrait': props.adapterId,
+      'data-scene': scene,
+      title: props.title || displayAdapterName(props.adapterId),
+      style: { width: size, height: size, fontSize: size },
+    },
+    h('img', {
+      className: 'am-mascot',
+      'data-portrait': props.adapterId,
+      'data-scene': scene,
+      src, alt: '', draggable: false, width: size, height: size,
+    }),
+    scene ? h('i', { className: 'am-ring' }) : null,
+    glyph ? h('i', { className: 'am-badge' }, glyph) : null,
+  );
 }
 
 export function AgentLogo(props: AgentFaceProps) {

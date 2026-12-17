@@ -4,6 +4,7 @@ import {
   SWARM_STRUCTURE_EVENT_KINDS,
   assertCharter,
   computeEpochWakeLimit,
+  SWARM_PAIR_HARD_CAP_UNLIMITED,
   normalizeAutonomyMode,
   normalizeMaxActiveWorkers,
   type SwarmBoardMessage,
@@ -21,6 +22,7 @@ import {
   type SwarmStructureEvent,
   type SwarmSkippedWake,
 } from './contracts.js';
+import { cloneJoinCompletion } from './join-completions.js';
 
 export function cloneMessage(message: SwarmBoardMessage): SwarmBoardMessage {
   return { ...message, mentions: message.mentions.slice(),
@@ -39,6 +41,9 @@ export function cloneMember(member: SwarmMemberRecord): SwarmMemberRecord {
     ...(member.sessionHistory
       ? { sessionHistory: member.sessionHistory.map(cloneSessionVersion) }
       : {}),
+    ...(member.pendingJoinCompletions
+      ? { pendingJoinCompletions: member.pendingJoinCompletions.map(cloneJoinCompletion) }
+      : {}),
   };
 }
 
@@ -53,7 +58,9 @@ export function normalizeLoopPolicy(policy: SwarmLoopPolicy | undefined): SwarmL
   };
   assign('textOnlySoftWarnHops');
   assign('textOnlyHardPauseHops');
-  assign('pairHardCap');
+  // 0 is the explicit "no pair cap" opt-in; every other field keeps the >= 1 floor.
+  if (policy.pairHardCap === SWARM_PAIR_HARD_CAP_UNLIMITED) out.pairHardCap = SWARM_PAIR_HARD_CAP_UNLIMITED;
+  else assign('pairHardCap');
   assign('maxReviewRoundsPerPair');
   return Object.keys(out).length > 0 ? out : undefined;
 }
@@ -82,6 +89,9 @@ export function cloneJoinGroup(group: SwarmJoinGroup): SwarmJoinGroup {
     ...group,
     pendingMembers: group.pendingMembers.slice(),
     completedMembers: group.completedMembers.slice(),
+    ...(group.unpostedCompletions
+      ? { unpostedCompletions: group.unpostedCompletions.map(cloneJoinCompletion) }
+      : {}),
   };
 }
 
@@ -109,6 +119,7 @@ export function buildSwarmRecord(input: SwarmCreateInput, iso: string): SwarmRec
     id: input.id ?? `swarm_${randomUUID().replace(/-/g, '').slice(0, 16)}`,
     projectId: input.projectId,
     hostSessionId: input.hostSessionId,
+    ...(input.conversationId ? { conversationId: input.conversationId } : {}),
     title: input.title ?? null,
     goal: input.goal ?? null,
     objective: {

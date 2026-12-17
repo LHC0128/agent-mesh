@@ -141,27 +141,33 @@ pnpm install --frozen-lockfile
 pnpm check
 ```
 
-首次使用时，在 DSH 的插件管理中添加本地插件目录 `packages/dsh-plugin-agent-mesh`。使用命令行时，可按以下方式链接到指定的 DSH 配置。`agent-mesh` 是示例隔离配置名，不是日常桌面配置。
+首次使用时，在 DSH 的插件管理中添加本地插件目录 `packages/dsh-plugin-agent-mesh`。日常联调用 dsh web（`~/.dsh/profiles/web`）；`agent-mesh` 是隔离验证用的示例配置名。
 
 ```powershell
 $plugin = (Resolve-Path "./packages/dsh-plugin-agent-mesh").Path
-dsh plugin --profile agent-mesh add "link:$plugin"
+dsh plugin --profile web add "link:$plugin"
 ```
 
-### 更新已链接的桌面插件
+### 改完插件后在 dsh web 里生效
 
 先确认当前工作树没有未保存的改动。`link:` 指向源码目录，更新时不需要删除插件或重复注册。
 
 ```powershell
 git pull --ff-only
 pnpm install --frozen-lockfile
-pnpm desktop
-pnpm desktop --check
+pnpm web
+pnpm web --check
 ```
 
-`pnpm desktop` 增量构建并检查链接、磁盘加载和运行状态，不会自动重启 DSH。仅修改 UI 时刷新页面即可；若提示依赖包比进程新，请保存工作并完全退出 DSH（含托盘），重新启动后再次执行 `pnpm desktop --check`。只切换插件开关无法替换进程已缓存的依赖。
+`pnpm web` 增量构建，并分别核对安装态、产物、磁盘加载和 dsh web 运行态，最后给出最短生效步骤，不会自动重启。运行态只认 profile 为 `web` 的 `dsh web` 进程，不会和桌面版或隔离验证实例混淆。
 
-如果桌面配置已声明插件但缺少依赖，先关闭 DSH。用 `pnpm dsh:profile-install --dir "<桌面配置绝对路径>"` 预览，确认后再加 `--apply`。此命令修复已声明依赖，不负责首次注册插件。
+- 只改了 UI：刷新浏览器页面。
+- 只改了插件包自身：在插件页把 Agent Mesh 关闭再启用（热重载）。
+- 提示依赖包比进程新：在运行 dsh web 的终端按 Ctrl+C，用输出里给出的原命令重启，再执行 `pnpm web --check`。切换插件开关无法替换进程已缓存的依赖。
+
+如果 web 配置已声明插件但缺少依赖，先停掉 dsh web。用 `pnpm dsh:profile-install --dir "<web 配置绝对路径>"` 预览，确认后再加 `--apply`。此命令修复已声明依赖，不负责首次注册插件。
+
+桌面版用 `pnpm desktop` / `pnpm desktop --check`，判定规则相同，只是核对 `~/.dsh/profiles/desktop` 和桌面进程。
 
 开发者可执行 `pnpm run hooks:install` 启用提交前护栏。CI 配置见 [check.yml](.github/workflows/check.yml)。
 

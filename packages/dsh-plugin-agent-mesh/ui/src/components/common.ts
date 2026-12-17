@@ -3,7 +3,8 @@
  * Moved verbatim from the former single-file panel client; behaviour is unchanged.
  */
 import { sseDownText, STATUS_LABELS, STATUS_TONES } from '../theme.js';
-import { h, React } from '../runtime.js';
+import { h, hostEl, hostUiComponent, React } from '../runtime.js';
+import { glyph } from '../host-ui.js';
 import type { AmNotice } from '../ui-composer-types.js';
 import type { AmPairStats, AmTokenTotals, AmUsageSnapshot } from '../ui-models.js';
 import type { AmToast, MeshStore } from '../ui-types.js';
@@ -60,7 +61,7 @@ export function NoticeRows(props: { notices?: AmNotice[]; onDismiss: (id: string
             title: tr('common.dismiss'),
             onClick: () => props.onDismiss(notice.id),
           },
-          '×',
+          glyph('close'),
         ),
       ),
     ),
@@ -115,16 +116,23 @@ export function useDismissPopover(
 ): void {
   React.useEffect(() => {
     if (!open) return undefined;
-    const onDoc = (event: MouseEvent): void => {
+    // The host Menu owns outside-click and Escape dismissal, including its portaled submenu
+    // cards. A local pointerdown listener would close the menu before a submenu click fires.
+    const wrap = wrapRef.current;
+    if (wrap && typeof wrap.getAttribute === 'function' && wrap.getAttribute('data-host-menu') === 'true') {
+      return undefined;
+    }
+    // pointerdown covers mouse, pen and touch alike (mousedown misses some touch dismissals).
+    const onDoc = (event: PointerEvent): void => {
       if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setOpen(false);
     };
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') setOpen(false);
     };
-    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('pointerdown', onDoc);
     document.addEventListener('keydown', onKey);
     return () => {
-      document.removeEventListener('mousedown', onDoc);
+      document.removeEventListener('pointerdown', onDoc);
       document.removeEventListener('keydown', onKey);
     };
   }, [open]);
@@ -150,8 +158,22 @@ const clock = (at: number): string => {
 export function ConnectionIndicator() {
   const sseState = useMeshStore((s) => s.sseState);
   const issue = useMeshStore((s) => s.sseIssue);
+  const retrying = useMeshStore((s) => s.es !== null);
   if (sseState !== 'error') return null;
   const detail = issue ? tr(`common.${issue}`) : null;
+  const Host = hostUiComponent('ConnectionIndicator');
+  if (Host) {
+    // Native reconnect pill: the browser is still retrying, or the link was closed and needs a click.
+    return h('span', { className: 'am-conn', role: 'status' }, hostEl(Host, {
+      state: retrying ? 'connecting' : 'disconnected',
+      disconnectedLabel: detail ?? tr('common.sseDownRetry'),
+      connectingLabel: tr('common.sseReconnecting'),
+      recoveredLabel: tr('common.sseRecovered'),
+      reconnectActionLabel: tr('common.sseReconnectAction'),
+      restartActionLabel: tr('common.sseRestartAction'),
+      onReconnect: () => store.reconnectSse(),
+    }));
+  }
   return h(
     'span',
     { className: 'am-conn', role: 'status' },
@@ -197,7 +219,7 @@ function ToastItem(props: { toast: AmToast }) {
         'aria-label': tr('common.closeToastAria', { source: toast.source }),
         onClick: () => store.dismissToast(toast.id),
       },
-      '×',
+      glyph('close'),
     ),
   );
 }

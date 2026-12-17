@@ -6,7 +6,7 @@
 
 - 已跑 `pnpm run build && pnpm run build:ui`，且 `node .agents/skills/verify-agent-mesh/scripts/verify.mjs up --label <x>` 成功、`doctor` 全 PASS。
 - 每次 `up` 的 run 目录 `.tmp/verify-agent-mesh/runs/<run-id>/` 是唯一证据目录。
-- 只驱动本 run 启动的实例；pid/port 以 `run.json` 为准，不碰 `~/.dsh/profiles/desktop/` 与用户 `~/.dsh/agent-mesh/`。
+- 只驱动本 run 启动的实例；pid/port 以 `run.json` 为准，不碰 `~/.dsh/profiles/{web,desktop}/`、用户自己的 dsh web 进程与用户 `~/.dsh/agent-mesh/`。
 - 同一时间一个 open run；换功能前先 `doctor`，不要复用已被改脏的实例。
 
 ## 驱动约定

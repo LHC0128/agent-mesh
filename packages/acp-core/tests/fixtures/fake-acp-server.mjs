@@ -36,6 +36,8 @@ const hangInitialize = process.env.FAKE_ACP_HANG_INITIALIZE === '1';
 const failCloseSession = process.env.FAKE_ACP_FAIL_CLOSE_SESSION === '1';
 const enableSteering = process.env.FAKE_ACP_ENABLE_STEERING === '1';
 const enableFork = process.env.FAKE_ACP_ENABLE_FORK === '1';
+const enableResume = process.env.FAKE_ACP_ENABLE_RESUME === '1';
+const failResume = process.env.FAKE_ACP_FAIL_RESUME === '1';
 const enableCursors = process.env.FAKE_ACP_ENABLE_CURSORS === '1';
 const enableCommandHints = process.env.FAKE_ACP_COMMAND_HINTS === '1';
 const methodLog = process.env.FAKE_ACP_METHOD_LOG;
@@ -120,6 +122,7 @@ new AgentSideConnection(
             close: {},
             list: {},
             ...(enableFork ? { fork: {} } : {}),
+            ...(enableResume ? { resume: {} } : {}),
           },
           promptCapabilities: { image: false, embeddedContext: true },
         },
@@ -179,6 +182,22 @@ new AgentSideConnection(
         models: structuredClone(state.models),
         configOptions: structuredClone(state.configOptions),
         _meta: { resumed: true, cwd: params.cwd },
+      };
+    },
+    async resumeSession(params) {
+      logMethod('session/resume');
+      if (failResume) throw new Error(`fake resume failure: ${params.sessionId} is gone`);
+      // Persisted sessions outlive the process: an unknown id is reattached, never replayed.
+      let state = sessions.get(params.sessionId);
+      if (!state) {
+        state = createDefaultSessionState(params.cwd);
+        sessions.set(params.sessionId, state);
+      }
+      return {
+        modes: structuredClone(state.modes),
+        models: structuredClone(state.models),
+        configOptions: structuredClone(state.configOptions),
+        _meta: { reattached: true, cwd: params.cwd },
       };
     },
     async setSessionMode(params) {

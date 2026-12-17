@@ -76,14 +76,20 @@ export const swarmSlice = {
    * Explicit cold resume of one interrupted swarm. The POST is the only thing that mounts it:
    * the scan itself never starts a process, and the returned detail replaces the recovered row.
    */
-  async resumeRecoveredSwarm(swarmId) {
+  async resumeRecoveredSwarm(swarmId, forSessionId) {
     const detail = await apiJson<SwarmDetailView>(
       `/agent-mesh/api/swarms/recovered/${encodeURIComponent(swarmId)}/resume`,
       { method: 'POST', body: JSON.stringify({}) },
     );
     this.recovered = this.recovered.filter((entry) => entry.swarmId !== swarmId);
     this.upsertSwarm(detail);
-    this.setRightPaneState({ mode: 'swarm', swarmId: detail.swarm.id, tab: 'graph', memberName: null });
+    this.setRightPaneState({
+      mode: 'swarm',
+      swarmId: detail.swarm.id,
+      tab: 'graph',
+      memberName: null,
+      ...(forSessionId ? { forSessionId } : {}),
+    });
     this.notify();
     return detail;
   },
@@ -139,14 +145,31 @@ export const swarmSlice = {
     for (const [pair, sid] of this.boundSessionByPair.entries()) {
       if (pair.startsWith(`${dshSessionId}:`)) candidateIds.add(sid);
     }
-    if (candidateIds.size === 0) return null;
-    return (
-      this.swarms.find(
-        (entry) =>
-          candidateIds.has(entry.coordinatorSessionId as string) ||
-          (entry.members || []).some((m) => m.sessionId && candidateIds.has(m.sessionId)),
-      ) || null
+    const live = this.swarms.find((entry) => candidateIds.has(entry.coordinatorSessionId) ||
+      entry.members.some((m) => m.sessionId && candidateIds.has(m.sessionId)));
+    if (live || candidateIds.size) return live ?? null;
+    // A cold mount has no running ACP id. Never infer ownership from the visible graph or cwd.
+    const matches = this.swarms.filter((entry) => entry.conversationId === dshSessionId &&
+      (!target || entry.members.some((m) => m.role === 'coordinator' && m.adapterId === target)));
+    return matches.length === 1 ? matches[0] : null;
+  },
+
+  selectedSwarmForSession(dshSessionId) {
+    const byId = (id: string | null | undefined) => (
+      id ? this.swarms.find((entry) => entry.swarm.id === id) || null : null
     );
+    if (!dshSessionId) return byId(this.rightSwarmId) || this.swarms[0] || null;
+    const pinned = byId(this.rightSwarmBySession.get(dshSessionId));
+    if (pinned) return pinned;
+    const linked = this.findSwarmForSession(dshSessionId);
+    if (linked) return linked;
+    // A legacy/shared selection (no owner) remains usable for callers without a DSH session.
+    // Once a session owns the shared pick it must never appear in another conversation's dock.
+    const shared = byId(this.rightSwarmId);
+    if (shared && (!this.rightSwarmOwnerSessionId || this.rightSwarmOwnerSessionId === dshSessionId)) {
+      return shared;
+    }
+    return null;
   },
 
   upsertSwarm(detail) {
@@ -178,7 +201,13 @@ export const swarmSlice = {
       index < 0
         ? [...entry.members, member]
         : entry.members.map((item, position) => (position === index ? member : item));
-    return this.patchSwarm(swarmId, { members });
+    const memberPhases = { ...entry.memberPhases };
+    if (member.sessionId && ['parked', 'starting'].includes(memberPhases[member.name] ?? '')) {
+      delete memberPhases[member.name];
+    }
+    return this.patchSwarm(swarmId, { members, memberPhases,
+      ...(member.role === 'coordinator' && member.sessionId ? { coordinatorSessionId: member.sessionId } : {}),
+    });
   },
 
   /** Merges a swarm event into the snapshot; false when the swarm is unknown. */
@@ -207,6 +236,7 @@ export const swarmSlice = {
         pendingRestores: entry?.pendingRestores || [],
         joinGroups: entry?.joinGroups || [],
         coordinatorSessionId: ev.coordinatorSessionId,
+        conversationId: ev.conversationId ?? entry?.conversationId,
         filePath: entry?.filePath || '',
         ...(coldResume ? { coldResume } : {}),
         ...(worktreeHealth ? { worktreeHealth } : {}),
@@ -251,6 +281,8 @@ export const swarmSlice = {
       this.patchSwarm(swarmId, { swarm });
     } else if (ev.type === 'swarm_autonomy') {
       this.patchSwarm(swarmId, { swarm: newerObjective(ev.swarm, entry.swarm) });
+    } else if (ev.type === 'swarm_edges') {
+      this.patchSwarm(swarmId, { swarm: newerObjective(ev.swarm, entry.swarm), edges: ev.edges });
     } else if (ev.type === 'swarm_budget') {
       this.patchSwarm(swarmId, {
         budget: ev.budget,

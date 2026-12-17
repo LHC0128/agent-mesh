@@ -111,6 +111,8 @@ export interface MeshSpawnOptions {
   onPermissionRequest?: AcpPermissionDecisionHandler;
   mcpServers?: McpServer[];
   resumeSessionId?: string;
+  /** See `AcpSessionSpawnOptions.resumeStrategy`; default `load`. */
+  resumeStrategy?: 'load' | 'resume-or-load';
   modeId?: string;
   modelId?: string;
   reasoningEffort?: string;

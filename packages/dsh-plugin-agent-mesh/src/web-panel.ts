@@ -1,7 +1,13 @@
 import { readFile, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { CordisLikeContext } from './dsh-bridge.js';
+import type { CordisLikeContext, DshSessionReader, DshSessionStoreLike } from './dsh-bridge.js';
 import { readBuildInfo } from './build-info.js';
+import {
+  HANDOFF_TRANSCRIPT_MAX_MESSAGES,
+  MAX_HANDOFF_PROMPT_CHARS,
+  packageConversationHandoff,
+  readHandoffSource,
+} from './handoff.js';
 import {
   type AgentMeshPluginConfig,
   type AgentMeshService,
@@ -98,8 +104,14 @@ export function registerDshWebPanel(
   service: AgentMeshService,
   config: AgentMeshPluginConfig = {},
   swarmService?: SwarmService,
+  dshSessionReader?: DshSessionReader | (() => DshSessionStoreLike | undefined),
 ): Array<() => void> {
   if (!ctx.webServer) return [];
+  const getDshSessions =
+    typeof dshSessionReader === 'function' ? dshSessionReader : dshSessionReader?.getDshSessions;
+  const getDshSessionQuery =
+    typeof dshSessionReader === 'function' ? undefined : dshSessionReader?.getDshSessionQuery;
+  const nativeHandoffs = typeof dshSessionReader === 'function' ? undefined : dshSessionReader?.nativeHandoffs;
 
   const trustedHosts = new Set<string>([
     'localhost',
@@ -286,6 +298,19 @@ export function registerDshWebPanel(
     const adapterId = requiredString(body, 'adapterId');
     const content = parsePromptContent(body);
     const prompt = readPromptText(body, content);
+    let handoffContext: string | undefined;
+    if (body.handoffContext !== undefined) {
+      if (typeof body.handoffContext !== 'string' || !body.handoffContext.trim()) {
+        throw new HttpError(400, "Field 'handoffContext' must be a non-empty string.");
+      }
+      if (body.handoffContext.length > MAX_HANDOFF_PROMPT_CHARS) {
+        throw new HttpError(400, `Field 'handoffContext' exceeds ${MAX_HANDOFF_PROMPT_CHARS} characters.`);
+      }
+      handoffContext = body.handoffContext.trim();
+    }
+    const effectivePrompt = handoffContext
+      ? (prompt ? `${handoffContext}\n\n${prompt}` : handoffContext)
+      : prompt;
     const workspaceMode =
       body.workspaceMode === 'worktree' || body.workspaceMode === 'inherit'
         ? body.workspaceMode
@@ -336,9 +361,15 @@ export function registerDshWebPanel(
         }
       }, ASK_HEARTBEAT_MS);
       heartbeat.unref();
+      const reuseSession =
+        handoffContext && !optionalString(body, 'sessionId')
+          ? false
+          : typeof body.reuseSession === 'boolean'
+            ? body.reuseSession
+            : true;
       const result = await service.quickAsk({
         adapterId,
-        prompt,
+        prompt: effectivePrompt,
         content,
         cwd: optionalString(body, 'cwd'),
         sessionId: optionalString(body, 'sessionId'),
@@ -347,7 +378,7 @@ export function registerDshWebPanel(
         modeId: optionalString(body, 'modeId'),
         modelId: optionalString(body, 'modelId'),
         reasoningEffort: optionalString(body, 'reasoningEffort'),
-        reuseSession: typeof body.reuseSession === 'boolean' ? body.reuseSession : true,
+        reuseSession,
         requestKey: optionalString(body, 'requestKey'),
         signal: abandon.signal,
         ...panelQuestions(ctx, service, ownerSignal, body, attentionSessionId, adapterId, abandon.signal),
@@ -466,6 +497,78 @@ export function registerDshWebPanel(
       },
     },
     { method: 'POST', path: '/agent-mesh/api/ask', handler: handleAsk },
+    {
+      method: 'POST',
+      path: '/agent-mesh/api/handoff',
+      handler: async ({ req, res }) => {
+        const body = await readJsonBody(req);
+        const sourceSessionId = requiredString(body, 'sourceSessionId');
+        const sourceAdapterId = optionalString(body, 'sourceAdapterId');
+        const sourceTitle = optionalString(body, 'sourceTitle');
+        const cwd = optionalString(body, 'cwd');
+        if (
+          body.workspaceMode !== undefined &&
+          body.workspaceMode !== 'inherit' &&
+          body.workspaceMode !== 'worktree'
+        ) {
+          throw new HttpError(400, "Field 'workspaceMode' must be 'inherit' or 'worktree'.");
+        }
+        const workspaceMode = body.workspaceMode;
+        const includeTranscript = optionalBoolean(body, 'includeTranscript', false);
+        // Handing the same conversation back to native DSH: its next turn receives the handoff.
+        const stageNative = optionalBoolean(body, 'stageNative', false);
+        const deps = {
+          service,
+          getDshSessionQuery,
+          getDshSessions,
+          onWarning: (message: string) => ctx.logger?.warn?.('[agent-mesh] handoff:', message),
+        };
+        const source = await readHandoffSource(deps, {
+          sourceSessionId,
+          ...(sourceAdapterId ? { sourceAdapterId } : {}),
+          ...(sourceTitle ? { sourceTitle } : {}),
+          ...(cwd ? { cwd } : {}),
+        });
+        if (!source) {
+          sendJson(res, 200, { handoff: null });
+          return;
+        }
+        const handoff = await packageConversationHandoff(deps, source, {
+          ...(workspaceMode ? { workspaceMode } : {}),
+        });
+        const staged = Boolean(stageNative && nativeHandoffs);
+        if (staged) {
+          // The panel localizes the row summary; `{count}` is the number of turns the handoff kept.
+          const summary = (optionalString(body, 'nativeSummary') || '').replace('{count}', String(handoff.messageCount));
+          nativeHandoffs?.stage(sourceSessionId, handoff, summary);
+        }
+        // The transcript lets the panel keep a native chat's history on screen after an in-place
+        // Agent switch; the target Agent itself only ever receives the bounded promptBlock.
+        sendJson(res, 200, {
+          handoff,
+          ...(stageNative ? { staged } : {}),
+          ...(includeTranscript
+            ? { transcript: source.messages.slice(-HANDOFF_TRANSCRIPT_MAX_MESSAGES) }
+            : {}),
+        });
+      },
+    },
+    {
+      method: 'GET',
+      path: '/agent-mesh/api/handoff/native',
+      handler: async ({ res, url }) => {
+        const dshSessionId = url.searchParams.get('dshSessionId') || '';
+        sendJson(res, 200, { handoff: (dshSessionId && nativeHandoffs?.peek(dshSessionId)) || null });
+      },
+    },
+    {
+      method: 'POST',
+      path: '/agent-mesh/api/handoff/native/cancel',
+      handler: async ({ req, res }) => {
+        const dshSessionId = requiredString(await readJsonBody(req), 'dshSessionId');
+        sendJson(res, 200, { ok: true, cancelled: nativeHandoffs?.cancel(dshSessionId) ?? false });
+      },
+    },
     {
       method: 'POST',
       path: '/agent-mesh/api/ask/cancel',

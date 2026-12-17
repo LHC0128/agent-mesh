@@ -74,6 +74,8 @@ export interface SwarmStartInput {
   coordinatorModeId?: string;
   coordinatorPermissionPolicy?: AcpPermissionPolicy;
   goal: string;
+  /** Optional prior conversation handoff delivered on the coordinator's first swarm turn. */
+  coordinatorHandoff?: string;
   /** Operator autonomy gate; omitted keeps the historical autonomous behaviour. */
   autonomyMode?: SwarmAutonomyMode;
   /** Optional shared contract pointers, boundaries, or conventions injected into every member's first turn. */
@@ -147,7 +149,7 @@ export interface SwarmPendingRestore {
   memberName: string;
   sessionId: string;
   adapterId: string;
-  kind: 'model' | 'reasoning_effort';
+  kind: 'model' | 'reasoning_effort' | 'config_option';
   configId?: string;
   previousValue: string | null;
   appliedValue: string;
@@ -263,6 +265,7 @@ export interface SwarmDetailView {
   board: SwarmBoardMessage[];
   pendingRestores: SwarmPendingRestore[];
   coordinatorSessionId: string;
+  conversationId?: string;
   filePath: string;
   /** Worktree health captured by explicit cold resume, keyed by member name. */
   worktreeHealth?: Record<string, SwarmWorktreeHealth>;
@@ -330,6 +333,7 @@ export type SwarmEvent =
   | {
       type: 'swarm_started';
       swarmId: string;
+      conversationId?: string;
       memberPhases?: SwarmDetailView['memberPhases'];
       swarm: SwarmRecord;
       /** Appended so a client can render the roster without refetching the swarm. */
@@ -391,6 +395,14 @@ export type SwarmEvent =
       timestamp: string;
     }
   | { type: 'swarm_autonomy'; swarmId: string; swarm: SwarmRecord; timestamp: string }
+  /** Loop edges changed by an operator release or a runtime loop-policy change. */
+  | {
+      type: 'swarm_edges';
+      swarmId: string;
+      swarm: SwarmRecord;
+      edges: SwarmLoopEdge[];
+      timestamp: string;
+    }
   | { type: 'swarm_goal'; swarmId: string; swarm: SwarmRecord; timestamp: string }
   | {
       type: 'swarm_member_rollover';

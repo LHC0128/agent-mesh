@@ -24,6 +24,7 @@ const baseInput = () => ({
     { name: 'dsh-plugin-agent-mesh', builtMs: BUILT },
   ],
   uiBuiltMs: at('22:08:54'),
+  target: 'desktop',
 });
 
 test('依赖包比进程新：结论必须是完全重启，不能再建议热重载', () => {
@@ -148,4 +149,27 @@ test('profile 的 link 指向其他工作树时必须报错，避免误以为桌
   assert.equal(state.ok, false);
   assert.match(state.reasons.join('\n'), /wt-feature/);
   assert.match(state.steps.join('\n'), /合并回主工作树/);
+});
+
+test('dsh web 目标：重启步骤给出 PID 与原命令，复验命令是 pnpm web --check', () => {
+  const input = baseInput();
+  input.target = 'web';
+  input.host = { pid: 44080, restartCommand: 'dsh web --host 127.0.0.1 --port 3080 --no-open' };
+  const state = decideDesktopState(input);
+  assert.equal(state.verdict, 'restart');
+  const steps = state.steps.join('\n');
+  assert.match(steps, /Ctrl\+C/);
+  assert.match(steps, /taskkill \/PID 44080 \/T \/F/);
+  assert.match(steps, /用原命令重启：dsh web --host 127\.0\.0\.1 --port 3080 --no-open/);
+  assert.match(steps, /刷新页面加载新的客户端产物。\n重启后运行 pnpm web --check 复验。$/);
+  assert.doesNotMatch(steps, /DeepSeek Harness|托盘/);
+});
+
+test('缺省目标是 dsh web', () => {
+  const input = baseInput();
+  delete input.target;
+  input.startedMs = null;
+  const state = decideDesktopState(input);
+  assert.match(state.reasons.join('\n'), /dsh web/);
+  assert.match(state.steps.join('\n'), /pnpm web --check/);
 });

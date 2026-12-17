@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -289,6 +291,53 @@ test('AcpSessionManager supports multi-turn, setMode, setConfigOption, loadSessi
     assert.equal(manager.get(resumed.id)?.status, 'closed');
   } finally {
     await manager.closeAll();
+  }
+});
+
+test('AcpSessionManager resume-or-load reattaches via session/resume without replaying history', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'acp-resume-'));
+  const manager = new AcpSessionManager();
+  const stages = [];
+  try {
+    const logFile = path.join(dir, 'methods.log');
+    const resumed = await manager.spawn(
+      { ...fakeSpec, env: { FAKE_ACP_ENABLE_RESUME: '1', FAKE_ACP_METHOD_LOG: logFile } },
+      {
+        cwd: here,
+        permissionPolicy: 'auto_allow',
+        resumeSessionId: 'persisted-thread-1',
+        resumeStrategy: 'resume-or-load',
+        onStartupStage: (stage) => stages.push(stage),
+      },
+    );
+    assert.equal(resumed.acpSessionId, 'persisted-thread-1');
+    assert.deepEqual(stages, ['connect', 'initialize', 'session/resume']);
+    assert.ok(!resumed.recentEvents.some((e) => e.type === 'text_delta'), 'resume must not replay history');
+    const methods = (await fs.readFile(logFile, 'utf8')).trim().split('\n');
+    assert.ok(methods.includes('session/resume'));
+    assert.ok(!methods.includes('session/load') && !methods.includes('session/new'));
+    const turn = await manager.send(resumed.id, 'after-reattach');
+    assert.equal(turn.text, 'echo:after-reattach');
+
+    // Without the resume capability the same strategy falls back to session/load.
+    const loaded = await manager.spawn(fakeSpec, {
+      cwd: here,
+      permissionPolicy: 'auto_allow',
+      resumeSessionId: 'persisted-thread-2',
+      resumeStrategy: 'resume-or-load',
+    });
+    assert.equal(loaded.acpSessionId, 'persisted-thread-2');
+    assert.ok(loaded.recentEvents.some((e) => e.type === 'text_delta' && e.text === 'loaded:persisted-thread-2'));
+
+    // The default strategy keeps session/load even when resume is advertised (fork relies on it).
+    const forkLike = await manager.spawn(
+      { ...fakeSpec, env: { FAKE_ACP_ENABLE_RESUME: '1' } },
+      { cwd: here, permissionPolicy: 'auto_allow', resumeSessionId: 'persisted-thread-3' },
+    );
+    assert.ok(forkLike.recentEvents.some((e) => e.type === 'text_delta' && e.text === 'loaded:persisted-thread-3'));
+  } finally {
+    await manager.closeAll();
+    await fs.rm(dir, { recursive: true, force: true });
   }
 });
 

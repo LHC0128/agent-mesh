@@ -66,12 +66,7 @@ export function AgentMeshBoardPage() {
       h(
         'div',
         { className: 'am-head-row' },
-        h(
-          'div',
-          null,
-          h('h2', { className: 'am-h1' }, tr('host.panel')),
-          h('p', { className: 'am-sub' }, tr('settings.boardSubtitle')),
-        ),
+        h('h2', { className: 'am-h1' }, tr('host.panel')),
       ),
       h(ToastStack),
       s.pendingApprovals.length > 0 ? h(ApprovalQueueRows, { approvals: s.pendingApprovals }) : null,

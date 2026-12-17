@@ -16,6 +16,7 @@ import {
 
 import type { CapabilityCache } from './capability-cache.js';
 import type { AdapterCapabilitySnapshot, AgentMeshSettings } from './config-store.js';
+import { injectContextLimit } from './context-limit.js';
 import type { QuotaCache } from './quota-cache.js';
 
 /** Adapter catalog: launch-spec resolution (custom specs + settings overrides + discovery) and
@@ -38,6 +39,9 @@ export interface AdapterDetailView {
   defaultModeId?: string;
   permissionPolicy?: AcpPermissionPolicy;
   workspaceMode?: 'worktree' | 'inherit';
+  visibleModelIds?: string[];
+  defaultConfigOptions?: Record<string, string>;
+  defaultContextLimit?: number;
   capabilities?: AdapterCapabilitySnapshot;
   quotaSupport: AdapterQuotaSupport;
   quota?: AdapterQuotaSnapshot;
@@ -81,16 +85,16 @@ export function resolveLaunchSpec(
   }
   const custom = customSpecs.get(id);
   if (custom) {
-    return applySpecOverrides(custom, override);
+    return applyContextLimitDefault(applySpecOverrides(custom, override), override);
   }
   const found = findAdapter(id);
   if (override?.command) {
     const built = buildAdapterLaunchSpec(id, override.command);
     if (built) {
-      return applySpecOverrides(built, {
+      return applyContextLimitDefault(applySpecOverrides(built, {
         ...override,
         command: undefined,
-      });
+      }), override);
     }
     const spec: AcpLaunchSpec = {
       id,
@@ -105,12 +109,20 @@ export function resolveLaunchSpec(
     if (violation) {
       throw new Error(`Adapter '${id}' violates Agent Mesh guardrails: ${violation}.`);
     }
-    return spec;
+    return applyContextLimitDefault(spec, override);
   }
   if (found?.found && found.spec) {
-    return applySpecOverrides(found.spec, override);
+    return applyContextLimitDefault(applySpecOverrides(found.spec, override), override);
   }
   return undefined;
+}
+
+function applyContextLimitDefault(
+  spec: AcpLaunchSpec,
+  override: AgentMeshSettings['adapters'][string] | undefined,
+): AcpLaunchSpec {
+  const limit = override?.defaultContextLimit;
+  return limit === undefined ? spec : injectContextLimit(spec, limit);
 }
 
 export function listDiscoveredAdapters(
@@ -245,6 +257,11 @@ export function listAdapterDetails(
       ...(override?.defaultModeId ? { defaultModeId: override.defaultModeId } : {}),
       ...(override?.permissionPolicy ? { permissionPolicy: override.permissionPolicy } : {}),
       ...(override?.workspaceMode ? { workspaceMode: override.workspaceMode } : {}),
+      ...(override?.visibleModelIds?.length ? { visibleModelIds: [...override.visibleModelIds] } : {}),
+      ...(override?.defaultConfigOptions ? { defaultConfigOptions: { ...override.defaultConfigOptions } } : {}),
+      ...(override?.defaultContextLimit !== undefined
+        ? { defaultContextLimit: override.defaultContextLimit }
+        : {}),
       ...(cached
         ? { capabilities: cloneCapabilities ? structuredClone(cached) : cached }
         : {}),

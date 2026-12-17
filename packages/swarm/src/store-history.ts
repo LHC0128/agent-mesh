@@ -26,6 +26,7 @@ export interface SwarmHistoryDeps {
 export interface SwarmSessionVersionSeed {
   worktreeCommit: string | null;
   reason: string | null;
+  nativeSessionId?: string | null;
 }
 
 function requirePositiveVersion(version: number): number {
@@ -117,6 +118,7 @@ export class SwarmHistoryOps {
     const normalizedSessionId = requireSessionId(sessionId);
     const worktreeCommit = assertCommitAnchor(seed.worktreeCommit);
     const reason = assertSessionReason(seed.reason);
+    const nativeSessionId = seed.nativeSessionId?.trim() || null;
     const history = member.sessionHistory ?? [];
     const existing = history.find((entry) => entry.sessionId === normalizedSessionId);
     if (existing) {
@@ -127,6 +129,10 @@ export class SwarmHistoryOps {
       }
       if (reason !== null && existing.reason === null) {
         existing.reason = reason;
+        changed = true;
+      }
+      if (nativeSessionId !== null && existing.nativeSessionId === undefined) {
+        existing.nativeSessionId = nativeSessionId;
         changed = true;
       }
       if (changed) {
@@ -140,11 +146,32 @@ export class SwarmHistoryOps {
     const record: SwarmSessionVersion = {
       version,
       sessionId: normalizedSessionId,
+      ...(nativeSessionId !== null ? { nativeSessionId } : {}),
       worktreeCommit,
       reason,
       createdAt: this.deps.now().toISOString(),
     };
     member.sessionHistory = [...history, record];
+    this.applyActiveVersion(member, record);
+    return record;
+  }
+
+  /**
+   * Rebinds the sealed active version to a new Mesh session that reattached the same agent-side
+   * session, so the version number, its history and its journal continue instead of a new row.
+   * Mutates in memory only; the caller persists through `setMemberSession`.
+   */
+  continueActiveVersion(name: string, sessionId: string): SwarmSessionVersion {
+    const member = this.getMember(name);
+    const next = requireSessionId(sessionId);
+    if (member.sessionId) {
+      throw new SwarmError('STATE_CONFLICT', `Member "${name}" is still bound to session ${member.sessionId}.`);
+    }
+    const record = this.requireVersion(member, member.activeVersion ?? 1);
+    if ((member.sessionHistory ?? []).some((entry) => entry !== record && entry.sessionId === next)) {
+      throw new SwarmError('STATE_CONFLICT', `Session ${next} already belongs to another version of "${name}".`);
+    }
+    record.sessionId = next;
     this.applyActiveVersion(member, record);
     return record;
   }
@@ -161,6 +188,7 @@ export class SwarmHistoryOps {
     const record = this.ensureSessionVersion(name, input.sessionId, {
       worktreeCommit: input.worktreeCommit ?? null,
       reason: input.reason ?? null,
+      nativeSessionId: input.nativeSessionId ?? null,
     });
     if (input.activate) this.applyActiveVersion(member, record);
     await this.deps.persist();

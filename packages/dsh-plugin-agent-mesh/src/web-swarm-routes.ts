@@ -4,8 +4,14 @@
  * member rollover/retire slices. web-router.ts owns dispatch, the cross-site defense and the
  * error -> HTTP status mapping; this module owns only the request shape of these routes.
  */
-import type { SwarmAutonomyMode, SwarmPostKind, SwarmProposalUpdateInput } from '@agent-mesh/swarm';
+import type {
+  SwarmAutonomyMode,
+  SwarmLoopPolicyPatch,
+  SwarmPostKind,
+  SwarmProposalUpdateInput,
+} from '@agent-mesh/swarm';
 import { parseSwarmGoalUpdate, SwarmError } from '@agent-mesh/swarm';
+import { MAX_HANDOFF_PROMPT_CHARS } from './handoff.js';
 import type { SwarmService, SwarmStartInput } from './swarm-service.js';
 import { assertRecoveredSwarmId } from './swarm-recovery.js';
 import {
@@ -137,6 +143,18 @@ function requireSwarm(swarmService: SwarmService | undefined): SwarmService {
   return swarmService;
 }
 
+/** Shape check only: the store owns field names and ranges and rejects anything it does not know. */
+function parseLoopPolicyPatch(body: Record<string, unknown>): SwarmLoopPolicyPatch {
+  const patch: Record<string, number | null> = {};
+  for (const [key, value] of Object.entries(body)) {
+    if (value !== null && typeof value !== 'number') {
+      throw new HttpError(400, `Loop policy field '${key}' must be a number or null.`);
+    }
+    patch[key] = value;
+  }
+  return patch;
+}
+
 function parseSwarmStart(body: Record<string, unknown>): SwarmStartInput {
   const permissionCeiling =
     body.permissionCeiling === 'read_only' || body.permissionCeiling === 'workspace_full'
@@ -164,9 +182,12 @@ function parseSwarmStart(body: Record<string, unknown>): SwarmStartInput {
         ...(posIntOpt(loopPolicyRaw.textOnlyHardPauseHops) !== undefined
           ? { textOnlyHardPauseHops: posIntOpt(loopPolicyRaw.textOnlyHardPauseHops) }
           : {}),
-        ...(posIntOpt(loopPolicyRaw.pairHardCap) !== undefined
-          ? { pairHardCap: posIntOpt(loopPolicyRaw.pairHardCap) }
-          : {}),
+        // 0 is the explicit "no pair cap" opt-in.
+        ...(loopPolicyRaw.pairHardCap === 0
+          ? { pairHardCap: 0 }
+          : posIntOpt(loopPolicyRaw.pairHardCap) !== undefined
+            ? { pairHardCap: posIntOpt(loopPolicyRaw.pairHardCap) }
+            : {}),
         ...(posIntOpt(loopPolicyRaw.maxReviewRoundsPerPair) !== undefined
           ? { maxReviewRoundsPerPair: posIntOpt(loopPolicyRaw.maxReviewRoundsPerPair) }
           : {}),
@@ -187,6 +208,19 @@ function parseSwarmStart(body: Record<string, unknown>): SwarmStartInput {
     body.coordinatorPermissionPolicy === 'ask_user'
       ? body.coordinatorPermissionPolicy
       : undefined;
+  let coordinatorHandoff: string | undefined;
+  if (body.coordinatorHandoff !== undefined) {
+    if (typeof body.coordinatorHandoff !== 'string' || !body.coordinatorHandoff.trim()) {
+      throw new HttpError(400, "Field 'coordinatorHandoff' must be a non-empty string.");
+    }
+    if (body.coordinatorHandoff.length > MAX_HANDOFF_PROMPT_CHARS) {
+      throw new HttpError(
+        400,
+        `Field 'coordinatorHandoff' exceeds ${MAX_HANDOFF_PROMPT_CHARS} characters.`,
+      );
+    }
+    coordinatorHandoff = body.coordinatorHandoff.trim();
+  }
   const slots = parseSwarmSlots(body.slots);
   const autonomyMode = readAutonomyMode(body, 'autonomyMode');
   const maxActiveWorkers = optionalPositiveInt(body, 'maxActiveWorkers');
@@ -205,6 +239,7 @@ function parseSwarmStart(body: Record<string, unknown>): SwarmStartInput {
       ? { coordinatorModeId: optionalString(body, 'coordinatorModeId') }
       : {}),
     ...(coordinatorPermissionPolicy ? { coordinatorPermissionPolicy } : {}),
+    ...(coordinatorHandoff ? { coordinatorHandoff } : {}),
     goal: requiredString(body, 'goal'),
     ...(optionalString(body, 'charter') ? { charter: optionalString(body, 'charter') } : {}),
     ...(optionalString(body, 'title') ? { title: optionalString(body, 'title') } : {}),
@@ -402,6 +437,23 @@ export function buildSwarmRoutes(swarmService: SwarmService | undefined): ApiRou
         const extra = typeof body.extra === 'number' && Number.isFinite(body.extra) ? body.extra : undefined;
         const snapshot = await service.refill(swarmId, extra);
         sendJson(res, 200, { swarm: snapshot.swarm, budget: snapshot.budget });
+      },
+    },
+    {
+      method: 'POST',
+      path: swarmPath('/edges/release'),
+      handler: async ({ req, res, params: [swarmId] }) => {
+        const service = swarm();
+        const body = await readJsonBody(req);
+        sendJson(res, 200, await service.releaseEdge(swarmId, requiredString(body, 'pairKey')));
+      },
+    },
+    {
+      method: 'POST',
+      path: swarmPath('/loop-policy'),
+      handler: async ({ req, res, params: [swarmId] }) => {
+        const service = swarm();
+        sendJson(res, 200, await service.updateLoopPolicy(swarmId, parseLoopPolicyPatch(await readJsonBody(req))));
       },
     },
     {

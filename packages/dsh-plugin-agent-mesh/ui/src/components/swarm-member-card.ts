@@ -12,6 +12,7 @@ import { memberScene } from '../portrait-state.js';
 import type { SwarmMemberGate } from '../contracts.js';
 import type { SwarmMemberCardProps } from '../swarm-pane-types.js';
 import { tr } from '../i18n/index.js';
+import { pathLabel, tagLabel } from '../host-ui.js';
 
 /** Who this node can be paused/resumed by the operator: never the coordinator, never a ghost. */
 function pausable(props: SwarmMemberCardProps): boolean {
@@ -130,7 +131,7 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
           'div',
           { className: 'am-row-title', style: { flexWrap: 'wrap' } },
           `@${member.name}`,
-          h('span', { className: 'am-tag' }, depthLabel(member.depth)),
+          tagLabel(depthLabel(member.depth)),
           h(StatusPill, { status: member.state }),
           memberPill(s, detail, member),
           showGreenGate
@@ -167,8 +168,9 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
         member.worktreePath
           ? h(
               'div',
-              { className: 'am-row-hint', title: member.worktreePath },
-              tr('swarm.worktreeStatusTitle', { branch: member.branch || '(detached)', path: member.worktreePath }),
+              { className: 'am-row-hint am-row-path' },
+              tr('swarm.worktreeStatusTitle', { branch: member.branch || '(detached)' }),
+              pathLabel(member.worktreePath),
             )
           : null,
       ),

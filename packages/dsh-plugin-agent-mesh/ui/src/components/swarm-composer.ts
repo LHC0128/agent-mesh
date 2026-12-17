@@ -4,10 +4,12 @@
  */
 import type { AmSwarmDraft, AmSwarmDraftSlot } from '../ui-composer-types.js';
 import { useMeshStore } from '../store.js';
-import { extractCaps, localizeOption, renderSelectOptions } from '../config.js';
+import { extractCaps, localizeOption, pickableCaps, renderSelectOptions } from '../config.js';
 import { AgentFace, AgentLogo, displayAdapterName } from '../marks.js';
 import { EFFORT_LABELS } from '../theme.js';
-import { h, React } from '../runtime.js';
+import { h, hostUiComponent, React } from '../runtime.js';
+import { glyph } from '../host-ui.js';
+import { renderMeshMenu } from './menu.js';
 import type { AmDomEvent, AmSwarmPermission } from '../ui-types.js';
 import { useDismissPopover } from './common.js';
 import { buildSlotMetaSummary, resolveSwarmSlots } from './editor.js';
@@ -68,8 +70,8 @@ export function AgentSlotPopover(props: AgentSlotPopoverProps) {
       ),
       h(
         'button',
-        { type: 'button', className: 'am-chip-x', title: tr('common.close'), onClick: onClose },
-        '×',
+        { type: 'button', className: 'am-chip-x', title: tr('common.close'), 'aria-label': tr('common.close'), onClick: onClose },
+        glyph('close'),
       ),
     ),
     h(
@@ -92,7 +94,7 @@ export function AgentSlotPopover(props: AgentSlotPopoverProps) {
                 { value: '' },
                 globalModelLabel ? tr('swarm.followGlobalModelWith', { label: globalModelLabel }) : tr('swarm.followGlobalModel'),
               ),
-              ...renderSelectOptions(caps.models.options),
+              ...renderSelectOptions(pickableCaps(caps, adapter?.visibleModelIds, [slot.model, globalModelId]).models?.options ?? []),
             )
           : h('input', {
               className: 'am-input',
@@ -223,6 +225,7 @@ interface SwarmComposerBarProps {
   sessionId: string;
   activeSwarm: SwarmDetailView | null;
   draftState: AmSwarmDraft;
+  reuseLiveContext?: boolean;
   editingSlotId: string | null;
   onEditSlot: (slotId: string | null) => void;
   onOpenDock?: () => void;
@@ -306,7 +309,7 @@ export function SwarmComposerBar(props: SwarmComposerBarProps) {
             h(AgentLogo, { adapterId: slot.adapterId, size: 14 }),
             h('span', null, chipLabel),
             summary ? h('span', { className: 'am-slot-meta' }, `· ${summary}`) : null,
-            h('span', { className: 'am-switch-caret' }, '▾'),
+            h('span', { className: 'am-switch-caret' }, glyph('chevronDown')),
           ),
           h(
             'button',
@@ -319,11 +322,41 @@ export function SwarmComposerBar(props: SwarmComposerBarProps) {
                 s.removeSwarmSlot(sessionId, slot.id);
               },
             },
-            '×',
+            glyph('close'),
           ),
         );
       }),
-      h(
+      // The host Menu walks the list with the keyboard itself; the fallback keeps its own handler.
+      hostUiComponent('Menu')
+        ? renderMeshMenu({
+            open: pickerOpen,
+            close: () => setPickerOpen(false),
+            trigger: h(
+        'button',
+        {
+          type: 'button',
+          className: 'am-btn tiny',
+          'aria-haspopup': 'menu',
+          'aria-expanded': String(pickerOpen),
+          title: tr('swarm.addAgentTitle'),
+          onClick: () => setPickerOpen((v) => !v),
+        },
+        tr('swarm.addAgentButton'),
+      ),
+            wrapRef: pickerWrapRef,
+            variant: 'agent',
+            selectedIds: [],
+            entries: readyAdapters.map((adapter) => ({
+              id: adapter.id,
+              label: displayAdapterName(adapter.id, adapter.title),
+              icon: h(AgentFace, { adapterId: adapter.id, size: 18 }),
+            })),
+            onSelect: (id) => {
+              const chosen = readyAdapters.find((adapter) => adapter.id === id);
+              if (chosen) onAddAgent(chosen);
+            },
+          })
+        : h(
         'div',
         { className: 'am-switch-wrap', ref: pickerWrapRef, onKeyDown: onPickerKeyDown },
         h(
@@ -370,21 +403,28 @@ export function SwarmComposerBar(props: SwarmComposerBarProps) {
       { className: 'am-ctrl-group am-swarm-bar-right' },
       !activeSwarm
         ? h(
-            'button',
-            {
-              type: 'button',
-              className: 'am-btn tiny am-autonomy-toggle',
-              'data-role': 'draft-autonomy',
-              'data-mode': currentMode,
-              'data-on': String(currentMode === 'supervised'),
-              title:
-                currentMode === 'supervised'
-                  ? tr('swarm.autonomySupervisedToggleTitle')
-                  : tr('swarm.autonomyAutoToggleTitle'),
-              onClick: () => s.setSwarmDraft(sessionId, { autonomyMode: nextMode }),
-            },
-            h('span', { className: 'am-autonomy-dot', 'data-mode': currentMode }),
-            h('span', null, AUTONOMY_SHORT_LABELS[currentMode]),
+            React.Fragment,
+            null,
+            props.reuseLiveContext
+              ? h('span', { className: 'am-swarm-reuse-hint' }, tr('chat.swarmReuseContextHint'))
+              : null,
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'am-btn tiny am-autonomy-toggle',
+                'data-role': 'draft-autonomy',
+                'data-mode': currentMode,
+                'data-on': String(currentMode === 'supervised'),
+                title:
+                  currentMode === 'supervised'
+                    ? tr('swarm.autonomySupervisedToggleTitle')
+                    : tr('swarm.autonomyAutoToggleTitle'),
+                onClick: () => s.setSwarmDraft(sessionId, { autonomyMode: nextMode }),
+              },
+              h('span', { className: 'am-autonomy-dot', 'data-mode': currentMode }),
+              h('span', null, AUTONOMY_SHORT_LABELS[currentMode]),
+            ),
           )
         : h(
             React.Fragment,

@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import {
   SWARM_BOARD_ARCHIVE_CHUNK,
   SWARM_BOARD_MAX_LIVE_MESSAGES,
+  SWARM_BREAKER_BODY_PREFIX,
   SWARM_BUDGET_REFILL_DEFAULT,
   SWARM_COORDINATOR_NAME,
   SWARM_MAX_MENTIONS,
@@ -86,6 +87,13 @@ import { SwarmMemberOps } from './store-members.js';
 import { SwarmHistoryOps, normalizeMemberSessionHistory } from './store-history.js';
 import { SwarmBoardReads } from './store-board.js';
 import { applyGoalUpdate } from './store-goal.js';
+import {
+  applyLoopPolicyPatch,
+  edgesUnderPairCap,
+  releaseLoopEdge,
+  restartHopWindow,
+  type SwarmLoopPolicyPatch,
+} from './loop-edges.js';
 import type {
   SwarmBoardLogEntry,
   SwarmIntentRecord,
@@ -328,6 +336,11 @@ export class SwarmStore {
     };
   }
 
+  /** Narrow read: per-pair loop edges, cloned. */
+  readEdges(): SwarmLoopEdge[] {
+    return this.edges.map(cloneEdge);
+  }
+
   /** Narrow read: active Fork-Join barriers, cloned. */
   readJoinGroups(): SwarmJoinGroup[] {
     return this.joinGroups.map(cloneJoinGroup);
@@ -531,7 +544,7 @@ export class SwarmStore {
     }
     for (const breaker of routed.breakers) {
       systemMessages.push({
-        body: `Circuit breaker on pair ${breaker.pairKey}: ${breaker.reason}. The edge is paused; summarize and decide the next step.`,
+        body: `${SWARM_BREAKER_BODY_PREFIX}${breaker.pairKey}: ${breaker.reason}. The edge is paused; summarize and decide the next step.`,
       });
     }
     const breakerSeqs: number[] = [];
@@ -644,14 +657,14 @@ export class SwarmStore {
 
   async setMemberSession(
     name: string,
-    session: {
-      sessionId?: string | null;
-      worktreePath?: string | null;
-      branch?: string | null;
-      worktreeCommit?: string | null;
-      reason?: string | null;
+    session: Parameters<SwarmMemberOps['setMemberSession']>[1] & {
+      /** Keep the active version: the session reattached the agent-side session of that version. */
+      continueVersion?: boolean;
     },
   ): Promise<SwarmMemberRecord> {
+    if (session.continueVersion && session.sessionId) {
+      this.historyOps.continueActiveVersion(name, session.sessionId);
+    }
     return this.memberOps.setMemberSession(name, session);
   }
 
@@ -759,6 +772,10 @@ export class SwarmStore {
       throw new SwarmError('INVALID_REQUEST', 'Budget refill must be a positive number.');
     }
     this.swarm.epochWakeLimit += Math.floor(extra);
+    // A refill is the operator's "keep going": every pair starts a fresh hop window with it.
+    // Paused edges stay paused; only an explicit release reopens them.
+    const nowIso = this.now().toISOString();
+    for (const edge of this.edges) restartHopWindow(edge, nowIso);
     if (
       this.swarm.status === 'needs_attention' &&
       this.swarm.attentionReason === 'EPOCH_WAKE_BUDGET_EXHAUSTED'
@@ -770,6 +787,38 @@ export class SwarmStore {
     this.stateDirty = true;
     await this.persist();
     return this.snapshot();
+  }
+
+  /**
+   * Operator release of one loop edge: reopens it and clears its counters. Allowed in any swarm
+   * status, because a paused or attention-needing swarm is exactly when the operator decides.
+   */
+  async releaseEdge(pairKey: string): Promise<SwarmLoopEdge> {
+    const edge = this.edges.find((entry) => entry.pairKey === pairKey);
+    if (!edge) throw new SwarmError('NOT_FOUND', `Unknown loop edge "${pairKey}".`);
+    releaseLoopEdge(edge, this.now().toISOString());
+    this.stateDirty = true;
+    await this.persist();
+    return cloneEdge(edge);
+  }
+
+  /**
+   * Changes the loop policy of a running swarm. Edges paused only by the pair cap that the new
+   * cap no longer trips are released in the same write, so raising the cap takes effect at once.
+   */
+  async updateLoopPolicy(
+    patch: SwarmLoopPolicyPatch,
+  ): Promise<{ swarm: SwarmRecord; releasedEdges: SwarmLoopEdge[] }> {
+    const next = applyLoopPolicyPatch(this.swarm.loopPolicy, patch);
+    if (next) this.swarm.loopPolicy = next;
+    else delete this.swarm.loopPolicy;
+    const nowIso = this.now().toISOString();
+    const released = edgesUnderPairCap(this.edges, this.swarm.loopPolicy);
+    for (const edge of released) releaseLoopEdge(edge, nowIso);
+    this.swarm.updatedAt = nowIso;
+    this.stateDirty = true;
+    await this.persist();
+    return { swarm: cloneSwarm(this.swarm), releasedEdges: released.map(cloneEdge) };
   }
 
   async setStatus(status: SwarmStatus, attentionReason: string | null = null): Promise<SwarmSnapshot> {

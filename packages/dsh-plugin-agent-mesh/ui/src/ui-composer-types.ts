@@ -76,6 +76,8 @@ export interface AmChatMessage {
   content?: unknown[];
   segments?: AmMessageSegment[];
   attachments?: AmDisplayAttachment[];
+  /** Agent that produced a row carried over an in-place Agent switch; absent = the pair's Agent. */
+  adapterId?: string;
 }
 
 
@@ -140,6 +142,8 @@ export interface AmRightPanePatch {
   mode?: string;
   dshSessionId?: string | null;
   swarmId?: string | null;
+  /** DSH session whose dock owns this swarm selection; absent means the shared/full-page selection. */
+  forSessionId?: string | null;
   tab?: string;
   memberName?: string | null;
 }

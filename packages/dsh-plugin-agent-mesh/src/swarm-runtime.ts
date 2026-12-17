@@ -67,6 +67,7 @@ export function buildSwarmDetail(service: AgentMeshService, rt: SwarmRuntime): S
     }),
     pendingRestores: [...rt.restores],
     coordinatorSessionId: rt.coordinatorSessionId,
+    conversationId: rt.conversationId,
     filePath: rt.filePath,
     ...(Object.keys(worktreeHealth).length > 0 ? { worktreeHealth } : {}),
     ...(rt.coldResumedAt

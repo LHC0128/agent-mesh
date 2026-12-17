@@ -10,6 +10,10 @@ import { AgentDiscoveryGuide } from './components/agent-discovery.js';
 import { MAX_TOASTS } from './store-notices.js';
 import { MeshComposer } from './components/composer.js';
 import { ComposerAgentSwitch, MeshConversation, RightPaneConversation, WorktreeActions } from './components/conversation.js';
+import { CONVERSATION_CONTENT_MIN, CONVERSATION_EDGE_BUDGET, CONVERSATION_WIDTH_KEY, ConversationWidthHandles, readWidthPreference, resolveContentWidth, writeWidthPreference } from './components/conversation-width.js';
+import { HandoffCard, formatHandoffReceipt, handoffQuoteSummary } from './components/handoff-card.js';
+import { carryRowsAcrossSwitch, returnToNativeInPlace, switchAgentInPlace, takeOverNativeInPlace } from './agent-switch.js';
+import { composerCommands } from './components/composer-submit.js';
 import { getCaretTriggerInfo, matchDollarTrigger, matchMentionTrigger, parseMentionedMembers, resolveSwarmSlots, sortMembersTree } from './components/editor.js';
 import { ActiveSessionsSection, AgentProfileCard, AgentRoster, SkillSyncSection } from './components/settings.js';
 import { StartupActivity } from './components/startup-activity.js';
@@ -36,10 +40,22 @@ import { SwarmMemberCard } from './components/swarm-member-card.js';
 import { SwarmProposalCard } from './components/swarm-proposal-card.js';
 import { SwarmColdResumeNotice, SwarmRecoveredList, SwarmWorktreeHealthRows } from './components/swarm-recovered.js';
 import { AgentSwitch, ModelConfigSwitch, PermissionSwitch, WorktreeToggle } from './components/switches.js';
-import { ExecutionLog, TranscriptView, groupTranscriptItems, groupTranscriptTurns } from './components/transcript.js';
+import { ExecutionLog, PlanBlock, TranscriptView, getToolRow, groupTranscriptItems, groupTranscriptTurns } from './components/transcript.js';
+import { renderMeshMenu } from './components/menu.js';
+import { CheckField, formatAgo, glyph, pathLabel, shimmerText, tagLabel, ToggleSwitch } from './host-ui.js';
+import { turnHasOutcome } from './projection/transcript.js';
 import { ApprovalQueueRows, filterSessionApprovals, permissionKindLabel, summarizeApprovalTitle } from './components/approval-card.js';
-import { getSwarmTopology } from './components/topology.js';
-import { extractCaps } from './config.js';
+import { TOPO_OVERVIEW_SCALE, getSwarmTopology, topologyFitScale, topologyUsesOverview, topologyWrapColumns } from './components/topology.js';
+import { extractCaps, pickableCaps, sortEfforts } from './config.js';
+import { agentApproval, approvalClass, approvalConflict } from './permission-modes.js';
+import {
+  ContextLimitField,
+  ModelConfigDefaults,
+  VisibleModelsField,
+  isContextWindowConfigId,
+  parseContextLimitTokens,
+  supportsContextLimit,
+} from './components/agent-model-settings.js';
 import { commandInsertText, ensureSkillCatalog, filterCommandsBySigil, matchCommandItems, skillComposerCommands, skillInvokeText, sortCommandItems } from './skill-catalog-state.js';
 import { attachCursorToLatestUserMessage, sessionSupportsNativeFork, sessionSupportsNativeSteering, sliceMessagesBefore } from './session-rewind.js';
 import { ProjectSkillCatalogSection, SkillBoardTab, classifySkillCategory, groupCatalogSkills } from './components/skill-board.js';
@@ -50,7 +66,7 @@ import { currentLang, dictionaries, hostDictionaries, normalizeLang, templateFor
 import { AgentLogo, SendIcon, SendSpinnerIcon, StopIcon } from './marks.js';
 import { MODE_LABELS, PERMISSION_POLICY_OPTIONS, STATUS_LABELS, STATUS_TONES } from './theme.js';
 import { turnTimers } from './turn-timer.js';
-import { getMarkdown, parseMarkdownProgress } from './markdown.js';
+import { getMarkdown, getThoughtBlock, parseMarkdownProgress } from './markdown.js';
 import { streamReveal } from './stream-reveal.js';
 import { applyAgentMesh } from './app.js';
 import { hostCapabilities } from './runtime.js';
@@ -90,11 +106,23 @@ function buildTestables(): Record<string, unknown> {
     WorktreeActions,
     TranscriptView,
     ExecutionLog,
+    PlanBlock,
+    getToolRow,
+    getThoughtBlock,
+    renderMeshMenu,
+    CheckField,
+    ToggleSwitch,
+    glyph,
+    tagLabel,
+    shimmerText,
+    pathLabel,
+    formatAgo,
     ApprovalQueueRows,
     filterSessionApprovals,
     permissionKindLabel,
     summarizeApprovalTitle,
     groupTranscriptItems,
+    turnHasOutcome,
     groupTranscriptTurns,
     turnTimers,
     streamReveal,
@@ -117,6 +145,10 @@ function buildTestables(): Record<string, unknown> {
     SwarmMemberCard,
     SwarmProposalCard,
     SwarmTopology: getSwarmTopology(),
+    TOPO_OVERVIEW_SCALE,
+    topologyFitScale,
+    topologyUsesOverview,
+    topologyWrapColumns,
     memberSignals,
     directedEdges,
     AgentSwitch,
@@ -139,8 +171,23 @@ function buildTestables(): Record<string, unknown> {
     refreshAllAdapterQuotas,
     MeshConversation,
     MeshComposer,
+    HandoffCard,
+    formatHandoffReceipt,
+    handoffQuoteSummary,
+    carryRowsAcrossSwitch,
+    composerCommands,
+    switchAgentInPlace,
+    returnToNativeInPlace,
+    takeOverNativeInPlace,
     RightPaneSwarm,
     SwarmMemberFocusView,
+    CONVERSATION_WIDTH_KEY,
+    CONVERSATION_CONTENT_MIN,
+    CONVERSATION_EDGE_BUDGET,
+    ConversationWidthHandles,
+    readWidthPreference,
+    writeWidthPreference,
+    resolveContentWidth,
     SystemWrapperCard,
     SYSTEM_WRAPPER_LABELS,
     splitSystemWrappers,
@@ -167,6 +214,17 @@ function buildTestables(): Record<string, unknown> {
     sortMembersTree,
     planFocusedSend,
     extractCaps,
+    pickableCaps,
+    sortEfforts,
+    agentApproval,
+    approvalClass,
+    approvalConflict,
+    VisibleModelsField,
+    ModelConfigDefaults,
+    ContextLimitField,
+    isContextWindowConfigId,
+    parseContextLimitTokens,
+    supportsContextLimit,
     MODE_LABELS,
     PERMISSION_POLICY_OPTIONS,
     setSessionPermissionPolicy,

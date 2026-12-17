@@ -25,6 +25,7 @@ import type { AmSkillCatalogSkill } from '../skill-catalog-state.js';
 import type { SwarmMemberRecord } from '../contracts.js';
 import type { AmNode } from '../ui-types.js';
 import { tr } from '../i18n/index.js';
+import { tagLabel } from '../host-ui.js';
 
 
 const CONFIDENCE_RANK: Record<string, number> = { confirmed: 0, expected: 1, 'scan-only': 2 };
@@ -329,7 +330,7 @@ function renderSkillRow(
       ? h(
           'span',
           { className: 'am-skill-meta' },
-          skill.inputHint ? h('span', { className: 'am-tag' }, skill.inputHint) : null,
+          skill.inputHint ? tagLabel(skill.inputHint) : null,
           showConfidence
             ? h(
                 'span',

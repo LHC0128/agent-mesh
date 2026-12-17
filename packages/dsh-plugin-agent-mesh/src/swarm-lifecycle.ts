@@ -139,6 +139,7 @@ export async function start(
         id: swarmId,
         projectId: view.session.cwd,
         hostSessionId: view.session.acpSessionId,
+        conversationId: input.conversationId,
         coordinatorAdapterId: view.session.adapterId,
         coordinatorModel: currentModelId(view.session),
         title: input.title ?? null,
@@ -187,6 +188,10 @@ export async function start(
     // Fire and forget: the coordinator's first turn must never wait for worker processes.
     startPrewarm(host, rt, allowedAdapters, slots, { worktreesAvailable });
     await attachCoordinator(host, rt, view);
+    const coordinatorHandoff = input.coordinatorHandoff?.trim();
+    if (coordinatorHandoff) {
+      rt.members.ensure(SWARM_COORDINATOR_NAME).handoff = coordinatorHandoff;
+    }
 
     const posted = await rt.store.post({
       caller: null,
@@ -209,6 +214,7 @@ export async function start(
     host.emit({
       type: 'swarm_started',
       swarmId,
+      conversationId: rt.conversationId,
       swarm,
       members: rt.store.listMembers(),
       budget: rt.store.readBudget(),
@@ -247,7 +253,10 @@ async function attachCoordinator(
   host.tokens.bindMember(existingToken, rt.id, SWARM_COORDINATOR_NAME);
   rt.coordinatorSessionId = view.session.id;
   rt.members.bindSession(SWARM_COORDINATOR_NAME, view.session.id);
-  await rt.store.setMemberSession(SWARM_COORDINATOR_NAME, { sessionId: view.session.id });
+  await rt.store.setMemberSession(SWARM_COORDINATOR_NAME, {
+    sessionId: view.session.id,
+    nativeSessionId: view.session.acpSessionId,
+  });
 }
 
 async function abandonRuntime(

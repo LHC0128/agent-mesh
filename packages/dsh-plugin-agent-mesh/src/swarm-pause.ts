@@ -4,7 +4,12 @@
  * the kernel state is set to `stopped` afterwards, and every wake path is frozen for the member
  * while that happens, so a cancelled turn's own requeue can never resurrect it.
  */
-import { SWARM_COORDINATOR_NAME, SwarmError, type SwarmMemberRecord } from '@agent-mesh/swarm';
+import {
+  SWARM_COORDINATOR_NAME,
+  SwarmError,
+  hasPendingSwarmWake,
+  type SwarmMemberRecord,
+} from '@agent-mesh/swarm';
 
 import { scheduleBoardRefresh } from './swarm-board-file.js';
 import { resumeRecoveredMember } from './swarm-cold-resume.js';
@@ -99,7 +104,7 @@ export async function resumeMember(
   assertControllable(member, 'resumed');
   const resumed = await rt.store.resumeMember(memberName);
   emitMember(host, rt, resumed);
-  const wakeScheduled = resumed.pendingWakeSeq > resumed.deliveredSeq;
+  const wakeScheduled = hasPendingSwarmWake(resumed);
   if (wakeScheduled) scheduleWake(host, rt, memberName, 0);
   scheduleBoardRefresh(host, rt);
   host.notifyIdleChanged();
@@ -121,7 +126,7 @@ async function resumeColdResumedMember(
     swarmId: rt.id,
     member: started.member,
     cancelledTurn: false,
-    wakeScheduled: started.member.pendingWakeSeq > started.member.deliveredSeq,
+    wakeScheduled: hasPendingSwarmWake(started.member),
     sessionId: started.sessionId,
     worktreePath: started.worktreePath,
     branch: started.branch,

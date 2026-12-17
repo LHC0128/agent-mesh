@@ -4,7 +4,7 @@
  */
 import type { AmDomEvent, AmTopoBox, AmTopoEdge, MeshStore } from '../ui-types.js';
 import { AgentFace, displayAdapterName } from '../marks.js';
-import { h, memoComponent } from '../runtime.js';
+import { h, memoComponent, React } from '../runtime.js';
 import { STATUS_LABELS } from '../theme.js';
 import { shorten } from './common.js';
 import { memberPill, recoveryNode, memberStartup } from './runtime-phase.js';
@@ -27,6 +27,38 @@ export const TOPO_PAD_X = 12;
 
 export const TOPO_PAD_Y = 12;
 
+/** Width ratio below which a single row stops shrinking and the graph starts reflowing. */
+export const TOPO_OVERVIEW_SCALE = 0.72;
+
+/** Fit the graph to the measured width without ever magnifying it. A missing measurement is 1:1. */
+export function topologyFitScale(viewportWidth: number, canvasWidth: number): number {
+  if (
+    !Number.isFinite(viewportWidth) ||
+    !Number.isFinite(canvasWidth) ||
+    viewportWidth <= 0 ||
+    canvasWidth <= 0
+  ) {
+    return 1;
+  }
+  return Math.min(1, viewportWidth / canvasWidth);
+}
+
+/** Compact cards are the last-resort automatic density after single-column wrapping. */
+export function topologyUsesOverview(scale: number): boolean {
+  return scale < TOPO_OVERVIEW_SCALE;
+}
+
+/** Maximum full-size card columns that fit the measured viewport; 0 means unmeasured. */
+export function topologyWrapColumns(viewportWidth: number): number {
+  if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) return 0;
+  return Math.max(
+    1,
+    Math.floor(
+      (viewportWidth - TOPO_PAD_X * 2 + TOPO_GAP_X) / (TOPO_NODE_W + TOPO_GAP_X),
+    ),
+  );
+}
+
 export const TOPO_STATUS_META: Record<string, { label: string; color: string }> = {
   working: { get label() { return tr('swarm.topoWorking'); }, color: '#f59e0b' },
   waiting: { get label() { return tr('swarm.topoStandby'); }, color: '#22c55e' },
@@ -37,6 +69,13 @@ export const TOPO_STATUS_META: Record<string, { label: string; color: string }> 
   failed: { get label() { return tr('common.statusFailed'); }, color: '#dc2626' },
   killed: { get label() { return tr('common.statusKilled'); }, color: '#9ca3af' },
 };
+
+function topoStatusOf(member: SwarmMemberRecord): { label: string; color: string } {
+  return TOPO_STATUS_META[member.state] || {
+    label: STATUS_LABELS[member.state] || String(member.state || ''),
+    color: '#9ca3af',
+  };
+}
 
 export interface SwarmTopologyProps {
   id?: string;
@@ -71,6 +110,11 @@ interface AmTopoFoldBox {
   x: number;
   y: number;
   members: SwarmMemberRecord[];
+}
+
+interface TopoSelectionActions {
+  member: SwarmMemberRecord;
+  actions: unknown[];
 }
 
 function isFoldableIdleMember(
@@ -143,6 +187,23 @@ function nodeSummary(
 
 /** Auto-layered interactive work graph: SVG edges beneath direct-manipulation node cards. */
 const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
+  const viewportRef = React.useRef<HTMLDivElement | null>(null);
+  const [viewportWidth, setViewportWidth] = React.useState(0);
+  const measureEffect = React.useLayoutEffect ?? React.useEffect;
+  measureEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return undefined;
+    const sync = (): void => {
+      const next = viewport.clientWidth;
+      if (next <= 0) return;
+      setViewportWidth((previous) => (previous === next ? previous : next));
+    };
+    sync();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(sync);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, []);
   const members = props.members || [];
   const edges = props.edges || [];
   if (members.length === 0) return null;
@@ -183,42 +244,66 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
     return { visible: row, folded: [] as SwarmMemberRecord[], rowIndex };
   });
 
-  const slotCountOf = (layout: { visible: SwarmMemberRecord[]; folded: SwarmMemberRecord[] }) =>
-    layout.visible.length + (layout.folded.length > 0 ? 1 : 0);
+  // One depth stays one semantic layer. When a single row would shrink below the readable
+  // threshold, wrap that layer's slots into sub-rows at full width and grow vertically instead.
+  const depthSlots = rowLayouts.map((layout) => [
+    ...layout.visible.map((member) => ({ kind: 'member' as const, member })),
+    ...(layout.folded.length > 0
+      ? [{ kind: 'fold' as const, members: layout.folded, layoutIndex: layout.rowIndex }]
+      : []),
+  ]);
+  const maxSlots = Math.max(1, ...depthSlots.map((slots) => slots.length));
+  const singleRowWidth =
+    maxSlots * TOPO_NODE_W + (maxSlots - 1) * TOPO_GAP_X + TOPO_PAD_X * 2;
+  const singleRowScale = topologyFitScale(viewportWidth, singleRowWidth);
+  const wrapColumns =
+    singleRowScale < TOPO_OVERVIEW_SCALE ? topologyWrapColumns(viewportWidth) : 0;
+  const columns = wrapColumns > 0 ? wrapColumns : maxSlots;
+
+  const visualRows: typeof depthSlots = [];
+  for (const slots of depthSlots) {
+    for (let start = 0; start < slots.length; start += columns) {
+      visualRows.push(slots.slice(start, start + columns));
+    }
+  }
 
   const innerWidth = Math.max(
     TOPO_NODE_W,
-    ...rowLayouts.map((layout) => {
-      const count = slotCountOf(layout);
-      return count > 0 ? count * TOPO_NODE_W + (count - 1) * TOPO_GAP_X : TOPO_NODE_W;
-    }),
+    ...visualRows.map((row) =>
+      row.length > 0
+        ? row.length * TOPO_NODE_W + (row.length - 1) * TOPO_GAP_X
+        : TOPO_NODE_W,
+    ),
   );
   const width = innerWidth + TOPO_PAD_X * 2;
   const height =
-    rowLayouts.length * TOPO_NODE_H + (rowLayouts.length - 1) * TOPO_GAP_Y + TOPO_PAD_Y * 2;
+    visualRows.length * TOPO_NODE_H +
+    Math.max(0, visualRows.length - 1) * TOPO_GAP_Y +
+    TOPO_PAD_Y * 2;
   const boxes = new Map<string, AmTopoBox>();
   const foldBoxes: AmTopoFoldBox[] = [];
-  rowLayouts.forEach((layout) => {
-    const count = slotCountOf(layout);
+  visualRows.forEach((row, rowIndex) => {
+    const count = row.length;
     const rowWidth = count * TOPO_NODE_W + Math.max(0, count - 1) * TOPO_GAP_X;
     const left = TOPO_PAD_X + (innerWidth - rowWidth) / 2;
-    const y = TOPO_PAD_Y + layout.rowIndex * (TOPO_NODE_H + TOPO_GAP_Y);
-    layout.visible.forEach((member, index) => {
-      boxes.set(member.name, {
-        x: left + index * (TOPO_NODE_W + TOPO_GAP_X),
-        y,
-        member,
-      });
+    const y = TOPO_PAD_Y + rowIndex * (TOPO_NODE_H + TOPO_GAP_Y);
+    row.forEach((slot, index) => {
+      const x = left + index * (TOPO_NODE_W + TOPO_GAP_X);
+      if (slot.kind === 'member') {
+        boxes.set(slot.member.name, { x, y, member: slot.member });
+      } else {
+        foldBoxes.push({
+          id: `idle-fold-${slot.layoutIndex}`,
+          x,
+          y,
+          members: slot.members,
+        });
+      }
     });
-    if (layout.folded.length > 0) {
-      foldBoxes.push({
-        id: `idle-fold-${layout.rowIndex}`,
-        x: left + layout.visible.length * (TOPO_NODE_W + TOPO_GAP_X),
-        y,
-        members: layout.folded,
-      });
-    }
   });
+
+  const scale = topologyFitScale(viewportWidth, width);
+  const compact = topologyUsesOverview(scale);
 
   const markerId = `am-arrow-${props.id || 'swarm'}`;
   const latestMarkerId = `${markerId}-latest`;
@@ -272,59 +357,100 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
 
   const disabled = Boolean(props.pending);
 
+  // Node cards are built below as part of the frame argument. Capture the selected compact
+  // member's existing action list there so the unscaled bar under the graph mirrors the
+  // direct-manipulation buttons without maintaining a second copy of their rules.
+  let compactSelection: TopoSelectionActions | null = null;
+  const renderCompactSelection = () => {
+    if (!compact || !compactSelection || compactSelection.actions.length === 0) return null;
+    const { member, actions: selectionActions } = compactSelection;
+    const st = topoStatusOf(member);
+    return h(
+      'div',
+      {
+        className: 'am-topo-selection',
+        'data-role': 'topology-selection-actions',
+      },
+      h(
+        'div',
+        { className: 'am-topo-selection-head' },
+        h('span', { className: 'am-topo-selection-name' }, `@${shorten(member.name, 28)}`),
+        h(
+          'span',
+          { className: 'am-topo-status-pill' },
+          h('span', { className: 'am-topo-status-dot', style: { background: st.color } }),
+          h('span', { className: 'am-topo-status' }, st.label),
+        ),
+      ),
+      h('div', { className: 'am-topo-selection-actions' }, ...selectionActions),
+    );
+  };
+
   return h(
     'div',
     {
       className: 'am-topo-viewport',
+      ref: viewportRef,
       role: 'region',
       'aria-label': tr('swarm.topologyAria'),
+      'data-overview': String(compact),
     },
     h(
       'div',
       {
-        className: 'am-topo-canvas',
-        style: { width: `${width}px`, height: `${height}px` },
+        className: 'am-topo-frame',
+        style: { width: `${width * scale}px`, height: `${height * scale}px` },
       },
       h(
-        'svg',
+        'div',
         {
-          className: 'am-topo am-topo-layer',
-          viewBox: `0 0 ${width} ${height}`,
-          width: String(width),
-          height: String(height),
-          'aria-hidden': 'true',
+          className: 'am-topo-canvas',
+          style: {
+            width: `${width}px`,
+            height: `${height}px`,
+            transform: `scale(${scale})`,
+          },
         },
         h(
-          'defs',
-          null,
+          'svg',
+          {
+            className: 'am-topo am-topo-layer',
+            viewBox: `0 0 ${width} ${height}`,
+            width: String(width),
+            height: String(height),
+            'aria-hidden': 'true',
+          },
           h(
-            'marker',
-            {
-              id: markerId,
-              viewBox: '0 0 10 10',
-              refX: 8,
-              refY: 5,
-              markerWidth: 6,
-              markerHeight: 6,
-              orient: 'auto-start-reverse',
-            },
-            h('path', { d: 'M0 0L10 5L0 10z', fill: 'currentColor' }),
+            'defs',
+            null,
+            h(
+              'marker',
+              {
+                id: markerId,
+                viewBox: '0 0 10 10',
+                refX: 8,
+                refY: 5,
+                markerWidth: 6,
+                markerHeight: 6,
+                orient: 'auto-start-reverse',
+              },
+              h('path', { d: 'M0 0L10 5L0 10z', fill: 'currentColor' }),
+            ),
+            h(
+              'marker',
+              {
+                id: latestMarkerId,
+                viewBox: '0 0 10 10',
+                refX: 8,
+                refY: 5,
+                markerWidth: 6,
+                markerHeight: 6,
+                orient: 'auto-start-reverse',
+              },
+              h('path', { d: 'M0 0L10 5L0 10z', fill: 'var(--am-accent, #2563eb)' }),
+            ),
           ),
-          h(
-            'marker',
-            {
-              id: latestMarkerId,
-              viewBox: '0 0 10 10',
-              refX: 8,
-              refY: 5,
-              markerWidth: 6,
-              markerHeight: 6,
-              orient: 'auto-start-reverse',
-            },
-            h('path', { d: 'M0 0L10 5L0 10z', fill: 'var(--am-accent, #2563eb)' }),
-          ),
-        ),
-        ...spawnLinks.map((link) => {
+          ...spawnLinks.map((link) => {
           const from = boxes.get(link.from)!;
           const to = boxes.get(link.to)!;
           const { d } = buildConnectorPath(from, to);
@@ -353,7 +479,8 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
         ...lines.map((edge) => {
           const from = boxes.get(edge.from)!;
           const to = boxes.get(edge.to)!;
-          const { d, sameRow } = buildConnectorPath(from, to);
+          const { d } = buildConnectorPath(from, to);
+          const sameDepth = Number(from.member.depth ?? 0) === Number(to.member.depth ?? 0);
           const isLatest = Boolean(edge.latest && !edge.paused);
           const strokeWidth = Number(
             Math.min(4, 1.4 + Math.log2(Math.max(1, edge.hops || 1)) * 0.75).toFixed(2),
@@ -362,7 +489,7 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
             'path',
             {
               key: edge.pairKey,
-              className: `am-topo-edge${sameRow ? ' peer' : ''}${edge.paused ? ' paused' : ''}${isLatest ? ' latest' : ''}`,
+              className: `am-topo-edge${sameDepth ? ' peer' : ''}${edge.paused ? ' paused' : ''}${isLatest ? ' latest' : ''}`,
               d,
               strokeWidth,
               'data-pair': edge.pairKey,
@@ -389,14 +516,12 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
       ),
       ...[...boxes.values()].map((box) => {
         const member = box.member;
-        const st = TOPO_STATUS_META[member.state] || {
-          label: STATUS_LABELS[member.state] || String(member.state || ''),
-          color: '#9ca3af',
-        };
+        const st = topoStatusOf(member);
         const isProposed = member.state === 'proposed';
         const isPaused = member.state === 'stopped';
         const isParked =
-          member.role !== 'coordinator' && member.state === 'waiting' && !member.sessionId;
+          member.role === 'coordinator' ? recoveryNode(props.detail, member)
+            : member.state === 'waiting' && !member.sessionId;
         const gate: SwarmMemberGate | null = props.detail?.gates?.[member.name] ?? null;
         const showGreenGate = Boolean(
           gate?.passed && gate.unmerged && member.worktreePath && member.sessionId,
@@ -628,6 +753,65 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
           }
         }
 
+        if (compact && props.selectedName === member.name) {
+          compactSelection = { member, actions };
+        }
+
+        const statusPill = h(
+          'span',
+          { className: 'am-topo-status-pill' },
+          h('span', { className: 'am-topo-status-dot', style: { background: st.color } }),
+          h('span', { className: 'am-topo-status' }, st.label),
+        );
+        const avatar = h(
+          'span',
+          { className: 'am-topo-avatar-bg' },
+          h(AgentFace, {
+            adapterId: member.adapterId,
+            scene: memberScene(props.s, props.detail, member),
+            size: TOPO_AVATAR_R * (compact ? 3 : 2),
+          }),
+        );
+        const name = h(
+          'span',
+          { className: 'am-topo-name' },
+          `@${shorten(member.name, compact ? 28 : 18)}`,
+        );
+        const head = compact
+          ? h(
+              'div',
+              { className: 'am-topo-card-head' },
+              avatar,
+              h('div', { className: 'am-topo-card-id' }, name, statusPill),
+            )
+          : h(
+              'div',
+              { className: 'am-topo-card-head' },
+              avatar,
+              h(
+                'div',
+                { className: 'am-topo-card-id' },
+                name,
+                h('span', { className: 'am-topo-meta' }, metaParts.join(' · ')),
+              ),
+              versions.length > 1 && props.onInspectActivity
+                ? h(
+                    'button',
+                    {
+                      key: 'version',
+                      type: 'button',
+                      className: 'am-topo-ver-pill',
+                      'data-role': 'open-versions',
+                      title: tr('swarm.versionsTitle', { count: versions.length }),
+                      onClick: (e: AmDomEvent) =>
+                        stopClick(e, () => props.onInspectActivity?.(member.name)),
+                    },
+                    `v${member.activeVersion ?? versions.length}`,
+                  )
+                : null,
+              statusPill,
+            );
+
         return h(
           'div',
           {
@@ -645,6 +829,7 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
             'data-depth': String(member.depth ?? 0),
             'data-state': member.state,
             'data-adapter': member.adapterId,
+            'data-compact': String(compact),
             'data-clickable': String(Boolean(props.onSelectMember)),
             'data-selected': String(props.selectedName === member.name),
             'data-proposed': String(isProposed),
@@ -669,78 +854,67 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
               : undefined,
           },
           h('span', { className: 'am-topo-spine', style: { background: st.color } }),
-          h(
-            'div',
-            { className: 'am-topo-card-head' },
-            h('span', { className: 'am-topo-avatar-bg' },
-              h(AgentFace, { adapterId: member.adapterId, scene: memberScene(props.s, props.detail, member), size: TOPO_AVATAR_R * 2 }),
-            ),
-            h(
-              'div',
-              { className: 'am-topo-card-id' },
-              h('span', { className: 'am-topo-name' }, `@${shorten(member.name, 18)}`),
-              h('span', { className: 'am-topo-meta' }, metaParts.join(' · ')),
-            ),
-            versions.length > 1 && props.onInspectActivity
-              ? h(
-                  'button',
+          head,
+          compact
+            ? null
+            : h(
+                React.Fragment,
+                null,
+                h(
+                  'div',
                   {
-                    key: 'version',
-                    type: 'button',
-                    className: 'am-topo-ver-pill',
-                    'data-role': 'open-versions',
-                    title: tr('swarm.versionsTitle', { count: versions.length }),
-                    onClick: (e: AmDomEvent) =>
-                      stopClick(e, () => props.onInspectActivity?.(member.name)),
+                    className: 'am-topo-card-summary',
+                    'data-kind': summary.kind,
+                    title: summary.text,
                   },
-                  `v${member.activeVersion ?? versions.length}`,
-                )
-              : null,
-            h(
-              'span',
-              { className: 'am-topo-status-pill' },
-              h('span', { className: 'am-topo-status-dot', style: { background: st.color } }),
-              h('span', { className: 'am-topo-status' }, st.label),
-            ),
-          ),
-          h(
-            'div',
-            {
-              className: 'am-topo-card-summary',
-              'data-kind': summary.kind,
-              title: summary.text,
-            },
-            memberPill(props.s, props.detail, member),
-            showGreenGate
-              ? h('span', { className: 'am-gate-badge', 'data-role': 'gate' }, tr('swarm.gatePassedBadge'))
-              : null,
-            turns >= 8
-              ? h(
-                  'span',
-                  { className: 'am-topo-chip', 'data-tone': 'warn' },
-                  tr('swarm.turnsSuggestRollover', { turns }),
-                )
-              : null,
-            h('span', { className: 'am-topo-card-summary-text' }, summary.text),
-          ),
-          scopeLine
-            ? h(
-                'div',
-                { className: 'am-topo-card-scope', title: scopeLine },
-                scopeLine,
-              )
-            : null,
-          actions.length > 0 ? h('div', { className: 'am-topo-actions' }, ...actions) : null,
+                  memberPill(props.s, props.detail, member),
+                  showGreenGate
+                    ? h('span', { className: 'am-gate-badge', 'data-role': 'gate' }, tr('swarm.gatePassedBadge'))
+                    : null,
+                  turns >= 8
+                    ? h(
+                        'span',
+                        { className: 'am-topo-chip', 'data-tone': 'warn' },
+                        tr('swarm.turnsSuggestRollover', { turns }),
+                      )
+                    : null,
+                  h('span', { className: 'am-topo-card-summary-text' }, summary.text),
+                ),
+                scopeLine
+                  ? h(
+                      'div',
+                      { className: 'am-topo-card-scope', title: scopeLine },
+                      scopeLine,
+                    )
+                  : null,
+                actions.length > 0 ? h('div', { className: 'am-topo-actions' }, ...actions) : null,
+              ),
         );
       }),
       ...foldBoxes.map((foldBox) => {
         const namesPreview = foldBox.members.map((m) => `@${m.name}`).join(', ');
+        const foldToggle = compact && props.onToggleIdleFold ? props.onToggleIdleFold : null;
         return h(
           'div',
           {
             key: foldBox.id,
             className: 'am-topo-node am-topo-fold',
             'data-role': 'idle-fold',
+            'data-compact': String(compact),
+            ...(foldToggle
+              ? {
+                  role: 'button',
+                  tabIndex: 0,
+                  'data-action': 'expand-idle-fold',
+                  onClick: () => foldToggle(),
+                  onKeyDown: (e: AmDomEvent) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault?.();
+                      foldToggle();
+                    }
+                  },
+                }
+              : {}),
             style: {
               left: `${foldBox.x}px`,
               top: `${foldBox.y}px`,
@@ -750,40 +924,62 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
             title: tr('swarm.foldedTitle', { count: foldBox.members.length, names: namesPreview }),
           },
           h('span', { className: 'am-topo-spine', style: { background: '#22c55e' } }),
-          h(
-            'div',
-            { className: 'am-topo-card-head' },
-            h(
-              'div',
-              { className: 'am-topo-card-id' },
-              h('span', { className: 'am-topo-name' }, tr('swarm.foldedLabel', { count: foldBox.members.length })),
-              h('span', { className: 'am-topo-meta' }, formatFoldAdapterSummary(foldBox.members)),
-            ),
-          ),
-          h(
-            'div',
-            { className: 'am-topo-card-scope', title: namesPreview },
-            shorten(namesPreview, 36),
-          ),
-          props.onToggleIdleFold
+          compact
             ? h(
                 'div',
-                { className: 'am-topo-actions' },
+                { className: 'am-topo-card-head' },
                 h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'am-btn tiny',
-                    'data-action': 'expand-idle-fold',
-                    onClick: (e: AmDomEvent) => stopClick(e, () => props.onToggleIdleFold?.()),
-                  },
-                  tr('swarm.expandCount', { count: foldBox.members.length }),
+                  'div',
+                  { className: 'am-topo-card-id' },
+                  h('span', { className: 'am-topo-name' }, tr('swarm.foldedLabel', { count: foldBox.members.length })),
+                  h(
+                    'span',
+                    { className: 'am-topo-status-pill' },
+                    h('span', { className: 'am-topo-status-dot', style: { background: '#22c55e' } }),
+                    h('span', { className: 'am-topo-status' }, tr('swarm.topoStandby')),
+                  ),
                 ),
               )
-            : null,
+            : h(
+                React.Fragment,
+                null,
+                h(
+                  'div',
+                  { className: 'am-topo-card-head' },
+                  h(
+                    'div',
+                    { className: 'am-topo-card-id' },
+                    h('span', { className: 'am-topo-name' }, tr('swarm.foldedLabel', { count: foldBox.members.length })),
+                    h('span', { className: 'am-topo-meta' }, formatFoldAdapterSummary(foldBox.members)),
+                  ),
+                ),
+                h(
+                  'div',
+                  { className: 'am-topo-card-scope', title: namesPreview },
+                  shorten(namesPreview, 36),
+                ),
+                props.onToggleIdleFold
+                  ? h(
+                      'div',
+                      { className: 'am-topo-actions' },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'am-btn tiny',
+                          'data-action': 'expand-idle-fold',
+                          onClick: (e: AmDomEvent) => stopClick(e, () => props.onToggleIdleFold?.()),
+                        },
+                        tr('swarm.expandCount', { count: foldBox.members.length }),
+                      ),
+                    )
+                  : null,
+              ),
         );
       }),
     ),
+    ),
+    renderCompactSelection(),
     props.idleFoldExpanded && totalFoldable >= IDLE_FOLD_THRESHOLD && props.onToggleIdleFold
       ? h(
           'div',

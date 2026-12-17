@@ -4,7 +4,7 @@
  */
 import type { AmCaretTrigger, AmMentionPillOptions, AmMentionPillUpdate, AmMentionTrigger, AmMessageSegment, AmSerializedEditor, AmSwarmDraftSlot } from '../ui-composer-types.js';
 import type { AmSwarmSlotPreference } from '../ui-models.js';
-import { displayAdapterName, pixelMascotUrl } from '../marks.js';
+import { avatarUrl, displayAdapterName } from '../marks.js';
 import { extractCaps, localizeOption } from '../config.js';
 import { EFFORT_LABELS } from '../theme.js';
 import type { AdapterDetailView, SwarmMemberRecord } from '../contracts.js';
@@ -108,7 +108,7 @@ export function buildSlotMetaSummary(
 
 function createLogoDomElement(adapterId: string, size = 20): Element | null {
   if (typeof document === 'undefined') return null;
-  const mark = pixelMascotUrl(adapterId);
+  const mark = avatarUrl(adapterId);
   if (!mark) {
     const span = document.createElement('span');
     span.className = 'am-logo-fallback';

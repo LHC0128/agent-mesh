@@ -7,11 +7,14 @@ import {
   SWARM_COORDINATOR_NAME,
   SWARM_DEFAULT_MAX_REVIEW_ROUNDS_PER_PAIR,
   SWARM_DEFAULT_PAIR_HARD_CAP,
+  SWARM_PAIR_HOP_WINDOW_MS,
   SWARM_RATE_LIMIT_MAX_WAKES,
   SWARM_TEXT_ONLY_HARD_PAUSE_HOPS,
   SWARM_TEXT_ONLY_SOFT_WARN_HOPS,
   SwarmError,
   SwarmStore,
+  canonicalPairKey,
+  hasPendingSwarmWake,
 } from '../dist/index.js';
 
 const tempDirs = [];
@@ -622,6 +625,96 @@ describe('anti-loop guards', () => {
     assert.ok(last.skipped.some((s) => s.reason === 'pair_hard_cap'));
   });
 
+  /** Alternating coordinator <-> w1 handoffs, one rate-limit window apart; returns the last post. */
+  async function pingPong(store, advance, hops) {
+    let last;
+    for (let hop = 1; hop <= hops; hop += 1) {
+      advance(61_000);
+      const fromCoordinator = hop % 2 === 1;
+      last = await store.post({
+        caller: fromCoordinator ? SWARM_COORDINATOR_NAME : 'w1',
+        kind: 'handoff',
+        body: `hop ${hop}`,
+        mentions: [fromCoordinator ? 'w1' : SWARM_COORDINATOR_NAME],
+      });
+    }
+    return last;
+  }
+  const PAIR = canonicalPairKey(SWARM_COORDINATOR_NAME, 'w1');
+
+  it('counts pair hops per window, so steady long-running traffic never trips the cap', async () => {
+    const { store, advance } = await makeStore({ loopPolicy: { pairHardCap: 5 } });
+    await spawnWorker(store, 'w1');
+
+    assert.equal((await pingPong(store, advance, 4)).breakers.length, 0);
+    advance(SWARM_PAIR_HOP_WINDOW_MS);
+    assert.equal((await pingPong(store, advance, 5)).breakers.length, 0);
+    assert.equal(store.readEdges().find((e) => e.pairKey === PAIR).totalHops, 5);
+    const tripped = await pingPong(store, advance, 1);
+    assert.equal(tripped.breakers[0].reason, 'PAIR_HARD_CAP');
+  });
+
+  it('restarts every pair window on a budget refill without reopening paused edges', async () => {
+    const { store, advance } = await makeStore({ loopPolicy: { pairHardCap: 3 } });
+    await spawnWorker(store, 'w1');
+
+    await pingPong(store, advance, 3);
+    await store.refillBudget();
+    assert.equal(store.readEdges()[0].totalHops, 0);
+    assert.equal((await pingPong(store, advance, 3)).breakers.length, 0);
+    assert.equal((await pingPong(store, advance, 1)).breakers[0].reason, 'PAIR_HARD_CAP');
+    await store.refillBudget();
+    assert.equal(store.readEdges()[0].paused, true);
+  });
+
+  it('reopens a paused edge only on an explicit operator release', async () => {
+    const { store, advance } = await makeStore({ loopPolicy: { pairHardCap: 3 } });
+    await spawnWorker(store, 'w1');
+
+    assert.equal((await pingPong(store, advance, 4)).breakers[0].reason, 'PAIR_HARD_CAP');
+    advance(SWARM_PAIR_HOP_WINDOW_MS * 2);
+    const blocked = await pingPong(store, advance, 1);
+    assert.ok(blocked.skipped.some((s) => s.reason === 'edge_paused'));
+
+    const released = await store.releaseEdge(PAIR);
+    assert.equal(released.paused, false);
+    assert.equal(released.pauseReason, null);
+    assert.equal(released.totalHops, 0);
+    const resumed = await pingPong(store, advance, 1);
+    assert.equal(resumed.plannedWakes.length, 1);
+
+    await assert.rejects(
+      () => store.releaseEdge('ghost|w1'),
+      (error) => error instanceof SwarmError && error.code === 'NOT_FOUND',
+    );
+  });
+
+  it('changes the pair cap at runtime and releases edges the new cap no longer trips', async () => {
+    const { store, advance, filePath, now } = await makeStore({ loopPolicy: { pairHardCap: 3 } });
+    await spawnWorker(store, 'w1');
+    await pingPong(store, advance, 4);
+
+    const tighter = await store.updateLoopPolicy({ pairHardCap: 2 });
+    assert.equal(tighter.releasedEdges.length, 0);
+
+    const off = await store.updateLoopPolicy({ pairHardCap: 0 });
+    assert.equal(off.swarm.loopPolicy.pairHardCap, 0);
+    assert.deepEqual(off.releasedEdges.map((e) => e.pairKey), [PAIR]);
+    assert.equal((await pingPong(store, advance, 12)).breakers.length, 0);
+
+    const reopened = await SwarmStore.open({ filePath, now });
+    assert.equal(reopened.readSwarmRecord().loopPolicy.pairHardCap, 0);
+
+    const reset = await store.updateLoopPolicy({ pairHardCap: null });
+    assert.equal(reset.swarm.loopPolicy, undefined);
+    for (const bad of [{ pairHardCap: -1 }, { pairHardCap: 2.5 }, { textOnlySoftWarnHops: 0 }, { nope: 3 }, {}]) {
+      await assert.rejects(
+        () => store.updateLoopPolicy(bad),
+        (error) => error instanceof SwarmError && error.code === 'INVALID_REQUEST',
+      );
+    }
+  });
+
   it('pauses an edge when review_request rounds exceed maxReviewRoundsPerPair and escalates to coordinator', async () => {
     const { store, advance } = await makeStore();
     await spawnWorker(store, 'w1');
@@ -1022,5 +1115,192 @@ describe('fork-join barrier', () => {
     assert.equal(w1Post.plannedWakes.length, 1);
     assert.equal(w1Post.plannedWakes[0].reason, 'join');
     assert.equal(store.readJoinGroups().length, 0);
+  });
+
+  it('wakes a caught-up owner with explicit notices for silent, failed, cancelled and killed workers', async () => {
+    const { store } = await makeStore();
+    await store.post({ caller: null, kind: 'brief', body: 'go', mentions: [SWARM_COORDINATOR_NAME] });
+    await store.beginTurn(SWARM_COORDINATOR_NAME);
+    await store.endTurn(SWARM_COORDINATOR_NAME, { outcome: 'succeeded' });
+    for (const name of ['w1', 'w2', 'w3', 'w4']) {
+      await store.spawnMember({
+        caller: SWARM_COORDINATOR_NAME,
+        name,
+        brief: `work ${name}`,
+        adapterId: 'qoder',
+        permission: 'workspace_full',
+        workspaceMode: 'inherit',
+        joinGroup: 'all-silent',
+      });
+    }
+
+    // A user status message pulls the coordinator's board cursor up to the head before any
+    // worker completes. Spawn briefs alone leave the owner ahead, which hid the original bug.
+    await store.post({
+      caller: null,
+      kind: 'directive',
+      body: 'status?',
+      mentions: [SWARM_COORDINATOR_NAME],
+    });
+    await store.beginTurn(SWARM_COORDINATOR_NAME, 'inbox', true);
+    await store.endTurn(SWARM_COORDINATOR_NAME, { outcome: 'succeeded' });
+    const caughtUp = store.getMember(SWARM_COORDINATOR_NAME);
+    const head = store.readBoardStats().headSeq;
+    assert.equal(caughtUp.deliveredSeq, head);
+    assert.equal(caughtUp.pendingWakeSeq, head);
+    assert.equal(hasPendingSwarmWake(caughtUp), false);
+
+    await store.beginTurn('w1', 'inbox', true);
+    const w1 = await store.endTurn('w1', { outcome: 'succeeded', summary: 'w1 summary only' });
+    assert.equal(w1.releasedWakes.length, 0);
+    await store.beginTurn('w2', 'inbox', true);
+    const w2 = await store.endTurn('w2', {
+      outcome: 'failed',
+      error: '  w2 exploded \n before posting  ',
+    });
+    assert.equal(w2.releasedWakes.length, 0);
+    await store.beginTurn('w3', 'inbox', true);
+    const w3 = await store.endTurn('w3', { outcome: 'cancelled', summary: 'w3 cancelled summary' });
+    assert.equal(w3.releasedWakes.length, 0);
+    await store.beginTurn('w4', 'inbox', true);
+    const w4 = await store.killMember('w4');
+    assert.equal(w4.releasedWakes.length, 1);
+    assert.deepEqual(w4.releasedWakes[0], {
+      memberName: SWARM_COORDINATOR_NAME,
+      delayMs: 0,
+      reason: 'join',
+      fromSeq: head,
+    });
+    assert.equal(store.readJoinGroups().length, 0);
+
+    const waiting = store.getMember(SWARM_COORDINATOR_NAME);
+    assert.equal(waiting.pendingWakeSeq, head, 'completion notices must not fabricate board progress');
+    assert.equal(waiting.deliveredSeq, head);
+    assert.equal(hasPendingSwarmWake(waiting), true);
+    assert.deepEqual(
+      waiting.pendingJoinCompletions.map((notice) => [notice.memberName, notice.outcome, notice.detail]),
+      [
+        ['w1', 'succeeded', 'w1 summary only'],
+        ['w2', 'failed', 'w2 exploded before posting'],
+        ['w3', 'cancelled', 'w3 cancelled summary'],
+        ['w4', 'killed', null],
+      ],
+    );
+
+    const env = await store.beginTurn(SWARM_COORDINATOR_NAME, 'inbox', true);
+    assert.ok(env, 'completion notices alone must admit a turn while the board cursor is caught up');
+    assert.equal(env.toSeq, head);
+    assert.equal(env.messages.length, 0);
+    assert.deepEqual(
+      env.joinCompletions.map((notice) => [notice.memberName, notice.outcome, notice.detail]),
+      [
+        ['w1', 'succeeded', 'w1 summary only'],
+        ['w2', 'failed', 'w2 exploded before posting'],
+        ['w3', 'cancelled', 'w3 cancelled summary'],
+        ['w4', 'killed', null],
+      ],
+    );
+    assert.equal(store.getMember(SWARM_COORDINATOR_NAME).pendingJoinCompletions, undefined);
+    await store.endTurn(SWARM_COORDINATOR_NAME, { outcome: 'succeeded' });
+    assert.equal(
+      await store.beginTurn(SWARM_COORDINATOR_NAME, 'inbox', true),
+      null,
+      'notices are consumed once and do not spin the owner',
+    );
+  });
+
+  it('keeps silent notices across posts, busy owners and reopen without synthetic board posts', async () => {
+    const { store, filePath, now } = await makeStore();
+    await store.post({ caller: null, kind: 'brief', body: 'go', mentions: [SWARM_COORDINATOR_NAME] });
+    await store.beginTurn(SWARM_COORDINATOR_NAME);
+    await store.endTurn(SWARM_COORDINATOR_NAME, { outcome: 'succeeded' });
+    for (const name of ['w1', 'w2']) {
+      await store.spawnMember({
+        caller: SWARM_COORDINATOR_NAME,
+        name,
+        brief: `mixed ${name}`,
+        adapterId: 'qoder',
+        permission: 'workspace_full',
+        workspaceMode: 'inherit',
+        joinGroup: 'mixed',
+      });
+    }
+    await store.post({ caller: null, kind: 'directive', body: 'drain', mentions: [SWARM_COORDINATOR_NAME] });
+    await store.beginTurn(SWARM_COORDINATOR_NAME, 'inbox', true);
+    await store.endTurn(SWARM_COORDINATOR_NAME, { outcome: 'succeeded' });
+
+    // w1 leaves silently; its notice belongs to the still-pending group and survives reopen.
+    await store.beginTurn('w1', 'inbox', true);
+    await store.endTurn('w1', { outcome: 'succeeded', summary: 'w1 spoken only in its final text' });
+    const mid = await SwarmStore.open({ filePath, now });
+    const pendingGroup = mid.readJoinGroups().find((group) => group.id === 'mixed');
+    assert.deepEqual(pendingGroup.pendingMembers, ['w2']);
+    assert.deepEqual(
+      pendingGroup.unpostedCompletions.map((notice) => [notice.memberName, notice.detail]),
+      [['w1', 'w1 spoken only in its final text']],
+    );
+
+    // w2 closes the barrier through the router with a real result post. w1's notice must move
+    // to the owner instead of disappearing with the removed group.
+    await store.beginTurn('w2', 'inbox', true);
+    const posted = await store.post({
+      caller: 'w2',
+      kind: 'result',
+      body: 'w2 posted result',
+      mentions: [SWARM_COORDINATOR_NAME],
+    });
+    assert.equal(posted.plannedWakes.length, 1);
+    assert.equal(posted.plannedWakes[0].reason, 'join');
+    const headAfterPost = store.readBoardStats().headSeq;
+    const mixedEnv = await store.beginTurn(SWARM_COORDINATOR_NAME, 'inbox', true);
+    assert.deepEqual(mixedEnv.messages.map((message) => message.body), ['w2 posted result']);
+    assert.deepEqual(
+      mixedEnv.joinCompletions.map((notice) => [notice.memberName, notice.detail]),
+      [['w1', 'w1 spoken only in its final text']],
+      'the worker whose own post delivered the wake is not reported as silent',
+    );
+    await store.endTurn('w2', { outcome: 'succeeded' });
+    await store.endTurn(SWARM_COORDINATOR_NAME, { outcome: 'succeeded' });
+
+    // A worker finishing while its owner is mid-turn keeps the notice for the owner's requeue.
+    await store.spawnMember({
+      caller: SWARM_COORDINATOR_NAME,
+      name: 'w3',
+      brief: 'busy owner work',
+      adapterId: 'qoder',
+      permission: 'workspace_full',
+      workspaceMode: 'inherit',
+      joinGroup: 'busy-owner',
+    });
+    await store.post({
+      caller: null,
+      kind: 'directive',
+      body: 'keep owner busy',
+      mentions: [SWARM_COORDINATOR_NAME],
+    });
+    assert.ok(await store.beginTurn(SWARM_COORDINATOR_NAME, 'inbox', true));
+    await store.beginTurn('w3', 'inbox', true);
+    const w3 = await store.endTurn('w3', { outcome: 'succeeded', summary: 'w3 finished while busy' });
+    assert.equal(w3.releasedWakes.length, 0, 'a working owner cannot be woken mid-turn');
+    assert.equal(store.readJoinGroups().length, 1);
+    const ownerEnd = await store.endTurn(SWARM_COORDINATOR_NAME, { outcome: 'succeeded' });
+    assert.equal(ownerEnd.requeue, true);
+    assert.equal(ownerEnd.member.state, 'queued');
+    assert.equal(store.readJoinGroups().length, 0);
+    assert.equal(store.readBoardStats().headSeq, headAfterPost + 2, 'no synthetic board posts');
+
+    const reopened = await SwarmStore.open({ filePath, now });
+    assert.deepEqual(
+      reopened.getMember(SWARM_COORDINATOR_NAME).pendingJoinCompletions
+        .map((notice) => [notice.memberName, notice.outcome, notice.detail]),
+      [['w3', 'succeeded', 'w3 finished while busy']],
+    );
+    const requeuedEnv = await reopened.beginTurn(SWARM_COORDINATOR_NAME, 'inbox', true);
+    assert.ok(requeuedEnv);
+    assert.equal(requeuedEnv.messages.length, 0);
+    assert.deepEqual(
+      requeuedEnv.joinCompletions.map((notice) => [notice.memberName, notice.detail]),
+      [['w3', 'w3 finished while busy']],
+    );
   });
 });

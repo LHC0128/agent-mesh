@@ -5,13 +5,14 @@
 import type { AmBindingExtra, AmHostContext, AmSendOptions, AmSessionListRow, AmSessionsSnapshot, AmStartConversationOptions, AmSteerOptions } from './ui-types.js';
 import { store } from './store.js';
 import { appCtx, getBetterSidebarService, getLayoutService, getSessionsService, getSidebarRightService, getUiWorkspaceService, getWorkspacesService } from './host.js';
-import { apiJson, cancelAsk, cancelSession, closeAcpSession, deleteBinding, describeError, forkSession, rewindSession, steerSession } from './api.js';
+import { apiJson, cancelAsk, cancelSession, closeAcpSession, deleteBinding, describeError, forkSession, prepareHandoff, rewindSession, steerSession } from './api.js';
 import { MeshConversation } from './components/conversation.js';
+import { formatHandoffReceipt } from './components/handoff-card.js';
 import { displayAdapterName } from './marks.js';
 import type { AmAskResponse, AmPromptContent } from './ui-models.js';
 import type { AmDisplayAttachment, AmRightPanePatch } from './ui-composer-types.js';
 import { BOARD_PANEL_KEY, RIGHT_TAB_ID } from './theme.js';
-import type { SessionBindingRecord, SessionBindingSummary } from './contracts.js';
+import type { HandoffBundle, SessionBindingRecord, SessionBindingSummary } from './contracts.js';
 import { transcripts } from './store-transcripts.js';
 import { sessionSupportsNativeSteering, sliceMessagesBefore } from './session-rewind.js';
 import { tr } from './i18n/index.js';
@@ -121,6 +122,29 @@ export function clearBoundPairsForDsh(dshSessionId: string): void {
   for (const pair of [...store.boundSessionByPair.keys()]) {
     if (pair.startsWith(prefix)) store.boundSessionByPair.delete(pair);
   }
+}
+
+
+/**
+ * Drops what this tab still shows of a conversation whose saved record is being deleted. Rows that
+ * outlive the record would reappear on the next Agent pick and look like context no Agent holds.
+ */
+export function forgetConversationRows(dshSessionId: string): void {
+  const prefix = `${dshSessionId}:`;
+  const maps = [
+    store.messagesByPair,
+    store.queueByPair,
+    store.planByPair,
+    store.noticesByPair,
+    store.diffByPair,
+    store.statsByPair,
+    store.usageByPair,
+    store.tokenTotalsByPair,
+  ];
+  for (const map of maps) {
+    for (const pair of [...map.keys()]) if (pair.startsWith(prefix)) map.delete(pair);
+  }
+  store.pendingHandoffBySession.delete(dshSessionId);
 }
 
 
@@ -239,6 +263,7 @@ export function pruneDeadBindings(): void {
     if (!store.seenInList.delete(id)) continue;
     store.nudgedIds.delete(id);
     store.targetBySession.delete(id);
+    store.pendingHandoffBySession.delete(id);
     clearBoundPairsForDsh(id);
     changed = true;
 
@@ -440,6 +465,7 @@ async function writeBinding(
     ...(m.toolCallId ? { toolCallId: m.toolCallId } : {}),
     ...(m.status ? { status: m.status } : {}),
     ...(m.kind ? { kind: m.kind } : {}),
+    ...(m.adapterId ? { adapterId: m.adapterId } : {}),
   }));
   try {
     const { binding } = await apiJson<{ binding?: SessionBindingRecord }>(`/agent-mesh/api/bindings/${encodeURIComponent(dshSessionId)}`, {
@@ -500,18 +526,89 @@ export async function startConversation(options: AmStartConversationOptions): Pr
   store.workspaceModeByKey.set(sessionId, mode);
   store.targetBySession.set(sessionId, adapterId);
   if (options.draft) store.composerDrafts.set(sessionId, options.draft);
+  if (options.handoff) store.setPendingHandoff(sessionId, options.handoff);
   syncTakeover();
   store.notify();
   openDshSession(sessionId);
   if (mode === 'inherit') store.prewarmAgent(adapterId, cwd);
+  const existingHostTitle = hostTitle(sessionId);
   await persistBinding(sessionId, adapterId, {
-    title: hostTitle(sessionId) || displayAdapterName(adapterId),
+    ...(existingHostTitle ? { title: existingHostTitle } : {}),
     cwd,
     workspaceMode: mode,
   });
-  if (!hostTitle(sessionId)) await renameDshSession(sessionId, displayAdapterName(adapterId));
   if (store.sseState !== 'open') await store.refreshState();
   return sessionId;
+}
+
+
+export async function startNativeDshConversation(options: {
+  baseSessionId?: string;
+  cwd?: string;
+  draft?: string;
+  handoff?: HandoffBundle | null;
+}): Promise<string | null> {
+  const cwd = options.cwd || resolveSessionCwd(appCtx, options.baseSessionId);
+  let sessionId: string | null = null;
+  try {
+    sessionId = await createDshSession(cwd);
+  } catch (error) {
+    console.warn('[agent-mesh] create native DSH session failed:', error);
+  }
+  if (!sessionId) return null;
+  if (options.draft) store.composerDrafts.set(sessionId, options.draft);
+  if (options.handoff) store.setPendingHandoff(sessionId, options.handoff);
+  openDshSession(sessionId);
+  return sessionId;
+}
+
+
+export async function switchConversationWithHandoff(options: {
+  sourceSessionId: string;
+  sourceAdapterId: string;
+  targetAdapterId: string;
+  cwd?: string;
+  workspaceMode?: 'inherit' | 'worktree';
+  draft?: string;
+  activateSwarm?: boolean;
+}): Promise<string | null> {
+  const effectiveCwd = options.cwd || resolveSessionCwd(appCtx, options.sourceSessionId);
+  const sourceTitle = hostTitle(options.sourceSessionId);
+  let handoff: HandoffBundle | null = null;
+  try {
+    handoff = await prepareHandoff({
+      sourceSessionId: options.sourceSessionId,
+      sourceAdapterId: options.sourceAdapterId,
+      ...(sourceTitle ? { sourceTitle } : {}),
+      cwd: effectiveCwd || undefined,
+      workspaceMode: options.workspaceMode,
+    });
+    store.clearErrors(tr('chat.srcPrepareHandoff'));
+  } catch (error) {
+    store.reportError(tr('chat.srcPrepareHandoff'), error);
+  }
+
+  if (options.targetAdapterId === 'dsh' && !options.activateSwarm) {
+    return startNativeDshConversation({
+      baseSessionId: options.sourceSessionId,
+      cwd: effectiveCwd,
+      draft: options.draft,
+      handoff,
+    });
+  }
+
+  const createdId = await startConversation({
+    adapterId: options.targetAdapterId,
+    baseSessionId: options.sourceSessionId,
+    cwd: effectiveCwd,
+    workspaceMode: options.workspaceMode,
+    draft: options.draft,
+    handoff,
+  });
+  if (createdId && options.activateSwarm) {
+    store.setSwarmDraft(createdId, { active: true });
+  }
+  return createdId;
 }
 
 
@@ -545,6 +642,15 @@ export async function sendToExternalAgent(opts: AmSendOptions): Promise<boolean>
 
   if (store.busyPairs.has(pair)) return false;
   store.busyPairs.add(pair);
+  const pendingHandoff = store.pendingHandoffBySession.get(sessionKey) || null;
+  if (pendingHandoff) {
+    store.clearPendingHandoff(sessionKey);
+    store.appendMessage(pair, {
+      role: 'tool',
+      text: formatHandoffReceipt(pendingHandoff),
+      kind: 'handoff_receipt',
+    });
+  }
   store.appendMessage(pair, {
     role: 'user',
     text: prompt,
@@ -565,6 +671,8 @@ export async function sendToExternalAgent(opts: AmSendOptions): Promise<boolean>
       body: JSON.stringify({
         adapterId,
         prompt,
+        ...(pendingHandoff ? { handoffContext: pendingHandoff.promptBlock } : {}),
+        ...(pendingHandoff && !boundSessionId ? { reuseSession: false } : {}),
         ...(content && content.length ? { content } : {}),
         cwd: cwd || undefined,
         dshSessionId: sessionKey === '__hero__' ? undefined : sessionKey,
@@ -622,6 +730,9 @@ export async function sendToExternalAgent(opts: AmSendOptions): Promise<boolean>
 
     if (store.sseState !== 'open') await store.refreshState();
   } catch (err) {
+    if (pendingHandoff && !boundSessionId) {
+      store.setPendingHandoff(sessionKey, pendingHandoff);
+    }
     store.appendMessage(pair, {
       role: 'error',
       text: describeError(err, tr('chat.sendFailed')),

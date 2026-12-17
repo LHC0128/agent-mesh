@@ -3,6 +3,7 @@ import {
   SWARM_COORDINATOR_NAME,
   SwarmError,
   assertSessionReason,
+  hasPendingSwarmWake,
   type SwarmMemberRecord,
 } from '@agent-mesh/swarm';
 import type { ManagedWorktree } from '@agent-mesh/worktree-manager';
@@ -200,6 +201,7 @@ async function rotateSession(
     ensureCurrent();
     updated = await rt.store.setMemberSession(member.name, {
       sessionId: newSessionId,
+      nativeSessionId: newView.session.acpSessionId,
       worktreePath: newView.worktree?.worktreePath ?? member.worktreePath,
       branch: newView.worktree?.branch ?? member.branch,
       worktreeCommit,
@@ -266,7 +268,7 @@ async function rotateSession(
       body: resumePrompt,
       mentions: [member.name],
     });
-  } else if (taskSeq === undefined && updated.pendingWakeSeq > updated.deliveredSeq) {
+  } else if (taskSeq === undefined && hasPendingSwarmWake(updated)) {
     scheduleWake(host, rt, member.name, 0);
   }
 

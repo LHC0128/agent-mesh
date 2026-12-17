@@ -2,6 +2,7 @@ import {
   SWARM_DEFAULT_ROLLOVER_SUGGEST_TURNS,
   SWARM_MAX_BODY_CHARS,
   SWARM_POST_KINDS,
+  hasPendingSwarmWake,
   normalizeMaxActiveWorkers,
   type SwarmMemberRecord,
   type SwarmPostKind,
@@ -486,7 +487,7 @@ export async function memberSpawn(
     emitMember(host, rt, member);
     scheduleWakes(host, rt, spawned.plannedWakes);
     // Also drain any wake that arrived while the member was still spawning.
-    if (member.pendingWakeSeq > member.deliveredSeq) {
+    if (hasPendingSwarmWake(member)) {
       scheduleWake(host, rt, member.name, 0);
     }
     emitBudgetIfChanged(host, rt);

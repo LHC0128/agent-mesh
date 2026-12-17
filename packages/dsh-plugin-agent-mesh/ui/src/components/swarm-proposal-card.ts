@@ -8,7 +8,7 @@ import { h, React } from '../runtime.js';
 import { AgentFace, displayAdapterName } from '../marks.js';
 import { StatusPill } from './common.js';
 import { EFFORT_LABELS } from '../theme.js';
-import { extractCaps, localizeOption, renderSelectOptions } from '../config.js';
+import { extractCaps, localizeOption, pickableCaps, renderSelectOptions } from '../config.js';
 import type {
   AdapterDetailView,
   SwarmMemberRecord,
@@ -80,7 +80,8 @@ export function SwarmProposalCard(props: SwarmProposalCardProps) {
   const [draft, setDraft] = React.useState<ProposalDraft>(() => draftOf(member));
   const adapter = adapters.find((entry) => entry.id === draft.adapterId) || null;
   const caps = extractCaps(adapter, null);
-  const modelOptions = withCurrent(caps.models?.options || [], draft.model);
+  const modelCaps = pickableCaps(caps, adapter?.visibleModelIds, [draft.model, adapter?.defaultModelId]);
+  const modelOptions = withCurrent(modelCaps.models?.options || [], draft.model);
   const effortOptions = withCurrent(caps.efforts?.options || [], draft.reasoningEffort);
   const update = (patch: Partial<ProposalDraft>) => setDraft((prev) => ({ ...prev, ...patch }));
 

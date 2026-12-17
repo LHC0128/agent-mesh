@@ -5,6 +5,7 @@ import {
   SWARM_COORDINATOR_NAME,
   SwarmError,
   SwarmStore,
+  hasPendingSwarmWake,
   type SwarmMemberRecord,
   type SwarmMemberState,
   type SwarmPlannedWake,
@@ -14,6 +15,7 @@ import { inspectRepo, type ManagedWorktree } from '@agent-mesh/worktree-manager'
 import { toAcpPermission } from './permissions.js';
 import type { MeshSessionView } from './service.js';
 import { flushBoardRefresh, scheduleBoardRefresh } from './swarm-board-file.js';
+import { legacyConversationId, reconnectConversation } from './swarm-conversation.js';
 import { captureWorktreeCommit } from './swarm-history.js';
 import type { SwarmHost } from './swarm-host.js';
 import { bindMemberSession } from './swarm-members.js';
@@ -122,6 +124,15 @@ function worktreeWarning(memberName: string, health: SwarmWorktreeHealth): strin
   return `Worktree of member "${memberName}" is ${health.state}: ${detail}`;
 }
 
+/**
+ * The agent-side session of the member's last attempt. A cold resume reattaches it natively
+ * (`session/resume`, else `session/load`) so the agent keeps its own conversation context.
+ */
+function nativeSessionToReattach(member: SwarmMemberRecord): string | null {
+  const active = member.sessionHistory?.find((entry) => entry.version === member.activeVersion);
+  return active?.nativeSessionId ?? null;
+}
+
 /** The existing worktree of a member, shaped for `spawnSession` so no new worktree is created. */
 function existingWorktree(rt: SwarmRuntime, member: SwarmMemberRecord): ManagedWorktree | undefined {
   if (member.workspaceMode !== 'worktree') return undefined;
@@ -211,6 +222,7 @@ export async function mountRecoveredSwarm(
     // The previous coordinator ACP session died with the host; only an explicit operator action
     // may open a new one, so the runtime starts without a coordinator session.
     coordinatorSessionId: '',
+    conversationId: record.conversationId ?? legacyConversationId(host, store),
     verifyCommands: [],
     verifyTimeoutMs: DEFAULT_GATE_TIMEOUT_MS,
     slotPreferences: [],
@@ -268,6 +280,7 @@ export async function mountRecoveredSwarm(
   host.emit({
     type: 'swarm_started',
     swarmId: id,
+    conversationId: rt.conversationId,
     memberPhases: Object.fromEntries(rt.members.recoveredNames().map((name) => [name, 'parked' as const])),
     swarm: mounted,
     members: store.listMembers(),
@@ -402,7 +415,8 @@ async function resumeColdMember(
       `Member "${memberName}" is ${known.state} and cannot be resumed by cold resume.`,
     );
   }
-  const member = rt.store.getMember(memberName);
+  // Keep the sealed version: binding the new attempt mutates the store's live member.
+  const member = rt.store.readMember(memberName);
   if (member.sessionId || rt.members.sessionOf(memberName)) {
     throw new SwarmError('STATE_CONFLICT', `Member "${memberName}" already has a live session.`);
   }
@@ -457,7 +471,7 @@ async function resumeColdMember(
   let view: MeshSessionView | null = null;
   try {
     const started = performance.now();
-    view = await host.service.spawnSession({
+    const spawn = (resumeSessionId: string | null) => host.service.spawnSession({
       signal: rt.coldAbort?.signal,
       adapterId: member.adapterId,
       cwd: rt.projectRoot,
@@ -466,15 +480,53 @@ async function resumeColdMember(
       label: `swarm-${member.name}`,
       permissionPolicy: toAcpPermission(member.permission),
       mcpServers: [createSwarmMcpServerEntry({ baseUrl, token, adapterId: member.adapterId })],
-      metadata: { swarmId: rt.id, memberName: member.name, coldResume: true },
+      ...(resumeSessionId ? { resumeSessionId, resumeStrategy: 'resume-or-load' as const } : {}),
+      metadata: {
+        swarmId: rt.id,
+        memberName: member.name,
+        coldResume: true,
+        ...(resumeSessionId ? { reattachedFrom: resumeSessionId } : {}),
+      },
       // Model / reasoning effort are applied by the swarm itself, exactly like a rollover.
       applySessionPreferences: false,
     });
+    // Native reattach first: the agent's own persisted context survives the hibernation, so the
+    // member keeps its version (vN stays vN). Only when that is impossible does it start over in
+    // an empty context, on a new version, and it says so.
+    const native = nativeSessionToReattach(member);
+    let reattached = false;
+    if (native) {
+      try {
+        view = await spawn(native);
+        reattached = true;
+      } catch (error) {
+        checkOwnership();
+        if (rt.coldAbort?.signal.aborted) throw error;
+        host.emitWarning(
+          rt.id,
+          `Could not reattach the previous session of "${memberName}"; it continues in a new, empty context: ${errorMessage(error)}`,
+        );
+      }
+    } else {
+      host.emitWarning(
+        rt.id,
+        `No agent session of "${memberName}" was recorded to reattach; it continues in a new, empty context.`,
+      );
+    }
+    view ??= await spawn(null);
     checkOwnership();
     rt.metrics.recordStartup(member, performance.now() - started);
-    const bound = await bindMemberSession(host, rt, member.name, { view, token });
+    const bound = await bindMemberSession(host, rt, member.name, {
+      view,
+      token,
+      ...(reattached ? { continueVersion: true } : { reason: 'cold_restart' }),
+    });
     checkOwnership();
-    if (member.role === SWARM_COORDINATOR_NAME) rt.coordinatorSessionId = view.session.id;
+    if (member.name === SWARM_COORDINATOR_NAME) {
+      rt.coordinatorSessionId = view.session.id;
+      await reconnectConversation(host, rt, member);
+      checkOwnership();
+    }
     emitMember(host, rt, bound);
     scheduleBoardRefresh(host, rt);
     emitBudgetIfChanged(host, rt);
@@ -527,7 +579,7 @@ export async function resumeRecoveredMember(
     record.coldStart = null;
     record.endStart();
     const current = rt.store.getMember(memberName);
-    if (current.sessionId && current.pendingWakeSeq > current.deliveredSeq) {
+    if (current.sessionId && hasPendingSwarmWake(current)) {
       scheduleWake(host, rt, memberName, 0);
     }
     scheduleBoardRefresh(host, rt);

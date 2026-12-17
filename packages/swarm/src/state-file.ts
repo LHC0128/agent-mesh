@@ -23,6 +23,7 @@ const STATE_MEMBER_STATES: readonly SwarmMemberState[] = [
   'killed',
 ];
 const STATE_COMMIT_ANCHOR_RE = /^[0-9a-f]{7,64}$/;
+const STATE_JOIN_COMPLETION_OUTCOMES = ['succeeded', 'failed', 'cancelled', 'killed'] as const;
 
 function corruptState(filePath: string, detail: string): SwarmError {
   return new SwarmError('INVALID_REQUEST', `Corrupt swarm state file ${filePath}: ${detail}.`);
@@ -40,6 +41,33 @@ function stateSequence(value: unknown, label: string, filePath: string): number 
     throw corruptState(filePath, `${label} must be a non-negative integer`);
   }
   return value;
+}
+
+function validateJoinCompletions(value: unknown, label: string, filePath: string): void {
+  if (!Array.isArray(value)) {
+    throw corruptState(filePath, `${label} must be an array when present`);
+  }
+  value.forEach((rawNotice, index) => {
+    const noticeLabel = `${label}[${index}]`;
+    const notice = stateObject(rawNotice, noticeLabel, filePath);
+    if (typeof notice.memberName !== 'string' || notice.memberName.length === 0) {
+      throw corruptState(filePath, `${noticeLabel}.memberName must be a non-empty string`);
+    }
+    if (!STATE_JOIN_COMPLETION_OUTCOMES.includes(
+      notice.outcome as (typeof STATE_JOIN_COMPLETION_OUTCOMES)[number],
+    )) {
+      throw corruptState(
+        filePath,
+        `${noticeLabel}.outcome must be one of ${STATE_JOIN_COMPLETION_OUTCOMES.join(', ')}`,
+      );
+    }
+    if (notice.detail !== null && typeof notice.detail !== 'string') {
+      throw corruptState(filePath, `${noticeLabel}.detail must be a string or null`);
+    }
+    if (typeof notice.completedAt !== 'string' || Number.isNaN(Date.parse(notice.completedAt))) {
+      throw corruptState(filePath, `${noticeLabel}.completedAt must be an ISO-8601 string`);
+    }
+  });
 }
 
 /**
@@ -90,6 +118,10 @@ export function assertStateFileV3(value: unknown, filePath: string): asserts val
   if (typeof swarm.updatedAt !== 'string') {
     throw corruptState(filePath, 'swarm.updatedAt must be a string');
   }
+  if (swarm.conversationId !== undefined &&
+      (typeof swarm.conversationId !== 'string' || !swarm.conversationId.trim())) {
+    throw corruptState(filePath, 'swarm.conversationId must be a non-empty string when present');
+  }
   // Missing means a snapshot from before autonomy modes; present-but-unknown cannot be trusted.
   if (
     swarm.autonomyMode !== undefined &&
@@ -137,6 +169,13 @@ export function assertStateFileV3(value: unknown, filePath: string): asserts val
     }
     if (member.structureSeenSeq !== undefined) {
       stateSequence(member.structureSeenSeq, `members[${index}].structureSeenSeq`, filePath);
+    }
+    if (member.pendingJoinCompletions !== undefined) {
+      validateJoinCompletions(
+        member.pendingJoinCompletions,
+        `members[${index}].pendingJoinCompletions`,
+        filePath,
+      );
     }
     if (
       member.brief !== undefined &&
@@ -187,6 +226,18 @@ export function assertStateFileV3(value: unknown, filePath: string): asserts val
   if (root.joinGroups !== undefined && !Array.isArray(root.joinGroups)) {
     throw corruptState(filePath, 'joinGroups must be an array when present');
   }
+  if (root.joinGroups !== undefined) {
+    root.joinGroups.forEach((rawGroup, index) => {
+      const group = stateObject(rawGroup, `joinGroups[${index}]`, filePath);
+      if (group.unpostedCompletions !== undefined) {
+        validateJoinCompletions(
+          group.unpostedCompletions,
+          `joinGroups[${index}].unpostedCompletions`,
+          filePath,
+        );
+      }
+    });
+  }
   if (root.archivedThroughSeq !== undefined) {
     stateSequence(root.archivedThroughSeq, 'archivedThroughSeq', filePath);
   }
@@ -230,6 +281,12 @@ function validateSessionHistory(
       previousVersion = entry.version;
       if (typeof entry.sessionId !== 'string' || entry.sessionId.length === 0) {
         throw corruptState(filePath, `${versionLabel}.sessionId must be a non-empty string`);
+      }
+      if (
+        entry.nativeSessionId !== undefined &&
+        (typeof entry.nativeSessionId !== 'string' || entry.nativeSessionId.length === 0)
+      ) {
+        throw corruptState(filePath, `${versionLabel}.nativeSessionId must be a non-empty string when present`);
       }
       if (
         entry.worktreeCommit !== null &&

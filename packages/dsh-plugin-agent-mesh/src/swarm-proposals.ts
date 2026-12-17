@@ -4,7 +4,7 @@
  * stays the same four swarm tools regardless of autonomy mode.
  */
 import type { SwarmMemberRecord, SwarmProposalUpdateInput, SwarmRecord } from '@agent-mesh/swarm';
-import { SwarmError, assertAutonomyMode } from '@agent-mesh/swarm';
+import { SwarmError, assertAutonomyMode, hasPendingSwarmWake } from '@agent-mesh/swarm';
 
 import type { SwarmHost } from './swarm-host.js';
 import { scheduleBoardRefresh } from './swarm-board-file.js';
@@ -73,7 +73,7 @@ async function startApprovedMember(
     runtime.endStart();
     emitMember(host, rt, ready);
     // A directive may have arrived while the standby ACP session was being attached.
-    if (member.standby && ready.pendingWakeSeq > ready.deliveredSeq) scheduleWake(host, rt, ready.name, 0);
+    if (member.standby && hasPendingSwarmWake(ready)) scheduleWake(host, rt, ready.name, 0);
     return { member: ready, name: ready.name, error: '' };
   } catch (error) {
     if (starting) runtime.endStart();

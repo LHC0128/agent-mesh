@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { AcpPromptTurnResult, AcpTurnEvent } from '@agent-mesh/acp-core';
 import {
   SwarmError,
+  hasPendingSwarmWake,
   sanitizeMemberSummary,
   type SwarmMemberRecord,
   type SwarmPlannedWake,
@@ -174,8 +175,8 @@ function trackHostWait(
   member.addHostWait(toolCallId);
   if (!member.isBlockedInHostWait()) return;
   try {
-    const state = rt.store.readMemberState(memberName);
-    if (state.pendingWakeSeq > state.deliveredSeq) {
+    const state = rt.store.readMember(memberName);
+    if (hasPendingSwarmWake(state)) {
       unblockWaitingMember(host, rt, memberName);
     }
   } catch (error) {
@@ -565,7 +566,15 @@ async function settleFailed(
     const settled = await rt.store.endTurn(memberName, {
       outcome: 'failed',
       error,
-      ...(unsent ? { undelivered: { fromSeq: unsent.fromSeq, toSeq: unsent.toSeq } } : {}),
+      ...(unsent ? {
+        undelivered: {
+          fromSeq: unsent.fromSeq,
+          toSeq: unsent.toSeq,
+          ...(unsent.joinCompletions?.length
+            ? { joinCompletions: unsent.joinCompletions }
+            : {}),
+        },
+      } : {}),
       summary: `failed: ${error}`,
     });
     releasedWakes = settled.releasedWakes;

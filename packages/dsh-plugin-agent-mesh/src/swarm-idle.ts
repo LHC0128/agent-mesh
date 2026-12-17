@@ -1,3 +1,5 @@
+import { hasPendingSwarmWake } from '@agent-mesh/swarm';
+
 import type { MeshEvent } from './service-contracts.js';
 import type { SwarmHost } from './swarm-host.js';
 import type { SwarmEvent, SwarmRuntime } from './swarm-types.js';
@@ -72,7 +74,7 @@ export class SwarmIdle {
     if (rt.coordinatorSessionId) sessions.add(rt.coordinatorSessionId);
     for (const member of rt.store.listMembers()) {
       if (member.state === 'stopped' || member.state === 'killed' || member.state === 'failed') continue;
-      if (member.state !== 'waiting' || member.pendingWakeSeq > member.deliveredSeq) return false;
+      if (member.state !== 'waiting' || hasPendingSwarmWake(member)) return false;
       if (member.sessionId) sessions.add(member.sessionId);
     }
     if (this.host.service.listPendingApprovals().some(a => sessions.has(a.sessionId))) return false;

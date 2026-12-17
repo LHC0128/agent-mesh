@@ -57,24 +57,33 @@ test('the unified menu follows available ACP options, never invents a selection 
   const props = {
     caps: {
       models: { currentId: 'retired', options: [{ id: 'a', label: 'A', group: 'G' }] },
+      efforts: { configId: 'reasoning_effort', currentId: 'high', options: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }] },
       modes: { currentId: 'plan', options: [{ id: 'plan' }, { id: 'edit' }] },
     },
     onModelChange: (id) => writes.push(['model', id]),
-    onModeChange: (id) => writes.push(['mode', id]),
+    onEffortChange: (id) => writes.push(['effort', id]),
   };
   render(props)('am-tool-btn')[0].props.onClick();
-  render(props)('am-cfg-row')[0].props.onClick();
+  const root = render(props);
+  assert.deepEqual(root('am-cfg-row').length, 2, 'only model and reasoning rows; modes stay out of the composer menu');
+  root('am-cfg-row')[0].props.onClick();
   const model = render(props);
   assert.equal(model('am-cfg-group')[0].children[0], 'G');
   assert.equal(model('am-cfg-opt')[0].props['data-active'], 'false');
-  props.caps.models = null;
-  const root = render(props);
-  assert.equal(root('am-cfg-row').length, 1);
-  root('am-cfg-row')[0].props.onClick();
-  const modes = render(props)('am-cfg-opt');
-  assert.deepEqual(modes.map((m) => m.props['data-active']), ['true', 'false']);
-  assert.deepEqual(writes, []);
-  modes[1].props.onClick();
-  assert.deepEqual(writes, [['mode', 'edit']]);
+  model('am-cfg-opt')[0].props.onClick();
+  assert.deepEqual(writes, [['model', 'a']]);
   assert.equal(render(props)('am-cfg-card').length, 0);
+
+  const effortProps = { ...props, caps: { ...props.caps, models: null } };
+  render(effortProps)('am-tool-btn')[0].props.onClick();
+  const effortRoot = render(effortProps);
+  assert.equal(effortRoot('am-cfg-row').length, 1, 'a missing model list leaves the reasoning row');
+  effortRoot('am-cfg-row')[0].props.onClick();
+  const efforts = render(effortProps)('am-cfg-opt');
+  assert.deepEqual(efforts.map((m) => m.props['data-active']), ['false', 'true']);
+  efforts[0].props.onClick();
+  assert.deepEqual(writes, [['model', 'a'], ['effort', 'low']]);
+
+  const modesOnly = render({ ...props, caps: { ...props.caps, models: null, efforts: null } });
+  assert.equal(modesOnly('am-tool-btn').length, 0, 'modes alone never render a menu');
 });

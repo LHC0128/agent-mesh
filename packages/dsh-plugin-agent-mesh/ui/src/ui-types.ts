@@ -3,7 +3,7 @@
  * the MeshStore contract the panel is built on.
  * Backend DTOs are re-exported from ./contracts.js, never copied.
  */
-import type { AcpPermissionPolicy, AdapterCapabilitySnapshot, AdapterDetailView, AdapterQuotaSnapshot, AgentMeshSettings, ManagedAcpSession, ManagedAcpSessionStatus, MeshSessionView, PendingPermissionView, RecoveredSwarmView, SessionBindingSummary, SwarmBudget, SwarmInboxView, SwarmPermission, SwarmProposalUpdateInput, SwarmWorkspaceMode, SwarmDetailView, SwarmMemberRecord, SwarmRecord } from './contracts.js';
+import type { AcpPermissionPolicy, AdapterCapabilitySnapshot, AdapterDetailView, AdapterQuotaSnapshot, AgentMeshSettings, HandoffBundle, ManagedAcpSession, ManagedAcpSessionStatus, MeshSessionView, PendingPermissionView, RecoveredSwarmView, SessionBindingSummary, SwarmBudget, SwarmLoopEdge, SwarmInboxView, SwarmPermission, SwarmProposalUpdateInput, SwarmWorkspaceMode, SwarmDetailView, SwarmMemberRecord, SwarmRecord } from './contracts.js';
 import type { AmChatMessage, AmDisplayAttachment, AmFeedItem, AmMessageSegment, AmNotice, AmQueueItem, AmRightPanePatch, AmSessionActivity, AmSwarmDraft, AmSwarmDraftSlot } from './ui-composer-types.js';
 import type { AgentMeshAdapterOverride, AmAvailableCommand, AmMemberHistoryView, AmMemberVersionTranscript, AmPairStats, AmPlanEntry, AmProbeReport, AmPromptContent, AmSkillSyncInspectionReport, AmStateSnapshot, AmSwarmEvent, AmSwarmStartInput, AmTokenTotals, AmTurnEvent, AmUsageSnapshot } from './ui-models.js';
 
@@ -432,6 +432,8 @@ export interface DshHostPathsBridge {
 export interface AmSwarmActionResponse {
   swarm?: SwarmRecord;
   budget?: SwarmBudget;
+  /** Present on `/edges/release` and `/loop-policy`. */
+  edges?: SwarmLoopEdge[];
   [key: string]: unknown;
 }
 
@@ -456,6 +458,9 @@ export interface AmAdapterOverridePatch {
   defaultModeId?: string;
   permissionPolicy?: AcpPermissionPolicy | '';
   workspaceMode?: AmWorkspaceMode | '';
+  visibleModelIds?: string[];
+  defaultConfigOptions?: Record<string, string>;
+  defaultContextLimit?: number | '';
 }
 
 
@@ -610,11 +615,19 @@ export interface MeshStore {
   splitSessionId: string | null;
   rightPaneMode: string;
   rightSwarmId: string | null;
+  /** Manual swarm pick per DSH session; an absent entry follows that conversation's linked swarm. */
+  rightSwarmBySession: Map<string, string>;
+  /** Session that produced the shared `rightSwarmId`, so its choice never leaks into another dock. */
+  rightSwarmOwnerSessionId: string | null;
   rightSwarmTab: string;
   rightInspectMember: string | null;
   /** Left main conversation focus per DSH session; an entry only ever names a non-coordinator member. */
   memberFocusBySession: Map<string, AmSwarmMemberFocus>;
   swarmDraftBySession: Map<string, AmSwarmDraft>;
+  /** Pending zero-inference handoff context staged for a target DSH session's next turn. */
+  pendingHandoffBySession: Map<string, HandoffBundle>;
+  /** Handoffs the server holds for a native DSH session's next turn (injected as DSH context). */
+  nativeHandoffBySession: Map<string, HandoffBundle>;
   /** Draft text each DSH session's composer holds; a composer swap reads and writes it. */
   composerDrafts: Map<string, string>;
   /** Viewport band of the resident hero composer, measured right before an Agent switch. */
@@ -678,7 +691,7 @@ export interface MeshStore {
   refreshSwarms(): Promise<void>;
   refreshInbox(): Promise<void>;
   startSwarm(input: AmSwarmStartInput): Promise<SwarmDetailView>;
-  resumeRecoveredSwarm(swarmId: string): Promise<SwarmDetailView>;
+  resumeRecoveredSwarm(swarmId: string, forSessionId?: string): Promise<SwarmDetailView>;
   swarmAction(swarmId: string, suffix: string, payload?: unknown): Promise<AmSwarmActionResponse>;
   spawnSwarmMember(swarmId: string, payload: AmDict): Promise<AmSwarmSpawnResult>;
   /** Persists one operator edit of a proposed ghost card; resolves with the stored member. */
@@ -691,6 +704,9 @@ export interface MeshStore {
   deleteSwarmProposal(swarmId: string, memberName: string): Promise<{ discardedNames: string[] }>;
   getSwarmDraft(sessionId: string): AmSwarmDraft;
   setSwarmDraft(sessionId: string, patch: Partial<AmSwarmDraft>): void;
+  setPendingHandoff(sessionId: string, handoff: HandoffBundle | null): void;
+  clearPendingHandoff(sessionId: string): void;
+  setNativeHandoff(sessionId: string, handoff: HandoffBundle | null): void;
   addSwarmSlot(
     sessionId: string,
     adapterId: string,
@@ -699,12 +715,14 @@ export interface MeshStore {
   updateSwarmSlot(sessionId: string, slotId: string, patch: Partial<AmSwarmDraftSlot>): void;
   removeSwarmSlot(sessionId: string, slotId: string): void;
   findSwarmForSession(dshSessionId: string): SwarmDetailView | null;
+  /** The swarm a dock renders for one conversation: its own pick, else its linked swarm. */
+  selectedSwarmForSession(dshSessionId: string): SwarmDetailView | null;
   /** Resolved left-pane focus: the pinned member, else the swarm coordinator, else null. */
   focusedSwarmMember(dshSessionId: string): SwarmMemberRecord | null;
   /** Name the right graph/roster highlights: the focused member or the coordinator. */
   focusedMemberName(dshSessionId: string): string;
-  /** Pins the left main conversation to one member; the coordinator clears the pin. */
-  focusSwarmMember(dshSessionId: string, memberName: string): boolean;
+  /** An explicitly selected foreign graph uses its own member feed, never the chat binding. */
+  focusSwarmMember(dshSessionId: string, memberName: string, swarmId?: string): boolean;
   clearSwarmFocus(dshSessionId: string): void;
   /** Drops pins whose swarm or member disappeared (closed swarm, retired member). */
   pruneSwarmFocus(): boolean;
@@ -727,6 +745,7 @@ export interface MeshStore {
   probeAdapter(adapterId: string, cwd?: string): Promise<AmProbeReport | null>;
   ensureProbed(adapterId: string): void;
   connectSse(): void;
+  reconnectSse(): void;
   findPairByBoundSession(acpSessionId: string): string | null;
   clearBoundSession(acpSessionId: string): void;
   findDshSessionByAcpSession(acpSessionId: string): string;
@@ -801,6 +820,8 @@ export interface AmStartConversationOptions {
   cwd?: string;
   /** Draft carried over from the composer the user was typing in. */
   draft?: string;
+  /** Optional prior conversation handoff attached to the new conversation. */
+  handoff?: HandoffBundle | null;
 }
 
 
@@ -816,7 +837,6 @@ export interface AmPermissionPolicyOption {
   id: AcpPermissionPolicy;
   label: string;
   shortLabel: string;
-  desc: string;
 }
 
 

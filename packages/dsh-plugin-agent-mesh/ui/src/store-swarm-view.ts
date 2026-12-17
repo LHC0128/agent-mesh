@@ -117,10 +117,10 @@ export const swarmViewSlice = {
   },
 
   focusedSwarmMember(dshSessionId) {
-    const detail = this.findSwarmForSession(dshSessionId);
+    const focus = this.memberFocusBySession.get(dshSessionId);
+    const detail = this.swarms.find((entry) => entry.swarm.id === focus?.swarmId) ?? this.findSwarmForSession(dshSessionId);
     if (!detail) return null;
     const coordinator = findSwarmCoordinator(detail);
-    const focus = this.memberFocusBySession.get(dshSessionId);
     // A pin from another swarm, or one whose member vanished, falls back to the coordinator.
     if (!focus || focus.swarmId !== detail.swarm.id) return coordinator;
     const member = detail.members.find((item) => item.name === focus.memberName);
@@ -134,13 +134,14 @@ export const swarmViewSlice = {
     return this.focusedSwarmMember(dshSessionId)?.name || '';
   },
 
-  focusSwarmMember(dshSessionId, memberName) {
-    const detail = this.findSwarmForSession(dshSessionId);
+  focusSwarmMember(dshSessionId, memberName, swarmId) {
+    const owner = this.findSwarmForSession(dshSessionId);
+    const detail = swarmId ? this.swarms.find((entry) => entry.swarm.id === swarmId) : owner;
     if (!detail || !memberName) return false;
     const member = detail.members.find((item) => item.name === memberName);
     if (!member) return false;
     const isCoordinator = member.role === 'coordinator' || member.name === SWARM_COORDINATOR;
-    if (isCoordinator) {
+    if (isCoordinator && detail === owner) {
       this.memberFocusBySession.delete(dshSessionId);
     } else {
       this.memberFocusBySession.set(dshSessionId, {
@@ -150,7 +151,7 @@ export const swarmViewSlice = {
     }
     // Focus is pure view state: the binding and the swarm's coordinator session stay untouched.
     this.notify();
-    if (!isCoordinator && member.sessionId) void this.loadSessionHistory(member.sessionId);
+    if ((!isCoordinator || detail !== owner) && member.sessionId) void this.loadSessionHistory(member.sessionId);
     return true;
   },
 
@@ -163,7 +164,7 @@ export const swarmViewSlice = {
     for (const [dshSessionId, focus] of [...this.memberFocusBySession.entries()]) {
       const detail = this.swarms.find((entry) => entry.swarm.id === focus.swarmId);
       const member = detail?.members.find((item) => item.name === focus.memberName);
-      if (!detail || !member || member.role === 'coordinator' || member.name === SWARM_COORDINATOR) {
+      if (!detail || !member || (member.role === 'coordinator' && detail === this.findSwarmForSession(dshSessionId))) {
         this.memberFocusBySession.delete(dshSessionId);
         changed = true;
       }
@@ -174,7 +175,15 @@ export const swarmViewSlice = {
   setRightPaneState(patch) {
     if (patch.mode) this.rightPaneMode = patch.mode;
     if (patch.dshSessionId !== undefined) this.splitSessionId = patch.dshSessionId;
-    if (patch.swarmId !== undefined) this.rightSwarmId = patch.swarmId;
+    if (patch.swarmId !== undefined) {
+      this.rightSwarmId = patch.swarmId;
+      const owner = patch.forSessionId !== undefined ? patch.forSessionId : patch.dshSessionId;
+      this.rightSwarmOwnerSessionId = owner || null;
+      if (owner) {
+        if (patch.swarmId) this.rightSwarmBySession.set(owner, patch.swarmId);
+        else this.rightSwarmBySession.delete(owner);
+      }
+    }
     if (patch.tab) this.rightSwarmTab = patch.tab;
     if (patch.memberName !== undefined) this.rightInspectMember = patch.memberName;
     this.notify();

@@ -629,3 +629,113 @@ test('a user message in one member session clears only that member open blocker 
     await harness.dispose();
   }
 });
+
+test('a paused pair edge is one inbox item that an operator release or a lifted cap closes', async () => {
+  const harness = await createHarness();
+  let panel;
+  try {
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'auto_allow',
+    });
+    const started = await harness.swarm.start({
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'pair breaker controls',
+      loopPolicy: { pairHardCap: 1 },
+      allowedAdapters: ['coord', 'worker'],
+    });
+    const swarmId = started.swarm.id;
+    await harness.swarm.idle(swarmId);
+    panel = await startPanelServer(harness);
+    await harness.swarm.spawnMember(swarmId, {
+      adapterId: 'worker',
+      name: 'w1',
+      brief: 'report back twice',
+      permission: 'workspace_full',
+      workspaceMode: 'inherit',
+    });
+    await harness.swarm.idle(swarmId);
+
+    const handoff = async (key) => {
+      await harness.swarm.send(swarmId, {
+        body:
+          'SWARM_CALL@w1:swarm_post:{"idempotency_key":"' + key +
+          '","kind":"handoff","body":"w1 reports back","mentions":["coordinator"]}',
+        mentions: ['w1'],
+      });
+      await harness.swarm.idle(swarmId);
+    };
+    const pairKey = 'coordinator|w1';
+    const breakerId = 'breaker:' + swarmId + ':' + pairKey;
+    const pausedEdge = () => harness.swarm.detail(swarmId).edges.find((edge) => edge.pairKey === pairKey);
+
+    // Hop 2 exceeds the cap of 1: the edge pauses and surfaces as exactly one inbox item; the
+    // host's breaker post on the board is history, never a second (unclosable) item.
+    await handoff('pb-1');
+    await handoff('pb-2');
+    assert.equal(pausedEdge()?.paused, true);
+    assert.equal(pausedEdge()?.pauseReason, 'PAIR_HARD_CAP');
+    const tripped = harness.swarm.inbox();
+    assert.equal(tripped.counts.blocker, 1);
+    const item = tripped.items.find((entry) => entry.id === breakerId);
+    assert.ok(item, 'the paused edge is an inbox item');
+    assert.equal(item.memberName, 'w1');
+    assert.deepEqual(
+      item.actions.map((action) => action.kind),
+      ['release_breaker', 'locate'],
+    );
+    assert.equal(item.actions[0].pairKey, pairKey);
+
+    const released = await panel.post(
+      '/agent-mesh/api/swarms/' + encodeURIComponent(swarmId) + '/edges/release',
+      { pairKey },
+    );
+    assert.equal(released.status, 200);
+    const releasedBody = await released.json();
+    assert.deepEqual(releasedBody.releasedPairs, [pairKey]);
+    assert.equal(releasedBody.edges.find((edge) => edge.pairKey === pairKey).paused, false);
+    assert.equal(harness.swarm.inbox().counts.blocker, 0);
+    const note = harness.swarm
+      .detail(swarmId)
+      .board.find((message) => message.kind === 'status_update' && message.sender === null);
+    assert.ok(note?.body.includes('操作者已解除 @coordinator ↔ @w1 的熔断'));
+    assert.deepEqual(note.mentions, ['coordinator']);
+    assert.ok(harness.events.some((event) => event.type === 'swarm_edges' && event.swarmId === swarmId));
+
+    // Trip it again, then turn the cap off at runtime: the edge reopens in the same call.
+    await handoff('pb-3');
+    await handoff('pb-4');
+    assert.equal(pausedEdge()?.paused, true);
+    const lifted = await panel.post(
+      '/agent-mesh/api/swarms/' + encodeURIComponent(swarmId) + '/loop-policy',
+      { pairHardCap: 0 },
+    );
+    assert.equal(lifted.status, 200);
+    const liftedBody = await lifted.json();
+    assert.equal(liftedBody.swarm.loopPolicy.pairHardCap, 0);
+    assert.deepEqual(liftedBody.releasedPairs, [pairKey]);
+    assert.equal(harness.swarm.inbox().counts.blocker, 0);
+    await handoff('pb-5');
+    await handoff('pb-6');
+    assert.equal(pausedEdge()?.paused, false, 'no cap, no pair breaker');
+
+    // Bad input fails closed instead of silently keeping (or dropping) a limit.
+    for (const bad of [{ pairHardCap: 'many' }, { pairHardCap: -1 }, { bogus: 3 }]) {
+      const res = await panel.post(
+        '/agent-mesh/api/swarms/' + encodeURIComponent(swarmId) + '/loop-policy',
+        bad,
+      );
+      assert.equal(res.status, 400, JSON.stringify(bad));
+    }
+    const ghost = await panel.post(
+      '/agent-mesh/api/swarms/' + encodeURIComponent(swarmId) + '/edges/release',
+      { pairKey: 'ghost|w1' },
+    );
+    assert.equal(ghost.status, 404);
+  } finally {
+    releasePendingApprovals(harness);
+    if (panel) await panel.dispose();
+    await harness.dispose();
+  }
+});

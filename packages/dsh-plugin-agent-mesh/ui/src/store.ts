@@ -7,7 +7,7 @@
 import type { MeshStore } from './ui-types.js';
 import { apiJson, deleteBinding, describeError } from './api.js';
 import { setStartup } from './runtime-events.js';
-import { clearBoundPairsForDsh, closeAcpSessionSafe, collectAcpSessionsForDsh, hostTitle, keepRowsVisible, persistBinding, pruneDeadBindings, resolveSessionCwd, syncTakeover } from './actions.js';
+import { clearBoundPairsForDsh, closeAcpSessionSafe, collectAcpSessionsForDsh, forgetConversationRows, hostTitle, keepRowsVisible, persistBinding, pruneDeadBindings, resolveSessionCwd, syncTakeover } from './actions.js';
 import type { AmProbeReport, AmSkillSyncInspectionReport, AmStateSnapshot } from './ui-models.js';
 import { appCtx } from './host.js';
 import { displayAdapterName } from './marks.js';
@@ -400,21 +400,41 @@ const coreSlice = {
     this.notify();
   },
 
+  setPendingHandoff(sessionId, handoff) {
+    if (!sessionId) return;
+    if (handoff) this.pendingHandoffBySession.set(sessionId, handoff);
+    else this.pendingHandoffBySession.delete(sessionId);
+    this.notify();
+  },
+
+  setNativeHandoff(sessionId, handoff) {
+    if (!sessionId) return;
+    if (handoff) this.nativeHandoffBySession.set(sessionId, handoff);
+    else if (!this.nativeHandoffBySession.delete(sessionId)) return;
+    this.notify();
+  },
+
+  clearPendingHandoff(sessionId) {
+    if (!sessionId || !this.pendingHandoffBySession.delete(sessionId)) return;
+    this.notify();
+  },
+
   async setTarget(sessionId, adapterId, options = {}) {
     if (!sessionId || sessionId === '__hero__') return;
     if (adapterId === 'dsh' && !options.takeover) {
-      const binding = this.bindings[sessionId];
       const boundIds = collectAcpSessionsForDsh(sessionId);
       this.targetBySession.delete(sessionId);
       clearBoundPairsForDsh(sessionId);
+      forgetConversationRows(sessionId);
       syncTakeover();
       this.notify();
       for (const acpId of boundIds) {
         const view = this.sessions.find((v) => v.session?.id === acpId);
         if (!this.sessionsLoaded || (view && view.session?.status !== 'closed')) {
-          await closeAcpSessionSafe(acpId, {
-            worktree: Boolean(view?.worktree) || binding?.workspaceMode === 'worktree',
-          }).catch((error) => this.reportError(tr('common.sourceCloseSession'), error));
+          // Handing a chat back to DSH never discards work: worktrees are merged or dropped only
+          // from the worktree bar, where the action is explicit and preflighted.
+          await closeAcpSessionSafe(acpId, { worktree: false })
+            .catch((error) => this.reportError(tr('common.sourceCloseSession'), error));
         }
       }
       try {
@@ -480,10 +500,14 @@ export const store: MeshStore = {
   splitSessionId: null,
   rightPaneMode: 'chat',
   rightSwarmId: null,
+  rightSwarmBySession: new Map(),
+  rightSwarmOwnerSessionId: null,
   rightSwarmTab: 'graph',
   rightInspectMember: null,
   memberFocusBySession: new Map(),
   swarmDraftBySession: new Map(),
+  pendingHandoffBySession: new Map(),
+  nativeHandoffBySession: new Map(),
   composerDrafts: new Map(),
   heroAnchors: new Map(),
   sessionFeedBySessionId: new Map(),

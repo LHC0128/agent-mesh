@@ -7,7 +7,7 @@
 2. **真实环境**：Agent `cwd` 必须是真实项目或 Git Worktree，完整继承用户 HOME/APPDATA 与原生配置；跨 CLI 共享 Skill 只用原生链接。
 3. **保守默认**：未知权限、非法布尔、破坏性操作缺省 fail-closed 或只预检；静默降级为 auto_allow/真合并即缺陷。
 4. **验收分档**：Fake ACP 单测 / 零推理 probe / 真实模型推理是三档证据，分开写；没实测写「未实测」。
-5. **用户机器边界**：未经许可不改 `~/.dsh/profiles/desktop/`、不触发付费模型调用、不提交凭据/会话记录/bench 产物。
+5. **用户机器边界**：未经许可不改 `~/.dsh/profiles/*`、不重启用户的 dsh web、不触发付费模型调用、不提交凭据/会话记录/bench 产物。
 6. **共享工作树**：同一 checkout 可能被并发会话改动；提交前 `git status` 分清「我改的」与「别人的」，别人未完成的改动不要卷进去。
 
 ## 错误 → 强制点
@@ -18,7 +18,7 @@
 | 宿槽 `display` 缺 `!important` | `ui/host-slot-display-important` |
 | 越界：深导/自造 spawn/强转/fail-open | `boundary/*`、`process/*`、`api/*` |
 | 回潮：上帝文件/手改 `client.js`/测旧 dist | `structure/*`、`check-ui`、`tests/pretest-build` |
-| 装机慢/误重启：全量构建/重装 link | `pnpm desktop`（增量）+ tools 测试 |
+| 装机慢/误重启/认错宿主（日常是 dsh web） | `pnpm web`（增量）+ tools 测试 |
 
 ## 本机环境事实
 - Windows 进程树必须 `taskkill /PID /T /F` 强杀（约 380–450ms，可靠性优先）；关闭会话要并行。

@@ -23,7 +23,12 @@ export type AcpAgentId = 'dsh' | 'qoder' | 'antigravity' | 'codex' | 'claude' | 
 
 export type AcpAdapterTier = 'native-acp' | 'official-acp-adapter' | 'shim';
 
-export type AcpStartupStage = 'connect' | 'initialize' | 'session/new' | 'session/load';
+export type AcpStartupStage =
+  | 'connect'
+  | 'initialize'
+  | 'session/new'
+  | 'session/load'
+  | 'session/resume';
 
 export interface AcpLaunchSpec {
   id: AcpAgentId;
@@ -94,6 +99,7 @@ export interface AcpNewSessionResult {
 }
 
 export type AcpLoadSessionResult = AcpNewSessionResult;
+export type AcpResumeSessionResult = AcpNewSessionResult;
 export type AcpForkSessionResult = AcpNewSessionResult;
 
 export interface AcpSteerOptions {

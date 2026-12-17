@@ -18,6 +18,7 @@ import type {
   AdapterQuotaSupport,
 } from '@agent-mesh/adapters';
 import { isAcpPermissionPolicy } from './permissions.js';
+import { parseContextLimit } from './context-limit.js';
 
 export interface AdapterOverrideConfig {
   enabled?: boolean;
@@ -30,6 +31,12 @@ export interface AdapterOverrideConfig {
   defaultModeId?: string;
   permissionPolicy?: AcpPermissionPolicy;
   workspaceMode?: 'worktree' | 'inherit';
+  /** Models the pickers offer; absent or empty = every model the agent reports. */
+  visibleModelIds?: string[];
+  /** Session config option id -> value set on new sessions (e.g. a context window). */
+  defaultConfigOptions?: Record<string, string>;
+  /** Unified "上下文上限" default for MiniMax, Qoder, Claude Code and Codex. */
+  defaultContextLimit?: number;
 }
 
 export interface AgentMeshSettings {
@@ -48,6 +55,8 @@ export interface SessionBindingMessage {
   toolCallId?: string;
   status?: string;
   kind?: string;
+  /** Agent that produced this row when a conversation changed Agent in place; absent = the binding's adapter. */
+  adapterId?: string;
 }
 
 export interface SessionBindingRecord {
@@ -146,6 +155,19 @@ export function normalizeSettings(
     if (rec.workspaceMode === 'worktree' || rec.workspaceMode === 'inherit') {
       normalized.workspaceMode = rec.workspaceMode;
     }
+    if (Array.isArray(rec.visibleModelIds)) {
+      const ids = [...new Set(rec.visibleModelIds.map(optTrimmedString).filter((id): id is string => Boolean(id)))];
+      if (ids.length > 0) normalized.visibleModelIds = ids.slice(0, 200);
+    }
+    if (rec.defaultConfigOptions && typeof rec.defaultConfigOptions === 'object' && !Array.isArray(rec.defaultConfigOptions)) {
+      const entries = Object.entries(rec.defaultConfigOptions as Record<string, unknown>)
+        .map(([k, v]) => [k.trim(), optTrimmedString(v)] as const)
+        .filter((entry): entry is readonly [string, string] => Boolean(entry[0] && entry[1]))
+        .slice(0, 32);
+      if (entries.length > 0) normalized.defaultConfigOptions = Object.fromEntries(entries);
+    }
+    const defaultContextLimit = parseContextLimit(id, rec.defaultContextLimit);
+    if (defaultContextLimit !== undefined) normalized.defaultContextLimit = defaultContextLimit;
 
     if (
       normalized.enabled !== undefined ||
@@ -157,7 +179,10 @@ export function normalizeSettings(
       normalized.defaultReasoningEffort !== undefined ||
       normalized.defaultModeId !== undefined ||
       normalized.permissionPolicy !== undefined ||
-      normalized.workspaceMode !== undefined
+      normalized.workspaceMode !== undefined ||
+      normalized.visibleModelIds !== undefined ||
+      normalized.defaultConfigOptions !== undefined ||
+      normalized.defaultContextLimit !== undefined
     ) {
       adapters[id] = normalized;
     }
@@ -298,9 +323,12 @@ function resolveBindingsFile(configFile: string | null | undefined): string | nu
   return path.join(path.dirname(baseConfig), 'bindings.json');
 }
 
+/** Panel rows that mark where a conversation changed hands; they outlive low-level tool records. */
+const DURABLE_TOOL_KINDS: ReadonlySet<string> = new Set(['swarm_receipt', 'agent_switch', 'handoff_receipt']);
+
 function isEvictableLowLevelBindingMessage(row: SessionBindingMessage): boolean {
   if (row.role === 'thought') return true;
-  if (row.role === 'tool') return Boolean(row.toolCallId) || row.kind !== 'swarm_receipt';
+  if (row.role === 'tool') return Boolean(row.toolCallId) || !DURABLE_TOOL_KINDS.has(row.kind ?? '');
   return false;
 }
 
@@ -349,6 +377,7 @@ export function normalizeBindingRecord(
     const toolCallId = optTrimmedString(m.toolCallId);
     const status = optTrimmedString(m.status);
     const kind = optTrimmedString(m.kind);
+    const speaker = optTrimmedString(m.adapterId);
     messages.push({
       id: typeof m.id === 'string' && m.id ? m.id : `${messages.length}`,
       role,
@@ -357,6 +386,7 @@ export function normalizeBindingRecord(
       ...(toolCallId ? { toolCallId } : {}),
       ...(status ? { status } : {}),
       ...(kind ? { kind } : {}),
+      ...(speaker ? { adapterId: speaker } : {}),
     });
   }
   const trimmedMessages = trimBindingMessages(messages, 150);

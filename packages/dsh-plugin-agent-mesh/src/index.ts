@@ -1,8 +1,11 @@
+import { isDshAgentsContext, NativeHandoffStage, registerNativeHandoffInjection } from './native-handoff.js';
 import {
   registerDshMeshTools,
   registerDshSubagentProviders,
   registerDshSystemPrompt,
   type CordisLikeContext,
+  type DshSessionQueryLike,
+  type DshSessionStoreLike,
 } from './dsh-bridge.js';
 import { registerDshSwarmCommand } from './dsh-commands.js';
 import { AgentMeshService, type AgentMeshPluginConfig } from './service.js';
@@ -17,11 +20,28 @@ export * from './config-store.js';
 export * from './service.js';
 export * from './dsh-bridge.js';
 export * from './dsh-commands.js';
+export * from './handoff.js';
 export * from './prompt-overlay.js';
 export * from './web-panel.js';
 export * from './swarm-mcp-gateway.js';
 export * from './swarm-service.js';
 export * from './worktree-gate.js';
+
+function isDshSessionStore(value: unknown): value is DshSessionStoreLike {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as { get?: unknown }).get === 'function'
+  );
+}
+
+function isDshSessionQuery(value: unknown): value is DshSessionQueryLike {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as { readSurface?: unknown }).readSurface === 'function'
+  );
+}
 
 function attachDisposers(
   targetCtx: CordisLikeContext,
@@ -55,9 +75,59 @@ export function apply(ctx: CordisLikeContext, config: AgentMeshPluginConfig = {}
   }
 
   const disposers: Array<() => void> = [removeSwarmProvider];
+  const nativeHandoffs = new NativeHandoffStage();
+  let injectedSessions: DshSessionStoreLike | undefined;
+  let injectedSessionQuery: DshSessionQueryLike | undefined;
+  const readContextService = <T>(
+    source: CordisLikeContext,
+    key: 'sessions' | 'sessionQuery',
+    guard: (value: unknown) => value is T,
+  ): T | undefined => {
+    const raw =
+      typeof source.get === 'function'
+        ? source.get(key)
+        : key === 'sessions'
+          ? source.sessions
+          : source.sessionQuery;
+    return guard(raw) ? raw : undefined;
+  };
+  const getDshSessions = (): DshSessionStoreLike | undefined =>
+    injectedSessions ?? readContextService(ctx, 'sessions', isDshSessionStore);
+  const getDshSessionQuery = (): DshSessionQueryLike | undefined =>
+    injectedSessionQuery ?? readContextService(ctx, 'sessionQuery', isDshSessionQuery);
 
   if (typeof ctx.inject === 'function') {
     disposers.push(
+      ctx.inject(['sessions'], (sessionCtx) => {
+        const store =
+          readContextService(sessionCtx, 'sessions', isDshSessionStore) ??
+          (isDshSessionStore(sessionCtx.sessions) ? sessionCtx.sessions : undefined);
+        injectedSessions = store;
+        attachDisposers(
+          sessionCtx,
+          [
+            () => {
+              if (injectedSessions === store) injectedSessions = undefined;
+            },
+          ],
+          (scope, error) => service.reportCleanupFailure(scope, error),
+        );
+      }),
+      ctx.inject(['sessionQuery'], (queryCtx) => {
+        const query =
+          readContextService(queryCtx, 'sessionQuery', isDshSessionQuery) ??
+          (isDshSessionQuery(queryCtx.sessionQuery) ? queryCtx.sessionQuery : undefined);
+        injectedSessionQuery = query;
+        attachDisposers(
+          queryCtx,
+          [
+            () => {
+              if (injectedSessionQuery === query) injectedSessionQuery = undefined;
+            },
+          ],
+          (scope, error) => service.reportCleanupFailure(scope, error),
+        );
+      }),
       ctx.inject(['subagents'], (subCtx) => {
         attachDisposers(
           subCtx,
@@ -84,10 +154,20 @@ export function apply(ctx: CordisLikeContext, config: AgentMeshPluginConfig = {}
           (scope, error) => service.reportCleanupFailure(scope, error),
         );
       }),
+      ctx.inject(['agents'], (agentsCtx) => {
+        if (!isDshAgentsContext(agentsCtx)) return;
+        attachDisposers(agentsCtx, registerNativeHandoffInjection(agentsCtx, nativeHandoffs), (scope, error) =>
+          service.reportCleanupFailure(scope, error),
+        );
+      }),
       ctx.inject(['webServer'], (webCtx) => {
         attachDisposers(
           webCtx,
-          registerDshWebPanel(webCtx, service, config, swarmService),
+          registerDshWebPanel(webCtx, service, config, swarmService, {
+            getDshSessionQuery,
+            getDshSessions,
+            nativeHandoffs,
+          }),
           (scope, error) => service.reportCleanupFailure(scope, error),
         );
       }),
@@ -100,7 +180,10 @@ export function apply(ctx: CordisLikeContext, config: AgentMeshPluginConfig = {}
       ...registerDshMeshTools(ctx, service),
       ...registerDshSystemPrompt(ctx, service),
       ...registerDshSwarmCommand(ctx, service, swarmService),
-      ...registerDshWebPanel(ctx, service, config, swarmService),
+      ...registerDshWebPanel(ctx, service, config, swarmService, {
+        getDshSessionQuery,
+        getDshSessions,
+      }),
     );
   }
 

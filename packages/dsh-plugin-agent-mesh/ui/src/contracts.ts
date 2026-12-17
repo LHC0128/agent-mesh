@@ -23,6 +23,7 @@ export type {
   AdapterQuotaSupport,
 } from '@agent-mesh/adapters';
 export type { ManagedWorktree } from '@agent-mesh/worktree-manager';
+export type { HandoffBundle, HandoffMessage } from '../../src/handoff.js';
 export type { AdapterDetailView } from '../../src/adapter-catalog.js';
 export type { PendingPermissionView, PermissionResolution } from '../../src/approval-queue.js';
 export type {

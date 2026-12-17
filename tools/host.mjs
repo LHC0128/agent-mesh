@@ -1,25 +1,28 @@
 #!/usr/bin/env node
 /**
- * pnpm desktop — 增量构建当前工作树中真正变更的包，核对桌面版加载状态，并给出最短生效步骤。
+ * pnpm web / pnpm desktop — 增量构建当前工作树中真正变更的包，核对宿主（dsh web 或桌面版）的
+ * 加载状态，并给出最短生效步骤。日常联调用 dsh web：`pnpm web`（= --target web）。
  *
  * 相比旧版全量 `pnpm -r build` 的改进：
  *   1. 按包依赖图与 mtime 增量规划：只重编源码有变更（或依赖已更新）的包，同拓扑波次并行 `tsc`；
  *      未改动依赖包的 dist mtime 保持不动，彻底消除「改一行 UI 却误报必须完全重启 DSH」。
  *   2. UI 仅在 ui/src 新于 ui/client.js 时进程内直接调 esbuild，零 pnpm/shell 子进程开销。
- *   3. 未传 --profile-dir / DSH_PROFILE_DIR 时，只读自动探测 ~/.dsh/profiles/desktop，
- *      并核对 link: 真实指向是否为当前工作树（防止在 Git Worktree 里误以为更新了桌面版）。
- *   4. 磁盘 fresh import 探针与桌面进程启动时刻并行查询。
+ *   3. 未传 --profile-dir / DSH_PROFILE_DIR 时，只读自动探测 ~/.dsh/profiles/<目标 profile>，
+ *      并核对 link: 真实指向是否为当前工作树（防止在 Git Worktree 里误以为更新了宿主）。
+ *   4. 磁盘 fresh import 探针与宿主进程启动时刻并行查询；进程按命令行区分 dsh web / 桌面版 /
+ *      隔离验证实例（同一个 "DeepSeek Harness.exe"），见 lib/dsh-host.mjs。
  *
- * 用法：
- *   pnpm desktop                         增量构建宿主 + 客户端，然后给出结论
- *   pnpm desktop --check                 只核对，不构建
- *   pnpm desktop --host-only             只增量构建宿主包
- *   pnpm desktop --ui-only               只增量构建 ui/client.js
- *   pnpm desktop --force                 强制全量重编全部宿主包 + UI
- *   pnpm desktop --profile-dir <path>    显式指定 profile（默认 DSH_PROFILE_DIR，否则只读探测 desktop）
- *   pnpm desktop --no-profile            跳过 profile 安装态与磁盘加载核对
+ * 用法（pnpm desktop 同理，只是目标换成桌面版）：
+ *   pnpm web                             增量构建宿主 + 客户端，然后给出结论
+ *   pnpm web --check                     只核对，不构建
+ *   pnpm web --host-only                 只增量构建宿主包
+ *   pnpm web --ui-only                   只增量构建 ui/client.js
+ *   pnpm web --force                     强制全量重编全部宿主包 + UI
+ *   pnpm web --profile-dir <path>        显式指定 profile（默认 DSH_PROFILE_DIR，否则只读探测目标 profile）
+ *   pnpm web --no-profile                跳过 profile 安装态与磁盘加载核对
+ *   node tools/host.mjs --target <web|desktop>
  *
- * 不做自动重启：那会杀掉当前正在跑的会话；也绝不写入 ~/.dsh/profiles/desktop/。
+ * 不做自动重启：那会杀掉当前正在跑的会话；也绝不写入 ~/.dsh/profiles/ 下的任何 profile。
  */
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
@@ -29,6 +32,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { buildUi } from './build-ui.mjs';
 import { planDesktopBuild } from './lib/desktop-build-plan.mjs';
+import { pickHostProcess, resolveHostTarget } from './lib/dsh-host.mjs';
 import {
   PLUGIN_PACKAGE_DIR,
   PLUGIN_PACKAGE_NAME,
@@ -41,9 +45,9 @@ const isWindows = process.platform === 'win32';
 const tscBin = path.join(root, 'node_modules', 'typescript', 'bin', 'tsc');
 
 function usageError(message) {
-  console.error('[desktop] ' + message);
+  console.error('[host] ' + message);
   console.error(
-    '[desktop] 支持：--check、--host-only、--ui-only、--force、--profile-dir <path>、--no-profile。',
+    '[host] 支持：--target <web|desktop>、--check、--host-only、--ui-only、--force、--profile-dir <path>、--no-profile。',
   );
   process.exit(1);
 }
@@ -56,6 +60,7 @@ function parseArgs(argv) {
     force: false,
     noProfile: false,
     profileDir: null,
+    target: 'web',
   };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -79,6 +84,13 @@ function parseArgs(argv) {
       flags.noProfile = true;
       continue;
     }
+    if (arg === '--target') {
+      const value = argv[index + 1];
+      if (value !== 'web' && value !== 'desktop') usageError('--target 只接受 web 或 desktop。');
+      flags.target = value;
+      index += 1;
+      continue;
+    }
     if (arg === '--profile-dir') {
       const value = argv[index + 1];
       if (!value || value.startsWith('--')) usageError('--profile-dir 需要一个绝对路径。');
@@ -95,6 +107,8 @@ function parseArgs(argv) {
 }
 
 const flags = parseArgs(process.argv.slice(2));
+const target = resolveHostTarget(flags.target);
+const TAG = '[' + target.id + '] ';
 
 const newestMtime = (dir) => {
   if (!fs.existsSync(dir)) return null;
@@ -218,9 +232,9 @@ const resolveReadOnlyProfileDir = () => {
   if (flags.noProfile) return { dir: null, source: 'disabled' };
   if (flags.profileDir) return { dir: flags.profileDir, source: 'flag' };
   if (process.env.DSH_PROFILE_DIR) return { dir: process.env.DSH_PROFILE_DIR, source: 'env' };
-  const defaultDesktop = path.join(os.homedir(), '.dsh', 'profiles', 'desktop');
-  if (fs.existsSync(path.join(defaultDesktop, 'package.json'))) {
-    return { dir: defaultDesktop, source: 'auto' };
+  const defaultProfile = path.join(os.homedir(), '.dsh', 'profiles', target.profile);
+  if (fs.existsSync(path.join(defaultProfile, 'package.json'))) {
+    return { dir: defaultProfile, source: 'auto' };
   }
   return { dir: null, source: 'missing' };
 };
@@ -248,7 +262,7 @@ const readInstallState = async (profileInfo) => {
     const detail =
       profileInfo.source === 'disabled'
         ? '已传入 --no-profile，跳过 profile 安装核对。'
-        : '未设置 DSH_PROFILE_DIR、未传 --profile-dir，且未发现 ~/.dsh/profiles/desktop/package.json。';
+        : '未设置 DSH_PROFILE_DIR、未传 --profile-dir，且未发现 ~/.dsh/profiles/' + target.profile + '/package.json。';
     return { status: 'skipped', detail };
   }
   const profileDir = profileInfo.dir;
@@ -256,7 +270,7 @@ const readInstallState = async (profileInfo) => {
   if (!fs.existsSync(verifierPath)) {
     return {
       status: 'skipped',
-      detail: 'packages/adapters/dist 尚未构建，无法核对安装态；先运行 pnpm desktop。',
+      detail: 'packages/adapters/dist 尚未构建，无法核对安装态；先运行 pnpm ' + target.id + '。',
     };
   }
   try {
@@ -289,21 +303,30 @@ const readInstallState = async (profileInfo) => {
 
 const tail = (text, limit = 900) => (text.length <= limit ? text : text.slice(-limit));
 
-// 读取桌面进程启动时刻：宿主代码只在启动/重组时 import，所以这是「进程里的代码有多旧」的上界。
-const desktopStartMsAsync = async () => {
+// 读取宿主进程：宿主代码只在启动/重组时 import，所以启动时刻是「进程里的代码有多旧」的上界。
+// dsh web 与桌面版同名，按命令行挑出目标自己的进程（见 lib/dsh-host.mjs）。
+const hostProcessAsync = async () => {
   if (!isWindows) return null;
   const script =
-    "(Get-Process -Name 'DeepSeek Harness' -ErrorAction SilentlyContinue | Sort-Object StartTime | Select-Object -First 1).StartTime.ToString('o')";
+    "$ErrorActionPreference='Stop'; " +
+    "@(Get-CimInstance Win32_Process -Filter \"Name='DeepSeek Harness.exe'\" | ForEach-Object { " +
+    "[pscustomobject]@{ pid = $_.ProcessId; start = $_.CreationDate.ToString('o'); cmd = $_.CommandLine } }) " +
+    '| ConvertTo-Json -Compress';
   try {
     const { stdout } = await execFileAsync(
       'powershell.exe',
       ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
-      { encoding: 'utf8', windowsHide: true, timeout: 10000 },
+      { encoding: 'utf8', windowsHide: true, timeout: 15000, maxBuffer: 4 * 1024 * 1024 },
     );
     const text = (stdout ?? '').trim();
     if (text === '') return null;
-    const ms = Date.parse(text);
-    return Number.isNaN(ms) ? null : ms;
+    const parsed = JSON.parse(text);
+    const rows = (Array.isArray(parsed) ? parsed : [parsed]).map((row) => ({
+      pid: Number(row.pid),
+      startMs: Date.parse(row.start),
+      commandLine: typeof row.cmd === 'string' ? row.cmd : '',
+    }));
+    return pickHostProcess(target.id, rows);
   } catch {
     return null;
   }
@@ -383,20 +406,20 @@ const main = async () => {
     });
 
     if (plan.waves.length === 0 && !plan.buildUi) {
-      console.log('[desktop] 增量检查：产物均已是最新，跳过全部构建（0 个宿主包，UI 未变更）。');
+      console.log(TAG + '增量检查：产物均已是最新，跳过全部构建（0 个宿主包，UI 未变更）。');
     } else {
       for (const wave of plan.waves) {
         const waveResults = await Promise.all(wave.map((pkgName) => runTscPackage(pkgName)));
         const failed = waveResults.find((item) => !item.ok);
         if (failed) {
-          console.error('[desktop] 编译失败：' + failed.pkgName);
+          console.error(TAG + '编译失败：' + failed.pkgName);
           if (failed.output) console.error(failed.output.trim());
-          console.error('[desktop] 先按上面的报错修源码。');
+          console.error(TAG + '先按上面的报错修源码。');
           process.exitCode = failed.status || 1;
           return;
         }
         const summary = waveResults.map((item) => item.pkgName + ' (' + item.ms + 'ms)').join(', ');
-        console.log('[desktop] 编译宿主包：' + summary);
+        console.log(TAG + '编译宿主包：' + summary);
       }
 
       if (plan.buildUi) {
@@ -404,7 +427,7 @@ const main = async () => {
         try {
           const outRel = await buildUi({ silent: true });
           console.log(
-            '[desktop] 编译客户端：' +
+            TAG + '编译客户端：' +
               outRel +
               ' (' +
               Math.round(performance.now() - uiStart) +
@@ -414,7 +437,7 @@ const main = async () => {
           );
         } catch (error) {
           console.error(
-            '[desktop] 客户端构建失败：' + (error instanceof Error ? error.message : String(error)),
+            TAG + '客户端构建失败：' + (error instanceof Error ? error.message : String(error)),
           );
           process.exitCode = 1;
           return;
@@ -432,7 +455,7 @@ const main = async () => {
   const profileInfo = resolveReadOnlyProfileDir();
   const install = await readInstallState(profileInfo);
   const shouldProbeImport = install.status === 'ok' && !install.linkMismatch;
-  const [load, started] = await Promise.all([
+  const [load, host] = await Promise.all([
     shouldProbeImport
       ? probePluginImportAsync(install.profileDir)
       : Promise.resolve({
@@ -441,8 +464,9 @@ const main = async () => {
             ? 'profile 插件指向其他目录，跳过磁盘加载探针'
             : '安装态未通过，跳过磁盘加载探针',
         }),
-    desktopStartMsAsync(),
+    hostProcessAsync(),
   ]);
+  const started = host ? host.startMs : null;
 
   const postPlan = planDesktopBuild({
     packages: hostPackages,
@@ -457,23 +481,32 @@ const main = async () => {
     startedMs: started,
     hostPackages: hostPackages.map((row) => ({ name: row.name, builtMs: row.distMs })),
     uiBuiltMs: uiBuilt,
+    target: target.id,
+    host,
   });
 
   const totalMs = Math.round(performance.now() - totalStart);
   console.log('');
-  console.log('[desktop] 1/4 安装态      ' + describeInstall(install));
+  console.log(TAG + '1/4 安装态      ' + describeInstall(install));
   console.log(
-    '[desktop] 2/4 产物       宿主 dist 最新 ' +
+    TAG + '2/4 产物       宿主 dist 最新 ' +
       formatTime(newestHost === 0 ? null : newestHost) +
       '（' +
       hostPackages.length +
       ' 个包） · client.js ' +
       formatTime(uiBuilt),
   );
-  console.log('[desktop] 3/4 磁盘加载    ' + describeLoad(load));
-  console.log('[desktop] 4/4 运行态     进程启动 ' + formatTime(started));
+  console.log(TAG + '3/4 磁盘加载    ' + describeLoad(load));
+  console.log(
+    TAG +
+      '4/4 运行态     ' +
+      target.label +
+      ' 进程启动 ' +
+      formatTime(started) +
+      (host ? ' · PID ' + host.pid + (host.count > 1 ? '（共 ' + host.count + ' 个实例，取最早）' : '') : ''),
+  );
   console.log('');
-  console.log('[desktop] 结论：' + state.headline);
+  console.log(TAG + '结论：' + state.headline);
   for (const reason of state.reasons) console.log('  原因：' + reason);
   if (state.steps.length > 0) {
     console.log('  下一步：');
@@ -482,7 +515,7 @@ const main = async () => {
   if (state.ahead.dependencies.length > 0) {
     console.log('  依赖包超前：' + formatList(state.ahead.dependencies));
   }
-  console.log('[desktop] 总耗时 ' + totalMs + 'ms');
+  console.log(TAG + '总耗时 ' + totalMs + 'ms');
   process.exitCode = state.ok ? 0 : 1;
 };
 

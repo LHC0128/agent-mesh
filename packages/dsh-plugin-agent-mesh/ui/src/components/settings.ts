@@ -5,7 +5,7 @@
 import { useMeshStore } from '../store.js';
 import { h, hostCapabilities, React } from '../runtime.js';
 import { AgentFace, AgentLogo, displayAdapterName } from '../marks.js';
-import { extractCaps, localizeOption, renderSelectOptions } from '../config.js';
+import { extractCaps, localizeOption, pickableCaps, renderSelectOptions } from '../config.js';
 import { EFFORT_LABELS, MODE_LABELS, PERMISSION_POLICY_OPTIONS } from '../theme.js';
 import type { AmAdapterOverridePatch, AmWorkspaceMode } from '../ui-types.js';
 import { describeError, describeMerge, runSkillSync, saveSettings } from '../api.js';
@@ -26,6 +26,9 @@ import {
 import type { AcpPermissionPolicy, AdapterDetailView, AgentMeshSettings } from '../contracts.js';
 import type { AmSkillSyncTargetReport } from '../ui-models.js';
 import { tr } from '../i18n/index.js';
+import { CheckField, tagLabel, ToggleSwitch } from '../host-ui.js';
+import { ContextLimitField, ModelConfigDefaults, VisibleModelsField } from './agent-model-settings.js';
+import { agentApproval, approvalConflict } from '../permission-modes.js';
 
 interface WorkspaceRowLeadingProps {
   sessionId?: string;
@@ -39,7 +42,7 @@ export function WorkspaceRowLeading(props: WorkspaceRowLeadingProps) {
     const pair = `${props.sessionId}:${adapterId}`;
     return { adapterId, scene: sessionScene(s, s.boundSessionByPair.get(pair), pair) };
   });
-  if (!row || row.adapterId === 'dsh') return null;
+  if (!row) return null;
   const { adapterId, scene } = row;
   return h(
     'span',
@@ -87,6 +90,7 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
   const [localOverride, setLocalOverride] = React.useState<AmAdapterOverridePatch>({});
   const [commandDraft, setCommandDraft] = React.useState<string | null>(null);
   const [advancedOpen, setAdvancedOpen] = React.useState(false);
+  const [modelsOpen, setModelsOpen] = React.useState(false);
   const [saveMsg, setSaveMsg] = React.useState('');
   const caps = extractCaps(adapter, null);
   const isProbing = s.probingIds.has(adapter.id);
@@ -131,6 +135,13 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
       ? 'disabled'
       : 'ready';
   const effectiveCommand = commandDraft !== null ? commandDraft : current.command || '';
+  const effectivePolicy = current.permissionPolicy || s.settings?.defaultPermissionPolicy || 'ask_user';
+  const approvalWarning = approvalConflict(effectivePolicy, agentApproval(caps, current.defaultModeId || caps.modes?.currentId));
+  const defaultModelOptions = pickableCaps(
+    caps,
+    current.visibleModelIds,
+    [current.defaultModelId, caps.models?.currentId],
+  ).models?.options;
 
   const capBadges = [];
   if (caps.models) capBadges.push(tr('settings.modelCount', { count: caps.models.options.length }));
@@ -164,7 +175,7 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
                 ? { label: tr('settings.noAcpAdapter') }
                 : {}),
             }),
-            ...capBadges.map((tag) => h('span', { key: tag, className: 'am-tag' }, tag)),
+            ...capBadges.map((tag) => tagLabel(tag, tag)),
             saveMsg ? h('span', { className: 'am-save-badge' }, saveMsg) : null,
           ),
         ),
@@ -223,7 +234,7 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
                   onChange: (e) => void persistPatch({ defaultModelId: e.target.value }),
                 },
                 h('option', { value: '' }, tr('settings.followCliDefault')),
-                ...renderSelectOptions(caps.models.options),
+                ...renderSelectOptions(defaultModelOptions ?? []),
               )
             : h('input', {
                 className: 'am-input',
@@ -268,6 +279,20 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
               }),
         ),
       ),
+      approvalWarning ? h('span', { className: 'am-field-hint am-menu-warn', 'data-role': 'approval-conflict' }, approvalWarning) : null,
+      VisibleModelsField({
+        caps, current, open: modelsOpen,
+        onToggleOpen: () => setModelsOpen((v) => !v),
+        persist: (patch) => void persistPatch(patch),
+      }),
+      ContextLimitField({
+        adapterId: adapter.id, caps, current,
+        persist: (patch) => void persistPatch(patch),
+      }),
+      ModelConfigDefaults({
+        adapterId: adapter.id, caps, current,
+        persist: (patch) => void persistPatch(patch),
+      }),
       caps.efforts && caps.efforts.options.length > 0
         ? h(
             'div',
@@ -525,20 +550,12 @@ export function AgentRoster() {
             ),
           ),
         ),
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'am-switch-toggle',
-            'data-on': String(isEnabled),
-            title: isEnabled ? tr('settings.enabledClickToDisable') : tr('settings.disabledClickToEnable'),
-            onClick: (e) => {
-              e.stopPropagation();
-              void toggleAdapterEnabled(a, !isEnabled);
-            },
-          },
-          h('span', { className: 'am-switch-knob' }),
-        ),
+        ToggleSwitch({
+          checked: isEnabled,
+          label: displayAdapterName(a.id, a.title),
+          title: isEnabled ? tr('settings.enabledClickToDisable') : tr('settings.disabledClickToEnable'),
+          onChange: (next) => void toggleAdapterEnabled(a, next),
+        }),
       ),
       h(
         'div',
@@ -551,7 +568,7 @@ export function AgentRoster() {
         ? h(
             'div',
             { className: 'am-agent-caps' },
-            ...capTags.map((tag) => h('span', { key: tag, className: 'am-tag' }, tag)),
+            ...capTags.map((tag) => tagLabel(tag, tag)),
           )
         : null,
       h(AdapterQuotaSummary, { adapter: a }),
@@ -600,16 +617,11 @@ export function AgentRoster() {
   return h(
     'div',
     { className: 'am-roster' },
-    h(
-      'div',
-      { className: 'am-agent-toolbar' },
-      h(
-        'span',
-        { className: 'am-notice' },
-        tr('settings.rosterSummary', { count: installedAdapters.length }),
-      ),
-      canRefreshAny
-        ? h(
+    canRefreshAny
+      ? h(
+          'div',
+          { className: 'am-agent-toolbar' },
+          h(
             'button',
             {
               type: 'button',
@@ -618,9 +630,9 @@ export function AgentRoster() {
               onClick: () => void refreshAllAdapterQuotas(),
             },
             refreshingAll ? tr('settings.refreshingQuotas') : tr('settings.refreshAllQuotas'),
-          )
-        : null,
-    ),
+          ),
+        )
+      : null,
     installedAdapters.length === 0 ? h(AgentDiscoveryGuide, { adapters }) : null,
     h('div', { className: 'am-agent-grid' }, ...visiblePrimary.map(renderCard)),
     selected
@@ -891,16 +903,7 @@ export function SkillSyncSection() {
               onChange: (event) => setProjectDir(event.target.value),
             })
           : null,
-        h(
-          'label',
-          { className: 'am-check' },
-          h('input', {
-            type: 'checkbox',
-            checked: prune,
-            onChange: (event) => setPrune(event.target.checked),
-          }),
-          tr('settings.cleanDangling'),
-        ),
+        CheckField({ checked: prune, onChange: setPrune, label: tr('settings.cleanDangling') }),
         h('button', { type: 'button', className: 'am-btn', onClick: scan }, tr('settings.scan')),
         h('button', { type: 'button', className: 'am-btn', onClick: () => void runSync(true) }, tr('settings.preview')),
         h(

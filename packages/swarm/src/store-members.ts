@@ -11,6 +11,7 @@ import {
   assertMemberName,
   assertPostBody,
   computeEpochWakeLimit,
+  hasPendingSwarmWake,
   normalizeMaxActiveWorkers,
   permissionRank,
   sanitizeMemberSummary,
@@ -33,9 +34,19 @@ import {
   type SwarmStructureEvent,
   type SwarmStructureEventInput,
   type SwarmTurnEnvelope,
+  type SwarmTurnOutcome,
   type SwarmTurnSettleInput,
   type SwarmTurnSettleResult,
 } from './contracts.js';
+import {
+  appendJoinCompletions,
+  clearJoinCompletion,
+  cloneJoinCompletion,
+  joinGroupNotices,
+  recordUnpostedCompletion,
+  resolveJoinCompletionOutcome,
+  restoreJoinCompletions,
+} from './join-completions.js';
 import type { SwarmBoardReads } from './store-board.js';
 import type { SwarmRouteResult } from './router.js';
 import {
@@ -75,7 +86,7 @@ export interface SwarmMemberDeps {
   ensureMemberSessionVersion(
     name: string,
     sessionId: string,
-    seed: { worktreeCommit: string | null; reason: string | null },
+    seed: { worktreeCommit: string | null; reason: string | null; nativeSessionId?: string | null },
   ): SwarmSessionVersion;
 }
 
@@ -766,9 +777,7 @@ export class SwarmMemberOps {
     if (member.state === 'working') {
       return null;
     }
-    if (member.pendingWakeSeq <= member.deliveredSeq) {
-      return null;
-    }
+    if (!hasPendingSwarmWake(member)) return null;
 
     const fromSeq = member.deliveredSeq;
     const split = isolateReviews && audience === 'inbox' && member.role === 'worker' && member.permission === 'read_only';
@@ -776,6 +785,8 @@ export class SwarmMemberOps {
       this.deps.readDelta(member, audience, split);
     const toSeq = nextReviewSeq === undefined ? this.deps.swarm.boardHeadSeq : nextReviewSeq - 1;
     if (nextReviewSeq !== undefined) member.pendingWakeSeq = Math.max(member.pendingWakeSeq, nextReviewSeq);
+    const joinCompletions = member.pendingJoinCompletions?.map(cloneJoinCompletion) ?? [];
+    if (joinCompletions.length > 0) delete member.pendingJoinCompletions;
 
     member.state = 'working';
     member.deliveredSeq = toSeq;
@@ -793,6 +804,7 @@ export class SwarmMemberOps {
       foldedSeqRange,
       structureEvents: this.deps.readStructureEventsAfter(member.structureSeenSeq ?? 0),
       structureThroughSeq: this.deps.swarm.structureSeq ?? 0,
+      ...(joinCompletions.length > 0 ? { joinCompletions } : {}),
     };
   }
 
@@ -817,6 +829,7 @@ export class SwarmMemberOps {
           Number.isSafeInteger(unsent.fromSeq) && unsent.fromSeq >= member.ackedSeq && unsent.fromSeq < unsent.toSeq) {
         member.deliveredSeq = unsent.fromSeq;
       }
+      restoreJoinCompletions(member, unsent?.joinCompletions);
       member.state = 'failed';
       member.lastError = input.error ?? 'turn failed';
     } else {
@@ -826,7 +839,7 @@ export class SwarmMemberOps {
         member.lastTurnHadExternalEvidence = input.hadExternalEvidence ?? true;
         member.sessionTurnCount = (member.sessionTurnCount ?? 0) + 1;
       }
-      member.state = member.pendingWakeSeq > member.deliveredSeq ? 'queued' : 'waiting';
+      member.state = hasPendingSwarmWake(member) ? 'queued' : 'waiting';
     }
 
     let releasedWakes: SwarmPlannedWake[] = [];
@@ -836,7 +849,7 @@ export class SwarmMemberOps {
         !this.hasActiveDescendants(name) &&
         !this.deps.joinGroups.some((group) => group.owner === name));
     if (settledInParents) {
-      releasedWakes = this.settleMemberInParentJoinGroups(name);
+      releasedWakes = this.settleMemberInParentJoinGroups(name, input.outcome);
     }
 
     member.updatedAt = this.deps.now().toISOString();
@@ -860,6 +873,7 @@ export class SwarmMemberOps {
     name: string,
     session: {
       sessionId?: string | null;
+      nativeSessionId?: string | null;
       worktreePath?: string | null;
       branch?: string | null;
       /** Commit anchor captured when this attempt starts (rollover), otherwise null. */
@@ -878,6 +892,7 @@ export class SwarmMemberOps {
         this.deps.ensureMemberSessionVersion(name, session.sessionId, {
           worktreeCommit: session.worktreeCommit ?? null,
           reason: session.reason ?? null,
+          nativeSessionId: session.nativeSessionId ?? null,
         });
       }
     }
@@ -1066,6 +1081,7 @@ export class SwarmMemberOps {
         pendingMembers: [],
         completedMembers: [],
         heldWakeSeq: 0,
+        unpostedCompletions: [],
         createdAt: iso,
         updatedAt: iso,
       };
@@ -1073,6 +1089,7 @@ export class SwarmMemberOps {
     }
     for (const name of targets) {
       group.completedMembers = group.completedMembers.filter((done) => done !== name);
+      clearJoinCompletion(group, name);
       if (!group.pendingMembers.includes(name)) {
         group.pendingMembers.push(name);
       }
@@ -1104,11 +1121,22 @@ export class SwarmMemberOps {
     const owner = this.deps.membersByName.get(group.owner);
     if (!owner || owner.state === 'killed') return null;
     const releaseSeq = Math.max(group.heldWakeSeq, minSeq);
-    if (releaseSeq <= owner.deliveredSeq) return null;
-    owner.pendingWakeSeq = Math.max(owner.pendingWakeSeq, releaseSeq);
-    if (owner.wakeCountedSeq < releaseSeq) {
-      owner.wakeCountedSeq = releaseSeq;
-      this.deps.swarm.epochWakeCount += 1;
+    const boardWake = releaseSeq > owner.deliveredSeq;
+    // Completion notices are an independent wake source. A silent worker advances no board
+    // sequence, so gating the whole release on `releaseSeq > deliveredSeq` dropped the wake
+    // after the owner had already read the board head (and the group was already removed).
+    const notices = joinGroupNotices(
+      group,
+      (name) => this.deps.membersByName.get(name),
+    );
+    if (!boardWake && notices.length === 0) return null;
+    if (notices.length > 0) appendJoinCompletions(owner, notices);
+    if (boardWake) {
+      owner.pendingWakeSeq = Math.max(owner.pendingWakeSeq, releaseSeq);
+      if (owner.wakeCountedSeq < releaseSeq) {
+        owner.wakeCountedSeq = releaseSeq;
+        this.deps.swarm.epochWakeCount += 1;
+      }
     }
     owner.recentWakeAt.push(this.deps.now().getTime());
     owner.updatedAt = this.deps.now().toISOString();
@@ -1127,15 +1155,19 @@ export class SwarmMemberOps {
       if (group.owner !== owner.name || group.pendingMembers.length > 0) continue;
       this.deps.joinGroups.splice(i, 1);
       this.deps.markDirty();
-      if (group.heldWakeSeq > owner.deliveredSeq) {
-        this.releaseJoinGroupForOwner(group, group.heldWakeSeq);
-      }
+      this.releaseJoinGroupForOwner(group, group.heldWakeSeq);
     }
   }
 
-  private settleMemberInParentJoinGroups(memberName: string): SwarmPlannedWake[] {
+  private settleMemberInParentJoinGroups(
+    memberName: string,
+    outcome?: SwarmTurnOutcome,
+  ): SwarmPlannedWake[] {
     const releasedWakes: SwarmPlannedWake[] = [];
     const iso = this.deps.now().toISOString();
+    const member = this.deps.membersByName.get(memberName);
+    const findMember = (name: string): SwarmMemberRecord | undefined =>
+      this.deps.membersByName.get(name);
     for (let i = this.deps.joinGroups.length - 1; i >= 0; i -= 1) {
       const group = this.deps.joinGroups[i];
       if (!group.pendingMembers.includes(memberName)) continue;
@@ -1144,6 +1176,9 @@ export class SwarmMemberOps {
         group.completedMembers.push(memberName);
       }
       group.heldWakeSeq = Math.max(group.heldWakeSeq, this.deps.swarm.boardHeadSeq);
+      recordUnpostedCompletion(
+        group, memberName, member, resolveJoinCompletionOutcome(member, outcome), iso, findMember,
+      );
       group.updatedAt = iso;
       this.deps.markDirty();
 

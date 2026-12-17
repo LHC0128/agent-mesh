@@ -2,9 +2,10 @@
  * The one interactive swarm work graph used at both scales (#5):
  *  - `variant: 'dock'` renders inside the right-pane dock;
  *  - `variant: 'full'` renders inside the full-canvas board page.
- * Both mount this component, read `rightSwarmId` / `rightSwarmTab` / `rightInspectMember` from
- * the shared store, and compose the same graph/member/board/activity tabs. There is no second
- * topology or card implementation: selecting a node in either surface selects it in both.
+ * Both mount this component, resolve the selected swarm from the DSH conversation (never from
+ * another dock's switcher), read `rightSwarmTab` / `rightInspectMember` from the shared store,
+ * and compose the same graph/member/board/activity tabs. There is no second topology or card
+ * implementation: selecting a node in either surface selects it in both.
  */
 import { useMeshStore } from '../store.js';
 import { h, React } from '../runtime.js';
@@ -16,7 +17,7 @@ import {
   writeStoredAutonomyMode,
 } from '../swarm-shared.js';
 import { parseMentionedMembers, sortMembersTree } from './editor.js';
-import { extractCaps } from '../config.js';
+import { extractCaps, pickableCaps } from '../config.js';
 import { decideApproval, describeError, describeMerge, loadSessionDiff, mergeSession } from '../api.js';
 import { appCtx, getSessionsService } from '../host.js';
 import { SwarmArchive } from './swarm-archive.js';
@@ -34,6 +35,8 @@ import { shorten, StatusPill } from './common.js';
 import { recoveryNode, sessionPill } from './runtime-phase.js';
 import { STATUS_LABELS } from '../theme.js';
 import type { SwarmDiffState, SwarmQuickAddProps } from '../swarm-pane-types.js';
+import type { AmRightPanePatch } from '../ui-composer-types.js';
+import type { AmSwarmActionResponse } from '../ui-types.js';
 import type {
   MeshSessionView,
   SwarmInboxAction,
@@ -46,6 +49,7 @@ import { SwarmBoardTab } from './swarm-board-tab.js';
 import { SwarmPaneHeader } from './swarm-efficiency.js';
 import { SwarmGraphTab } from './swarm-graph-tab.js';
 import { AttentionInbox } from './attention-inbox.js';
+import { PairCapSelect } from './pair-cap-select.js';
 import { SwarmStartForm } from './board.js';
 import { SwarmRecoveredList } from './swarm-recovered.js';
 import { buildHistoryFeed } from '../swarm-history.js';
@@ -118,10 +122,12 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   const s = useMeshStore();
   const full = props.variant === 'full';
   // The dock carries its DSH session; the full board page falls back to the host's current one.
+  const hostSessionId = String(getSessionsService()?.list?.getSnapshot?.()?.current || '');
   const dshSessionId =
     props.sessionId ||
+    hostSessionId ||
     s.splitSessionId ||
-    String(getSessionsService()?.list?.getSnapshot?.()?.current || '');
+    '';
   const [boardFilter, setBoardFilter] = React.useState('all');
   const [boardMember, setBoardMember] = React.useState<string | null>('');
   const [boardQuery, setBoardQuery] = React.useState('');
@@ -150,18 +156,15 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     void s.refreshInbox();
   }, []);
 
-  const sessionSwarm = dshSessionId ? s.findSwarmForSession(dshSessionId) : null;
-  React.useEffect(() => {
-    if (!full && sessionSwarm && s.rightSwarmId !== sessionSwarm.swarm.id) {
-      s.setRightPaneState({ swarmId: sessionSwarm.swarm.id });
-    }
-  }, [full, dshSessionId, sessionSwarm?.swarm?.id]);
-
-  const detail =
-    s.swarms.find((entry) => entry.swarm.id === s.rightSwarmId) ||
-    sessionSwarm ||
-    s.swarms[0] ||
-    null;
+  // Each kept-mounted dock resolves its own session's swarm on every render. A global selection
+  // from the previously visible conversation must never leak into this conversation's board.
+  const detail = s.selectedSwarmForSession(dshSessionId);
+  const updatePane = (patch: AmRightPanePatch): void => {
+    s.setRightPaneState({
+      ...patch,
+      ...(dshSessionId ? { forSessionId: dshSessionId } : {}),
+    });
+  };
 
   React.useEffect(() => {
     setReplaySeq(null);
@@ -180,7 +183,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
       ? { ...detail, board: allBoardPosts.filter((post) => post.seq <= replaySeq) }
       : detail;
   const tab = s.rightSwarmTab || 'graph';
-  const setTab = (nextTab: string) => s.setRightPaneState({ tab: nextTab });
+  const setTab = (nextTab: string) => updatePane({ tab: nextTab });
 
   const orderedMembers = detail ? sortMembersTree(detail.members || []) : [];
   const diffState = orderedMembers.some(m => m.name === preview.member && m.sessionId === preview.sessionId)
@@ -208,7 +211,11 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   const readyAdapters = s.adapters.filter((a) => a.found && a.enabled);
   const effectiveAddAdapterId = newAdapterId || readyAdapters[0]?.id || '';
   const addAdapter = readyAdapters.find((a) => a.id === effectiveAddAdapterId) || null;
-  const addCaps = extractCaps(addAdapter, null);
+  const addCaps = pickableCaps(
+    extractCaps(addAdapter, null),
+    addAdapter?.visibleModelIds,
+    [newModel, addAdapter?.defaultModelId],
+  );
 
   React.useEffect(() => {
     if (historyProject === null && addOpen && effectiveAddAdapterId) s.ensureProbed(effectiveAddAdapterId);
@@ -232,14 +239,15 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   const recovered = s.recovered || [];
   const resumeRecovered = (view: RecoveredSwarmView) => {
     void run(tr('swarm.restoreToGraph'), async () => {
-      await s.resumeRecoveredSwarm(view.swarmId);
+      await s.resumeRecoveredSwarm(view.swarmId, dshSessionId || undefined);
+      if (!full && dshSessionId) s.focusSwarmMember(dshSessionId, SWARM_COORDINATOR, view.swarmId);
     });
   };
 
   const inspectMember = (memberName: string, nextTab = 'activity') => {
     // A graph/roster click is what switches the left main conversation to that member.
-    if (dshSessionId) s.focusSwarmMember(dshSessionId, memberName);
-    s.setRightPaneState({ tab: nextTab, memberName });
+    if (dshSessionId) s.focusSwarmMember(dshSessionId, memberName, detail?.swarm.id);
+    updatePane({ tab: nextTab, memberName });
     const target = orderedMembers.find((m) => m.name === memberName);
     if (target?.sessionId) void s.loadSessionHistory(target.sessionId);
   };
@@ -297,11 +305,19 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     if (dshSessionId && memberName) s.focusSwarmMember(dshSessionId, memberName);
   };
 
+  /** Applies a `/edges/release` or `/loop-policy` reply; the swarm_edges SSE frame carries the same. */
+  const applyEdgesReply = async (swarmId: string, res: AmSwarmActionResponse): Promise<void> => {
+    if (res.swarm) s.patchSwarm(swarmId, { swarm: res.swarm });
+    if (Array.isArray(res.edges)) s.patchSwarm(swarmId, { edges: res.edges });
+    s.notify();
+    await s.refreshInbox();
+  };
+
   /** One-click jump from the inbox to the node on the work graph (focusing its main conversation). */
   const locateInboxItem = (item: SwarmInboxItem): void => {
     const member = inboxMember(item);
     focusInboxMember(item.memberName);
-    s.setRightPaneState({
+    updatePane({
       ...(item.swarmId ? { swarmId: item.swarmId } : {}),
       memberName: item.memberName,
       tab: full && member?.sessionId ? 'activity' : 'graph',
@@ -345,19 +361,26 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
       });
       return;
     }
+    if (action.kind === 'release_breaker') {
+      void run(tr('swarm.stepReleaseBreaker'), async () => {
+        const res = await s.swarmAction(action.swarmId, '/edges/release', { pairKey: action.pairKey });
+        await applyEdgesReply(action.swarmId, res);
+      });
+      return;
+    }
     if (action.kind === 'reply_blocker') {
       const memberName = action.memberName || SWARM_COORDINATOR;
       focusInboxMember(action.memberName);
       setBoardMember(memberName);
       setTargets(prev => ({ ...prev, [action.swarmId]: memberName }));
-      s.setRightPaneState({ swarmId: action.swarmId, memberName, tab: 'board' });
+      updatePane({ swarmId: action.swarmId, memberName, tab: 'board' });
       return;
     }
     void run(action.kind === 'merge_dry_run' ? tr('swarm.stepMergePrecheck') : tr('swarm.stepReadDiff'), async () => {
       const next = await previewDiff(action.memberName, action.sessionId, action.kind === 'merge_dry_run');
       focusInboxMember(action.memberName);
       setDiffState(next);
-      s.setRightPaneState({
+      updatePane({
         swarmId: action.swarmId,
         memberName: action.memberName,
         tab: full ? 'activity' : 'graph',
@@ -369,7 +392,8 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     return h(SwarmArchive, {
       projectId: historyProject, pending, onBack: () => setHistoryProject(null),
       onResume: (id: string) => void run(tr('swarm.restoreToGraph'), async () => {
-        await s.resumeRecoveredSwarm(id);
+        await s.resumeRecoveredSwarm(id, dshSessionId || undefined);
+        if (!full && dshSessionId) s.focusSwarmMember(dshSessionId, SWARM_COORDINATOR, id);
         setHistoryProject(null);
       }),
     });
@@ -593,6 +617,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
 
   const resumeMember = (memberName: string) =>
     void run(tr('swarm.stepResumeMember'), async () => {
+      if (!full && dshSessionId && memberName === SWARM_COORDINATOR) s.focusSwarmMember(dshSessionId, memberName, swarm.id);
       const res = await s.swarmAction(
         swarm.id,
         `/members/${encodeURIComponent(memberName)}/resume`,
@@ -634,7 +659,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
 
   const selectVersion = (memberName: string, version: number) => {
     s.selectMemberVersion(swarm.id, memberName, version);
-    s.setRightPaneState({ tab: 'activity', memberName });
+    updatePane({ tab: 'activity', memberName });
   };
 
   // Board and direct instructions never borrow each other's text, even across swarm switches.
@@ -816,7 +841,10 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
                 className: 'am-select',
                 value: swarm.id,
                 style: { maxWidth: '100%' },
-                onChange: (e) => s.setRightPaneState({ swarmId: e.target.value, memberName: null }),
+                onChange: (e) => {
+                  if (!full && dshSessionId) s.focusSwarmMember(dshSessionId, SWARM_COORDINATOR, e.target.value);
+                  updatePane({ swarmId: e.target.value, memberName: null });
+                },
               },
               ...s.swarms.map((entry) =>
                 h(
@@ -896,6 +924,15 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
           },
           '+20',
         ),
+        h(PairCapSelect, {
+          swarm,
+          disabled: Boolean(pending),
+          onChange: (pairHardCap) =>
+            void run(tr('swarm.stepSetPairCap'), async () => {
+              const res = await s.swarmAction(swarm.id, '/loop-policy', { pairHardCap });
+              await applyEdgesReply(swarm.id, res);
+            }),
+        }),
         h('button', {
           type: 'button', className: 'am-btn tiny', 'data-action': 'hibernate-swarm',
           title: tr('swarm.hibernateTitle'),

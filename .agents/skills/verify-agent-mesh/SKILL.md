@@ -30,7 +30,9 @@ Agent Mesh 是 DSH 插件：宿主代码在 `packages/dsh-plugin-agent-mesh`，�
    node .agents/skills/verify-agent-mesh/scripts/verify.mjs down
    ```
 
-隔离边界：scratch `DSH_HOME` 隔离 profile 与会话；每次 `up` 生成 `overlay.yml`，把插件 `configFile`/`swarmDir` 钉在本次 run 目录，所以 `~/.dsh/agent-mesh` 里的用户 settings、bindings、swarm 不会被读或写坏。不修改 `~/.dsh/profiles/desktop/`，也不驱动 desktop 进程。端口用 `--port 0`；token 只换一次 HttpOnly cookie，存在 run.json（`.tmp` 已 gitignore）。同一时间只允许一个 open run；`up` 会拒绝。
+隔离边界：scratch `DSH_HOME` 隔离 profile 与会话；每次 `up` 生成 `overlay.yml`，把插件 `configFile`/`swarmDir` 钉在本次 run 目录，所以 `~/.dsh/agent-mesh` 里的用户 settings、bindings、swarm 不会被读或写坏。不修改 `~/.dsh/profiles/{web,desktop}/`，也不驱动用户自己的 dsh web 或桌面进程。端口用 `--port 0`；token 只换一次 HttpOnly cookie，存在 run.json（`.tmp` 已 gitignore）。同一时间只允许一个 open run；`up` 会拒绝。
+
+用户日常用的是自己的 dsh web（profile `web`，用户自己启动的进程）。隔离实例证明行为；「用户那边是否已加载这次构建」另由 `pnpm web --check` 只读回答（安装态 / 产物 / 磁盘加载 / 运行态），停止或重启它交给用户。
 
 ## 诊断（Doctor）
 

@@ -4,16 +4,20 @@
  */
 import type { AmMergeResult, AmSwarmStartInput } from '../ui-models.js';
 import { h, React } from '../runtime.js';
+import { glyph } from '../host-ui.js';
 import { store, useMeshStore } from '../store.js';
 import type { AmDomEvent, AmHostContext, AmMessageInput, AmNode, AmWorkspaceMode } from '../ui-types.js';
-import { cancelAsk, cancelSession, closeAcpSession, describeMerge, loadSessionDiff, mergeSession, setSessionConfigOption, setSessionMode, setSessionModel, setSessionPermissionPolicy } from '../api.js';
-import { asPermissionPolicy, extractCaps } from '../config.js';
-import { closeAcpSessionSafe, forkConversation, interjectMessage, openRightPane, persistBinding, resolveSessionCwd, rewindConversationToMessage, sendToExternalAgent, startConversation, steerQueuedItem } from '../actions.js';
-import { appCtx } from '../host.js';
+import { cancelAsk, cancelSession, closeAcpSession, describeMerge, loadSessionDiff, mergeSession, prepareHandoff, setSessionConfigOption, setSessionModel, setSessionPermissionPolicy } from '../api.js';
+import { asPermissionPolicy, extractCaps, pickableCaps } from '../config.js';
+import { agentApproval } from '../permission-modes.js';
+import { forkConversation, interjectMessage, openRightPane, persistBinding, resolveSessionCwd, rewindConversationToMessage, sendToExternalAgent, startConversation, startNativeDshConversation, steerQueuedItem, switchConversationWithHandoff } from '../actions.js';
+import { returnToNativeInPlace, switchAgentInPlace, takeOverNativeInPlace } from '../agent-switch.js';
+import { appCtx, getSessionsService } from '../host.js';
 import { composerBox, readComposerBar, readComposerDraft } from '../composer-draft.js';
 import type { AmChatMessage, AmMessageSegment } from '../ui-composer-types.js';
 import { sessionSupportsNativeFork, sessionSupportsNativeSteering } from '../session-rewind.js';
 import { resolveSwarmSlots } from './editor.js';
+import { formatHandoffReceipt, handoffQuoteSummary, NativeHandoffChip } from './handoff-card.js';
 import { skillComposerCommands, useSkillCatalog } from '../skill-catalog-state.js';
 import { AgentFace, AgentMeshNavIcon, BranchIcon, displayAdapterName, SwarmIcon } from '../marks.js';
 import { SWARM_COORDINATOR } from './board.js';
@@ -23,6 +27,7 @@ import { sessionPill } from './runtime-phase.js';
 import { ApprovalQueueRows, filterSessionApprovals } from './approval-card.js';
 import { PlanBlock, TranscriptView } from './transcript.js';
 import { MeshComposer } from './composer.js';
+import { ConversationWidthHandles } from './conversation-width.js';
 import { RightPaneSwarm } from './swarm.js';
 import { SwarmMemberFocusView } from './swarm-focus.js';
 import { planFocusedSend } from '../swarm-focus-routing.js';
@@ -213,18 +218,20 @@ export function MeshConversation(props: MeshConversationProps) {
 
   const pair = `${sessionId}:${active}`;
   const adapter = s.adapters.find((a) => a.id === active);
-  const boundSessionId = s.boundSessionByPair.get(pair);
+  const activeSwarm = s.findSwarmForSession(sessionId);
+  const boundSessionId = s.boundSessionByPair.get(pair) || activeSwarm?.coordinatorSessionId;
   const liveView = boundSessionId
     ? s.sessions.find((v) => v.session?.id === boundSessionId)
     : null;
   const liveBoundSessionId =
     boundSessionId && liveView && liveView.session?.status !== 'closed' ? boundSessionId : '';
-  const activeSwarm = s.findSwarmForSession(sessionId);
   // The left pane shows the focused member's own session while a swarm worker holds focus.
-  const focusedMember = activeSwarm ? s.focusedSwarmMember(sessionId) : null;
-  const focusedWorker = focusedMember && focusedMember.role !== 'coordinator' ? focusedMember : null;
+  const pin = s.memberFocusBySession.get(sessionId);
+  const focusedGraph = pin && s.swarms.find((entry) => entry.swarm.id === pin.swarmId);
+  const focusedWorker = focusedGraph && s.focusedSwarmMember(sessionId);
   const swarmDraft = s.getSwarmDraft(sessionId);
   const swarmMode = Boolean(activeSwarm || swarmDraft.active);
+  const pendingHandoff = s.pendingHandoffBySession.get(sessionId) || null;
   const [swarmBusy, setSwarmBusy] = React.useState(false);
   const progress = activeSwarm && activeSwarm.coordinatorSessionId === boundSessionId
     ? swarmProgress(activeSwarm) : undefined;
@@ -326,23 +333,6 @@ export function MeshConversation(props: MeshConversationProps) {
     if (s.sseState !== 'open') await s.refreshState();
   };
 
-  const handleModeChange = async (nextMode: string) => {
-    s.selectedModeByPair.set(pair, nextMode);
-    s.notify();
-    if (!liveBoundSessionId) return;
-    try {
-      const res = await setSessionMode(liveBoundSessionId, nextMode);
-      if (res?.session) {
-        s.mergeSessionView(res.session);
-        s.notify();
-      }
-      s.clearErrors(tr('swarm.stepSwitchMode'));
-    } catch (error) {
-      s.reportError(tr('swarm.stepSwitchMode'), error, { retry: () => handleModeChange(nextMode) });
-    }
-    if (s.sseState !== 'open') await s.refreshState();
-  };
-
   const handlePermissionChange = async (nextPolicy: AcpPermissionPolicy) => {
     s.selectedPermissionByPair.set(pair, nextPolicy);
     s.notify();
@@ -407,15 +397,13 @@ export function MeshConversation(props: MeshConversationProps) {
     }
   };
 
-  const closeConversation = async () => {
-    if (liveBoundSessionId) {
-      try {
-        await closeAcpSessionSafe(liveBoundSessionId, { worktree: Boolean(liveView?.worktree) });
-      } catch (error) {
-        s.reportError(tr('common.sourceCloseSession'), error);
-      }
+  /** `/new`: a fresh conversation with the same Agent. This one, its session and worktree stay as they are. */
+  const openNewConversation = () => {
+    if (active === 'dsh') {
+      void startNativeDshConversation({ baseSessionId: sessionId, cwd });
+      return;
     }
-    await s.setTarget(sessionId, 'dsh');
+    void startConversation({ adapterId: active, baseSessionId: sessionId, cwd, workspaceMode: wsMode });
   };
 
   const handleRewindMessage = async (message: AmChatMessage) => {
@@ -472,12 +460,13 @@ export function MeshConversation(props: MeshConversationProps) {
   }, [blankComposer, sessionId, messages.length]);
 
   // Every hook above already ran, so swapping the whole takeover body for a member view is safe.
-  if (focusedWorker) {
+  if (focusedGraph && focusedWorker) {
     return h(SwarmMemberFocusView, {
+      key: `${focusedGraph.swarm.id}:${focusedWorker.name}`,
       member: focusedWorker,
-      members: activeSwarm?.members || [],
-      swarmId: activeSwarm?.swarm.id || '',
-      permissionCeiling: activeSwarm?.swarm.permissionCeiling,
+      members: focusedGraph.members,
+      swarmId: focusedGraph.swarm.id,
+      permissionCeiling: focusedGraph.swarm.permissionCeiling,
       onBack: () => {
         // Pure view state: no ACP call, no binding write, the coordinator session is untouched.
         s.clearSwarmFocus(sessionId);
@@ -494,12 +483,27 @@ export function MeshConversation(props: MeshConversationProps) {
       void s.setTarget(sessionId, adapterId, { takeover: keepSwarmTakeover });
       return;
     }
-    void startConversation({
-      adapterId,
-      baseSessionId: sessionId,
-      workspaceMode: wsMode,
-      draft: s.composerDrafts.get(sessionId) || '',
-    });
+    // Back to native DSH: the same conversation returns to DSH's own view and the earlier turns
+    // ride along as a native quote. A running swarm owns its coordinator, so it alone still hands
+    // off into a new conversation.
+    if (adapterId === 'dsh' && !swarmDraft.active && !activeSwarm) {
+      // The typed draft stays in composerDrafts; the native composer picks it up with the quote.
+      void returnToNativeInPlace({ sessionId, fromAdapterId: active, cwd });
+      return;
+    }
+    if (activeSwarm) {
+      void switchConversationWithHandoff({
+        sourceSessionId: sessionId,
+        sourceAdapterId: active,
+        targetAdapterId: adapterId,
+        cwd,
+        workspaceMode: wsMode,
+        draft: s.composerDrafts.get(sessionId) || '',
+        activateSwarm: !activeSwarm && swarmDraft.active,
+      });
+      return;
+    }
+    void switchAgentInPlace({ sessionId, fromAdapterId: active, toAdapterId: adapterId, cwd });
   };
 
   const exitSwarmMode = () => {
@@ -509,7 +513,8 @@ export function MeshConversation(props: MeshConversationProps) {
   };
 
   const openSwarmDock = (tab = 'graph', memberName: string | null = null) => {
-    const targetSwarmId = activeSwarm?.swarm?.id || s.swarms[0]?.swarm?.id || null;
+    // A conversation without a linked swarm opens its own empty board instead of another chat's.
+    const targetSwarmId = s.selectedSwarmForSession(sessionId)?.swarm.id || null;
     setSplitError(
       openRightPane({
         mode: 'swarm',
@@ -536,9 +541,11 @@ export function MeshConversation(props: MeshConversationProps) {
         const readyAdapterIds = s.adapters
           .filter((a) => a.found && a.enabled)
           .map((a) => a.id);
+        const startHandoff = !liveBoundSessionId ? s.pendingHandoffBySession.get(sessionId) || null : null;
         const payload: AmSwarmStartInput = {
           conversationId: sessionId,
           goal: cleanText,
+          ...(startHandoff ? { coordinatorHandoff: startHandoff.promptBlock } : {}),
           permissionCeiling: swarmDraft.permissionCeiling || 'workspace_full',
           autonomyMode: swarmDraft.autonomyMode || 'supervised',
           allowedAdapters: readyAdapterIds,
@@ -554,6 +561,14 @@ export function MeshConversation(props: MeshConversationProps) {
                 coordinatorPermissionPolicy: currentPermissionPolicy || undefined,
               }),
         };
+        if (startHandoff) {
+          s.clearPendingHandoff(sessionId);
+          s.appendMessage(pair, {
+            role: 'tool',
+            text: formatHandoffReceipt(startHandoff),
+            kind: 'handoff_receipt',
+          });
+        }
         s.appendMessage(pair, userMessagePayload);
         await persistBinding(sessionId, active, {
           title: cleanText.slice(0, 28) || displayAdapterName(active),
@@ -564,7 +579,13 @@ export function MeshConversation(props: MeshConversationProps) {
           modeId: explicitModeId,
           permissionPolicy: currentPermissionPolicy,
         });
-        const detail = await s.startSwarm(payload);
+        let detail: SwarmDetailView;
+        try {
+          detail = await s.startSwarm(payload);
+        } catch (error) {
+          if (startHandoff) s.setPendingHandoff(sessionId, startHandoff);
+          throw error;
+        }
         s.clearErrors(tr('chat.srcStartSwarm'));
         if (detail?.coordinatorSessionId) {
           s.boundSessionByPair.set(pair, detail.coordinatorSessionId);
@@ -620,11 +641,17 @@ export function MeshConversation(props: MeshConversationProps) {
   const composerControls = h(
     React.Fragment,
     null,
+    h(PermissionSwitch, {
+      value: currentPermissionPolicy,
+      agentApproval: agentApproval(caps, live ? caps.modes?.currentId : explicitModeId),
+      onChange: (nextPolicy: AcpPermissionPolicy | AmDomEvent) => {
+        if (typeof nextPolicy === 'string') void handlePermissionChange(nextPolicy);
+      },
+    }),
     h(AgentSwitch, {
       current: active,
       sessionId,
       onPick: pickAgent,
-      onEnd: () => void closeConversation(),
     }),
     liveBoundSessionId ? sessionPill(liveView) : null,
     h(
@@ -644,29 +671,35 @@ export function MeshConversation(props: MeshConversationProps) {
           }
           const nextActive = !swarmDraft.active;
           s.setSwarmDraft(sessionId, { active: nextActive });
-          if (!nextActive) exitSwarmMode();
+          if (!nextActive) {
+            exitSwarmMode();
+            return;
+          }
+          if (!liveBoundSessionId && messages.length > 0 && !pendingHandoff) {
+            const targetSessionId = sessionId;
+            const targetAdapter = active;
+            void prepareHandoff({
+              sourceSessionId: targetSessionId,
+              sourceAdapterId: targetAdapter,
+              cwd: cwd || undefined,
+              workspaceMode: 'inherit',
+            })
+              .then((handoff) => {
+                if (
+                  handoff &&
+                  s.getSwarmDraft(targetSessionId).active &&
+                  !s.pendingHandoffBySession.has(targetSessionId)
+                ) {
+                  s.setPendingHandoff(targetSessionId, handoff);
+                }
+              })
+              .catch((error) => s.reportError(tr('chat.srcPrepareHandoff'), error));
+          }
         },
       },
       h('span', { className: 'am-swarm-toggle-icon', 'aria-hidden': true }, h(SwarmIcon, {})),
       h('span', { className: 'am-swarm-toggle-label' }, activeSwarm ? tr('chat.swarmOn') : tr('swarm.purposeSwarmLabel')),
     ),
-    h(ModelConfigSwitch, {
-      key: pair,
-      caps,
-      isProbing,
-      currentModelId: live ? caps.models?.currentId : explicitModelId,
-      currentEffortId: live ? caps.efforts?.currentId : explicitEffortId,
-      currentModeId: live ? caps.modes?.currentId : explicitModeId,
-      onModelChange: (nextModel) => void handleModelChange(nextModel),
-      onEffortChange: (nextEffort) => void handleEffortChange(nextEffort),
-      onModeChange: (nextMode) => void handleModeChange(nextMode),
-    }),
-    h(PermissionSwitch, {
-      value: currentPermissionPolicy,
-      onChange: (nextPolicy: AcpPermissionPolicy | AmDomEvent) => {
-        if (typeof nextPolicy === 'string') void handlePermissionChange(nextPolicy);
-      },
-    }),
     !liveBoundSessionId
       ? h(WorktreeToggle, {
           mode: wsMode,
@@ -676,6 +709,15 @@ export function MeshConversation(props: MeshConversationProps) {
         })
       : null,
   );
+  const composerTrailing = h(ModelConfigSwitch, {
+    key: pair,
+    caps: pickableCaps(caps, adapter?.visibleModelIds, [caps.models?.currentId, explicitModelId]),
+    isProbing,
+    currentModelId: live ? caps.models?.currentId : explicitModelId,
+    currentEffortId: live ? caps.efforts?.currentId : explicitEffortId,
+    onModelChange: (nextModel) => void handleModelChange(nextModel),
+    onEffortChange: (nextEffort) => void handleEffortChange(nextEffort),
+  });
 
   return h(
     'div',
@@ -768,8 +810,8 @@ export function MeshConversation(props: MeshConversationProps) {
           splitError,
           h(
             'button',
-            { type: 'button', className: 'am-chip-x', title: tr('common.close'), onClick: () => setSplitError('') },
-            '×',
+            { type: 'button', className: 'am-chip-x', title: tr('common.close'), 'aria-label': tr('common.close'), onClick: () => setSplitError('') },
+            glyph('close'),
           ),
         )
       : null,
@@ -825,6 +867,8 @@ export function MeshConversation(props: MeshConversationProps) {
       swarmMode,
       activeSwarm,
       swarmDraft,
+      handoff: pendingHandoff,
+      reuseLiveSwarmContext: Boolean(liveBoundSessionId && messages.length > 0 && !activeSwarm),
       supportsNativeSteering,
       supportsFork,
       hasRewindableCursor,
@@ -833,8 +877,10 @@ export function MeshConversation(props: MeshConversationProps) {
       seedDraft,
       onOpenSwarmDock: () => openSwarmDock('graph'),
       onExitSwarm: exitSwarmMode,
+      onDismissHandoff: () => s.clearPendingHandoff(sessionId),
       onSwarmSend: (text, segments) => void handleSwarmSend(text, segments),
       controls: composerControls,
+      trailingControls: composerTrailing,
       meter: h(UsageMeter, {
         usage: s.usageByPair.get(pair),
         totals: s.tokenTotalsByPair.get(pair),
@@ -863,7 +909,7 @@ export function MeshConversation(props: MeshConversationProps) {
         const latest = rewindableMessages[rewindableMessages.length - 1];
         if (latest) void handleRewindMessage(latest);
       },
-      onNewSession: () => void closeConversation(),
+      onNewSession: openNewConversation,
       onShowDiff: () => {
         if (!liveBoundSessionId) return;
         void loadSessionDiff(liveBoundSessionId)
@@ -881,6 +927,7 @@ export function MeshConversation(props: MeshConversationProps) {
         void steerQueuedItem({ sessionKey: sessionId, adapterId: active, cwd, itemId: id }),
       onCancel: () => void cancelTurn(),
     }),
+    messages.length > 0 && !props.inPane ? h(ConversationWidthHandles) : null,
   );
 }
 
@@ -903,7 +950,8 @@ interface RightPaneConversationProps {
 
 
 export function RightPaneConversation(props: RightPaneConversationProps) {
-  const sessionId = props.sessionId || store.splitSessionId;
+  // Leave an absent pane scope empty: the workbench follows the host's current conversation.
+  const sessionId = props.sessionId || null;
   return h(
     'div',
     { className: 'am-dock am-root' },
@@ -916,6 +964,13 @@ export function RightPaneConversation(props: RightPaneConversationProps) {
 interface ComposerAgentSwitchProps {
   sessionId?: string;
   useSession?: <T>(selector: (snapshot: { blank?: boolean; [key: string]: unknown }) => T) => T;
+  inputActions?: {
+    insertQuote?: (
+      text: string,
+      summary?: { label?: string; title?: string; detail?: string; body?: string },
+    ) => boolean;
+    setDraft?: (text: string) => void;
+  };
 }
 
 
@@ -923,14 +978,28 @@ interface ComposerAgentSwitchProps {
 export function ComposerAgentSwitch(props: ComposerAgentSwitchProps) {
   const sessionId = props.sessionId;
   const rootRef = React.useRef<HTMLElement | null>(null);
-  const [adapters, currentTarget, wsMode] = useMeshStore<[AdapterDetailView[], string, AmWorkspaceMode]>(
+  const [adapters, currentTarget, wsMode, pendingHandoff, external] = useMeshStore<
+    [AdapterDetailView[], string, AmWorkspaceMode, import('../contracts.js').HandoffBundle | null, boolean]
+  >(
     (s) => [
       s.adapters,
       sessionId ? s.targetFor(sessionId) : 'dsh',
       sessionId ? s.getWorkspaceMode(sessionId) : 'inherit',
+      sessionId ? s.pendingHandoffBySession.get(sessionId) || null : null,
+      sessionId ? s.isExternal(sessionId) : false,
     ],
   );
-  const blank = props.useSession ? props.useSession((snapshot) => snapshot.blank) : true;
+  const sessionBlank = props.useSession ? props.useSession((snapshot) => snapshot.blank) : undefined;
+  const sessionRunning = props.useSession ? Boolean(props.useSession((snapshot) => snapshot.running)) : false;
+  const hostBlank = sessionId
+    ? getSessionsService()?.list?.getSnapshot?.()?.byId?.[sessionId]?.blank
+    : undefined;
+  const blank =
+    typeof sessionBlank === 'boolean'
+      ? sessionBlank
+      : typeof hostBlank === 'boolean'
+        ? hostBlank
+        : true;
   const [compact, setCompact] = React.useState(false);
   (React.useLayoutEffect ?? React.useEffect)(() => {
     // Measure the card, not the buttons whose width changes when labels disappear.
@@ -943,6 +1012,33 @@ export function ComposerAgentSwitch(props: ComposerAgentSwitchProps) {
     observer.observe(card);
     return () => observer.disconnect();
   }, [sessionId]);
+  React.useEffect(() => {
+    // A handoff staged for an Agent Mesh takeover belongs to that Agent's first prompt, not here.
+    if (!sessionId || !pendingHandoff || !props.inputActions || external) return;
+    const stagedDraft = store.composerDrafts.get(sessionId) || '';
+    if (typeof props.inputActions.insertQuote === 'function') {
+      if (stagedDraft.trim() && typeof props.inputActions.setDraft === 'function') {
+        props.inputActions.setDraft(stagedDraft);
+        store.composerDrafts.delete(sessionId);
+      }
+      const inserted = props.inputActions.insertQuote(
+        pendingHandoff.promptBlock,
+        handoffQuoteSummary(pendingHandoff),
+      );
+      if (inserted) {
+        store.clearPendingHandoff(sessionId);
+      }
+      return;
+    }
+    if (typeof props.inputActions.setDraft === 'function') {
+      const next = stagedDraft.trim()
+        ? `${pendingHandoff.promptBlock}\n\n${stagedDraft}`
+        : pendingHandoff.promptBlock;
+      props.inputActions.setDraft(next);
+      store.composerDrafts.delete(sessionId);
+      store.clearPendingHandoff(sessionId);
+    }
+  }, [sessionId, pendingHandoff, props.inputActions, external]);
   if (!sessionId) return null;
 
   const pickAgent = (adapterId: string, origin?: HTMLElement | null) => {
@@ -959,12 +1055,7 @@ export function ComposerAgentSwitch(props: ComposerAgentSwitchProps) {
       void store.setTarget(sessionId, adapterId);
       return;
     }
-    void startConversation({
-      adapterId,
-      baseSessionId: sessionId,
-      workspaceMode: wsMode,
-      draft,
-    });
+    void takeOverNativeInPlace({ sessionId, toAdapterId: adapterId, draft });
   };
 
   const startQuickSwarm = async () => {
@@ -977,21 +1068,14 @@ export function ComposerAgentSwitch(props: ComposerAgentSwitchProps) {
       store.showError(tr('chat.srcEnterSwarm'), tr('chat.noAgentCheckSettings'), { level: 'warning' });
       return;
     }
+    const draft = readComposerDraft(rootRef.current);
     if (blank && store.messageCount(sessionId) === 0) {
-      const draft = readComposerDraft(rootRef.current);
       if (draft.trim()) store.composerDrafts.set(sessionId, draft);
       store.setSwarmDraft(sessionId, { active: true });
       await store.setTarget(sessionId, preferred.id, { takeover: true });
       return;
     }
-    const createdId = await startConversation({
-      adapterId: preferred.id,
-      baseSessionId: sessionId,
-      workspaceMode: 'inherit',
-    });
-    if (createdId) {
-      store.setSwarmDraft(createdId, { active: true });
-    }
+    await takeOverNativeInPlace({ sessionId, toAdapterId: preferred.id, draft, activateSwarm: true });
   };
 
   return h(
@@ -1003,6 +1087,7 @@ export function ComposerAgentSwitch(props: ComposerAgentSwitchProps) {
       onPick: pickAgent,
       openDirection: 'up',
     }),
+    h(NativeHandoffChip, { sessionId, running: sessionRunning }),
     h(
       'button',
       {

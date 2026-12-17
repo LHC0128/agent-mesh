@@ -2,7 +2,7 @@
 import type { AmChatMessage } from '../ui-composer-types.js';
 import type { AmPlanEntry } from '../ui-models.js';
 
-const PANEL_NOTICE_KINDS: ReadonlySet<string> = new Set(['swarm_receipt', 'panel_notice']);
+const PANEL_NOTICE_KINDS: ReadonlySet<string> = new Set(['swarm_receipt', 'panel_notice', 'handoff_receipt', 'agent_switch']);
 const LEGACY_PANEL_NOTICE_PATTERN =
   /^(?:已向 |已发送至 |已启动 Swarm |预检通过|预检未通过|已合并到 |合并失败)/;
 
@@ -117,17 +117,21 @@ export interface AmTurnView {
 }
 
 
+/** Rows the panel writes around an in-place Agent switch; they are boundaries, not agent output. */
+const AGENT_SWITCH_KINDS: ReadonlySet<string> = new Set(['agent_switch', 'handoff_receipt']);
+
 /**
- * Groups timeline items into turns. A user message always starts a new turn; records that arrive
- * without a preceding prompt (a panel notice, a restored error) form their own leading turn, so no
- * message is ever dropped by the grouping.
+ * Groups timeline items into turns. A user message always starts a new turn, and so does an
+ * in-place Agent switch divider; records that arrive without a preceding prompt (a panel notice,
+ * a restored error) form their own leading turn, so no message is ever dropped by the grouping.
  */
 export function groupTranscriptTurns(items: AmTranscriptItem[]): AmTurnView[] {
   const turns: AmTurnView[] = [];
   for (const item of items) {
     const user = item.kind === 'message' && item.message.role === 'user' ? item.message : null;
+    const divider = item.kind === 'message' && item.message.kind === 'agent_switch';
     let turn = turns[turns.length - 1];
-    if (!turn || user) {
+    if (!turn || user || divider) {
       turn = { key: `turn:${item.key}`, items: [] };
       turns.push(turn);
     }
@@ -170,7 +174,8 @@ export function summarizeTurn(turn: AmTurnView): AmTurnSummary {
 export function turnHasOutcome(turn: AmTurnView): boolean {
   return turn.items.some(
     (item) => item.kind === 'log' ||
-      (item.message.role !== 'user' && item.message.kind !== 'swarm_receipt'),
+      (item.message.role !== 'user' && item.message.kind !== 'swarm_receipt' &&
+        !AGENT_SWITCH_KINDS.has(item.message.kind ?? '')),
   );
 }
 

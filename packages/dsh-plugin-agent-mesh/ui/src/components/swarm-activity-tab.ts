@@ -10,6 +10,7 @@ import { depthLabel } from '../swarm-shared.js';
 import { shortCommit } from '../swarm-history.js';
 import type { SwarmActivityTabProps } from '../swarm-pane-types.js';
 import { tr } from '../i18n/index.js';
+import { tagLabel } from '../host-ui.js';
 
 export function SwarmActivityTab(props: SwarmActivityTabProps) {
   const {
@@ -55,7 +56,7 @@ export function SwarmActivityTab(props: SwarmActivityTabProps) {
           },
           h(AgentFace, { adapterId: member.adapterId, size: 14 }),
           h('span', null, `@${member.name}`),
-          member.depth >= 2 ? h('span', { className: 'am-tag' }, tr('swarm.subAgentTag')) : null,
+          member.depth >= 2 ? tagLabel(tr('swarm.subAgentTag')) : null,
           h(StatusPill, { status: member.state, dotOnly: true }),
         ),
       ),
@@ -75,9 +76,9 @@ export function SwarmActivityTab(props: SwarmActivityTabProps) {
                 { className: 'am-row-title' },
                 h(AgentFace, { adapterId: inspectedMember.adapterId, size: 18 }),
                 `@${inspectedMember.name}`,
-                h('span', { className: 'am-tag' }, depthLabel(inspectedMember.depth)),
+                tagLabel(depthLabel(inspectedMember.depth)),
                 h(StatusPill, { status: inspectedMember.state }),
-                history ? h('span', { className: 'am-tag' }, tr('swarm.readOnlyVersion', { version: history.version })) : null,
+                history ? tagLabel(tr('swarm.readOnlyVersion', { version: history.version })) : null,
               ),
               h(
                 'div',

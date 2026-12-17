@@ -42,12 +42,12 @@ test('the member skill board invokes each skill with its CLI own sigil', () => {
 });
 
 
-test('every built-in agent uses its original 64px portrait at every display size', () => {
+test('every built-in agent renders its flat avatar at every display size', () => {
   const { AgentLogo } = loadClientModule().__testables;
   const files = { dsh: 'DeepSeek', 'dsh-native': 'DeepSeek', claude: 'Claude', codex: 'Codex', qoder: 'Qoder', antigravity: 'Antigravity', minimax: 'MiniMax' };
   for (const [adapterId, name] of Object.entries(files)) {
-    const png = readFileSync(path.join(uiDir, 'src', 'portraits', `${name}.png`));
-    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [64, 64]);
+    const png = readFileSync(path.join(uiDir, 'src', 'portraits', 'flat', `${name}.png`));
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [128, 128]);
     for (const size of [14, 16, 18, 20, 24, 28, 32, 40, 48, 64]) {
       const img = renderTree(AgentLogo, { adapterId, size }).find((el) => el.type === 'img');
       assert.equal(img.props.src, `data:image/png;base64,${png.toString('base64')}`, `${adapterId}:${size}`);
@@ -57,21 +57,87 @@ test('every built-in agent uses its original 64px portrait at every display size
   }
 });
 
-test('scene portraits use the matching embedded 64px illustration for every agent and state', () => {
+test('one avatar per agent carries every state as a ring and badge layer', () => {
   const { AgentLogo } = loadClientModule().__testables;
   const files = { dsh: 'DeepSeek', 'dsh-native': 'DeepSeek', deepseek: 'DeepSeek', claude: 'Claude', codex: 'Codex', qoder: 'Qoder', antigravity: 'Antigravity', minimax: 'MiniMax' };
   for (const [adapterId, name] of Object.entries(files)) {
-    const sources = new Set();
+    const png = readFileSync(path.join(uiDir, 'src', 'portraits', 'flat', `${name}.png`));
+    const src = `data:image/png;base64,${png.toString('base64')}`;
+    const scenes = new Set();
     for (const scene of ['idle', 'thinking', 'working', 'waiting', 'done', 'error']) {
-      const png = readFileSync(path.join(uiDir, 'src', 'portraits', 'scenes', `${name}-${scene}.png`));
-      assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [64, 64]);
-      const img = renderTree(AgentLogo, { adapterId, scene, size: 36 }).find((el) => el.type === 'img');
-      assert.equal(img.props.src, `data:image/png;base64,${png.toString('base64')}`, `${adapterId}:${scene}`);
+      const tree = renderTree(AgentLogo, { adapterId, scene, size: 36 });
+      const img = tree.find((el) => el.type === 'img');
+      assert.equal(img.props.src, src, `${adapterId}:${scene} must reuse the one avatar`);
       assert.equal(img.props.width, 36);
-      sources.add(img.props.src);
+      const face = tree.find((el) => el.props?.className === 'am-face');
+      assert.equal(face.props['data-scene'], scene, `${adapterId}:${scene}`);
+      assert.ok(tree.some((el) => el.props?.className === 'am-ring'), `${adapterId}:${scene} needs a state ring`);
+      assert.equal(
+        tree.some((el) => el.props?.className === 'am-badge'),
+        scene !== 'idle',
+        `${adapterId}:${scene} badge`,
+      );
+      scenes.add(face.props['data-scene']);
     }
-    assert.equal(sources.size, 6);
+    assert.equal(scenes.size, 6);
   }
+});
+
+test('an Agent Mesh conversation targeting DSH shows its in-progress DeepSeek portrait in the sidebar row', () => {
+  const client = loadClientModule();
+  const ctx = createFakeCtx({
+    sessions: {
+      list: {
+        getSnapshot: () => ({
+          phase: 'ready',
+          byId: {
+            'bound-dsh': { blank: false, title: 'DeepSeek Harness' },
+            'native-dsh': { blank: false, title: 'Native conversation' },
+          },
+        }),
+        subscribe: () => () => {},
+      },
+      handleSessionStatus: () => {},
+    },
+    workspaces: {
+      list: { getSnapshot: () => ({ items: [], archivedSessionIds: [] }), subscribe: () => () => {} },
+    },
+  });
+  client.apply(ctx);
+  const { store } = client.__testables;
+  store.applySnapshot({
+    bindings: {
+      'bound-dsh': {
+        adapterId: 'dsh',
+        acpSessionId: 'acp-dsh',
+        hasMessages: true,
+        title: 'DeepSeek Harness',
+      },
+    },
+    sessions: [{ session: { id: 'acp-dsh', adapterId: 'dsh', status: 'running' } }],
+  });
+  store.messagesByPair.set('bound-dsh:dsh', [
+    { id: 'm-running', role: 'assistant', text: '', streaming: true },
+  ]);
+
+  const leading = ctx.slotRegistrations.find(
+    ({ meta }) => meta.name === 'sidebar.session.row.leading' && meta.id === 'agent-mesh-logo',
+  );
+  assert.ok(leading, 'the sidebar row leading seat must be registered');
+  const native = renderTree(leading.component, { sessionId: 'native-dsh' });
+  assert.equal(
+    native.some((el) => el.props?.className === 'am-row-logo'),
+    false,
+    'native DSH rows must not gain a plugin logo or touch their own ongoing indicator',
+  );
+
+  const row = renderTree(leading.component, { sessionId: 'bound-dsh' });
+  const wrap = row.find((el) => el.props?.className === 'am-row-logo');
+  assert.ok(wrap, 'a DSH-target Agent Mesh row must show the agent marker');
+  assert.equal(wrap.props.title, 'DeepSeek Harness');
+  const portrait = row.find((el) => el.type === 'img' && el.props['data-portrait'] === 'dsh');
+  assert.ok(portrait, 'the marker must use the DeepSeek portrait');
+  assert.equal(portrait.props['data-scene'], 'working', 'a running DSH-target chat shows the in-progress scene');
 });
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -151,8 +217,11 @@ test('host capabilities combine partial public exports without accepting React e
     ? { MarkdownText: () => null, DisclosureRow: { $$typeof: Symbol.for('react.element') } }
     : { UserMessageBubble: { $$typeof: Symbol.for('react.forward_ref'), render: () => null } },
   }).__testables;
-  assert.deepEqual(hostCapabilities(), { MarkdownText: true, UserMessageBubble: true, DisclosureRow: false });
-  assert.deepEqual(loadClientModule().__testables.hostCapabilities(), { MarkdownText: false, UserMessageBubble: false, DisclosureRow: false });
+  const caps = hostCapabilities();
+  assert.deepEqual(Object.keys(caps).filter((name) => caps[name]), ['MarkdownText', 'UserMessageBubble']);
+  assert.equal(caps.DisclosureRow, false, 'a React element is not a component');
+  const bare = loadClientModule().__testables.hostCapabilities();
+  assert.ok(Object.keys(bare).length > 3 && Object.values(bare).every((available) => available === false));
 });
 
 /** Renders a component with the fake React above; hooks restart for every render. */
@@ -1690,12 +1759,10 @@ test('layout widths stay uniform across settings, tabs, agents, and single-line 
   assert.equal(groupedCaps.models.options[0].id, '["deepseek-official","deepseek-v4-flash"]');
   assert.equal(groupedCaps.models.options[0].group, 'DeepSeek');
 
-  // Full access permission label is unified for both mode (`yolo`) and permissionPolicy (`auto_allow`).
+  // The policy answers the agent's requests; the mode decides whether it asks. Distinct names keep
+  // "完全访问权限" (an agent mode) from reading as the policy that allows everything.
   assert.equal(MODE_LABELS.yolo, '完全访问权限');
-  assert.equal(
-    PERMISSION_POLICY_OPTIONS.find((item) => item.id === 'auto_allow')?.label,
-    '完全访问权限',
-  );
+  assert.equal(PERMISSION_POLICY_OPTIONS.find((item) => item.id === 'auto_allow')?.label, '全部放行');
 
   // MeshConversation exposes a DSH-native PermissionSwitch (no raw <select> in composer bar).
   const convElements = renderTree(MeshConversation, { sessionId: 'dsh-1' });
@@ -2215,10 +2282,8 @@ test('DSH-native styling, right sidebar Swarm dock, and unified Model/Permission
     isProbing: false,
     currentModelId: 'deepseek-flash',
     currentEffortId: 'high',
-    currentModeId: '',
     onModelChange() {},
     onEffortChange() {},
-    onModeChange() {},
   });
   const modelTrigger = findElement(modelEls, (el) => el.props.className === 'am-tool-btn');
   assert.ok(modelTrigger, 'ModelConfigSwitch must render a DSH ghost trigger');
@@ -2242,6 +2307,102 @@ test('DSH-native styling, right sidebar Swarm dock, and unified Model/Permission
     wsEls.some((el) => el.props.className === 'am-tool-btn' && el.props['data-on'] === 'true'),
     'WorktreeToggle must render DSH ghost trigger with active state',
   );
+});
+
+test('composer controls keep the DSH order: permission, agent, swarm, workspace, then model at the trailing end', () => {
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const {
+    store,
+    MeshConversation,
+    ComposerAgentSwitch,
+    PermissionSwitch,
+    AgentSwitch,
+    ModelConfigSwitch,
+    WorktreeToggle,
+  } = moduleExports.__testables;
+  const adaptersWithCaps = ADAPTERS.map((adapter) => adapter.id === 'qoder'
+    ? {
+        ...adapter,
+        capabilities: {
+          modes: null,
+          models: {
+            currentModelId: 'qoder-model',
+            availableModels: [{ modelId: 'qoder-model', name: 'Qoder Model' }],
+          },
+          configOptions: null,
+        },
+      }
+    : adapter);
+  store.applySnapshot({
+    adapters: adaptersWithCaps,
+    settings: { defaultWorkspaceMode: 'inherit', defaultPermissionPolicy: 'ask_user' },
+    sessions: [],
+    pendingApprovals: [],
+    bindings: {},
+  });
+  store.targetBySession.set('dsh-order', 'qoder');
+
+  const tree = renderTree(MeshConversation, { sessionId: 'dsh-order' });
+  const indexOf = (predicate, name) => {
+    const index = tree.findIndex(predicate);
+    assert.notEqual(index, -1, `${name} must render`);
+    return index;
+  };
+  const perm = indexOf((el) => el.type === PermissionSwitch, 'PermissionSwitch');
+  const agent = indexOf((el) => el.type === AgentSwitch, 'AgentSwitch');
+  const swarm = indexOf(
+    (el) => el.props?.className === 'am-tool-btn am-swarm-toggle',
+    'swarm toggle',
+  );
+  const workspace = indexOf((el) => el.type === WorktreeToggle, 'WorktreeToggle');
+  const model = indexOf((el) => el.type === ModelConfigSwitch, 'ModelConfigSwitch');
+  const send = indexOf((el) => el.props?.className === 'am-send-circle', 'send button');
+  assert.ok(perm < agent, 'permission must be the left-most control after attach');
+  assert.ok(agent < swarm, 'agent switch must sit left of the swarm toggle');
+  assert.ok(swarm < workspace, 'swarm toggle must sit left of the workspace selector');
+  assert.ok(workspace < model, 'workspace selector must sit left of the model selector');
+  assert.ok(model < send, 'model selector must trail next to the send button like DSH');
+  const bar = tree.find((el) => el.props?.className === 'am-bar');
+  assert.ok(bar, 'composer bar must render');
+  const groups = bar.children.filter((child) => child?.props?.className === 'am-ctrl-group');
+  assert.equal(groups.length, 2, 'composer bar keeps a left controls group and a trailing group');
+  assert.equal(
+    groups[1].children[0]?.type,
+    ModelConfigSwitch,
+    'model selector must live in the trailing group next to send, not between the left controls',
+  );
+  assert.equal(groups[1].children.at(-1)?.props?.className, 'am-send-circle');
+  const leftFragment = groups[0].children.find((child) => child?.type === 'Fragment');
+  assert.ok(leftFragment, 'left controls render through the controls fragment');
+  assert.deepEqual(
+    leftFragment.children.filter(Boolean).map((child) => (
+      child.type === PermissionSwitch || child.type === AgentSwitch || child.type === WorktreeToggle
+        ? child.type
+        : child.props?.className
+    )),
+    [PermissionSwitch, AgentSwitch, 'am-tool-btn am-swarm-toggle', WorktreeToggle],
+    'left group order must be permission → agent → swarm → workspace',
+  );
+
+  // The DSH native composer renders permission before its input.left slot and model at the
+  // trailing seat; the injected slot keeps agent → swarm → workspace in the same order.
+  const native = renderTree(ComposerAgentSwitch, {
+    sessionId: 'dsh-order',
+    useSession: (selector) => selector({ blank: true }),
+  });
+  const nativeOf = (predicate, name) => {
+    const index = native.findIndex(predicate);
+    assert.notEqual(index, -1, `${name} must render in the native composer`);
+    return index;
+  };
+  const nativeAgent = nativeOf((el) => el.type === AgentSwitch, 'native AgentSwitch');
+  const nativeSwarm = nativeOf(
+    (el) => el.props?.className === 'am-tool-btn' && hasSwarmLabelAndIcon(el),
+    'native swarm button',
+  );
+  const nativeWorkspace = nativeOf((el) => el.type === WorktreeToggle, 'native WorktreeToggle');
+  assert.ok(nativeAgent < nativeSwarm && nativeSwarm < nativeWorkspace);
 });
 
 test('archiving or deleting a DSH session automatically closes its ACP session and dependent swarm', async () => {
@@ -2450,7 +2611,7 @@ test('RightPaneSwarm running session cards support click-to-open for linked chat
   }
 });
 
-test('switching back to native DSH via setTarget closes any live bound ACP session', async () => {
+test('switching back to native DSH via setTarget closes the live session, keeps its worktree, and forgets the shown rows', async () => {
   const moduleExports = loadClientModule();
   const ctx = createFakeCtx(SESSION_SERVICES);
   moduleExports.apply(ctx);
@@ -2458,10 +2619,19 @@ test('switching back to native DSH via setTarget closes any live bound ACP sessi
 
   store.applySnapshot({
     adapters: ADAPTERS,
-    sessions: [{ session: { id: 'acp-1', adapterId: 'qoder', status: 'idle', cwd: 'D:/repo' } }],
+    sessions: [{
+      session: { id: 'acp-1', adapterId: 'qoder', status: 'idle', cwd: 'D:/repo-wt' },
+      workspaceMode: 'worktree',
+      worktree: { id: 'wt-1', repoRoot: 'D:/repo', worktreePath: 'D:/repo-wt', branch: 'mesh/qoder', baseCommit: 'abc', createdAt: '2026-12-16T00:00:00Z' },
+    }],
     pendingApprovals: [],
-    bindings: BINDINGS,
+    bindings: { 'dsh-1': { ...BINDINGS['dsh-1'], workspaceMode: 'worktree' } },
   });
+  store.messagesByPair.set('dsh-1:qoder', [{ id: 'm1', role: 'user', text: 'old' }]);
+  store.messagesByPair.set('dsh-1:claude', [{ id: 'm0', role: 'assistant', text: 'older' }]);
+  store.messagesByPair.set('dsh-2:qoder', [{ id: 'x', role: 'user', text: 'other chat' }]);
+  store.planByPair.set('dsh-1:qoder', [{ content: 'step', status: 'pending' }]);
+  store.pendingHandoffBySession.set('dsh-1', { id: 'handoff_000000000000' });
 
   const fetcher = stubFetch(() => jsonResponse({ ok: true }));
   try {
@@ -2476,6 +2646,13 @@ test('switching back to native DSH via setTarget closes any live bound ACP sessi
       ),
       'switching back to native DSH must delete the binding',
     );
+    const close = fetcher.calls.find((c) => c.url === '/agent-mesh/api/sessions/acp-1/close');
+    assert.equal(JSON.parse(close.options.body).removeWorktree, false, 'handing back to DSH never deletes a worktree');
+    assert.equal(store.messagesByPair.has('dsh-1:qoder'), false);
+    assert.equal(store.messagesByPair.has('dsh-1:claude'), false);
+    assert.equal(store.planByPair.has('dsh-1:qoder'), false);
+    assert.equal(store.pendingHandoffBySession.has('dsh-1'), false);
+    assert.equal(store.messagesByPair.get('dsh-2:qoder').length, 1, 'other conversations are untouched');
   } finally {
     fetcher.restore();
   }
@@ -2595,22 +2772,31 @@ test('popup highlight uses explicit RGBA contrast, topology renders pixel avatar
     );
   }
 
-  // 1b. Both agent pickers (@ popup and +@Agent menu) show the pixel mascot, not a flat letter logo.
-  assert.match(ruleBody(css, '.am-mascot'), /image-rendering:pixelated/);
+  // 1b. Both agent pickers (@ popup and +@Agent menu) show the agent avatar, never upscaled pixel art.
+  assert.doesNotMatch(css, /image-rendering:pixelated/, 'avatars must stay smooth instead of upscaled pixel art');
+  assert.match(ruleBody(css, '.am-face'), /border-radius:50%/);
+  for (const scene of ['thinking', 'working', 'waiting', 'done', 'error']) {
+    assert.match(ruleBody(css, `.am-face[data-scene=${scene}]>.am-ring`), /border|background/, `${scene} needs its own ring`);
+  }
+  assert.match(
+    ruleBody(css, '.am-face[data-scene=waiting]>.am-ring'),
+    /animation:am-face-waiting/,
+    'only waiting for an operator breathes',
+  );
   assert.match(
     source,
     /entryKind === ["']adapter["']\s*\?\s*h\(AgentFace, \{ adapterId: item\.adapter\.id, size: 18 \}\)/,
-    '@ popup adapter rows must render the pixel AgentFace mascot',
+    '@ popup adapter rows must render the AgentFace avatar',
   );
   assert.match(
     source,
     /entryKind === ["']member["']\s*\?\s*h\(AgentFace, \{ adapterId: item\.adapterId, size: 18 \}\)/,
-    '@ popup member rows must render the pixel AgentFace mascot',
+    '@ popup member rows must render the AgentFace avatar',
   );
   assert.match(
     source,
     /h\(AgentFace, \{ adapterId: adapter\.id, size: 18 \}\)/,
-    '+@Agent picker rows must render the pixel AgentFace mascot',
+    '+@Agent picker rows must render the AgentFace avatar',
   );
 
   // 2. SwarmTopology renders circular avatar badges, @name handles, status dots, and Chinese status labels.
@@ -2780,6 +2966,11 @@ test('AgentRoster uses Plan A card gallery with auto-save profile drawer, collap
   const cards = rosterTree.filter((el) => el.props.className === 'am-agent-card');
   assert.equal(cards.length, 3, 'card gallery must render all 3 installed agents by default');
   assert.equal(
+    rosterTree.some((el) => textOf(el).includes('本机已就绪')),
+    false,
+    'AgentRoster no longer renders the roster summary line',
+  );
+  assert.equal(
     rosterTree.some((el) => el.type === 'select' && el.props.title === '新会话所在工作区'),
     false,
     'AgentRoster must not render the redundant workspace selector',
@@ -2811,9 +3002,27 @@ test('AgentRoster uses Plan A card gallery with auto-save profile drawer, collap
   );
   const autoAllowBtn = findElement(
     profileTree,
-    (el) => el.props.className === 'am-chip-toggle' && textOf(el).includes('完全访问'),
+    (el) => el.props.className === 'am-chip-toggle' && textOf(el).includes('全部放行'),
   );
   assert.ok(autoAllowBtn, 'AgentProfileCard must render segmented permission pill buttons');
+  assert.equal(
+    profileTree.some((el) => textOf(el).includes('全部拒绝')),
+    false,
+    'deny-all is no longer offered as a permission policy',
+  );
+  assert.equal(
+    profileTree.some((el) => textOf(el).includes('运行模式')),
+    false,
+    'native CLI modes are no longer labelled as run mode',
+  );
+  assert.ok(
+    profileTree.some((el) => textOf(el) === '权限策略'),
+    'native CLI modes are labelled permission policy',
+  );
+  assert.ok(
+    profileTree.some((el) => textOf(el) === '工具执行审批策略'),
+    'the mesh answer policy keeps a distinct approval-policy label',
+  );
 
   const fetcher = stubFetch(() => jsonResponse({ settings: { adapters: { qoder: { permissionPolicy: 'auto_allow' } } } }));
   try {
@@ -4426,7 +4635,7 @@ test('active node cards expose pause/resume, + 子节点 and the green gate Diff
   diffMerge.props.onClick();
   assert.deepEqual(calls.pop(), ['diffMerge', 'worker-a']);
   assert.ok(
-    workerA.some((el) => el.props.className === 'am-row-hint' && textOf(el).includes('Worktree 状态')),
+    workerA.some((el) => String(el.props.className).split(' ').includes('am-row-hint') && textOf(el).includes('Worktree 状态')),
     'the card must surface the member worktree state',
   );
 
@@ -4641,6 +4850,51 @@ function focusedSwarmDetail() {
   return detail;
 }
 
+
+test('cold coordinator: continue routes to the original graph before ACP exists, and dock selection isolates legacy graphs', async () => {
+  const mod = loadClientModule();
+  mod.apply(createFakeCtx(SESSION_SERVICES));
+  const { store, MeshConversation, SwarmWorkbench } = mod.__testables;
+  seedStore(store);
+  store.boundSessionByPair.clear();
+  const detail = focusedSwarmDetail();
+  detail.conversationId = 'dsh-1';
+  detail.coordinatorSessionId = '';
+  detail.coldResume = { archivedSessions: 1 };
+  detail.memberPhases = { coordinator: 'parked' };
+  const coord = detail.members[0];
+  Object.assign(coord, { adapterId: 'qoder', state: 'waiting', sessionId: null });
+  store.swarms = [detail];
+  store.sseState = 'open';
+  const fetcher = stubFetch(() => jsonResponse({ ok: true }));
+  try {
+    assert.equal(store.findSwarmForSession('other'), null);
+    const composer = renderComponent(MeshConversation, { sessionId: 'dsh-1' }).find(e => e.props.onSwarmSend);
+    assert.equal(composer.props.activeSwarm.swarm.id, 'swarm_1');
+    composer.props.onSwarmSend('刚刚任务中断了，继续吧');
+    const posts = fetcher.calls.filter(call => call.options?.method === 'POST');
+    assert.deepEqual(posts.map(call => call.url), ['/agent-mesh/api/swarms/swarm_1/send']);
+    assert.deepEqual(JSON.parse(posts[0].options.body).mentions, ['coordinator']);
+    store.applySwarmEvent({ type: 'swarm_member_state', swarmId: 'swarm_1', member: { ...coord, sessionId: 'new' } });
+    assert.equal(store.swarms[0].coordinatorSessionId, 'new');
+    assert.equal(store.swarms[0].memberPhases.coordinator, undefined);
+    const old = focusedSwarmDetail();
+    old.swarm.id = 'old';
+    old.coordinatorSessionId = '';
+    old.members[0].sessionId = null;
+    old.members[0].state = 'waiting';
+    old.coldResume = detail.coldResume;
+    old.memberPhases = { coordinator: 'parked' };
+    store.swarms.push(old);
+    const props = { variant: 'dock', sessionId: 'dsh-1' };
+    const picker = renderComponent(SwarmWorkbench, props).find(e => e.type === 'select' && e.props.value === 'swarm_1');
+    picker.props.onChange({ target: { value: 'old' } });
+    const focus = renderComponent(MeshConversation, props).find(e => e.props.member?.role === 'coordinator');
+    assert.equal(focus.props.swarmId, 'old');
+    assert.equal(store.findSwarmForSession('dsh-1').swarm.id, 'swarm_1');
+    assert.equal(store.boundSessionByPair.size, 0);
+  } finally { fetcher.restore(); }
+});
 
 test('clicking a graph node focuses that member in the main conversation and highlights the same node', async () => {
   const moduleExports = loadClientModule();
@@ -6053,6 +6307,87 @@ test('history pages are project scoped, read only and fetch a version only after
   assert.deepEqual(resumes, [row.swarmId]);
 });
 
+test('the right dock follows each DSH conversation swarm and isolates manual picks per conversation', () => {
+  const moduleExports = loadClientModule();
+  const { store, RightPaneSwarm, SwarmWorkbench } = moduleExports.__testables;
+  seedStore(store);
+
+  const makeSwarm = (id, conversationId, label) => {
+    const detail = swarmDetail();
+    detail.swarm.id = id;
+    detail.conversationId = conversationId;
+    detail.swarm.title = `协同 ${label}`;
+    detail.swarm.goal = `协同目标 ${label}`;
+    detail.swarm.objective.originalGoal = detail.swarm.goal;
+    detail.coordinatorSessionId = '';
+    detail.members[0].sessionId = '';
+    return detail;
+  };
+  const swarmA = makeSwarm('swarm_a', 'dsh-A', '甲');
+  const swarmB = makeSwarm('swarm_b', 'dsh-B', '乙');
+  store.bindings = {};
+  store.targetBySession.clear();
+  store.boundSessionByPair.clear();
+  store.swarms = [swarmA, swarmB];
+  store.rightSwarmBySession.clear();
+  store.rightSwarmOwnerSessionId = null;
+  store.rightSwarmId = null;
+  store.rightSwarmTab = 'graph';
+  store.rightInspectMember = null;
+
+  const goalFor = (sessionId) =>
+    renderTree(RightPaneSwarm, { sessionId })
+      .filter((element) => element.props.className === 'am-topo-goal-text')
+      .map(textOf)
+      .join(' ');
+
+  // The shared selection belongs to conversation B, as if B's swarm was opened last.
+  store.setRightPaneState({ mode: 'swarm', swarmId: 'swarm_b', forSessionId: 'dsh-B' });
+  assert.equal(store.selectedSwarmForSession('dsh-A')?.swarm.id, 'swarm_a');
+  assert.equal(store.selectedSwarmForSession('dsh-B')?.swarm.id, 'swarm_b');
+  assert.match(goalFor('dsh-A'), /协同目标 甲/);
+  assert.doesNotMatch(goalFor('dsh-A'), /协同目标 乙/);
+  assert.match(goalFor('dsh-B'), /协同目标 乙/);
+
+  // A conversation without a linked swarm gets its own empty board, never the last chat's swarm.
+  assert.equal(store.selectedSwarmForSession('dsh-none'), null);
+  const empty = renderTree(RightPaneSwarm, { sessionId: 'dsh-none' });
+  assert.ok(
+    empty.some((element) => element.props.className === 'am-empty-card'),
+    'a conversation without a swarm must show the empty board',
+  );
+  assert.equal(
+    empty.some((element) => element.props.className === 'am-topo-goal-text'),
+    false,
+    'another conversation swarm must not leak into the empty board',
+  );
+
+  // Manual picks in one dock only override that conversation; the other dock keeps its link.
+  const dockA = renderTree(SwarmWorkbench, { variant: 'dock', sessionId: 'dsh-A' });
+  const pickerA = findElement(
+    dockA,
+    (element) => element.type === 'select' && element.props.value === 'swarm_a',
+  );
+  assert.ok(pickerA, 'the dock dropdown starts on the conversation linked swarm');
+  pickerA.props.onChange({ target: { value: 'swarm_b' } });
+  assert.equal(store.selectedSwarmForSession('dsh-A')?.swarm.id, 'swarm_b');
+  assert.equal(store.selectedSwarmForSession('dsh-B')?.swarm.id, 'swarm_b');
+  assert.match(goalFor('dsh-A'), /协同目标 乙/);
+
+  const dockB = renderTree(SwarmWorkbench, { variant: 'dock', sessionId: 'dsh-B' });
+  const pickerB = findElement(
+    dockB,
+    (element) => element.type === 'select' && element.props.value === 'swarm_b',
+  );
+  assert.ok(pickerB, 'conversation B still renders its own selected swarm');
+  pickerB.props.onChange({ target: { value: 'swarm_a' } });
+  assert.equal(store.selectedSwarmForSession('dsh-A')?.swarm.id, 'swarm_b');
+  assert.equal(store.selectedSwarmForSession('dsh-B')?.swarm.id, 'swarm_a');
+  assert.equal(store.selectedSwarmForSession('dsh-none'), null);
+  assert.match(goalFor('dsh-A'), /协同目标 乙/);
+  assert.match(goalFor('dsh-B'), /协同目标 甲/);
+});
+
 test('swarm efficiency panel stays collapsed in both workbenches and follows the selected swarm', () => {
   const { SwarmWorkbench, store } = loadClientModule().__testables;
   seedStore(store);
@@ -6685,6 +7020,11 @@ test('board page scrolls vertically, skill rows prevent overflow, and skills vie
     findElement(boardEls, (el) => el.props.className === 'am-board'),
     'AgentMeshBoardPage keeps .am-board container',
   );
+  assert.equal(
+    boardEls.some((el) => textOf(el).includes('连接档案')),
+    false,
+    'AgentMeshBoardPage no longer renders the profiles/defaults/sessions subtitle',
+  );
 
   // 3. Pure classification & search helpers split project / global / native cleanly
   const sampleSkills = [
@@ -6917,19 +7257,22 @@ test('worker focus view aligns composer layout with coordinator and exposes mode
     const permSwitch = findElement(els, (el) => el.type === PermissionSwitch);
     assert.ok(modelSwitch, 'worker focus renders ModelConfigSwitch');
     assert.ok(permSwitch, 'worker focus renders PermissionSwitch');
+    const focusBar = findElement(els, (el) => el.props.className === 'am-bar');
+    const focusGroups = focusBar.children.filter((child) => child?.props?.className?.includes('am-ctrl-group'));
+    assert.equal(focusGroups[0].children[0], permSwitch, 'worker focus keeps permission left-most');
+    assert.equal(focusGroups[1].children[0], modelSwitch, 'worker focus puts the model selector trailing next to send');
     assert.equal(modelSwitch.props.disabled, false);
     assert.equal(permSwitch.props.disabled, false);
     assert.equal(permSwitch.props.value, 'ask_user');
 
     await modelSwitch.props.onModelChange('qwen-coder');
     await modelSwitch.props.onEffortChange('high');
-    await modelSwitch.props.onModeChange('plan');
     await permSwitch.props.onChange('auto_allow');
 
     assert.ok(fetcher.calls.some((c) => c.url === '/agent-mesh/api/sessions/acp-1/model'));
     assert.ok(fetcher.calls.some((c) => c.url === '/agent-mesh/api/sessions/acp-1/config-option'));
-    assert.ok(fetcher.calls.some((c) => c.url === '/agent-mesh/api/sessions/acp-1/mode'));
     assert.ok(fetcher.calls.some((c) => c.url === '/agent-mesh/api/sessions/acp-1/permission-policy'));
+    assert.equal(modelSwitch.props.onModeChange, undefined, 'worker focus no longer offers a mode switch');
 
     // Under read_only ceiling, auto_allow and ask_user must be disabled in PermissionSwitch
     const roEls = renderComponent(SwarmMemberFocusView, {
@@ -7051,6 +7394,7 @@ test('Markdown delegates to DSH host MarkdownText when provided and falls back c
   const hostEl = findElement(fnEls, (el) => el.type === FakeHostMarkdown);
   assert.equal(hostEl.props.text, latexSample);
   assert.equal(hostEl.props.labels.code.copyLabel, '复制');
+  assert.equal(hostEl.props.streaming, false, 'a settled message never asks the host parser to stream');
 
   // 2. React.memo()-style object host MarkdownText
   const memoHost = {
@@ -7061,8 +7405,31 @@ test('Markdown delegates to DSH host MarkdownText when provided and falls back c
   const withMemoHost = loadClientModule({ hostMarkdownText: memoHost });
   const MarkdownMemo = withMemoHost.__testables.getMarkdown();
   const memoEls = renderComponent(MarkdownMemo, { text: '# 标题\n\n$E=mc^2$', streaming: true });
-  assert.ok(findElement(memoEls, (el) => el.type === memoHost));
-  assert.ok(findElement(memoEls, (el) => el.props.className === 'am-stream-caret'));
+  const memoHostEl = findElement(memoEls, (el) => el.type === memoHost);
+  assert.ok(memoHostEl);
+  assert.equal(memoHostEl.props.streaming, true, 'the host parser must parse incrementally while the answer streams');
+  assert.equal(
+    findElement(memoEls, (el) => el.props.className === 'am-stream-caret'),
+    undefined,
+    'the host markdown root is block-level, so a sibling caret would land on the next line',
+  );
+  const grownEls = renderComponent(MarkdownMemo, { text: '# 标题\n\n$E=mc^2$ + 1', streaming: true });
+  assert.equal(
+    findElement(grownEls, (el) => el.type === memoHost).props.labels,
+    memoHostEl.props.labels,
+    'labels must keep their identity or the host drops its streaming parse cache',
+  );
+  const settledEls = renderComponent(MarkdownMemo, { text: '# 标题\n\n$E=mc^2$ + 1', streaming: false });
+  assert.equal(
+    findElement(settledEls, (el) => el.type === memoHost).props.streaming,
+    false,
+    'a finished answer hands the host back to its full render so fences and math settle',
+  );
+  const waitingEls = renderComponent(MarkdownMemo, { text: '', streaming: true });
+  assert.ok(
+    findElement(waitingEls, (el) => el.props.className === 'am-stream-caret'),
+    'an empty streaming answer keeps the waiting caret',
+  );
 
   // 3. Fallback parser when host MarkdownText is unavailable
   const noHost = loadClientModule();
@@ -7787,4 +8154,581 @@ test('binding snapshots use the bound project and leave a native title and runni
     assert.equal(JSON.parse(save.options.body).cwd, 'D:/bound');
     assert.equal(JSON.parse(save.options.body).title, '用户标题');
   } finally { fetcher.restore(); }
+});
+
+
+function memoryWidthStorage(initial = {}) {
+  const data = new Map(Object.entries(initial));
+  return {
+    data,
+    getItem(key) { return data.has(key) ? data.get(key) : null; },
+    setItem(key, value) { data.set(key, String(value)); },
+    removeItem(key) { data.delete(key); },
+  };
+}
+
+function setTestGlobal(name, value) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+  Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  return () => {
+    if (previous) Object.defineProperty(globalThis, name, previous);
+    else delete globalThis[name];
+  };
+}
+
+function fakeWidthBody(column, endInset = 0) {
+  const styles = new Map();
+  return {
+    offsetWidth: column,
+    styles,
+    style: {
+      setProperty(name, value) { styles.set(name, String(value)); },
+      removeProperty(name) { styles.delete(name); },
+    },
+    querySelector(selector) {
+      return selector === '[data-conversation-scroll]' ? { paddingInlineEnd: `${endInset}px` } : null;
+    },
+  };
+}
+
+function fakeWidthHandle(body, mesh = null) {
+  const styles = new Map();
+  const attributes = new Map();
+  const calls = [];
+  const captured = new Set();
+  return {
+    styles,
+    attributes,
+    calls,
+    style: { setProperty(name, value) { styles.set(name, String(value)); } },
+    closest(selector) {
+      if (selector === '[data-conversation-content]') return body;
+      if (selector === '.am-mesh') return mesh;
+      return null;
+    },
+    setPointerCapture(id) { captured.add(id); calls.push(['capture', id]); },
+    releasePointerCapture(id) { captured.delete(id); calls.push(['release', id]); },
+    hasPointerCapture(id) { return captured.has(id); },
+    toggleAttribute(name, force) { attributes.set(name, Boolean(force)); },
+    getBoundingClientRect() { return { top: 10 }; },
+  };
+}
+
+test('conversation width preferences mirror native bounds, adaptive width and corrupt-value fallback', () => {
+  const moduleExports = loadClientModule();
+  const {
+    CONVERSATION_WIDTH_KEY,
+    CONVERSATION_CONTENT_MIN,
+    CONVERSATION_EDGE_BUDGET,
+    readWidthPreference,
+    resolveContentWidth,
+    writeWidthPreference,
+  } = moduleExports.__testables;
+  assert.equal(CONVERSATION_WIDTH_KEY, 'dsh.conversation.contentWidth');
+  assert.equal(CONVERSATION_CONTENT_MIN, 640);
+  assert.equal(CONVERSATION_EDGE_BUDGET, 176);
+  assert.equal(resolveContentWidth(1400, null), 880, 'wide columns cap at 880px adaptively');
+  assert.equal(resolveContentWidth(1200, null), 768, 'mid columns follow 64% of the column');
+  assert.equal(resolveContentWidth(800, null), 680, 'narrow columns keep the native 680px floor');
+  assert.equal(resolveContentWidth(1400, 900), 900);
+  assert.equal(resolveContentWidth(1400, 300), 640, 'preferences clamp up to the 640px floor');
+  assert.equal(resolveContentWidth(900, 1000), 724, 'preferences clamp down to column minus 176px');
+  assert.equal(resolveContentWidth(1400, 2000), 1224);
+
+  const storage = memoryWidthStorage({ [CONVERSATION_WIDTH_KEY]: '912' });
+  assert.equal(readWidthPreference(storage), 912);
+  for (const raw of ['0', '-10', 'abc', '', 'Infinity']) {
+    storage.setItem(CONVERSATION_WIDTH_KEY, raw);
+    assert.equal(readWidthPreference(storage), null, `invalid preference ${JSON.stringify(raw)}`);
+  }
+  storage.removeItem(CONVERSATION_WIDTH_KEY);
+  assert.equal(readWidthPreference(storage), null);
+  assert.equal(writeWidthPreference(1000.4, storage), true);
+  assert.equal(storage.getItem(CONVERSATION_WIDTH_KEY), '1000.4');
+  assert.equal(readWidthPreference(storage), 1000.4);
+
+  const warnings = [];
+  const previousWarn = console.warn;
+  console.warn = (...args) => warnings.push(args);
+  try {
+    const broken = {
+      getItem() { throw new Error('storage denied'); },
+      setItem() { throw new Error('storage denied'); },
+    };
+    assert.equal(readWidthPreference(broken), null);
+    assert.equal(writeWidthPreference(900, broken), false);
+    assert.equal(warnings.length, 2, 'storage failures stay observable');
+  } finally {
+    console.warn = previousWarn;
+  }
+});
+
+test('conversation width handles mirror native strips and hide duplicate native handles during takeover', async () => {
+  const source = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
+  const css = extractCssTemplate(source);
+  assert.match(ruleBody(css, '.am-mesh'), /position:relative/);
+  assert.match(ruleBody(css, '.am-width-handle'), /position:absolute/);
+  assert.match(ruleBody(css, '.am-width-handle'), /cursor:col-resize/);
+  assert.match(
+    ruleBody(css, '.am-width-handle[data-side="left"]'),
+    /right:calc\(50% \+ var\(--dsh-chat-content-width/,
+  );
+  assert.match(
+    ruleBody(css, '.am-width-handle[data-side="right"]'),
+    /left:calc\(50% \+ var\(--dsh-chat-content-width/,
+  );
+  const leftBody = ruleBody(css, '.am-width-handle[data-side="left"]');
+  assert.match(leftBody, /var\(--am-column-width/);
+  assert.match(leftBody, /var\(--dsh-chat-end-inset/);
+  assert.match(leftBody, /- 48px/, 'the strip clamps to the native gutters and safe zones');
+  assert.match(ruleBody(css, '.am-width-handle::after'), /--am-width-handle-pointer-y/);
+  assert.match(ruleBody(css, '.am-width-handle[data-dragging]::after'), /opacity:1/);
+  assert.match(
+    ruleBody(css, '[data-conversation-content]:has(.am-mesh:not(.am-mesh-blank):not(.am-mesh-pane)) [data-width-handle]'),
+    /display:none !important/,
+  );
+});
+
+test('takeover width handles render beside the transcript but never in the pane or empty hero', () => {
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const { store, MeshConversation } = moduleExports.__testables;
+  seedStore(store);
+  store.targetBySession.set('dsh-1', 'qoder');
+  store.boundSessionByPair.set('dsh-1:qoder', 'acp-2');
+  store.messagesByPair.set('dsh-1:qoder', [{ id: 'm1', role: 'user', text: '继续' }]);
+  const sides = (props) => renderTree(MeshConversation, { sessionId: 'dsh-1', ...props })
+    .filter((element) => element.props && element.props['data-am-width-handle'])
+    .map((element) => element.props['data-am-width-handle']);
+  assert.deepEqual(sides({}), ['left', 'right']);
+  assert.deepEqual(sides({ inPane: true }), [], 'the right dock pane keeps its own width');
+  store.messagesByPair.delete('dsh-1:qoder');
+  assert.deepEqual(sides({}), [], 'an empty takeover has no transcript column to resize');
+});
+
+test('focused member takeover renders the same width handles when it shows a transcript', () => {
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const { store, SwarmMemberFocusView } = moduleExports.__testables;
+  seedStore(store);
+  const detail = focusedSwarmDetail();
+  const worker = detail.members.find((member) => member.name === 'worker-a');
+  store.swarms = [detail];
+  store.sessions = [{
+    session: {
+      id: 'acp-1',
+      adapterId: 'qoder',
+      status: 'idle',
+      cwd: 'D:/repo',
+      updatedAt: '2026-12-11T00:00:00.000Z',
+    },
+  }];
+  store.sessionFeedBySessionId.set('acp-1', [{ id: 'f1', role: 'assistant', text: '成员回复' }]);
+  const elements = renderTree(SwarmMemberFocusView, {
+    member: worker,
+    members: detail.members,
+    swarmId: 'swarm_1',
+    permissionCeiling: 'workspace_full',
+    onBack() {},
+  });
+  const sides = elements
+    .filter((element) => element.props && element.props['data-am-width-handle'])
+    .map((element) => element.props['data-am-width-handle']);
+  assert.deepEqual(sides, ['left', 'right']);
+});
+
+test('conversation width handles drag the host width axis, clamp, persist, cancel and scroll', () => {
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const { store, MeshConversation, CONVERSATION_WIDTH_KEY } = moduleExports.__testables;
+  seedStore(store);
+  store.targetBySession.set('dsh-1', 'qoder');
+  store.boundSessionByPair.set('dsh-1:qoder', 'acp-2');
+  store.messagesByPair.set('dsh-1:qoder', [{ id: 'm1', role: 'user', text: '拖动宽度' }]);
+  const elements = renderTree(MeshConversation, { sessionId: 'dsh-1' });
+  const left = elements.find((element) => element.props?.['data-am-width-handle'] === 'left');
+  const right = elements.find((element) => element.props?.['data-am-width-handle'] === 'right');
+  assert.ok(left && right, 'both width handles must render');
+
+  const storage = memoryWidthStorage({ [CONVERSATION_WIDTH_KEY]: '900' });
+  const restoreStorage = setTestGlobal('localStorage', storage);
+  const restoreRaf = setTestGlobal('requestAnimationFrame', undefined);
+  const restoreCancelRaf = setTestGlobal('cancelAnimationFrame', undefined);
+  const restoreComputed = setTestGlobal('getComputedStyle', (element) => ({
+    paddingInlineEnd: element?.paddingInlineEnd ?? '0px',
+    lineHeight: '20px',
+  }));
+  try {
+    const down = (target, x, y = 30) => ({
+      button: 0, pointerId: 7, clientX: x, clientY: y, preventDefault() {}, currentTarget: target,
+    });
+    const move = (target, x, y = 60) => ({ pointerId: 7, clientX: x, clientY: y, currentTarget: target });
+    const up = (target, x, y = 60) => ({ pointerId: 7, clientX: x, clientY: y, currentTarget: target });
+
+    // Right handle: outward travel grows the centered column by twice the pointer delta.
+    const body = fakeWidthBody(1400);
+    const target = fakeWidthHandle(body);
+    right.props.onPointerDown(down(target, 500));
+    assert.equal(target.attributes.get('data-dragging'), true);
+    assert.ok(target.calls.some(([kind]) => kind === 'capture'));
+    right.props.onPointerMove(move(target, 560));
+    assert.equal(body.styles.get('--dsh-chat-user-width'), '1020px');
+    assert.equal(target.styles.get('--am-width-handle-pointer-y'), '50px');
+    right.props.onPointerUp(up(target, 560));
+    assert.equal(storage.getItem(CONVERSATION_WIDTH_KEY), '1020');
+    assert.equal(body.styles.get('--dsh-conversation-column-width'), '1400px');
+    assert.equal(body.styles.get('--dsh-chat-user-width'), '1020px');
+    assert.equal(target.attributes.get('data-dragging'), false);
+    assert.ok(target.calls.some(([kind]) => kind === 'release'));
+
+    // Left handle: moving left grows the column outward.
+    left.props.onPointerDown(down(target, 500));
+    left.props.onPointerMove(move(target, 450));
+    assert.equal(body.styles.get('--dsh-chat-user-width'), '1120px');
+    left.props.onPointerUp(up(target, 450));
+    assert.equal(storage.getItem(CONVERSATION_WIDTH_KEY), '1120');
+
+    // Clamp against the host column's native 176px edge budget.
+    right.props.onPointerDown(down(target, 500));
+    right.props.onPointerMove(move(target, 900));
+    assert.equal(body.styles.get('--dsh-chat-user-width'), '1224px');
+    right.props.onPointerUp(up(target, 900));
+    assert.equal(storage.getItem(CONVERSATION_WIDTH_KEY), '1224');
+
+    // Pointer cancel abandons the drag and restores the saved preference.
+    storage.setItem(CONVERSATION_WIDTH_KEY, '850');
+    left.props.onPointerDown(down(target, 500));
+    left.props.onPointerMove(move(target, 400));
+    assert.equal(body.styles.get('--dsh-chat-user-width'), '1050px');
+    left.props.onPointerCancel({ currentTarget: target });
+    assert.equal(body.styles.get('--dsh-chat-user-width'), '850px');
+    assert.equal(storage.getItem(CONVERSATION_WIDTH_KEY), '850');
+    assert.equal(target.attributes.get('data-dragging'), false);
+
+    // A press-only gesture never overwrites a wider saved preference with a window-clamped display.
+    storage.setItem(CONVERSATION_WIDTH_KEY, '1000');
+    const narrowBody = fakeWidthBody(800);
+    const narrowTarget = fakeWidthHandle(narrowBody);
+    right.props.onPointerDown(down(narrowTarget, 500));
+    right.props.onPointerUp(up(narrowTarget, 500));
+    assert.equal(storage.getItem(CONVERSATION_WIDTH_KEY), '1000');
+    assert.equal(narrowBody.styles.get('--dsh-chat-user-width'), '640px');
+
+    // A scrollport with an inline-end reserve pins the end edge, so width follows travel 1:1.
+    storage.setItem(CONVERSATION_WIDTH_KEY, '900');
+    const insetBody = fakeWidthBody(1400, 12);
+    const insetTarget = fakeWidthHandle(insetBody);
+    right.props.onPointerDown(down(insetTarget, 500));
+    right.props.onPointerMove(move(insetTarget, 560));
+    assert.equal(insetBody.styles.get('--dsh-chat-user-width'), '960px');
+    right.props.onPointerCancel({ currentTarget: insetTarget });
+    assert.equal(insetBody.styles.get('--dsh-chat-user-width'), '900px');
+
+    // Wheel over a strip scrolls the plugin transcript, not the hidden native scrollport.
+    const scrolls = [];
+    const scroller = {
+      clientHeight: 200,
+      scrollBy(options) { scrolls.push(options.top); },
+    };
+    const mesh = {
+      querySelector(selector) { return selector === '.am-mesh-body' ? scroller : null; },
+    };
+    const wheelTarget = {
+      closest(selector) { return selector === '.am-mesh' ? mesh : null; },
+    };
+    const wheel = (deltaY, deltaMode, ctrlKey = false) => ({
+      ctrlKey, deltaY, deltaMode, currentTarget: wheelTarget,
+    });
+    right.props.onWheel(wheel(48, 0));
+    right.props.onWheel(wheel(2, 1));
+    right.props.onWheel(wheel(1.5, 2));
+    right.props.onWheel(wheel(48, 0, true));
+    assert.deepEqual(scrolls, [48, 40, 300]);
+  } finally {
+    restoreStorage();
+    restoreRaf();
+    restoreCancelRaf();
+    restoreComputed();
+  }
+});
+
+test('SwarmTopology auto-fits, wraps narrow rows, and exposes compact card actions', () => {
+  const source = readFileSync(path.join(uiDir, 'client.js'), 'utf8');
+  let loaded;
+  new Function('window', source)({ __ModuleLoader__: { load: (mod) => (loaded = mod) } });
+  const hooks = { state: [], refs: [], layout: [] };
+  let stateIndex = 0;
+  let refIndex = 0;
+  let layoutIndex = 0;
+  let created = [];
+  const react = {
+    createElement: (type, props, ...children) => {
+      const element = { type, props: props || {}, children };
+      created.push(element);
+      return element;
+    },
+    Fragment: 'Fragment',
+    useState: (initial) => {
+      const index = stateIndex++;
+      if (!(index in hooks.state)) hooks.state[index] = typeof initial === 'function' ? initial() : initial;
+      return [
+        hooks.state[index],
+        (next) => {
+          hooks.state[index] = typeof next === 'function' ? next(hooks.state[index]) : next;
+        },
+      ];
+    },
+    useRef: (initial) => {
+      const index = refIndex++;
+      if (!(index in hooks.refs)) hooks.refs[index] = { current: initial === undefined ? null : initial };
+      return hooks.refs[index];
+    },
+    useLayoutEffect: (effect, deps) => {
+      const index = layoutIndex++;
+      const previous = hooks.layout[index];
+      if (!previous || !deps || deps.some((value, i) => !Object.is(value, previous.deps?.[i]))) {
+        hooks.layout[index] = { fn: effect, deps };
+        effect();
+      }
+    },
+    useEffect: () => {},
+  };
+  const mod = loaded.factory((name) => {
+    if (name === 'react') return react;
+    if (name.startsWith('@deepseek-ai/dsh-client-ui-primitives')) return null;
+    assert.fail('unexpected require(' + name + ')');
+  });
+  const { SwarmTopology, TOPO_OVERVIEW_SCALE, topologyFitScale, topologyUsesOverview, topologyWrapColumns } = mod.__testables;
+  assert.equal(TOPO_OVERVIEW_SCALE, 0.72);
+  assert.equal(topologyFitScale(0, 1140), 1, 'unmeasured viewport must fall back to 1:1');
+  assert.equal(topologyFitScale(2000, 1140), 1, 'fit must never magnify a small graph');
+  assert.ok(Math.abs(topologyFitScale(600, 1140) - 600 / 1140) < 1e-12);
+  assert.equal(topologyUsesOverview(0.72), false, 'the compact threshold starts below 0.72');
+  assert.equal(topologyUsesOverview(0.719), true);
+  assert.equal(topologyWrapColumns(0), 0, 'unmeasured containers keep the original single-row layout');
+  assert.equal(topologyWrapColumns(160), 1);
+  assert.equal(topologyWrapColumns(600), 2);
+  assert.equal(topologyWrapColumns(1005), 3);
+
+  const css = extractCssTemplate(source);
+  assert.match(ruleBody(css, '.am-topo-viewport'), /overflow:hidden/);
+  assert.doesNotMatch(ruleBody(css, '.am-topo-viewport'), /overflow-x:auto/);
+  assert.match(ruleBody(css, '.am-topo-canvas'), /transform-origin:top left/);
+  assert.match(ruleBody(css, '.am-topo-node[data-compact="true"]'), /justify-content:center/);
+  assert.match(ruleBody(css, '.am-topo-node[data-compact="true"] .am-topo-name'), /font-size:28px/);
+  assert.match(ruleBody(css, '.am-topo-selection'), /display:flex/);
+
+  const members = [
+    { name: 'coordinator', role: 'coordinator', depth: 0, adapterId: 'antigravity', state: 'waiting', sessionId: 's-coord' },
+    { name: 'analysis', role: 'worker', depth: 1, spawnedBy: 'coordinator', adapterId: 'qoder', state: 'working', sessionId: 's-a' },
+    { name: 'catalog', role: 'worker', depth: 1, spawnedBy: 'coordinator', adapterId: 'qoder', state: 'working', sessionId: 's-b' },
+    { name: 'cli', role: 'worker', depth: 1, spawnedBy: 'coordinator', adapterId: 'dsh', state: 'working', sessionId: 's-c' },
+    { name: 'http', role: 'worker', depth: 1, spawnedBy: 'coordinator', adapterId: 'dsh', state: 'waiting', sessionId: 's-d' },
+  ];
+  const selected = [];
+  const paused = [];
+  const added = [];
+  const props = {
+    id: 'auto-fit',
+    members,
+    edges: [],
+    onSelectMember: (name) => selected.push(name),
+    onPause: (name) => paused.push(name),
+    onAddChild: (name) => added.push(name),
+  };
+  const renderAt = (viewportWidth, overrides = {}) => {
+    const renderProps = { ...props, ...overrides };
+    let tree;
+    for (let pass = 0; pass < 2; pass += 1) {
+      stateIndex = 0;
+      refIndex = 0;
+      layoutIndex = 0;
+      created = [];
+      hooks.refs[0] = { current: { clientWidth: viewportWidth } };
+      hooks.layout.length = 0;
+      tree = SwarmTopology(renderProps);
+    }
+    const rendered = [];
+    const visit = (node) => {
+      if (Array.isArray(node)) {
+        for (const child of node) visit(child);
+        return;
+      }
+      if (!node || typeof node !== 'object') return;
+      rendered.push(node);
+      for (const child of node.children || []) visit(child);
+    };
+    visit(tree);
+    return rendered;
+  };
+  const byClass = (elements, name) => elements.filter((el) => el.props.className === name);
+  const transformScale = (style) => {
+    const match = /^scale\(([^)]+)\)$/.exec(style.transform || '');
+    assert.ok(match, 'canvas must scale through a CSS transform');
+    return Number(match[1]);
+  };
+
+  const unmeasured = renderAt(0);
+  assert.equal(byClass(unmeasured, 'am-topo-viewport')[0].props['data-overview'], 'false');
+  assert.ok(byClass(unmeasured, 'am-topo-card-summary').length > 0);
+
+  const nodeByTitle = (elements, name) =>
+    byClass(elements, 'am-topo-node').find((el) =>
+      String(el.props.title || '').startsWith(`@${name} `),
+    );
+  const descendants = (root) => {
+    const out = [];
+    const visit = (node) => {
+      if (Array.isArray(node)) {
+        for (const child of node) visit(child);
+        return;
+      }
+      if (!node || typeof node !== 'object') return;
+      out.push(node);
+      for (const child of node.children || []) visit(child);
+    };
+    visit(root.children || []);
+    return out;
+  };
+
+  const wrapped = renderAt(600);
+  const wrappedViewport = byClass(wrapped, 'am-topo-viewport')[0];
+  const wrappedFrame = byClass(wrapped, 'am-topo-frame')[0];
+  const wrappedCanvas = byClass(wrapped, 'am-topo-canvas')[0];
+  assert.equal(wrappedViewport.props['data-overview'], 'false');
+  assert.ok(
+    Math.abs(transformScale(wrappedCanvas.props.style) - 1) < 1e-12,
+    'narrow rows reflow at full readable size instead of shrinking into unreadable text',
+  );
+  assert.ok(Math.abs(Number.parseFloat(wrappedFrame.props.style.width) - 572) < 1e-6);
+  assert.ok(Math.abs(Number.parseFloat(wrappedFrame.props.style.height) - 474) < 1e-6);
+  const wrappedNodes = byClass(wrapped, 'am-topo-node');
+  assert.equal(wrappedNodes.length, 5);
+  assert.ok(wrappedNodes.every((el) => el.props['data-compact'] === 'false'));
+  assert.equal(byClass(wrapped, 'am-topo-card-summary').length, 5);
+  assert.ok(byClass(wrapped, 'am-topo-actions').length > 0);
+  const wrappedCoordinator = nodeByTitle(wrapped, 'coordinator');
+  const wrappedAnalysis = nodeByTitle(wrapped, 'analysis');
+  const wrappedCatalog = nodeByTitle(wrapped, 'catalog');
+  const wrappedCli = nodeByTitle(wrapped, 'cli');
+  const wrappedHttp = nodeByTitle(wrapped, 'http');
+  assert.ok(wrappedCoordinator && wrappedAnalysis && wrappedCatalog && wrappedCli && wrappedHttp);
+  assert.equal(wrappedCoordinator.props.style.left, '154px');
+  assert.equal(wrappedCoordinator.props.style.top, '12px');
+  assert.equal(wrappedAnalysis.props.style.left, '12px');
+  assert.equal(wrappedAnalysis.props.style.top, '174px');
+  assert.equal(wrappedCatalog.props.style.left, '296px');
+  assert.equal(wrappedCatalog.props.style.top, '174px');
+  assert.equal(wrappedCli.props.style.top, '336px');
+  assert.equal(wrappedHttp.props.style.top, '336px');
+  assert.notEqual(
+    wrappedAnalysis.props.style.top,
+    wrappedCli.props.style.top,
+    'four workers wrap into two visual rows at 600px',
+  );
+  assert.equal(
+    byClass(wrapped, 'am-topo-selection').length,
+    0,
+    'full-size wrapped cards already expose their own action buttons',
+  );
+
+  const stacked = renderAt(400);
+  assert.ok(
+    Math.abs(transformScale(byClass(stacked, 'am-topo-canvas')[0].props.style) - 1) < 1e-12,
+  );
+  assert.equal(Number.parseFloat(byClass(stacked, 'am-topo-frame')[0].props.style.width), 288);
+  assert.equal(nodeByTitle(stacked, 'coordinator').props.style.top, '12px');
+  assert.equal(nodeByTitle(stacked, 'analysis').props.style.top, '174px');
+  assert.equal(nodeByTitle(stacked, 'catalog').props.style.top, '336px');
+  assert.equal(nodeByTitle(stacked, 'http').props.style.top, '660px');
+  assert.equal(nodeByTitle(stacked, 'catalog').props.style.left, '12px');
+
+  const compact = renderAt(180);
+  const compactViewport = byClass(compact, 'am-topo-viewport')[0];
+  const compactFrame = byClass(compact, 'am-topo-frame')[0];
+  const compactCanvas = byClass(compact, 'am-topo-canvas')[0];
+  const compactScale = transformScale(compactCanvas.props.style);
+  assert.equal(compactViewport.props['data-overview'], 'true');
+  assert.ok(Math.abs(compactScale - 180 / 288) < 1e-12);
+  assert.ok(Math.abs(Number.parseFloat(compactFrame.props.style.width) - 180) < 1e-6);
+  assert.ok(Math.abs(Number.parseFloat(compactFrame.props.style.height) - 798 * compactScale) < 1e-6);
+  const compactNodes = byClass(compact, 'am-topo-node');
+  assert.equal(compactNodes.length, 5);
+  assert.ok(compactNodes.every((el) => el.props['data-compact'] === 'true'));
+  assert.equal(byClass(compact, 'am-topo-avatar-bg').length, 5);
+  assert.equal(byClass(compact, 'am-topo-name').length, 5);
+  assert.equal(byClass(compact, 'am-topo-status-dot').length, 5);
+  assert.equal(byClass(compact, 'am-topo-meta').length, 0);
+  assert.equal(byClass(compact, 'am-topo-card-summary').length, 0);
+  assert.equal(byClass(compact, 'am-topo-card-scope').length, 0);
+  assert.equal(byClass(compact, 'am-topo-actions').length, 0);
+  assert.equal(
+    compact.filter((el) => el.type === 'button').length,
+    0,
+    'compact cards themselves expose no shrunken action buttons',
+  );
+  assert.equal(
+    byClass(compact, 'am-topo-selection').length,
+    0,
+    'the action bar appears only after a compact card is selected',
+  );
+  const analysisNode = nodeByTitle(compact, 'analysis');
+  assert.ok(analysisNode, 'compact node remains a selectable card');
+  analysisNode.props.onClick();
+  assert.deepEqual(selected, ['analysis'], 'clicking a compact node keeps the existing selection path');
+
+  const compactSelected = renderAt(180, { selectedName: 'analysis' });
+  const selection = byClass(compactSelected, 'am-topo-selection')[0];
+  assert.ok(selection, 'selecting a compact node exposes the normal-size action bar');
+  assert.equal(selection.props['data-role'], 'topology-selection-actions');
+  const selectionParts = descendants(selection);
+  assert.ok(
+    selectionParts.some(
+      (el) => el.props.className === 'am-topo-selection-name' && textOf(el) === '@analysis',
+    ),
+  );
+  const selectionButtons = selectionParts.filter((el) => el.type === 'button');
+  assert.deepEqual(
+    selectionButtons.map((el) => el.props['data-role']),
+    ['pause', 'add-child'],
+    'the action bar mirrors the existing pause and add-child actions',
+  );
+  selectionButtons[0].props.onClick({ stopPropagation() {} });
+  selectionButtons[1].props.onClick({ stopPropagation() {} });
+  assert.deepEqual(paused, ['analysis']);
+  assert.deepEqual(added, ['analysis']);
+
+  const wide = renderAt(1005);
+  const wideViewport = byClass(wide, 'am-topo-viewport')[0];
+  const wideCanvas = byClass(wide, 'am-topo-canvas')[0];
+  const wideFrame = byClass(wide, 'am-topo-frame')[0];
+  const wideScale = transformScale(wideCanvas.props.style);
+  assert.equal(wideViewport.props['data-overview'], 'false');
+  assert.ok(Math.abs(wideScale - 1005 / 1140) < 1e-12);
+  assert.ok(Math.abs(Number.parseFloat(wideFrame.props.style.width) - 1005) < 1e-6);
+  const wideNodes = byClass(wide, 'am-topo-node');
+  assert.equal(wideNodes.length, 5);
+  assert.ok(wideNodes.every((el) => el.props['data-compact'] === 'false'));
+  assert.equal(byClass(wide, 'am-topo-card-summary').length, 5);
+  assert.ok(byClass(wide, 'am-topo-actions').length > 0);
+  assert.ok(byClass(wide, 'am-topo-meta').length > 0);
+
+  const peerWrapped = renderAt(400, {
+    edges: [
+      {
+        pairKey: 'analysis|catalog',
+        from: 'analysis',
+        to: 'catalog',
+        directed: true,
+        hops: 1,
+        latest: false,
+        paused: false,
+      },
+    ],
+  });
+  assert.equal(
+    byClass(peerWrapped, 'am-topo-edge peer').length,
+    1,
+    'same-depth peers stay dashed even when wrapping puts them on different visual rows',
+  );
 });

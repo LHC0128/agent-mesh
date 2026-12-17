@@ -4,6 +4,7 @@ import { useMeshStore } from '../store.js';
 import { displayAdapterName } from '../marks.js';
 import { StatusPill } from './common.js';
 import { tr } from '../i18n/index.js';
+import { tagLabel } from '../host-ui.js';
 
 type Trace = StartupSnapshot['running'][number];
 const stageNames: Record<Trace['stage'], string> = {
@@ -13,6 +14,7 @@ const stageNames: Record<Trace['stage'], string> = {
   get initialize() { return tr('settings.phaseInitialize'); },
   get 'session/new'() { return tr('settings.phaseSessionNew'); },
   get 'session/load'() { return tr('settings.phaseSessionLoad'); },
+  get 'session/resume'() { return tr('settings.phaseSessionResume'); },
 };
 const sources = {
   get interactive() { return tr('settings.purposeInteractive'); },
@@ -32,7 +34,7 @@ function row(job: Trace, label: string, tone: string, tick: number, hint?: strin
     h('div', { className: 'am-row-text' },
       h('div', { className: 'am-row-title', style: { flexWrap: 'wrap', overflowWrap: 'anywhere' } },
         displayAdapterName(job.adapter),
-        h('span', { className: 'am-tag' }, sources[job.priority]),
+        tagLabel(sources[job.priority]),
         job.memberName ? `@${job.memberName}` : null,
         h(StatusPill, { tone, label }),
         h('span', { style: { fontVariantNumeric: 'tabular-nums' } }, elapsed(job.elapsedMs + tick)),

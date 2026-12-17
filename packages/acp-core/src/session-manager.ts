@@ -83,6 +83,12 @@ export interface AcpSessionSpawnOptions {
   onPermissionRequest?: AcpPermissionDecisionHandler;
   mcpServers?: McpServer[];
   resumeSessionId?: string;
+  /**
+   * How `resumeSessionId` is reopened. `load` (default) always uses `session/load`;
+   * `resume-or-load` prefers `session/resume` (context only, no history replay) and falls back to
+   * `session/load` when the agent does not advertise resume.
+   */
+  resumeStrategy?: 'load' | 'resume-or-load';
   metadata?: Record<string, unknown>;
   requestTimeoutMs?: number;
   /**
@@ -356,10 +362,16 @@ export class AcpSessionManager {
         options.onStartupStage?.('initialize');
         init = await conn.initialize();
         checkStartup();
-        options.onStartupStage?.(options.resumeSessionId ? 'session/load' : 'session/new');
-        session = options.resumeSessionId
-          ? await conn.loadSession(options.resumeSessionId, options.cwd, mcpServers)
-          : await conn.newSession(options.cwd, mcpServers);
+        if (options.resumeSessionId) {
+          const viaResume = options.resumeStrategy === 'resume-or-load' && conn.supportsResume;
+          options.onStartupStage?.(viaResume ? 'session/resume' : 'session/load');
+          session = viaResume
+            ? await conn.resumeSession(options.resumeSessionId, options.cwd, mcpServers)
+            : await conn.loadSession(options.resumeSessionId, options.cwd, mcpServers);
+        } else {
+          options.onStartupStage?.('session/new');
+          session = await conn.newSession(options.cwd, mcpServers);
+        }
         checkStartup();
         this.starting.delete(conn);
       }

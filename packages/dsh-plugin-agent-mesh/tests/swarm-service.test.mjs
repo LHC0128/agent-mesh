@@ -232,6 +232,46 @@ test('swarm coordinator answers and follow-ups survive a disconnected chat and a
   }
 });
 
+test('cold resume keeps one chat across coordinator attempts and never takes another binding', async (t) => {
+  const harness = await createHarness({ persistBindings: true });
+  t.after(() => harness.dispose());
+  const { service, swarm, events } = harness;
+  const goal = '继续原任务';
+  await service.upsertBinding('chat', {
+    adapterId: 'coord', messages: [{ id: 'u1', role: 'user', text: goal }],
+  });
+  const started = await swarm.start({
+    coordinatorAdapterId: 'coord', cwd: harness.repo, conversationId: 'chat',
+    allowedAdapters: ['coord'], goal,
+  });
+  const id = started.swarm.id;
+  await swarm.idle(id);
+  assert.equal(started.conversationId, 'chat');
+  await swarm.hibernate(id);
+  assert.equal(service.getBinding('chat').acpSessionId, undefined);
+  const mounted = await swarm.resumeRecoveredSwarm(id);
+  assert.equal(mounted.swarm.conversationId, 'chat');
+  assert.equal(mounted.conversationId, 'chat');
+  assert.equal(mounted.coordinatorSessionId, '');
+  assert.deepEqual(events.filter((e) => e.type === 'swarm_started').map((e) => e.conversationId), ['chat', 'chat']);
+  await swarm.send(id, { body: '继续吧', fromConversation: true });
+  await swarm.idle(id);
+  const current = swarm.detail(id).coordinatorSessionId;
+  assert.ok(current && current !== started.coordinatorSessionId);
+  const chat = service.getBinding('chat');
+  assert.equal(chat.acpSessionId, current);
+  assert.deepEqual(chat.messages.map((m) => m.role), ['user', 'assistant', 'user', 'assistant']);
+  assert.equal(chat.messages[2].text, '继续吧');
+  assert.equal(swarm.list().length, 1);
+
+  await swarm.hibernate(id);
+  await swarm.resumeRecoveredSwarm(id);
+  const other = await service.upsertBinding('chat', { adapterId: 'coord', acpSessionId: 'other' });
+  await swarm.send(id, { body: '不能串台', fromConversation: true });
+  await swarm.idle(id);
+  assert.deepEqual(service.getBinding('chat'), other);
+});
+
 test('swarm start attaches the swarm MCP and dispatches a coordinator turn with the board delta', async () => {
   const harness = await createHarness();
   try {
@@ -1270,6 +1310,115 @@ test('fork-join barrier releases coordinator when the last pending worker is ret
     assert.equal(harness.swarm.detail(started.swarm.id).joinGroups.length, 0);
   } finally {
     await harness.dispose();
+  }
+});
+
+test('silent fork-join workers wake a caught-up coordinator with completion notices and no board posts', async () => {
+  const harness = await createHarness();
+  const priorEcho = process.env.FAKE_SWARM_ECHO;
+  process.env.FAKE_SWARM_ECHO = '0';
+  const coordinatorPrompts = async (sessionId) =>
+    (await harness.logs()).filter(
+      (record) => record.type === 'prompt' && record.sessionId === sessionId,
+    );
+  try {
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'auto_allow',
+    });
+    const started = await harness.swarm.start({
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'wait for silent workers',
+      allowedAdapters: ['coord', 'worker'],
+    });
+    const id = started.swarm.id;
+    const promptsFor = () => coordinatorPrompts(coordinator.session.acpSessionId);
+    await harness.swarm.idle(id);
+
+    const spawns = [
+      { name: 'w1', sleepMs: 2500, marker: 'w1-silent-summary' },
+      { name: 'w2', sleepMs: 3300, marker: 'w2-silent-summary' },
+    ].map(({ name, sleepMs, marker }) => ({
+      idempotency_key: `silent-${name}`,
+      name,
+      brief: `SLEEP_MS@${name}:${sleepMs}\nSUMMARY@${name}:${marker}`,
+      adapter_id: 'worker',
+      permission: 'workspace_full',
+      workspace_mode: 'inherit',
+      join_group: 'silent-fanout',
+    }));
+    await harness.swarm.send(id, {
+      body: spawns
+        .map((args) => `SWARM_CALL@coordinator:swarm_spawn:${JSON.stringify(args)}`)
+        .join('\n'),
+      mentions: ['coordinator'],
+    });
+
+    // Both workers are inside their sleeps with no result post queued, and the coordinator's
+    // spawn turn has yielded. This alone is not the regression condition (its cursor still
+    // predates the spawn briefs).
+    await waitFor(async () => {
+      const detail = harness.swarm.detail(id);
+      const state = (name) => detail.members.find((member) => member.name === name)?.state;
+      return (await promptsFor()).length >= 2 &&
+        state('coordinator') === 'waiting' && state('w1') === 'working' && state('w2') === 'working';
+    }, { label: 'silent workers running after the coordinator spawn turn' });
+
+    // A normal status message runs one coordinator turn while both workers still sleep. That
+    // turn consumes the board head, so from here on silent completions advance no board seq.
+    await harness.swarm.send(id, { body: 'plain status check', mentions: ['coordinator'] });
+    await waitFor(async () => {
+      const detail = harness.swarm.detail(id);
+      const coord = detail.members.find((member) => member.name === 'coordinator');
+      const prompts = await promptsFor();
+      return prompts.length >= 3 && coord?.state === 'waiting' &&
+        coord.deliveredSeq === detail.swarm.boardHeadSeq &&
+        coord.pendingWakeSeq === coord.deliveredSeq;
+    }, { label: 'coordinator caught up to the board head while workers sleep' });
+    const before = harness.swarm.detail(id);
+    const caughtUpPrompts = await promptsFor();
+    assert.equal(caughtUpPrompts.length, 3);
+    assert.doesNotMatch(
+      caughtUpPrompts[2].text,
+      /<swarm_join_completions>/,
+      'the status turn must precede the completion wake',
+    );
+    assert.equal(
+      before.members.find((member) => member.name === 'w1').pendingJoinCompletions,
+      undefined,
+    );
+
+    await harness.swarm.idle(id);
+
+    const prompts = await promptsFor();
+    assert.equal(
+      prompts.length,
+      4,
+      'the last silent worker must still trigger exactly one completion wake after the cursor was caught up',
+    );
+    const completionPrompt = prompts[3].text;
+    assert.match(completionPrompt, /<swarm_join_completions>/);
+    assert.match(
+      completionPrompt,
+      /- w1: ended its turn without posting a result; last recorded summary\/error: "w1-silent-summary"/,
+    );
+    assert.match(
+      completionPrompt,
+      /- w2: ended its turn without posting a result; last recorded summary\/error: "w2-silent-summary"/,
+    );
+    const after = harness.swarm.detail(id);
+    assert.equal(after.joinGroups.length, 0);
+    assert.equal(after.swarm.boardHeadSeq, before.swarm.boardHeadSeq, 'notices add no synthetic board posts');
+    assert.equal(after.board.length, before.board.length);
+    for (const member of after.members.filter((entry) => entry.role === 'worker')) {
+      assert.equal(member.state, 'waiting', `${member.name} finished its turn without a post`);
+      assert.equal(member.lastError, null);
+    }
+  } finally {
+    await harness.dispose();
+    if (priorEcho === undefined) delete process.env.FAKE_SWARM_ECHO;
+    else process.env.FAKE_SWARM_ECHO = priorEcho;
   }
 });
 

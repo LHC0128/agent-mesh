@@ -31,6 +31,14 @@ async function diagnoseLink() {
 }
 
 export const sseSlice = {
+  /** Drop the current link (live, retrying or closed) and open a fresh one now. */
+  reconnectSse() {
+    this.es?.close();
+    this.es = null;
+    this.connectSse();
+    this.notify();
+  },
+
   connectSse() {
     if (typeof EventSource === 'undefined' || this.es) return;
     const es = new EventSource('/agent-mesh/api/events?lite=1');

@@ -1,7 +1,6 @@
 import {
   SWARM_COORDINATOR_NAME,
   SWARM_DEFAULT_MAX_REVIEW_ROUNDS_PER_PAIR,
-  SWARM_DEFAULT_PAIR_HARD_CAP,
   SWARM_NON_WAKING_KINDS,
   SWARM_PEER_WAKE_DEBOUNCE_MS,
   SWARM_RATE_LIMIT_MAX_WAKES,
@@ -19,6 +18,8 @@ import {
   type SwarmRecord,
   type SwarmSkippedWake,
 } from './contracts.js';
+import { appendJoinCompletions, joinGroupNotices } from './join-completions.js';
+import { effectivePairHardCap, rollHopWindow } from './loop-edges.js';
 
 export interface SwarmRouteInput {
   swarm: SwarmRecord;
@@ -55,6 +56,7 @@ function getOrCreateEdge(
       pairKey,
       textOnlyStreak: 0,
       totalHops: 0,
+      hopWindowStartedAt: nowIso,
       reviewRounds: 0,
       paused: false,
       pauseReason: null,
@@ -69,7 +71,8 @@ function getOrCreateEdge(
 function resolveLoopPolicy(swarm: SwarmRecord): {
   textOnlySoftWarnHops: number;
   textOnlyHardPauseHops: number;
-  pairHardCap: number;
+  /** `null` when the operator turned the pair cap off. */
+  pairHardCap: number | null;
   maxReviewRoundsPerPair: number;
 } {
   const policy = swarm.loopPolicy;
@@ -78,7 +81,7 @@ function resolveLoopPolicy(swarm: SwarmRecord): {
   return {
     textOnlySoftWarnHops: posInt(policy?.textOnlySoftWarnHops, SWARM_TEXT_ONLY_SOFT_WARN_HOPS),
     textOnlyHardPauseHops: posInt(policy?.textOnlyHardPauseHops, SWARM_TEXT_ONLY_HARD_PAUSE_HOPS),
-    pairHardCap: posInt(policy?.pairHardCap, SWARM_DEFAULT_PAIR_HARD_CAP),
+    pairHardCap: effectivePairHardCap(policy),
     maxReviewRoundsPerPair: posInt(
       policy?.maxReviewRoundsPerPair,
       SWARM_DEFAULT_MAX_REVIEW_ROUNDS_PER_PAIR,
@@ -187,6 +190,7 @@ export function routePost(input: SwarmRouteInput): SwarmRouteResult {
         continue;
       }
 
+      rollHopWindow(edge, now);
       edge.totalHops += 1;
       if (message.kind === 'review_request') {
         edge.reviewRounds = (edge.reviewRounds ?? 0) + 1;
@@ -206,7 +210,7 @@ export function routePost(input: SwarmRouteInput): SwarmRouteResult {
         skipped.push({ memberName: target.name, reason: 'review_round_cap' });
         continue;
       }
-      if (edge.totalHops > limits.pairHardCap) {
+      if (limits.pairHardCap !== null && edge.totalHops > limits.pairHardCap) {
         edge.paused = true;
         edge.pauseReason = 'PAIR_HARD_CAP';
         breakers.push({ pairKey, reason: 'PAIR_HARD_CAP', escalatedTo: SWARM_COORDINATOR_NAME });
@@ -260,7 +264,15 @@ export function routePost(input: SwarmRouteInput): SwarmRouteResult {
         }
         if (released.size > 0) {
           for (let i = joinGroups.length - 1; i >= 0; i -= 1) {
-            if (released.has(joinGroups[i])) joinGroups.splice(i, 1);
+            const group = joinGroups[i];
+            if (!released.has(group)) continue;
+            // A mixed batch may hold silent completions recorded before the last worker posted.
+            // Hand them to the owner before deleting the group so they are not lost with it.
+            appendJoinCompletions(
+              target,
+              joinGroupNotices(group, (name) => findMember(members, name)),
+            );
+            joinGroups.splice(i, 1);
           }
           releasedJoin = true;
         } else {
