@@ -1181,7 +1181,7 @@ test('still unblocks host wait_agent on a later turn after a previous native sub
   }
 });
 
-test('fork-join join_group holds staggered parallel workers and wakes coordinator exactly once with all results', async () => {
+test('wake="all" batches every dispatch in one coordinator turn and wakes once with all results', async () => {
   const harness = await createHarness();
   try {
     const coordinator = await harness.service.spawnSession({
@@ -1207,7 +1207,7 @@ test('fork-join join_group holds staggered parallel workers and wakes coordinato
       adapter_id: 'worker',
       permission: 'workspace_full',
       workspace_mode: 'inherit',
-      join_group: 'fanout-1',
+      wake: 'all',
     }));
 
     const fanoutBody = spawns
@@ -1236,13 +1236,112 @@ test('fork-join join_group holds staggered parallel workers and wakes coordinato
     assert.ok(joinedPrompt.includes('gamma=30'), 'joined delta includes w3');
 
     const detail = harness.swarm.detail(started.swarm.id);
-    assert.equal(detail.joinGroups.length, 0, 'completed join group is cleaned up');
+    assert.equal(detail.joinGroups.length, 0, 'completed wake batch is cleaned up');
   } finally {
     await harness.dispose();
   }
 });
 
-test('fork-join barrier releases coordinator when the last pending worker is retired mid-flight', async () => {
+test('wake defaults to each, and wake="all" batches only dispatches from the same coordinator turn', async () => {
+  const harness = await createHarness();
+  try {
+    const coordinator = await harness.service.spawnSession({
+      adapterId: 'coord',
+      cwd: harness.repo,
+      permissionPolicy: 'auto_allow',
+    });
+    const started = await harness.swarm.start({
+      coordinatorSessionId: coordinator.session.id,
+      goal: 'init\nNATIVE_TOOL@coordinator',
+      allowedAdapters: ['coord', 'worker'],
+    });
+    const id = started.swarm.id;
+    await harness.swarm.idle(id);
+    const coordPrompts = async () => (await harness.logs()).filter(
+      (record) => record.type === 'prompt' && record.sessionId === coordinator.session.acpSessionId,
+    );
+
+    const individual = [
+      { name: 'e1', sleepMs: 60, result: 'each-one' },
+      { name: 'e2', sleepMs: 1400, result: 'each-two' },
+    ].map(({ name, sleepMs, result }) => ({
+      idempotency_key: `each-${name}`,
+      name,
+      brief: `SLEEP_MS@${name}:${sleepMs}\nSWARM_CALL@${name}:swarm_post:{"idempotency_key":"res-${name}","kind":"result","body":"${result}","mentions":["coordinator"]}`,
+      adapter_id: 'worker',
+      permission: 'workspace_full',
+      workspace_mode: 'inherit',
+    }));
+    await harness.swarm.send(id, {
+      body: individual
+        .map((args) => `SWARM_CALL@coordinator:swarm_spawn:${JSON.stringify(args)}`)
+        .join('\n'),
+      mentions: ['coordinator'],
+    });
+    await waitFor(async () => (await coordPrompts()).length >= 3, {
+      label: 'first default-each worker wake',
+    });
+    const afterFirst = await coordPrompts();
+    assert.ok(afterFirst[2].text.includes('each-one'));
+    assert.equal(afterFirst[2].text.includes('each-two'), false, 'the slower worker has not reported yet');
+    assert.equal(harness.swarm.detail(id).joinGroups.length, 0, 'default each creates no wake batch');
+    await harness.swarm.idle(id);
+    const afterEach = await coordPrompts();
+    assert.equal(afterEach.length, 4, 'two staggered default-each workers wake the coordinator separately');
+    assert.ok(afterEach[3].text.includes('each-two'));
+
+    const slow = {
+      idempotency_key: 'round-a-w1',
+      name: 'a1',
+      brief:
+        'SLEEP_MS@a1:3500\nSWARM_CALL@a1:swarm_post:{"idempotency_key":"res-a1","kind":"result","body":"slow-a1","mentions":["coordinator"]}',
+      adapter_id: 'worker',
+      permission: 'workspace_full',
+      workspace_mode: 'inherit',
+      wake: 'all',
+    };
+    await harness.swarm.send(id, {
+      body: `SWARM_CALL@coordinator:swarm_spawn:${JSON.stringify(slow)}`,
+      mentions: ['coordinator'],
+    });
+    await waitFor(() => {
+      const detail = harness.swarm.detail(id);
+      return detail.members.find((member) => member.name === 'a1')?.state === 'working' &&
+        detail.members.find((member) => member.name === 'coordinator')?.state === 'waiting';
+    }, { label: 'a1 running while coordinator waits in its wake="all" batch' });
+
+    const fast = {
+      idempotency_key: 'round-b-w2',
+      name: 'b1',
+      brief:
+        'SLEEP_MS@b1:80\nSWARM_CALL@b1:swarm_post:{"idempotency_key":"res-b1","kind":"result","body":"fast-b1","mentions":["coordinator"]}',
+      adapter_id: 'worker',
+      permission: 'workspace_full',
+      workspace_mode: 'inherit',
+      wake: 'all',
+    };
+    await harness.swarm.send(id, {
+      body: `SWARM_CALL@coordinator:swarm_spawn:${JSON.stringify(fast)}`,
+      mentions: ['coordinator'],
+    });
+    await waitFor(async () => (await coordPrompts()).some((prompt) => prompt.text.includes('fast-b1')), {
+      label: 'b1 batch wake while a1 is still pending',
+    });
+    const fastPrompt = (await coordPrompts()).find((prompt) => prompt.text.includes('fast-b1'));
+    assert.ok(fastPrompt);
+    assert.equal(fastPrompt.text.includes('slow-a1'), false, 'a1 from the earlier turn is not in b1 batch');
+
+    await harness.swarm.idle(id);
+    const finalPrompts = await coordPrompts();
+    assert.equal(finalPrompts.length, 8, 'goal + each turn + a1 spawn + b1 turn + b1 wake + a1 wake');
+    assert.ok(finalPrompts[7].text.includes('slow-a1'), 'a1 later wakes in its own batch');
+    assert.equal(harness.swarm.detail(id).joinGroups.length, 0, 'all wake batches are cleaned up');
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('a wake="all" batch releases coordinator when the last pending worker is retired mid-flight', async () => {
   const harness = await createHarness();
   try {
     const coordinator = await harness.service.spawnSession({
@@ -1265,7 +1364,7 @@ test('fork-join barrier releases coordinator when the last pending worker is ret
       adapter_id: 'worker',
       permission: 'workspace_full',
       workspace_mode: 'inherit',
-      join_group: 'retire-group',
+      wake: 'all',
     };
     const w2Args = {
       idempotency_key: 'fj-retire-w2',
@@ -1274,7 +1373,7 @@ test('fork-join barrier releases coordinator when the last pending worker is ret
       adapter_id: 'worker',
       permission: 'workspace_full',
       workspace_mode: 'inherit',
-      join_group: 'retire-group',
+      wake: 'all',
     };
 
     await harness.swarm.send(started.swarm.id, {
@@ -1286,7 +1385,7 @@ test('fork-join barrier releases coordinator when the last pending worker is ret
     await waitFor(
       () => {
         const d = harness.swarm.detail(started.swarm.id);
-        const group = d.joinGroups.find((g) => g.id === 'retire-group');
+        const group = d.joinGroups.find((g) => g.pendingMembers.includes('w2'));
         return Boolean(
           group &&
             group.completedMembers.includes('w1') &&
@@ -1313,7 +1412,7 @@ test('fork-join barrier releases coordinator when the last pending worker is ret
   }
 });
 
-test('silent fork-join workers wake a caught-up coordinator with completion notices and no board posts', async () => {
+test('silent wake="all" workers wake a caught-up coordinator with completion notices and no board posts', async () => {
   const harness = await createHarness();
   const priorEcho = process.env.FAKE_SWARM_ECHO;
   process.env.FAKE_SWARM_ECHO = '0';
@@ -1346,7 +1445,7 @@ test('silent fork-join workers wake a caught-up coordinator with completion noti
       adapter_id: 'worker',
       permission: 'workspace_full',
       workspace_mode: 'inherit',
-      join_group: 'silent-fanout',
+      wake: 'all',
     }));
     await harness.swarm.send(id, {
       body: spawns
@@ -1511,7 +1610,7 @@ test('same-adapter multi-slot dispatch (e.g. DSH -> DSH) preserves distinct mode
   }
 });
 
-test('one @Agent capsule fans out homogeneous workers: warm adoption, parallel cold starts, inherited params, one join wake', async () => {
+test('one @Agent capsule fans out homogeneous workers: warm adoption, parallel cold starts, inherited params, one batch wake', async () => {
   const harness = await createHarness({ sessionNewDelayMs: 500 });
   let panel;
   try {
@@ -1547,7 +1646,7 @@ test('one @Agent capsule fans out homogeneous workers: warm adoption, parallel c
     assert.ok(startPrompt, 'expected the coordinator start prompt');
     assert.match(startPrompt.text, /<user_assigned_agents>/);
     assert.match(startPrompt.text, /NOT a headcount cap/);
-    assert.match(startPrompt.text, /shared join_group id/);
+    assert.match(startPrompt.text, /wake="all" on every spawn in the same turn/);
     assert.match(
       startPrompt.text,
       /inherits the capsule's model, reasoning_effort, permission and workspace_mode/,
@@ -1581,7 +1680,7 @@ test('one @Agent capsule fans out homogeneous workers: warm adoption, parallel c
       'the coordinator gets the goal tool',
     );
 
-    // The coordinator repeats swarm_spawn for the same adapter and one shared join group.
+    // The coordinator repeats swarm_spawn for the same adapter and marks every spawn wake="all".
     const spawns = [1, 2, 3].map((index) => {
       const name = `capsule-${index}`;
       return {
@@ -1593,7 +1692,7 @@ test('one @Agent capsule fans out homogeneous workers: warm adoption, parallel c
         ].join('\n'),
         adapter_id: 'worker',
         permission: 'workspace_full',
-        join_group: 'capsule-fanout',
+        wake: 'all',
       };
     });
     const spawned = await Promise.all(spawns.map((args) => mcpTool(entry, 'swarm_spawn', args)));
@@ -1672,7 +1771,7 @@ test('one @Agent capsule fans out homogeneous workers: warm adoption, parallel c
     assert.ok(joinedText.includes('capsule-1-done'));
     assert.ok(joinedText.includes('capsule-2-done'));
     assert.ok(joinedText.includes('capsule-3-done'));
-    assert.equal(detail.joinGroups.length, 0, 'the completed join group is cleaned up');
+    assert.equal(detail.joinGroups.length, 0, 'the completed wake batch is cleaned up');
 
     // Plugin HTTP + SSE expose the finished fan-out without another model turn.
     const httpDetail = await fetch(`${panel.baseUrl}/agent-mesh/api/swarms/${started.swarm.id}`);

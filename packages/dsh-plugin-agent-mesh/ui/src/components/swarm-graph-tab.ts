@@ -5,7 +5,7 @@
  */
 import { h, React } from '../runtime.js';
 import { displayAdapterName } from '../marks.js';
-import { shorten, StatusPill } from './common.js';
+import { StatusPill } from './common.js';
 import { localizeOption, renderSelectOptions } from '../config.js';
 import { EFFORT_LABELS } from '../theme.js';
 import { autonomyLabel } from '../swarm-shared.js';
@@ -362,7 +362,7 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
               'data-tone': 'warn',
               title: tr('swarm.joinWaitingTitle', { members: (group.pendingMembers || []).join(', ') || tr('swarm.joinWaitingNone') }),
             },
-            tr('swarm.joinChip', { id: shorten(group.id, 16), remaining: (group.pendingMembers || []).length }),
+            tr('swarm.joinChip', { remaining: (group.pendingMembers || []).length }),
           ),
         ),
         pausedEdges > 0

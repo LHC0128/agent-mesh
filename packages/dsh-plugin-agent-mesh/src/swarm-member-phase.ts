@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { SwarmError } from '@agent-mesh/swarm';
 
 import type { SwarmToolView } from './swarm-permissions.js';
@@ -99,6 +100,8 @@ export class MemberRuntime {
   reviewContext: MemberReviewContext | null = null;
   /** The cancel of a host wait tool is in flight for the current turn. */
   unblockingWait = false;
+  /** Host-generated batch shared by wake="all" dispatches from this member's current turn. */
+  private dispatchWakeBatch: string | null = null;
   private readonly hostWaits = new Set<string>();
   private readonly subagentSpawns = new Set<string>();
   private subagentBalance = 0;
@@ -238,6 +241,21 @@ export class MemberRuntime {
     this.hostWaits.clear();
     this.turnSubagentSpawns.clear();
     this.unblockingWait = false;
+  }
+
+  /** Each owner turn starts a fresh batch: wake="all" never leaks across coordinator turns. */
+  beginWakeRound(): void {
+    this.dispatchWakeBatch = null;
+  }
+
+  /** Direct tool calls outside a tracked turn keep sharing one open batch until the next turn. */
+  wakeBatchForDispatch(): string {
+    this.dispatchWakeBatch ??= `wake-${randomUUID()}`;
+    return this.dispatchWakeBatch;
+  }
+
+  endWakeRound(): void {
+    this.dispatchWakeBatch = null;
   }
 
   resetToolTracking(): void {

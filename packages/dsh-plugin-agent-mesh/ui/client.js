@@ -996,7 +996,7 @@
     rolloverSession: "Switch to new session",
     newSession: "New session",
     stopMemberTitle: "Stop this member and the sub-agents it dispatched (worktrees are kept)",
-    joinWaitingTitle: "Fork-Join gathering: waiting for {members}",
+    joinWaitingTitle: "Waiting for all to finish: {members}",
     joinWaitingNone: "none",
     proposedCount: "Proposals pending {count}{parked}",
     parkedSuffix: " · parked {count}",
@@ -1018,7 +1018,7 @@
     workingWaiting: "Working {working} · standing by {waiting}",
     activeMembers: "Active members {active}/{total}",
     messageSeq: "Message #{seq}",
-    joinChip: "Join {id} · {remaining} left",
+    joinChip: "Waiting for all · {remaining} left",
     pausedEdges: "Tripped links {count}",
     attentionChip: "Needs attention: {reason}",
     autonomyChipTitle: "Autonomy: decides whether swarm_spawn starts work right away or first becomes a proposal for review",
@@ -2119,7 +2119,7 @@
     rolloverSession: "切换新会话",
     newSession: "新会话",
     stopMemberTitle: "停止该成员及其分发的子 Agent（保留工作树）",
-    joinWaitingTitle: "Fork-Join 汇合中：等待 {members}",
+    joinWaitingTitle: "等待全部完成：{members}",
     joinWaitingNone: "无",
     proposedCount: "待审提案 {count}{parked}",
     parkedSuffix: " · 已停驻 {count}",
@@ -2141,7 +2141,7 @@
     workingWaiting: "工作中 {working} · 待命 {waiting}",
     activeMembers: "活跃成员 {active}/{total}",
     messageSeq: "留言 #{seq}",
-    joinChip: "汇合 {id} · 剩 {remaining}",
+    joinChip: "等全部完成 · 剩 {remaining}",
     pausedEdges: "熔断边 {count}",
     attentionChip: "需关注：{reason}",
     autonomyChipTitle: "自主度：决定 swarm_spawn 是直接开工，还是先落成待审提案",
@@ -14989,7 +14989,7 @@ ${newText.slice(0, 4e3)}`);
                 "data-tone": "warn",
                 title: tr("swarm.joinWaitingTitle", { members: (group.pendingMembers || []).join(", ") || tr("swarm.joinWaitingNone") })
               },
-              tr("swarm.joinChip", { id: shorten(group.id, 16), remaining: (group.pendingMembers || []).length })
+              tr("swarm.joinChip", { remaining: (group.pendingMembers || []).length })
             )
           ),
           pausedEdges > 0 ? h(

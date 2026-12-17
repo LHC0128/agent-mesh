@@ -46,7 +46,7 @@ flowchart TB
     subgraph Core["3. 协议、协作与隔离内核"]
         AcpCore["@agent-mesh/acp-core<br/>ACP v1 Client · LaunchGuard · 进程树清理"]
         Adapters["@agent-mesh/adapters<br/>适配器注册表 · 发现缓存 · 只读探针"]
-        SwarmCore["@agent-mesh/swarm + swarm-mcp<br/>append-only 留言板 · 防循环 · Fork-Join 屏障"]
+        SwarmCore["@agent-mesh/swarm + swarm-mcp<br/>append-only 留言板 · 防循环 · 逐个/成批唤醒"]
         WT["@agent-mesh/worktree-manager<br/>Git Worktree 隔离 · Diff · 冲突预检 · 合并"]
         SkillSync["@agent-mesh/skill-sync<br/>原生 Skill 目录软链 / Junction 同步"]
     end
@@ -85,7 +85,7 @@ flowchart TB
 - **共享看板与定向投递**：v3 状态文件记录目标、成员及协作关系，消息保存在追加式 JSONL 看板中。成员可按需查阅历史；消息过滤减少无关上下文，不等于访问控制。
 - **成员侧 HTTP MCP 网关**：用每个成员的独立令牌识别身份。`swarm_status`、`swarm_read_board`、`swarm_post`、`swarm_spawn` 和 `swarm_update_goal` 按角色与权限提供，调用时再次校验。
 - **并发协调与防死循环**：
-  - **Fork-Join 屏障（`join_group`）**：并行子任务全部回报后一次性唤醒派发者，避免多次无效打断；阻塞/提问/紧急帖可立即穿透屏障。
+  - **逐个 / 成批唤醒（`wake`）**：默认 `wake="each"`，成员每次回报都会唤醒派发者；同一轮外派里在 spawn/post 上标 `wake="all"`，运行时自动归为一批，全部结束后一次性唤醒，避免多次无效打断；阻塞、提问、紧急帖可立即穿透。协调者不需要自己维护组名。
   - **三层防循环**：纯文本互 @ 连续计数熔断、单对（pair）最大跳数硬顶、epoch 唤醒预算上限。
   - **验证闸门**：配置验证命令后，可在成员的独立 Worktree 中先执行构建或测试。检查失败时反馈给执行者，不提前唤醒下游验收者。
   - **生命周期**：支持切换会话（`rollover`）、成员退场（`retire`）和中断恢复。关闭协作后请检查 `restoreFailures`，确认临时修改的模型偏好已恢复。
@@ -106,7 +106,7 @@ flowchart TB
 | `packages/acp-core` | `@agent-mesh/acp-core` | 纯 ACP v1 Client、唯一进程启动与红线守卫（`process.ts` / `launch-guard.ts`）、多轮会话管理、只读探针与进程预热池（`pool.ts`） |
 | `packages/adapters` | `@agent-mesh/adapters` | 声明式适配器注册表（`agents/*`、`registry.ts`）、带缓存的本地发现（`discover.ts`）、`pnpm probe` 诊断与受控 Profile 安装工具 |
 | `packages/worktree-manager` | `@agent-mesh/worktree-manager` | 零运行时依赖的本地 Git Worktree 生命周期（创建、Diff、干跑冲突检测、安全合并与清理） |
-| `packages/swarm` | `@agent-mesh/swarm` | Swarm 状态机内核：成员名册、append-only 留言板 + 归档、唤醒路由、Fork-Join 屏障、三层防循环与幂等存储 |
+| `packages/swarm` | `@agent-mesh/swarm` | Swarm 状态机内核：成员名册、append-only 留言板 + 归档、唤醒路由、成批唤醒、三层防循环与幂等存储 |
 | `packages/swarm-mcp` | `@agent-mesh/swarm-mcp` | 协作工具定义、参数校验与按角色分派 |
 | `packages/skill-sync` | `@agent-mesh/skill-sync` | 将 `~/.agents/skills` / `.agents/skills` 以符号链接 / NTFS Junction 同步至各已注册适配器的原生 Skill 目录 |
 | `packages/dsh-plugin-agent-mesh` | `@agent-mesh/dsh-plugin-agent-mesh` | DSH Cordis 插件入口：`AgentMeshService`、`SwarmService`、`SwarmMcpGateway`、`WorktreeGate`、`ctx.tools` / `ctx.subagents` 桥接、Web/SSE API 与前端统一工作台（`ui/client.js`） |

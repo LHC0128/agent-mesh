@@ -17,6 +17,8 @@ export interface SwarmMcpMemberContext {
   depth: 0 | 1 | 2;
 }
 
+export type SwarmWakeMode = 'each' | 'all';
+
 export interface SwarmMcpPostInput {
   reviewer?: string;
   review_action?: 'submit' | 'changes' | 'pass';
@@ -27,7 +29,7 @@ export interface SwarmMcpPostInput {
   mentions?: string[];
   priority?: string;
   reply_to_seq?: number;
-  join_group?: string;
+  wake?: SwarmWakeMode;
 }
 
 export interface SwarmMcpReadBoardInput {
@@ -48,7 +50,7 @@ export interface SwarmMcpSpawnInput {
   workspace_mode?: string;
   model?: string;
   reasoning_effort?: string;
-  join_group?: string;
+  wake?: SwarmWakeMode;
 }
 
 export interface SwarmMcpBackend {
@@ -89,7 +91,7 @@ const STATUS_TOOL: SwarmMcpToolDefinition = {
 const POST_TOOL: SwarmMcpToolDefinition = {
   name: 'swarm_post',
   description:
-    'Append a message to the shared swarm board. Use structured mentions to wake members asynchronously (mentioning yourself is ignored). Pass the same join_group id across parallel posts to Fork-Join (wake once after all finish, 0 intermediate tokens). After posting a waking mention, end your turn so replies can wake you; never call wait_agent or poll for swarm replies.',
+    'Append a message to the shared swarm board. Use structured mentions to wake members asynchronously (mentioning yourself is ignored). wake defaults to "each" (wake on each reply); set wake="all" on every dispatch in the same turn to batch them and wake once after all finish (0 intermediate tokens; urgent/blocker/question still wake immediately). After posting a waking mention, end your turn so replies can wake you; never call wait_agent or poll for swarm replies.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -120,10 +122,11 @@ const POST_TOOL: SwarmMcpToolDefinition = {
       review_action: { type: 'string', enum: ['submit', 'changes', 'pass'],
         description: 'For assigned reviews only: reply_to_seq=current step, omit mentions. submit=review_request, changes=handoff, pass=result.' },
       artifact_ref: { type: 'string', description: 'Required on submit: unique revision ID, preferably immutable commit hash.' },
-      join_group: {
+      wake: {
         type: 'string',
+        enum: ['each', 'all'],
         description:
-          'Optional Fork-Join barrier id (e.g. "batch-1"). Routine replies from mentioned members are held until every member in this group completes, then delivered in one wake.',
+          'Wake policy for this dispatch. "each" (default): wake me when each target replies. "all": every wake="all" spawn/post in this turn joins one batch, held until all settle, then delivered in one wake. Urgent, blocker and question posts still wake immediately.',
       },
     },
     required: ['idempotency_key', 'kind', 'body'],
@@ -151,23 +154,24 @@ const READ_BOARD_TOOL: SwarmMcpToolDefinition = {
 const SPAWN_TOOL: SwarmMcpToolDefinition = {
   name: 'swarm_spawn',
   description:
-    'Spawn a worker member with a brief (non-blocking). The swarm enforces a hard active-worker concurrency quota: check swarm_status for activeWorkerCount/maxActiveWorkers and retire a worker before exceeding it (an over-quota spawn is rejected without creating anything). Pass the same join_group id across parallel spawns to Fork-Join (0-token wait until all workers complete, then wake once). End your turn after dispatching; never call wait_agent or poll for swarm replies. Depth is limited to 2; members at depth 2 cannot spawn.',
+    'Spawn a worker member with a brief (non-blocking). The swarm enforces a hard active-worker concurrency quota: check swarm_status for activeWorkerCount/maxActiveWorkers and retire a worker before exceeding it (an over-quota spawn is rejected without creating anything). wake defaults to "each" (wake on each reply); set wake="all" on every spawn in the same turn to batch them (0-token wait until all workers settle, then wake once). Urgent, blocker and question posts still wake immediately. End your turn after dispatching; never call wait_agent or poll for swarm replies. Depth is limited to 2; members at depth 2 cannot spawn.',
   inputSchema: {
     type: 'object',
     properties: {
       idempotency_key: { type: 'string' },
       name: { type: 'string', description: 'Lowercase member name, e.g. "frontend".' },
       brief: { type: 'string', description: 'Assignment brief (max 16000 characters).' },
-      standby: { type: 'boolean', description: 'For a role-only brief, start the session without inference. Dispatch later via a waking post (no join_group at spawn). Default false.' },
+      standby: { type: 'boolean', description: 'For a role-only brief, start the session without inference. Dispatch later via a waking post (no wake="all" at spawn). Default false.' },
       adapter_id: { type: 'string', description: 'Adapter to run, e.g. qoder / antigravity / dsh.' },
       permission: { type: 'string', enum: ['read_only', 'workspace_full'] },
       workspace_mode: { type: 'string', enum: ['inherit', 'worktree'] },
       model: { type: 'string' },
       reasoning_effort: { type: 'string' },
-      join_group: {
+      wake: {
         type: 'string',
+        enum: ['each', 'all'],
         description:
-          'Optional Fork-Join barrier id (e.g. "phase-1"). Routine replies from workers in the same group are held until all finish, then delivered in one wake.',
+          'Wake policy for this dispatch. "each" (default): wake me when each worker replies. "all": every wake="all" spawn/post in this turn joins one batch, held until all settle, then delivered in one wake. Urgent, blocker and question posts still wake immediately.',
       },
     },
     required: ['idempotency_key', 'name', 'brief', 'adapter_id', 'permission'],
@@ -258,6 +262,17 @@ function optionalNumber(args: Record<string, unknown>, key: string): number | un
   return value;
 }
 
+/** The legacy group-id field is rejected, never silently treated as the default wake mode. */
+function optionalWake(args: Record<string, unknown>): SwarmWakeMode | undefined {
+  if (args.join_group !== undefined) {
+    throw new Error('"join_group" was removed; use "wake": "each" or "all" (default "each").');
+  }
+  const value = args.wake;
+  if (value === undefined) return undefined;
+  if (value === 'each' || value === 'all') return value;
+  throw new Error(`"wake" must be "each" or "all" (got ${JSON.stringify(value)}).`);
+}
+
 /** Shared HTTP and gateway dispatch. The transport must resolve ctx from the bearer token. */
 export async function callSwarmTool(
   backend: SwarmMcpBackend,
@@ -278,7 +293,7 @@ export async function callSwarmTool(
       if (mentions !== undefined && !Array.isArray(mentions)) {
         throw new Error('"mentions" must be an array of member names.');
       }
-      const joinGroup = optionalString(args, 'join_group');
+      const wake = optionalWake(args);
       const action = args.review_action;
       if (action !== undefined && action !== 'submit' && action !== 'changes' && action !== 'pass') {
         throw new Error('Invalid review_action.');
@@ -296,7 +311,7 @@ export async function callSwarmTool(
         }),
         priority: optionalString(args, 'priority'),
         reply_to_seq: optionalNumber(args, 'reply_to_seq'),
-        ...(joinGroup !== undefined ? { join_group: joinGroup } : {}),
+        ...(wake !== undefined ? { wake } : {}),
       });
     }
     case 'swarm_read_board':
@@ -308,7 +323,7 @@ export async function callSwarmTool(
         mentions_me: typeof args.mentions_me === 'boolean' ? args.mentions_me : undefined,
       });
     case 'swarm_spawn': {
-      const joinGroup = optionalString(args, 'join_group');
+      const wake = optionalWake(args);
       if (args.standby !== undefined && typeof args.standby !== 'boolean') {
         throw new Error('standby must be a boolean.');
       }
@@ -322,7 +337,7 @@ export async function callSwarmTool(
         workspace_mode: optionalString(args, 'workspace_mode'),
         model: optionalString(args, 'model'),
         reasoning_effort: optionalString(args, 'reasoning_effort'),
-        ...(joinGroup !== undefined ? { join_group: joinGroup } : {}),
+        ...(wake !== undefined ? { wake } : {}),
       });
     }
     default:

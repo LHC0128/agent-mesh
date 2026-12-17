@@ -331,7 +331,7 @@ test('supervised swarm_spawn only records a proposed ghost member: no session, w
       adapter_id: 'worker',
       permission: 'workspace_full',
       workspace_mode: 'worktree',
-      join_group: 'batch-1',
+      wake: 'all',
     };
     const send = await harness.api('POST', `/agent-mesh/api/swarms/${harness.swarmId}/send`, {
       body: `SWARM_CALL@coordinator:swarm_spawn:${JSON.stringify(spawnArgs)}`,
@@ -348,7 +348,8 @@ test('supervised swarm_spawn only records a proposed ghost member: no session, w
     const toolResult = JSON.parse(call.text);
     assert.equal(toolResult.state, 'proposed');
     assert.equal(toolResult.proposed, true);
-    assert.equal(toolResult.joinGroup, 'batch-1');
+    assert.equal(toolResult.wake, 'all');
+    assert.equal(toolResult.joinGroup, undefined);
     assert.equal(toolResult.worktreePath, undefined);
     assert.equal(toolResult.briefSeq, undefined);
 
@@ -360,7 +361,7 @@ test('supervised swarm_spawn only records a proposed ghost member: no session, w
     assert.equal(ghost.worktreePath, null);
     assert.equal(ghost.branch, null);
     assert.equal(ghost.brief, 'draft the migration plan');
-    assert.equal(ghost.joinGroup, 'batch-1');
+    assert.match(ghost.joinGroup ?? '', /^wake-/, 'the proposal keeps its host-generated wake batch');
     assert.equal(
       detail.board.filter((message) => message.mentions.includes('ghost')).length,
       0,
@@ -371,7 +372,7 @@ test('supervised swarm_spawn only records a proposed ghost member: no session, w
       beforeBoardLength + 1,
       'only the coordinator directive itself lands on the board',
     );
-    assert.equal(detail.joinGroups.length, 0, 'the Fork-Join barrier is only registered on approval');
+    assert.equal(detail.joinGroups.length, 0, 'the wake batch is only registered on approval');
 
     const afterEvidence = await stableRepoEvidence(harness.repo, harness);
     assert.equal(afterEvidence.worktrees, beforeEvidence.worktrees, 'no worktree may be created for a proposal');
@@ -401,7 +402,7 @@ test('supervised swarm_spawn only records a proposed ghost member: no session, w
   }
 });
 
-test('approving a batch starts every proposal, binds the shared join_group and wakes the coordinator once', async () => {
+test('approving proposals created with wake="all" starts every worker in one batch and wakes the coordinator once', async () => {
   const harness = await createHarness({ autonomyMode: 'supervised' });
   try {
     const entry = await harness.coordinatorEntry();
@@ -413,10 +414,11 @@ test('approving a batch starts every proposal, binds the shared join_group and w
         adapter_id: 'worker',
         permission: 'workspace_full',
         workspace_mode: 'worktree',
-        join_group: 'batch-1',
+        wake: 'all',
       });
       assert.equal(result.isError, false, result.text);
       assert.equal(result.json.state, 'proposed');
+      assert.equal(result.json.wake, 'all');
     };
     await propose(
       'w1',
@@ -433,7 +435,8 @@ test('approving a batch starts every proposal, binds the shared join_group and w
       { names: ['w1', 'w2'], mode: 'start' },
     );
     assert.equal(approved.status, 200, JSON.stringify(approved.body));
-    assert.deepEqual(approved.body.joinGroupIds, ['batch-1']);
+    assert.equal(approved.body.joinGroupIds.length, 1, 'both proposals share one host-generated wake batch');
+    assert.match(approved.body.joinGroupIds[0], /^wake-/, 'the batch id is host-generated, not coordinator-supplied');
     assert.equal(approved.body.failed.length, 0, JSON.stringify(approved.body.failed));
     assert.equal(approved.body.briefMessages.length, 2);
     await harness.swarm.idle(harness.swarmId);
@@ -452,7 +455,7 @@ test('approving a batch starts every proposal, binds the shared join_group and w
       assert.equal(prompts.length, 1, `${name} must run exactly its first turn`);
       assert.ok(prompts[0].text.includes(`<swarm_protocol role="worker" name="${name}"`));
     }
-    assert.equal(detail.joinGroups.length, 0, 'the barrier is released once both members completed');
+    assert.equal(detail.joinGroups.length, 0, 'the wake batch is released once both members completed');
 
     const coordinatorPrompts = (await harness.logs()).filter(
       (record) =>
@@ -461,7 +464,7 @@ test('approving a batch starts every proposal, binds the shared join_group and w
     assert.equal(
       coordinatorPrompts.length,
       2,
-      'start turn plus exactly one join wake: the barrier must not wake the coordinator per member',
+      'start turn plus exactly one batch wake: the held wake must not wake the coordinator per member',
     );
     const joined = coordinatorPrompts[1].text;
     assert.ok(joined.includes('parser done'));
@@ -522,8 +525,8 @@ test('proposal PATCH edits every field atomically while single DELETE removes on
     assert.equal(manualMember.sessionId, null);
     assert.equal(manualMember.worktreePath, null);
 
-    await proposeGhost(entry, 'alpha', 'alpha initial brief', { join_group: 'batch-edit' });
-    await proposeGhost(entry, 'beta', 'beta initial brief', { join_group: 'batch-edit' });
+    await proposeGhost(entry, 'alpha', 'alpha initial brief', { wake: 'all' });
+    await proposeGhost(entry, 'beta', 'beta initial brief', { wake: 'all' });
     const proposalUrl = (name) =>
       `/agent-mesh/api/swarms/${harness.swarmId}/members/${name}/proposal`;
     const beforeEdit = await stableRepoEvidence(harness.repo, harness);
@@ -897,7 +900,7 @@ test('discarding a proposal removes it atomically and re-plans the coordinator w
       adapter_id: 'worker',
       permission: 'workspace_full',
       workspace_mode: 'worktree',
-      join_group: 'batch-x',
+      wake: 'all',
     });
     const promptsBefore = (await harness.logs()).filter(
       (record) =>

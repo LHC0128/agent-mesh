@@ -16,7 +16,7 @@ export function resolveReview(
   const { caller, reviewer, reviewAction, replyToSeq, artifactRef } = input;
   if (reviewer === undefined && reviewAction === undefined && artifactRef === undefined) return;
   if (!caller || input.joinGroup !== undefined || input.priority === 'urgent') {
-    invalid('Review handoffs require a member, normal priority and no join_group.');
+    invalid('Review handoffs require a member, normal priority and no wake="all".');
   }
   const participant = (name: string) => {
     const member = members.get(name);

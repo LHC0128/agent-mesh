@@ -28,7 +28,7 @@ test('read-only Qoder discovery and reminders agree, without changing full-acces
   assert.match(first, /Read-only/);
   assert.match(first, /untrusted/);
   assert.doesNotMatch(first + render(coord, view, false), /swarm_update_goal|Objective not yet organized/);
-  assert.doesNotMatch(render(worker, restricted, true), /swarm_spawn|swarm_update_goal|join_group on spawn/);
+  assert.doesNotMatch(render(worker, restricted, true), /swarm_spawn|swarm_update_goal|Role only: standby/);
   assert.match(render(coord, undefined, true), /swarm_update_goal/);
 });
 

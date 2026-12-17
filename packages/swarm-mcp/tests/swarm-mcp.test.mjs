@@ -142,6 +142,16 @@ describe('swarm mcp tool exposure', () => {
     assert.equal(res.body.result.isError, true);
   });
 
+  it('exposes wake on spawn/post with each/all and no legacy join_group field', async () => {
+    const res = await rpc('tok-coord', { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+    for (const name of ['swarm_spawn', 'swarm_post']) {
+      const tool = res.body.result.tools.find((entry) => entry.name === name);
+      assert.deepEqual(tool.inputSchema.properties.wake.enum, ['each', 'all']);
+      assert.equal('join_group' in tool.inputSchema.properties, false, `${name} must not advertise join_group`);
+      assert.doesNotMatch(tool.description, /join_group|Fork-Join/);
+    }
+  });
+
   it('keeps the tool list constant while the board grows', async () => {
     const before = await rpc('tok-coord', { jsonrpc: '2.0', id: 1, method: 'tools/list' });
 
@@ -285,29 +295,74 @@ describe('swarm mcp tool calls', () => {
     assert.match(res.body.result.content[0].text, /board exploded/);
   });
 
-  it('forwards optional join_group on swarm_spawn and swarm_post', async () => {
+  it('forwards optional wake on swarm_spawn and swarm_post, keeping each implicit by default', async () => {
     calls.length = 0;
     const spawned = await callTool('tok-coord', 'swarm_spawn', {
-      idempotency_key: 'jg-spawn',
+      idempotency_key: 'wake-spawn',
       name: 'w2',
       brief: 'parallel work',
       adapter_id: 'qoder',
       permission: 'workspace_full',
-      join_group: 'batch-1',
+      wake: 'all',
     });
     assert.equal(spawned.body.result.isError, false);
     assert.equal(calls[0].tool, 'spawn');
-    assert.equal(calls[0].input.join_group, 'batch-1');
+    assert.equal(calls[0].input.wake, 'all');
 
     const posted = await callTool('tok-coord', 'swarm_post', {
-      idempotency_key: 'jg-post',
+      idempotency_key: 'wake-post',
       kind: 'directive',
       body: 'next batch',
       mentions: ['w1'],
-      join_group: 'batch-2',
+      wake: 'each',
     });
     assert.equal(posted.body.result.isError, false);
     assert.equal(calls[1].tool, 'post');
-    assert.equal(calls[1].input.join_group, 'batch-2');
+    assert.equal(calls[1].input.wake, 'each');
+
+    const implicit = await callTool('tok-coord', 'swarm_post', {
+      idempotency_key: 'wake-default',
+      kind: 'status_update',
+      body: 'no wake field',
+    });
+    assert.equal(implicit.body.result.isError, false);
+    assert.equal('wake' in calls[2].input, false, 'omitted wake stays the default each without extra payload');
+  });
+
+  it('rejects invalid wake values and the removed join_group field instead of downgrading silently', async () => {
+    calls.length = 0;
+    const invalidWake = await callTool('tok-coord', 'swarm_spawn', {
+      idempotency_key: 'bad-wake',
+      name: 'w3',
+      brief: 'work',
+      adapter_id: 'qoder',
+      permission: 'workspace_full',
+      wake: 'batch',
+    });
+    assert.equal(invalidWake.body.result.isError, true);
+    assert.match(invalidWake.body.result.content[0].text, /"wake" must be "each" or "all"/);
+
+    for (const [name, args] of [
+      ['swarm_spawn', {
+        idempotency_key: 'legacy-spawn',
+        name: 'w4',
+        brief: 'work',
+        adapter_id: 'qoder',
+        permission: 'workspace_full',
+        join_group: 'batch-1',
+      }],
+      ['swarm_post', {
+        idempotency_key: 'legacy-post',
+        kind: 'directive',
+        body: 'next',
+        mentions: ['w1'],
+        join_group: 'batch-1',
+      }],
+    ]) {
+      const legacy = await callTool('tok-coord', name, args);
+      assert.equal(legacy.body.result.isError, true, name);
+      assert.match(legacy.body.result.content[0].text, /join_group.*wake/);
+    }
+    assert.equal(calls.length, 0, 'rejected calls must never reach the backend');
   });
 });

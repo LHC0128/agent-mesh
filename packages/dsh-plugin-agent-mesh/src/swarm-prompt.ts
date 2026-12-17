@@ -239,9 +239,9 @@ export function buildTurnPrompt(
             options.toolView === 'readonly-coordinator'
               ? 'swarm_spawn: qoder, read_only, inherit; omit model and effort.'
               : 'swarm_spawn within permissions.',
-            'Batch: shared join_group on spawn/post; one wake except urgent/blocker/question.',
+            'Wake: default "each" wakes per reply; wake="all" on every spawn/post in the same turn batches them—one wake after all finish. Urgent/blocker/question wakes immediately.',
           ] : [member.depth >= 2 ? 'Depth limit: no swarm_spawn.' : 'No delegation.']),
-          'Mention requester, e.g. mentions=["coordinator"] (join_group expires); formal steps use reply_to_seq instead.',
+          'Mention requester, e.g. mentions=["coordinator"] (wake="all" batches same-turn dispatches only); formal steps use reply_to_seq instead.',
         ]),
         'After asking/delegating, END YOUR TURN immediately to receive replies.',
         'NEVER call wait_agent, sleep or poll for swarm replies. You MAY spawn your own host-native subagents and wait for those only.',
@@ -250,7 +250,7 @@ export function buildTurnPrompt(
           'Only you ask users. No worker wake on final reports.',
           ...(canSpawn ? [
             'Delegate by expertise and scope. Independent reviewers get criteria and evidence, not peer verdicts.',
-            'Role only: standby=true, no join_group. Assign before ending the turn.',
+            'Role only: standby=true, no wake="all". Assign before ending the turn.',
           ] : []),
           ...(options.toolView === 'none' ? [] : ['Review: directive + criteria, mentions=[owner], reviewer=distinct read_only worker. Require pass, not ack.']),
           ...(canEditGoal ? COORDINATOR_OBJECTIVE_POLICY : ['Report results in chat only; no goal/focus edits.']),

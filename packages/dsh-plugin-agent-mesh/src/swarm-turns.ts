@@ -315,6 +315,7 @@ async function runTurn(
   // awaited can never start a second concurrent turn (and `idle()` never misses it).
   const member = rt.members.ensure(memberName);
   member.claim();
+  member.beginWakeRound();
   host.notifyIdleChanged();
 
   let envelope: SwarmTurnEnvelope | null;
@@ -356,6 +357,7 @@ async function runTurn(
       );
     } finally {
       member.release();
+      member.endWakeRound();
       // A finished turn always changes the roster view (state + latest progress): refresh the
       // read-only board once, coalesced with the other triggers. 0 model calls.
       scheduleBoardRefresh(host, rt);

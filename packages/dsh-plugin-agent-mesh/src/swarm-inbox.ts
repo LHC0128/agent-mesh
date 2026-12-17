@@ -307,7 +307,7 @@ function proposalItems(source: SwarmInboxSwarmSource): SwarmInboxItem[] {
     if (member.state !== 'proposed') continue;
     const requestedBy = member.spawnedBy ?? SWARM_COORDINATOR_NAME;
     const brief = member.brief || member.scopeSummary || '未填写任务说明';
-    const joinGroup = member.joinGroup ? `，批次 ${member.joinGroup}` : '';
+    const joinGroup = member.joinGroup ? '，本批全部完成后唤醒' : '';
     items.push({
       id: `proposal:${source.swarmId}:${member.name}`,
       kind: 'proposal',

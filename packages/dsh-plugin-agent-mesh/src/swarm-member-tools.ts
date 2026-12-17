@@ -4,6 +4,7 @@ import {
   SWARM_POST_KINDS,
   hasPendingSwarmWake,
   normalizeMaxActiveWorkers,
+  type SwarmJoinGroup,
   type SwarmMemberRecord,
   type SwarmPostKind,
   type SwarmPriority,
@@ -14,6 +15,7 @@ import type {
   SwarmMcpPostInput,
   SwarmMcpReadBoardInput,
   SwarmMcpSpawnInput,
+  SwarmWakeMode,
 } from '@agent-mesh/swarm-mcp';
 
 import { scheduleBoardRefresh } from './swarm-board-file.js';
@@ -67,6 +69,36 @@ function requireMemberContext(
   return rt;
 }
 
+function resolveWakeMode(value: SwarmWakeMode | undefined): SwarmWakeMode {
+  if (value === undefined || value === 'each') return 'each';
+  if (value === 'all') return 'all';
+  throw new Error(`Unknown wake "${String(value)}". Allowed: each, all.`);
+}
+
+/** Runtime-owned batch id: wake="all" dispatches in the same owner turn share one barrier. */
+function wakeBatchIdFor(rt: SwarmRuntime, owner: string, wake: SwarmWakeMode): string | undefined {
+  return wake === 'all' ? rt.members.ensure(owner).wakeBatchForDispatch() : undefined;
+}
+
+function findWakeBatch(
+  rt: SwarmRuntime,
+  owner: string,
+  wakeBatchId: string | undefined,
+): SwarmJoinGroup | undefined {
+  if (!wakeBatchId) return undefined;
+  return rt.store.readJoinGroups().find((group) => group.owner === owner && group.id === wakeBatchId);
+}
+
+function wakeBatchView(group: SwarmJoinGroup): {
+  pendingMembers: string[];
+  completedMembers: string[];
+} {
+  return {
+    pendingMembers: group.pendingMembers,
+    completedMembers: group.completedMembers,
+  };
+}
+
 export function memberStatus(
   host: SwarmHost,
   ctx: SwarmMcpMemberContext): unknown {
@@ -92,8 +124,7 @@ export function memberStatus(
       .readRoster()
       .filter((member) => member.state === 'proposed')
       .map((member) => member.name),
-    joinGroups: rt.store.readJoinGroups().map((group) => ({
-      id: group.id,
+    wakeBatches: rt.store.readJoinGroups().map((group) => ({
       owner: group.owner,
       pendingMembers: group.pendingMembers,
       completedMembers: group.completedMembers,
@@ -113,7 +144,7 @@ export function memberStatus(
       sessionTurnCount: member.sessionTurnCount ?? 0,
       rolloverSuggested: (member.sessionTurnCount ?? 0) >= SWARM_DEFAULT_ROLLOVER_SUGGEST_TURNS,
       ...(member.scopeSummary ? { scopeSummary: member.scopeSummary } : {}),
-      ...(member.joinGroup ? { joinGroup: member.joinGroup } : {}),
+      ...(member.joinGroup ? { wake: 'all' } : {}),
       ...(member.state === 'proposed' ? { proposed: true } : {}),
       lastError: member.lastError,
     })),
@@ -180,6 +211,8 @@ export async function memberPost(
   if (input.priority !== undefined && input.priority !== 'normal' && input.priority !== 'urgent') {
     throw new Error(`Unknown priority "${input.priority}". Allowed: normal, urgent.`);
   }
+  const wake = resolveWakeMode(input.wake);
+  const wakeBatchId = wakeBatchIdFor(rt, ctx.memberName, wake);
 
   const kind = input.kind as SwarmPostKind;
   const rawMentions = input.mentions ?? [];
@@ -247,7 +280,7 @@ export async function memberPost(
     ...(input.review_action && gateReport && !gateReport.passed ? { reviewGateFailed: true } : {}),
     ...(input.priority ? { priority: input.priority as SwarmPriority } : {}),
     ...(input.reply_to_seq !== undefined ? { replyToSeq: input.reply_to_seq } : {}),
-    ...(input.join_group !== undefined ? { joinGroup: input.join_group } : {}),
+    ...(wakeBatchId !== undefined ? { joinGroup: wakeBatchId } : {}),
     idempotencyKey: input.idempotency_key,
   });
   afterPost(host, rt, result);
@@ -293,10 +326,14 @@ export async function memberPost(
     });
   }
 
-  const activeJoinGroup = input.join_group?.trim()
-    ? rt.store
-        .readJoinGroups()
-        .find((group) => group.owner === ctx.memberName && group.id === input.join_group?.trim())
+  const wakeBatch = wake === 'all' && wakeBatchId
+    ? findWakeBatch(rt, ctx.memberName, wakeBatchId)
+    : undefined;
+  const activeWakeBatch = wakeBatch &&
+    result.plannedWakes.some((planned) =>
+      wakeBatch.pendingMembers.includes(planned.memberName) ||
+      wakeBatch.completedMembers.includes(planned.memberName))
+    ? wakeBatch
     : undefined;
 
   return {
@@ -306,19 +343,11 @@ export async function memberPost(
     skipped: result.skipped,
     breakers: result.breakers,
     warnings: result.warnings,
-    ...(activeJoinGroup
-      ? {
-          joinGroup: {
-            id: activeJoinGroup.id,
-            pendingMembers: activeJoinGroup.pendingMembers,
-            completedMembers: activeJoinGroup.completedMembers,
-          },
-        }
-      : {}),
+    ...(activeWakeBatch ? { wakeBatch: wakeBatchView(activeWakeBatch) } : {}),
     ...(result.plannedWakes.length > 0
       ? {
-          nextStep: activeJoinGroup
-            ? `Join group "${activeJoinGroup.id}" is waiting on [${activeJoinGroup.pendingMembers.join(', ')}]. End your turn now (0-token sleep; do not call wait_agent or poll for swarm replies) and you will be woken once when all complete.`
+          nextStep: activeWakeBatch
+            ? `Wake batch (wake="all") is waiting on [${activeWakeBatch.pendingMembers.join(', ')}]. End your turn now (0-token sleep; do not call wait_agent or poll for swarm replies) and you will be woken once when all complete.`
             : 'Mentioned member(s) scheduled asynchronously. End your turn now (do not call wait_agent or poll for swarm replies) so the swarm runtime can wake you immediately when they reply.',
         }
       : {}),
@@ -368,6 +397,8 @@ export async function memberSpawn(
 ) {
     throw new Error(`Unknown workspace_mode "${input.workspace_mode}". Allowed: inherit, worktree.`);
   }
+  const wake = resolveWakeMode(input.wake);
+  const wakeBatchId = wakeBatchIdFor(rt, ctx.memberName, wake);
 
   const pref = matchSlotPreference(rt.slotPreferences, input.adapter_id, input.name);
   // "Follow the global default" is resolved here, not left to the CLI session: an empty
@@ -399,7 +430,7 @@ export async function memberSpawn(
       permission: input.permission,
       workspaceMode: effectiveWorkspaceMode,
       ...(input.standby !== undefined ? { standby: input.standby } : {}),
-      ...(input.join_group !== undefined ? { joinGroup: input.join_group } : {}),
+      ...(wakeBatchId !== undefined ? { joinGroup: wakeBatchId } : {}),
       idempotencyKey: input.idempotency_key,
     });
     emitMember(host, rt, proposal.member);
@@ -414,7 +445,7 @@ export async function memberSpawn(
       state: proposal.member.state,
       proposed: true,
       ...(proposal.member.standby ? { standby: true } : {}),
-      ...(proposal.joinGroup ? { joinGroup: proposal.joinGroup } : {}),
+      ...(proposal.joinGroup ? { wake: 'all' } : {}),
       nextStep:
         'Proposal recorded, not started: no ACP session, worktree or wake exists yet. The operator must approve it on the work graph; end your turn now.',
     };
@@ -441,7 +472,7 @@ export async function memberSpawn(
       permission: input.permission,
       workspaceMode: effectiveWorkspaceMode,
       ...(input.standby !== undefined ? { standby: input.standby } : {}),
-      ...(input.join_group !== undefined ? { joinGroup: input.join_group } : {}),
+      ...(wakeBatchId !== undefined ? { joinGroup: wakeBatchId } : {}),
       idempotencyKey: input.idempotency_key,
     });
   } catch (error) {
@@ -458,7 +489,7 @@ export async function memberSpawn(
   if (existedBeforeSpawn || rt.members.phaseOf(spawned.member.name) === 'starting') {
     const liveMember = rt.store.getMember(spawned.member.name);
     scheduleBoardRefresh(host, rt);
-    return memberSpawnView(rt, ctx, liveMember, spawned.briefMessage.seq, input.join_group, true);
+    return memberSpawnView(rt, ctx, liveMember, spawned.briefMessage.seq, wake, wakeBatchId, true);
   }
 
   const runtime = rt.members.ensure(spawned.member.name);
@@ -491,7 +522,7 @@ export async function memberSpawn(
       scheduleWake(host, rt, member.name, 0);
     }
     emitBudgetIfChanged(host, rt);
-    return memberSpawnView(rt, ctx, member, spawned.briefMessage.seq, input.join_group);
+    return memberSpawnView(rt, ctx, member, spawned.briefMessage.seq, wake, wakeBatchId);
   } catch (error) {
     if (starting) runtime.endStart();
     // The warm entry goes back to the pool and the token is unbound, so the slot stays usable.
@@ -514,13 +545,16 @@ function memberSpawnView(
   ctx: SwarmMcpMemberContext,
   member: SwarmMemberRecord,
   briefSeq: number,
-  joinGroupId: string | undefined,
+  wake: SwarmWakeMode,
+  wakeBatchId: string | undefined,
   replayed = false,
 ): unknown {
-  const activeJoinGroup = joinGroupId?.trim()
-    ? rt.store
-        .readJoinGroups()
-        .find((group) => group.owner === ctx.memberName && group.id === joinGroupId.trim())
+  const wakeBatch = wake === 'all' && wakeBatchId
+    ? findWakeBatch(rt, ctx.memberName, wakeBatchId)
+    : undefined;
+  const activeWakeBatch = wakeBatch &&
+    (wakeBatch.pendingMembers.includes(member.name) || wakeBatch.completedMembers.includes(member.name))
+    ? wakeBatch
     : undefined;
   return {
     name: member.name,
@@ -535,21 +569,13 @@ function memberSpawnView(
     briefSeq,
     ...(member.standby ? { standby: true } : {}),
     ...(replayed ? { replayed: true } : {}),
-    ...(activeJoinGroup
-      ? {
-          joinGroup: {
-            id: activeJoinGroup.id,
-            pendingMembers: activeJoinGroup.pendingMembers,
-            completedMembers: activeJoinGroup.completedMembers,
-          },
-        }
-      : {}),
+    ...(activeWakeBatch ? { wakeBatch: wakeBatchView(activeWakeBatch) } : {}),
     nextStep: replayed
       ? `Idempotent replay: "${member.name}" already exists in state "${member.state}"; no new session or wake was created. Do not spawn it again.`
       : member.standby
         ? 'Role saved without a wake. Dispatch the actual task now; a named reviewer wakes on submission.'
-        : activeJoinGroup
-        ? `Worker scheduled in join group "${activeJoinGroup.id}" (waiting on [${activeJoinGroup.pendingMembers.join(', ')}]). After dispatching all workers in this group, end your turn (0-token sleep; do not call wait_agent or poll for swarm replies) to wake once when all complete.`
+        : activeWakeBatch
+        ? `Worker scheduled in the wake="all" batch (waiting on [${activeWakeBatch.pendingMembers.join(', ')}]). After dispatching all workers in this batch, end your turn (0-token sleep; do not call wait_agent or poll for swarm replies) to wake once when all complete.`
         : 'Worker scheduled asynchronously. End your turn now (do not call wait_agent or poll for swarm replies) so the swarm runtime can wake you immediately when it posts back.',
   };
 }
