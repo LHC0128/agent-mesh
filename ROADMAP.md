@@ -27,7 +27,7 @@
 ```mermaid
 flowchart TB
     User["用户（DSH Desktop / Web / TUI）"] --> DSH["DeepSeek Harness 主控 Agent + 协同面板"]
-    DSH --> Hub["DSH 插件：@agent-mesh/dsh-plugin-agent-mesh"]
+    DSH --> Hub["DSH 插件：dsh-plugin-agent-mesh"]
 
     subgraph ACP["控制面：标准 ACP v1 (JSON-RPC over stdio)"]
         A1["DSH ACP (dsh --profile acp)"]

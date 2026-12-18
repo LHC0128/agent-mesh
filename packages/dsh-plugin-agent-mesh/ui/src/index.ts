@@ -21,7 +21,7 @@ if (!loader) {
 }
 
 loader.load({
-  id: '@agent-mesh/dsh-plugin-agent-mesh',
+  id: 'dsh-plugin-agent-mesh',
   factory: (require: (id: string) => unknown) => {
     setReact(require('react') as ReactModule);
     loadHostPrimitives(require);

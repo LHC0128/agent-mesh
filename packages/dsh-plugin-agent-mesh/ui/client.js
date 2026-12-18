@@ -24285,7 +24285,7 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
     throw new Error("[agent-mesh] window.__ModuleLoader__ is missing; the panel must be loaded by DSH");
   }
   loader.load({
-    id: "@agent-mesh/dsh-plugin-agent-mesh",
+    id: "dsh-plugin-agent-mesh",
     factory: /* @__PURE__ */ __name((require2) => {
       setReact(require2("react"));
       loadHostPrimitives(require2);

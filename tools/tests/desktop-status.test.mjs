@@ -82,7 +82,7 @@ test('profile 缺安装：优先修安装，并给出显式 --dir 命令', () =>
   input.install = {
     status: 'missing',
     profileDir: 'C:/Users/test/.dsh/profiles/desktop',
-    missing: ['@agent-mesh/dsh-plugin-agent-mesh'],
+    missing: ['dsh-plugin-agent-mesh'],
     bundleDeclared: false,
   };
   const state = decideDesktopState(input);
@@ -90,6 +90,26 @@ test('profile 缺安装：优先修安装，并给出显式 --dir 命令', () =>
   assert.equal(state.ok, false);
   assert.match(state.steps.join('\n'), /dsh:profile-install --dir/);
   assert.match(state.reasons.join('\n'), /dsh-plugin-agent-mesh/);
+});
+
+test('profile 按改名前的包名登记：给出 remove 旧名、再 add 当前插件目录的命令', () => {
+  const input = baseInput();
+  input.target = 'web';
+  input.install = {
+    status: 'missing',
+    profileDir: 'C:/Users/test/.dsh/profiles/web',
+    missing: [],
+    bundleDeclared: false,
+    legacyName: true,
+    pluginDir: 'D:/work/agent-mesh/packages/dsh-plugin-agent-mesh',
+  };
+  const state = decideDesktopState(input);
+  assert.equal(state.verdict, 'fix-install');
+  assert.equal(state.ok, false);
+  const steps = state.steps.join('\n');
+  assert.match(steps, /dsh plugin --profile web remove @agent-mesh\/dsh-plugin-agent-mesh/);
+  assert.match(steps, /dsh plugin --profile web add "link:D:\/work\/agent-mesh\/packages\/dsh-plugin-agent-mesh"/);
+  assert.doesNotMatch(steps, /dsh:profile-install/);
 });
 
 test('源码比产物新：先构建，不能拿旧产物判断运行态', () => {

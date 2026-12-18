@@ -1,4 +1,4 @@
 - insert:
     - id: agent-mesh
-      name: '@agent-mesh/dsh-plugin-agent-mesh'
+      name: 'dsh-plugin-agent-mesh'
       config: {}

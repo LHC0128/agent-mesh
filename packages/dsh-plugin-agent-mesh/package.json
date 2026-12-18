@@ -1,5 +1,5 @@
 {
-  "name": "@agent-mesh/dsh-plugin-agent-mesh",
+  "name": "dsh-plugin-agent-mesh",
   "version": "0.3.0",
   "private": true,
   "type": "module",

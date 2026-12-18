@@ -14,7 +14,10 @@
 
 import { resolveHostTarget } from './dsh-host.mjs';
 
-export const PLUGIN_PACKAGE_NAME = '@agent-mesh/dsh-plugin-agent-mesh';
+export const PLUGIN_PACKAGE_NAME = 'dsh-plugin-agent-mesh';
+// 2026-12-18 前的包名。npm 上的 @agent-mesh 作用域属于别人，发布不了，于是改成不带作用域的名字；
+// 按旧名登记的 profile 会加载失败（cordis.patch.yml 与前端模块 id 都按新名找），要先 remove 旧名再 add。
+export const LEGACY_PLUGIN_PACKAGE_NAME = '@agent-mesh/dsh-plugin-agent-mesh';
 export const PLUGIN_PACKAGE_DIR = 'dsh-plugin-agent-mesh';
 
 function packagesAhead(hostPackages, startedMs) {
@@ -25,7 +28,7 @@ function packagesAhead(hostPackages, startedMs) {
 
 /**
  * @param {object} input
- * @param {{status: 'ok'|'missing'|'skipped', profileDir?: string|null, dependencyCount?: number, missing?: string[], bundleDeclared?: boolean, detail?: string, linkMismatch?: {actual: string, expected: string}|null}} input.install
+ * @param {{status: 'ok'|'missing'|'skipped', profileDir?: string|null, dependencyCount?: number, missing?: string[], bundleDeclared?: boolean, legacyName?: boolean, pluginDir?: string, detail?: string, linkMismatch?: {actual: string, expected: string}|null}} input.install
  * @param {{stale: string[], uiStale: boolean}} input.build
  * @param {{status: 'ok'|'failed'|'skipped', detail?: string}} input.load
  * @param {number|null} input.startedMs
@@ -55,6 +58,25 @@ export function decideDesktopState(input) {
     steps,
     ahead: { dependencies: [], plugin: false, ui: false },
   });
+
+  if (install.status === 'missing' && install.legacyName) {
+    const profile = /[\\/]profiles[\\/]([^\\/]+)[\\/]?$/.exec(install.profileDir ?? '')?.[1] ?? target.profile;
+    return finish(
+      'fix-install',
+      false,
+      'profile 还按改名前的包名登记 Agent Mesh：重新添加一次插件，否则重启后加载不到。',
+      [
+        'profile 的 dsh.profile.bundles 里是 ' + LEGACY_PLUGIN_PACKAGE_NAME + '；插件已改名为 ' + PLUGIN_PACKAGE_NAME + '。',
+      ],
+      [
+        target.stop(host),
+        'dsh plugin --profile ' + profile + ' remove ' + LEGACY_PLUGIN_PACKAGE_NAME,
+        'dsh plugin --profile ' + profile + ' add "link:' + (install.pluginDir || '<packages/' + PLUGIN_PACKAGE_DIR + ' 的绝对路径>') + '"',
+        target.start(host),
+        '再运行 ' + recheck + '。',
+      ],
+    );
+  }
 
   if (install.status === 'missing') {
     const reasons = [];

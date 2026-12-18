@@ -29,7 +29,7 @@ Agent Mesh 分为四层：**宿主与交互层 → 编排与预热层 → 协议
 
 ```mermaid
 flowchart TB
-    subgraph Host["1. DSH 宿主与交互层 (@agent-mesh/dsh-plugin-agent-mesh)"]
+    subgraph Host["1. DSH 宿主与交互层 (dsh-plugin-agent-mesh)"]
         UI["DSH 统一工作台 & Swarm 协同视图 (ui/client.js)<br/>+ 只读诊断页 (/agent-mesh/)"]
         API["Web / SSE 增量 API (/agent-mesh/api/*)"]
         Bridge["DSH 能力桥接<br/>ctx.tools (agent_*) · ctx.subagents (acp:*)"]
@@ -109,7 +109,7 @@ flowchart TB
 | `packages/swarm` | `@agent-mesh/swarm` | Swarm 状态机内核：成员名册、append-only 留言板 + 归档、唤醒路由、成批唤醒、三层防循环与幂等存储 |
 | `packages/swarm-mcp` | `@agent-mesh/swarm-mcp` | 协作工具定义、参数校验与按角色分派 |
 | `packages/skill-sync` | `@agent-mesh/skill-sync` | 将 `~/.agents/skills` / `.agents/skills` 以符号链接 / NTFS Junction 同步至各已注册适配器的原生 Skill 目录 |
-| `packages/dsh-plugin-agent-mesh` | `@agent-mesh/dsh-plugin-agent-mesh` | DSH Cordis 插件入口：`AgentMeshService`、`SwarmService`、`SwarmMcpGateway`、`WorktreeGate`、`ctx.tools` / `ctx.subagents` 桥接、Web/SSE API 与前端统一工作台（`ui/client.js`） |
+| `packages/dsh-plugin-agent-mesh` | `dsh-plugin-agent-mesh` | DSH Cordis 插件入口：`AgentMeshService`、`SwarmService`、`SwarmMcpGateway`、`WorktreeGate`、`ctx.tools` / `ctx.subagents` 桥接、Web/SSE API 与前端统一工作台（`ui/client.js`） |
 
 ---
 
@@ -167,6 +167,8 @@ $plugin = (Resolve-Path "./packages/dsh-plugin-agent-mesh").Path
 dsh plugin --profile web add "link:$plugin"
 ```
 
+包名在 0.3.0 从 `@agent-mesh/dsh-plugin-agent-mesh` 改成了 `dsh-plugin-agent-mesh`。按旧名添加过的 profile 要先执行 `dsh plugin --profile web remove @agent-mesh/dsh-plugin-agent-mesh`，再按上面重新添加；`pnpm web --check` 发现旧名时会给出这两条命令。
+
 ### 改完插件后在 dsh web 里生效
 
 先确认当前工作树没有未保存的改动。`link:` 指向源码目录，更新时不需要删除插件或重复注册。
@@ -213,10 +215,10 @@ pnpm pack:npm                     # 默认用 package.json 里的版本
 pnpm pack:npm --version 0.3.1
 ```
 
-脚本会去掉 `private`，把 7 个内部包和外部运行依赖以精确版本打进 `bundleDependencies`，再用 pnpm 把 tarball 装进临时目录并加载入口，验证通过后才保留 `dist-beta/agent-mesh-dsh-plugin-agent-mesh-<version>.tgz`。打包前还会扫描包内每个文件，出现本机 git 用户名或邮箱、origin 远程的 GitHub 所有者、家目录或本仓库绝对路径就直接失败；这些词在打包时从本机读取，不写进仓库。用 `AGENT_MESH_PACK_DENY`（逗号分隔）可以再加词，比如私有域名。注意 npm 会公开发布账号的用户名和邮箱，不想暴露身份就用单独的 npm 账号发布。发布后用户执行：
+脚本会去掉 `private`，把 7 个内部包和外部运行依赖以精确版本打进 `bundleDependencies`，再用 pnpm 把 tarball 装进临时目录并加载入口，验证通过后才保留 `dist-beta/dsh-plugin-agent-mesh-<version>.tgz`。打包前还会扫描包内每个文件，出现本机 git 用户名或邮箱、origin 远程的 GitHub 所有者、家目录或本仓库绝对路径就直接失败；这些词在打包时从本机读取，不写进仓库。用 `AGENT_MESH_PACK_DENY`（逗号分隔）可以再加词，比如私有域名。注意 npm 会公开发布账号的用户名和邮箱，不想暴露身份就用单独的 npm 账号发布。发布后用户执行：
 
 ```powershell
-dsh plugin --profile web add @agent-mesh/dsh-plugin-agent-mesh
+dsh plugin --profile web add dsh-plugin-agent-mesh
 ```
 
 开发者可执行 `pnpm run hooks:install` 启用提交前护栏。CI 配置见 [check.yml](.github/workflows/check.yml)。

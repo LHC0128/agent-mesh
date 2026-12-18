@@ -35,6 +35,7 @@ import { planDesktopBuild } from './lib/desktop-build-plan.mjs';
 import { pickHostProcess, resolveHostTarget } from './lib/dsh-host.mjs';
 import { decideMeshHostState } from './lib/mesh-host-status.mjs';
 import {
+  LEGACY_PLUGIN_PACKAGE_NAME,
   PLUGIN_PACKAGE_DIR,
   PLUGIN_PACKAGE_NAME,
   decideDesktopState,
@@ -290,6 +291,7 @@ const readInstallState = async (profileInfo) => {
     const verification = verifier.verifyProfileBundles({ profileDir });
     const manifest = verifier.readProfileManifest(profileDir);
     const bundleDeclared = manifest.bundles.includes(PLUGIN_PACKAGE_NAME);
+    const legacyName = !bundleDeclared && manifest.bundles.includes(LEGACY_PLUGIN_PACKAGE_NAME);
     const ok = verification.missing.length === 0 && bundleDeclared;
     const link = ok ? checkPluginLinkTarget(profileDir) : { linkMatched: false, linkMismatch: null };
     return {
@@ -299,6 +301,8 @@ const readInstallState = async (profileInfo) => {
       dependencyCount: verification.dependencies.length,
       missing: verification.missing,
       bundleDeclared,
+      legacyName,
+      pluginDir: path.join(root, 'packages', PLUGIN_PACKAGE_DIR),
       linkMatched: link.linkMatched,
       linkMismatch: link.linkMismatch,
     };

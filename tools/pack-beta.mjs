@@ -137,9 +137,10 @@ function installGuide(version, commit, pluginDirName) {
     '',
     '更新',
     `- 把新版本解压到新目录，再对同一 profile 重新执行 dsh plugin --profile web add "link:<新版本的 ${pluginDirName} 绝对路径>"。`,
+    '- 旧版本按 @agent-mesh/dsh-plugin-agent-mesh 登记过的，先执行 dsh plugin --profile web remove @agent-mesh/dsh-plugin-agent-mesh。',
     '',
     '卸载',
-    '- dsh plugin --profile web remove @agent-mesh/dsh-plugin-agent-mesh',
+    '- dsh plugin --profile web remove dsh-plugin-agent-mesh',
     '',
   ];
   return lines.filter((line) => line !== null).join('\r\n');
