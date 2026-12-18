@@ -65,8 +65,11 @@ export const PROCESS_EXIT_ALLOWLIST = {
   'packages/skill-sync/src/cli.ts': 'CLI argument failure exits 1 before any async work',
 };
 
-/** Source files above this line count must be split by responsibility (ratchet: lower it over time). */
-export const MAX_SOURCE_FILE_LINES = 1200;
+/**
+ * Default line limits for files without a ratchet entry (code = package src, panel src, tools;
+ * test = package tests). Larger legacy files are pinned in size-ratchet.json and may only shrink.
+ */
+export const FILE_SIZE_LIMITS = { code: 600, test: 800 };
 
 /**
  * Contract types that have a summary (lite) variant, mapped to the summary an agent must use.
@@ -77,8 +80,6 @@ export const SUMMARY_CONTRACTS = {
   SessionBindingRecord: 'SessionBindingSummary',
 };
 
-/** UI modules above this line count must be split (the panel is bundled into one artifact, not one file). */
-export const MAX_UI_MODULE_LINES = 1500;
 
 /** Root-level markdown that may exist. New root docs are rejected: instructions live in AGENTS.md. */
 export const ROOT_MARKDOWN_ALLOWLIST = ['AGENTS.md', 'CLAUDE.md', 'README.md', 'ROADMAP.md'];

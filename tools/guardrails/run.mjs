@@ -2,11 +2,13 @@
 /**
  * Architecture/lint gate. Run through the unified check (pnpm check) or directly:
  *   node tools/guardrails/run.mjs [--json]
+ *   node tools/guardrails/run.mjs --tighten   lower size-ratchet.json to current sizes (never raises)
  * Exit codes: 0 = clean, 1 = new violation or stale baseline, 2 = infrastructure error.
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { analyze, applyBaseline, groupByRule, validateBaseline } from './engine.mjs';
+import { SIZE_RATCHET_FILE, analyze, applyBaseline, groupByRule, loadRepo, validateBaseline } from './engine.mjs';
+import { tightenedRatchet } from './rules/structure.mjs';
 
 const root = process.cwd();
 const baselinePath = path.join(root, 'tools', 'guardrails', 'baseline.json');
@@ -22,6 +24,21 @@ function loadBaseline() {
     console.error('[guardrails] baseline.json is not valid JSON: ' + error.message);
     process.exit(2);
   }
+}
+
+if (process.argv.includes('--tighten')) {
+  const repo = loadRepo(root);
+  const ratchetPath = path.join(root, SIZE_RATCHET_FILE);
+  const doc = JSON.parse(fs.readFileSync(ratchetPath, 'utf8'));
+  const before = doc.files || {};
+  doc.files = tightenedRatchet(repo);
+  fs.writeFileSync(ratchetPath, JSON.stringify(doc, null, 2) + '\n');
+  for (const rel of Object.keys(before)) {
+    const now = doc.files[rel];
+    if (now !== before[rel]) console.log('[guardrails] ratchet ' + rel + ': ' + before[rel] + ' -> ' + (now === undefined ? '(removed)' : now));
+  }
+  console.log('[guardrails] size ratchet tightened');
+  process.exit(0);
 }
 
 const baseline = loadBaseline();
