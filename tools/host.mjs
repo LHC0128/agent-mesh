@@ -33,6 +33,7 @@ import { promisify } from 'node:util';
 import { buildUi } from './build-ui.mjs';
 import { planDesktopBuild } from './lib/desktop-build-plan.mjs';
 import { pickHostProcess, resolveHostTarget } from './lib/dsh-host.mjs';
+import { decideMeshHostState } from './lib/mesh-host-status.mjs';
 import {
   PLUGIN_PACKAGE_DIR,
   PLUGIN_PACKAGE_NAME,
@@ -225,6 +226,17 @@ const runTscPackage = async (pkgName) => {
       output: [err.stdout, err.stderr].filter(Boolean).join('\n') || err.message || String(error),
       status: typeof err.code === 'number' ? err.code : 1,
     };
+  }
+};
+
+// 独立 Mesh Host 的 owner.lock（默认状态目录）：只取 kind/pid/startedAt/heartbeatAt，apiToken 不进入输出。
+const readMeshOwnerLock = () => {
+  const lockFile = path.join(os.homedir(), '.dsh', 'agent-mesh', 'owner.lock');
+  try {
+    const { kind, pid, startedAt, heartbeatAt } = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+    return { kind, pid, startedAt, heartbeatAt };
+  } catch {
+    return null;
   }
 };
 
@@ -485,6 +497,12 @@ const main = async () => {
     host,
   });
 
+  const mesh = decideMeshHostState({
+    lock: readMeshOwnerLock(),
+    nowMs: Date.now(),
+    hostPackages: hostPackages.map((row) => ({ name: row.name, builtMs: row.distMs })),
+  });
+
   const totalMs = Math.round(performance.now() - totalStart);
   console.log('');
   console.log(TAG + '1/4 安装态      ' + describeInstall(install));
@@ -505,6 +523,7 @@ const main = async () => {
       formatTime(started) +
       (host ? ' · PID ' + host.pid + (host.count > 1 ? '（共 ' + host.count + ' 个实例，取最早）' : '') : ''),
   );
+  console.log(TAG + '    Mesh Host  ' + mesh.line + (mesh.startedMs ? ' · 启动 ' + formatTime(mesh.startedMs) : ''));
   console.log('');
   console.log(TAG + '结论：' + state.headline);
   for (const reason of state.reasons) console.log('  原因：' + reason);
@@ -514,6 +533,12 @@ const main = async () => {
   }
   if (state.ahead.dependencies.length > 0) {
     console.log('  依赖包超前：' + formatList(state.ahead.dependencies));
+  }
+  if (mesh.reasons.length > 0) {
+    console.log(TAG + 'Mesh Host 结论：' + (mesh.status === 'stale' ? '独立 Host 运行旧代码，必须重启它（重启 ' + target.label + ' 无效）。' : '无法判断独立 Host 代码新旧。'));
+    for (const reason of mesh.reasons) console.log('  原因：' + reason);
+    console.log('  下一步：');
+    for (const step of mesh.steps) console.log('    - ' + step);
   }
   console.log(TAG + '总耗时 ' + totalMs + 'ms');
   process.exitCode = state.ok ? 0 : 1;
