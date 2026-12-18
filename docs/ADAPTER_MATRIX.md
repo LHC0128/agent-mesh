@@ -151,6 +151,37 @@
 - **共享 Skill 来源探针（零推理）**：在 `~/.agents/skills` 与临时 Git 仓库 `<tmp>/.agents/skills` 放置临时探针技能 `zz-agent-mesh-probe-minimax` 后实测，两轮 `available_commands_update` 均仅返回上述 11 条内置命令、**不含**探针技能（因此 `minimax` 未声明 `nativeSkillSourceScopes`，`skillDirs` 指向 `~/.minimax/skills` 与 `<project>/.minimax/skills` 且 `optional: true`）。
 - **未实测项**：真实 `session/prompt` 模型推理、HTTP MCP 网关工具实际调用、`session/set_model` / `session/set_config_option` 是否持久化修改用户默认配置、以及插件面板内 `mcode` 会话与 Swarm 协同。
 
+## OpenCode (`opencode`) 零推理实机探针（2026-12-18）
+
+- **CLI 来源与启动**：全局安装 `@opencode/cli@2.6.3`，通过 `%APPDATA%\npm\opencode.cmd` 以 `opencode acp` 启动（原生 `native-acp`，未传 `--auto` 等任何改权限或禁用工具的参数，完整继承真实 `HOME` 与 OpenCode 配置）。`opencode-ai@1.15.11` 的 `opencode acp --help` 也存在该子命令，但未做探针。
+- **探针结果（`pnpm probe opencode --json`）**：**通过**（`2210ms`），`protocolVersion: 1`，`agentInfo`: `OpenCode 2.6.3`；探针结束后无残留 `opencode.exe` 进程。
+- **已观测能力**：
+  - `loadSession: true`
+  - `sessionCapabilities`: `additionalDirectories, close, delete, fork, list, resume`
+  - `promptCapabilities`: `{ image: true, embeddedContext: true }`
+  - `mcpCapabilities`: `{ http: true, sse: false }`
+  - `modes` / `models`: 均为 `null`；模型、推理档位与模式只经 `configOptions` 暴露：`model`（13 个，当前 `opencode-go/deepseek-v4.1-flash`）、`effort`（`low/high/max/default`）、`mode`（`build/plan`）
+  - `availableCommands`: 38 条，含 `~/.agents/skills` 下的全部 15 个用户 Skill（`~/.claude/skills` 同名，无法区分来源）
+- **Skill 同步**：因 OpenCode 已自行列出共享 Skill，未声明 `skillDirs`，避免重复链接；未做临时探针技能实验，故也未声明 `nativeSkillSourceScopes`。
+- **未实测项**：真实 `session/prompt` 推理、ACP 权限请求形态、经 `session/set_config_option` 切模型是否持久化修改用户默认、插件面板内会话与 Swarm 协同；OpenCode 后台服务未运行时 `opencode api` 的额度查询行为。
+
+## Pi (`pi`) 零推理实机探针（2026-12-18）
+
+- **接入方式**：pi（`@earendil-works/pi-coding-agent@1.10.0`）只有 `--mode text/json/rpc`，无原生 ACP；经社区适配器 `pi-acp@0.0.36`（npm `pi-acp`，源码 `svkozak/pi-acp`）以 `pi --mode rpc` 桥接，通过 `%APPDATA%\npm\pi-acp.cmd` 无参数启动，`tier` 记为 `official-acp-adapter`（缺失时面板显示「未装 ACP 适配器」）。
+- **探针结果（`pnpm probe pi --json`）**：**通过**（`1446ms`），`protocolVersion: 1`，`agentInfo`: `pi-acp 0.0.36`（`pi ACP adapter`）；`sessionMeta.piAcp.startupInfo` 报告 `pi v1.10.0`；探针结束后无残留 `pi-acp` / `pi --mode rpc` 进程。
+- **已观测能力**：
+  - `loadSession: true`；`sessionCapabilities`: `list, close, delete`
+  - `promptCapabilities`: `{ image: true, audio: false, embeddedContext: false }`
+  - `mcpCapabilities`: `{ http: false, sse: false }`
+  - `modes`: 6 档思考强度（`minimal/low/medium/high/xhigh/max`，当前 `max`）；`models`: 48 个（来自用户 pi 配置的各 provider）；`configOptions`: `model`、`thought_level`
+  - `availableCommands`: 57 条，含 `skill:<name>` 形式的 `~/.agents/skills` 全部 15 个用户 Skill、`~/.pi/agent/skills`，以及 pi 扩展注册的命令；`initMeta.steering.supported: true`
+- **Skill 同步**：`startupInfo` 显示 pi 直接从 `~/.agents/skills` 加载 Skill，故未声明 `skillDirs`。
+- **已知边界（来自 `pi-acp` README 与已安装源码，非推理实测）**：
+  - ACP `mcpServers` 只被保存、**不转发给 pi**，因此 Swarm 的 HTTP MCP 工具（看板等）不会出现在 pi 会话里。
+  - `session/request_permission` 只用于 pi 扩展的 `select`/`confirm` 对话框；pi 内置工具（读写文件、执行命令）**不经 ACP 权限请求**，直接在本地执行，Agent Mesh 的权限上限对 pi 不生效。
+  - 无 ACP `fs/*`、`terminal/*` 委托；助手输出只走 `agent_message_chunk`，无独立思考流。
+- **未实测项**：真实 `session/prompt` 推理、切模型是否持久化修改用户默认、插件面板内会话与 Swarm 协同。
+
 ## 订阅额度只读查询能力对照（2026-12-14，零推理）
 
 > 原则：仅通过官方原版 CLI 公开提供的只读子命令或本地 JSON-RPC 接口手动刷新，绝不提取或复用厂商 OAuth token，不触发任何模型推理，且持久化快照（`~/.dsh/agent-mesh/quotas.json`）严格剔除邮箱、账号 ID 等个人标识信息。
@@ -162,4 +193,6 @@
 | `qoder` | `qoderclicn status -o json` | `account-only` | 账号登录态与套餐类型（如 `Qoder Teams`）；官方 CLI 暂未暴露独立只读剩余积分接口 | 零推理 CLI 实测 + Fake 单测 |
 | `claude` | `claude auth status --json` | `account-only` | 账号登录态（本机实测 `loggedIn: false` -> `unauthenticated`）与订阅类型；官方无独立只读额度命令 | 零推理 CLI 实测（未登录态）+ Fake 单测（已登录解析） |
 | `minimax` | 无独立只读额度子命令 | `unsupported` | `mcode` 顶层无 `usage`/`quota` 子命令（`/usage` 为单会话用量）；卡片提示不支持 | `--help` + 零推理 probe 实测 + Fake 单测 |
+| `opencode` | `opencode api experimental.usage.limits`（OpenCode 本机后台服务的只读路由，经官方 CLI 调用；Agent Mesh 不读取、不发送任何凭据） | `full` | 2026-12-18：套餐 `OpenCode Go` + `5h`（`rolling`）/ 周 / 月三档已用百分比、`limited` 与重置时间（`550ms`）；丢弃工作区 id/名称/链接与 Console 预算 | 零推理 CLI 实测 + Fake 单测 |
+| `pi` | 无只读额度入口（额度属于 pi 所配各 provider） | `unsupported` | 卡片提示不支持 | 代码核查 |
 | `dsh` | 宿主未暴露公开账户额度接口 | `unsupported` | 卡片如实提示不支持 | 代码核查 + Fake 单测 |

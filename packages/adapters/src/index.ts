@@ -6,4 +6,5 @@ export * from './discover.js';
 export * from './profile-install.js';
 export * from './quota-types.js';
 export * from './quota-parsers.js';
+export { parseOpencodeUsageLimitsJson } from './quota-opencode.js';
 export * from './quota.js';

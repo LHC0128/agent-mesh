@@ -114,6 +114,8 @@ export function displayAdapterName(id: string, title?: string): string {
   if (id === 'codex') return 'Codex';
   if (id === 'claude') return 'Claude Code';
   if (id === 'minimax') return 'MiniMax Code';
+  if (id === 'opencode') return 'OpenCode';
+  if (id === 'pi') return 'Pi';
   return title || id;
 }
 

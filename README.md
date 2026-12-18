@@ -125,6 +125,8 @@ flowchart TB
 | `codex` | 官方 ACP 适配器（`@agentclientprotocol/codex-acp`） | 扩展槽已接入静态发现（PATH + 全局目录兜底）；未做订阅账号实机调用，按需启用 |
 | `claude` | 官方 ACP 适配器（`@agentclientprotocol/claude-agent-acp`） | 扩展槽已接入静态发现（PATH + 全局目录兜底）；未做订阅账号实机调用，按需启用 |
 | `minimax` | MiniMax Code CLI（`mcode acp`） | 已通过本机零推理探针；真实模型协作未实测 |
+| `opencode` | OpenCode CLI 原生 ACP（`opencode acp`） | 已通过本机零推理探针；真实模型协作未实测 |
+| `pi` | 社区 ACP 适配器（`pi-acp`，驱动 `pi --mode rpc`） | 已通过本机零推理探针；`pi-acp` 不转发 MCP、内置工具不走 ACP 权限请求，Swarm 协作未实测 |
 
 ---
 

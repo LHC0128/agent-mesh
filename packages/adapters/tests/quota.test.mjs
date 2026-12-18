@@ -10,6 +10,7 @@ import {
   parseClaudeAuthStatusJson,
   parseCodexRateLimitsResult,
   parseMinimaxCodingPlanRemainsJson,
+  parseOpencodeUsageLimitsJson,
   parseQoderStatusJson,
 } from '../dist/index.js';
 
@@ -478,4 +479,93 @@ test('parseClaudeAcpQuotaResult and parseMinimaxCodingPlanRemainsJson cover limi
   assert.equal(minimaxLimited.groups[0].buckets[0].remainingPercent, 0);
   assert.equal(minimaxLimited.groups[0].buckets[1].window, 'weekly');
   assert.equal(minimaxLimited.groups[0].buckets[1].remainingPercent, 55);
+});
+
+test('parseOpencodeUsageLimitsJson maps Go meters, limited, signed-out, no-Go and errors without workspace PII', () => {
+  const payload = (go) =>
+    JSON.stringify({
+      location: { directory: 'C:/private/project' },
+      data: {
+        workspace: { id: 'wrk_secret', name: 'Private Name', usageURL: 'https://opencode.ai/workspace/wrk_secret/go' },
+        ...(go ? { go } : {}),
+        budgets: [],
+      },
+    });
+
+  const ok = parseOpencodeUsageLimitsJson(
+    payload({
+      rolling: { percent: 0, limited: false, resetsAt: 1797595217000 },
+      weekly: { percent: 41, limited: false, resetsAt: 1797811200000 },
+      monthly: { percent: 20.4, limited: false, resetsAt: 1799826582000 },
+    }),
+    { fetchedAt: '2026-12-18T00:00:00.000Z', durationMs: 5 },
+  );
+  assert.equal(ok.status, 'ok');
+  assert.equal(ok.plan, 'OpenCode Go');
+  assert.deepEqual(
+    ok.groups[0].buckets.map((b) => [b.window, b.usedPercent, b.remainingPercent]),
+    [['5h', 0, 100], ['weekly', 41, 59], ['monthly', 20, 80]],
+  );
+  assert.equal(ok.groups[0].buckets[1].resetAt, new Date(1797811200000).toISOString());
+  const text = JSON.stringify(ok);
+  for (const secret of ['wrk_secret', 'Private Name', 'C:/private/project']) {
+    assert.equal(text.includes(secret), false, `snapshot must not carry ${secret}`);
+  }
+
+  // `limited` from the server wins even below 100% used.
+  const limited = parseOpencodeUsageLimitsJson(
+    payload({
+      rolling: { percent: 97, limited: true, resetsAt: 1797595217000 },
+      weekly: { percent: 50, limited: false, resetsAt: 1797811200000 },
+      monthly: { percent: 30, limited: false, resetsAt: 1799826582000 },
+    }),
+  );
+  assert.equal(limited.status, 'limited');
+
+  const signedOut = parseOpencodeUsageLimitsJson(JSON.stringify({ location: { directory: '/x' }, data: null }));
+  assert.equal(signedOut.status, 'unauthenticated');
+  assert.match(signedOut.note ?? '', /opencode auth login/);
+
+  const noGo = parseOpencodeUsageLimitsJson(payload(undefined));
+  assert.equal(noGo.status, 'account_only');
+  assert.deepEqual(noGo.groups, []);
+
+  const failed = parseOpencodeUsageLimitsJson('', { stderr: 'HTTP 500 Internal Server Error\nstack', exitCode: 1 });
+  assert.equal(failed.status, 'error');
+  assert.equal(failed.note, 'HTTP 500 Internal Server Error');
+});
+
+test('fetchAdapterQuota reads OpenCode Go limits only through the read-only opencode api call', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-opencode-quota-'));
+  try {
+    const shim = await createFakeCliShim(
+      dir,
+      'fake-opencode',
+      `
+      if (process.argv[2] === 'api' && process.argv[3] === 'experimental.usage.limits' && process.argv.length === 4) {
+        console.log(JSON.stringify({
+          location: { directory: process.cwd() },
+          data: {
+            workspace: { id: 'wrk', usageURL: 'https://example.invalid' },
+            go: {
+              rolling: { percent: 10, limited: false, resetsAt: 1797595217000 },
+              weekly: { percent: 41, limited: false, resetsAt: 1797811200000 },
+              monthly: { percent: 20, limited: false, resetsAt: 1799826582000 }
+            },
+            budgets: []
+          }
+        }));
+      } else {
+        console.error('unexpected argv ' + process.argv.slice(2).join(' '));
+        process.exit(2);
+      }
+      `,
+    );
+    const snap = await fetchAdapterQuota('opencode', { commandOverride: shim, cwd: dir });
+    assert.equal(snap.status, 'ok', snap.note);
+    assert.equal(snap.source, 'opencode api experimental.usage.limits');
+    assert.equal(snap.groups[0].buckets[0].remainingPercent, 90);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
 });

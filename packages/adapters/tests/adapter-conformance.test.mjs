@@ -66,6 +66,12 @@ test('every built-in adapter definition conforms to Agent Mesh guardrails and co
   assert.deepEqual(buildAdapterLaunchSpec('qoder', '/bin/qoder')?.args, ['--acp']);
   assert.deepEqual(buildAdapterLaunchSpec('antigravity', '/bin/agy')?.args, ['acp', '--stdio']);
   assert.deepEqual(buildAdapterLaunchSpec('minimax', '/bin/mcode')?.args, ['acp']);
+  assert.deepEqual(buildAdapterLaunchSpec('opencode', '/bin/opencode')?.args, ['acp']);
+  assert.deepEqual(buildAdapterLaunchSpec('pi', '/bin/pi-acp')?.args, []);
+  // OpenCode speaks ACP itself; pi needs the separate pi-acp bridge, so only pi is labelled as
+  // a missing adapter in the UI.
+  assert.equal(getAdapterDefinition('opencode')?.tier, 'native-acp');
+  assert.equal(getAdapterDefinition('pi')?.tier, 'official-acp-adapter');
 });
 
 test('registerAdapterDefinition dynamically extends discovery and invalidates cache on register/dispose', () => {

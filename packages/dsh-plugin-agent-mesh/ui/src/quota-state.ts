@@ -124,10 +124,12 @@ export function quotaTone(remainingPercent: number): 'ok' | 'warn' | 'err' {
 }
 
 const WEEK_TOKEN = 'weekly';
+const MONTH_TOKEN = 'monthly';
 
 function compactWindowToken(bucket: AdapterQuotaBucket): string {
   if (bucket.window === '5h' || /5\s*小时|five\s*hour/i.test(bucket.label)) return '5h';
   if (bucket.window === 'weekly' || /周|weekly/i.test(bucket.label)) return WEEK_TOKEN;
+  if (bucket.window === 'monthly' || /月|monthly/i.test(bucket.label)) return MONTH_TOKEN;
   return bucket.label.trim() || bucket.window || tr('quota.windowGeneric');
 }
 
@@ -143,9 +145,12 @@ export function formatCompactBucketLabel(
   multiGroup: boolean,
 ): string {
   const token = compactWindowToken(bucket);
-  const win = token === WEEK_TOKEN ? tr('quota.weekShort') : token;
+  const win =
+    token === WEEK_TOKEN ? tr('quota.weekShort') : token === MONTH_TOKEN ? tr('quota.monthShort') : token;
   if (!multiGroup) {
-    return token === '5h' || token === WEEK_TOKEN ? tr('quota.windowLabel', { win }) : win;
+    return token === '5h' || token === WEEK_TOKEN || token === MONTH_TOKEN
+      ? tr('quota.windowLabel', { win })
+      : win;
   }
   const prefix = compactGroupPrefix(groupName);
   return prefix ? `${prefix} · ${win}` : win;

@@ -11,6 +11,8 @@ import {
   discoverDshAdapter,
   findAdapter,
   minimaxAdapter,
+  opencodeAdapter,
+  piAdapter,
   resolveDshDesktopPatchFile,
 } from '../dist/index.js';
 
@@ -144,6 +146,49 @@ test('minimax adapter discovers npm global and .minimax-code fallback bins even 
     assert.equal(homeFound.found, true);
     assert.equal(homeFound.spec?.command, homeBin);
     assert.deepEqual(homeFound.spec?.args, ['acp']);
+  } finally {
+    await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test('opencode and pi adapters discover global npm bins even when PATH is empty', async () => {
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-opencode-pi-'));
+  try {
+    const appData = path.join(tmpRoot, 'AppData', 'Roaming');
+    const localAppData = path.join(tmpRoot, 'AppData', 'Local');
+    const npmBinDir = path.join(appData, 'npm');
+    const ctx = {
+      platform: 'win32',
+      homeDir: tmpRoot,
+      localAppData,
+      env: { PATH: '', APPDATA: appData, LOCALAPPDATA: localAppData },
+    };
+
+    const opencodeMissing = discoverAdapter(opencodeAdapter, ctx);
+    assert.equal(opencodeMissing.found, false);
+    assert.match(opencodeMissing.notes ?? '', /@opencode\/cli/);
+
+    // A bare `pi` is not an ACP agent: without the pi-acp bridge the adapter stays missing.
+    await fs.mkdir(npmBinDir, { recursive: true });
+    await fs.writeFile(path.join(npmBinDir, 'pi.cmd'), '@echo off\r\n', 'utf8');
+    const piMissing = discoverAdapter(piAdapter, ctx);
+    assert.equal(piMissing.found, false);
+    assert.match(piMissing.notes ?? '', /pi-acp/);
+
+    const opencodeBin = path.join(npmBinDir, 'opencode.cmd');
+    const piAcpBin = path.join(npmBinDir, 'pi-acp.cmd');
+    await fs.writeFile(opencodeBin, '@echo off\r\n', 'utf8');
+    await fs.writeFile(piAcpBin, '@echo off\r\n', 'utf8');
+
+    const opencodeFound = discoverAdapter(opencodeAdapter, ctx);
+    assert.equal(opencodeFound.found, true);
+    assert.equal(opencodeFound.spec?.command, opencodeBin);
+    assert.deepEqual(opencodeFound.spec?.args, ['acp']);
+
+    const piFound = discoverAdapter(piAdapter, ctx);
+    assert.equal(piFound.found, true);
+    assert.equal(piFound.spec?.command, piAcpBin);
+    assert.deepEqual(piFound.spec?.args, []);
   } finally {
     await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
   }
