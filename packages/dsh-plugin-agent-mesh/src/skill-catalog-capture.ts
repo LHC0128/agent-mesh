@@ -90,7 +90,7 @@ export class SkillCatalogCapture {
       skills,
       evidence: 'session',
       onWarning: (message) => this.options.reportCleanupFailure('skill-catalog.cache', message),
-    });
+    }).catch((error) => this.options.reportCleanupFailure('skill-catalog.session-capture', error));
   }
 
   /**

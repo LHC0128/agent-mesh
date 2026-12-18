@@ -8,6 +8,7 @@ import type {
   AmBetterSidebarService,
   AmHostContext,
   AmLayoutService,
+  AmSessionReference,
   AmSessionsService,
   AmSidebarRightService,
   AmUiWorkspaceService,
@@ -126,4 +127,18 @@ export function getBetterSidebarService(ctx?: AmHostContext | null): AmBetterSid
     readCtxService(appCtx, 'betterSidebar') ||
     null
   ) as AmBetterSidebarService | null;
+}
+
+/** Creates a DSH session in `workspaceId` through the app context; a host without one is an error. */
+export async function createWorkspaceSession(workspaceId: string): Promise<unknown> {
+  const sessions = appCtx?.get?.('sessions');
+  if (!sessions?.create) throw new Error('DSH sessions service has no create()');
+  return sessions.create({ workspaceId });
+}
+
+/** Renames the session behind a `sessions.using` reference; a session without rename() is an error. */
+export function renameReferencedSession(reference: AmSessionReference, title: string): unknown {
+  const { session } = reference.binding;
+  if (!session.rename) throw new Error('DSH session has no rename()');
+  return session.rename(title);
 }

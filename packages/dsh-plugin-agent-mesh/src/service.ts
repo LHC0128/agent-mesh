@@ -241,7 +241,7 @@ export class AgentMeshService {
           models: session.models,
           configOptions: session.configOptions,
           features: extractAdapterFeatures(session.initMeta, session.agentCapabilities),
-        });
+        }).catch((error) => this.reportCleanupFailure('capability-cache.record', error));
         // An announce that arrived before the manager attached its listeners is stored on the
         // snapshot and never replayed as a live turn event.
         this.skillCatalog.captureSession(session);

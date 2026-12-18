@@ -8,6 +8,7 @@ import type {
 } from '@agentclientprotocol/sdk';
 import { AcpConnection } from './client.js';
 import { reportDiagnostic } from './diagnostics.js';
+import { onSettled } from '@agent-mesh/wire';
 import type { AcpTurnEvent } from './events.js';
 import { findLaunchSpecViolation } from './launch-guard.js';
 import { RingBuffer } from './ring-buffer.js';
@@ -497,7 +498,7 @@ export class AcpWarmPool {
         onDiagnostic: this.onDiagnostic,
       });
       entry.attach(conn);
-      void conn.exited.then(() => this.handleProcessExit(entry));
+      void conn.exited.then(() => this.handleProcessExit(entry), (e) => reportDiagnostic(this.onDiagnostic, 'pool.exit', e));
       request.onStartupStage?.('initialize');
       const init = await conn.initialize();
       if (this.drained) throw new AcpWarmPoolError('ABORTED', 'Pool drained during initialize.');
@@ -862,9 +863,7 @@ export class AcpWarmPool {
       });
     })();
     this.pendingDestroys.add(promise);
-    void promise.finally(() => {
-      this.pendingDestroys.delete(promise);
-    });
+    onSettled(promise, () => this.pendingDestroys.delete(promise));
     return promise;
   }
 

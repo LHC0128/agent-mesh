@@ -294,7 +294,7 @@ export class SwarmStore {
     const take = (rows: SwarmBoardMessage[], through: number): void => {
       for (let i = rows.length - 1; i >= 0 && messages.length <= limit; i--) {
         const row = rows[i];
-        if (row.seq < before && row.seq <= through) messages.push(row);
+        if (row && row.seq < before && row.seq <= through) messages.push(row);
       }
     };
     take(store.board, store.swarm.boardHeadSeq);
@@ -1036,7 +1036,7 @@ export class SwarmStore {
     const pending = this.pendingEntries.length;
     const overflow = Math.max(0, this.board.length - this.maxLiveBoardMessages);
     const count = Math.floor(overflow / this.boardArchiveChunk) * this.boardArchiveChunk;
-    const through = count ? this.board[count - 1].seq : this.archivedThroughSeq;
+    const through = this.board[count - 1]?.seq ?? this.archivedThroughSeq;
     const state = this.stateDirty || count ? this.checkpoint(through) : null;
     const tail = count ? this.liveEntriesAfter(count) : null;
     this.stateDirty = false;

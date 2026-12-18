@@ -101,7 +101,7 @@ function useHistoryDetail(id: string | null) {
     const oldest = current?.posts[0]?.seq;
     if (!id || !current?.page || !oldest) return;
     void apiJson<SwarmHistoryBoardPage>(`/agent-mesh/api/swarms/${encodeURIComponent(id)}/history?limit=100&beforeSeq=${oldest}`).then(
-      (page) => setState((prev) => (prev?.id === id ? { ...prev, page: { ...page, snapshot: prev.page!.snapshot }, posts: [...page.messages, ...prev.posts] } : prev)),
+      (page) => setState((prev) => (prev?.id === id && prev.page ? { ...prev, page: { ...page, snapshot: prev.page.snapshot }, posts: [...page.messages, ...prev.posts] } : prev)),
       (error) => setState((prev) => (prev?.id === id ? { ...prev, error: describeError(error, tr('swarm.historyLoadFailedShort')) } : prev)),
     );
   };

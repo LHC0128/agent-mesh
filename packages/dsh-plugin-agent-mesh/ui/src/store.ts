@@ -563,8 +563,7 @@ function shallowEqual(a: unknown, b: unknown): boolean {
     const keysA = Object.keys(a);
     const keysB = Object.keys(b);
     if (keysA.length !== keysB.length) return false;
-    for (let i = 0; i < keysA.length; i += 1) {
-      const key = keysA[i];
+    for (const key of keysA) {
       if (!Object.prototype.hasOwnProperty.call(b, key) || !Object.is(a[key], b[key])) return false;
     }
     return true;

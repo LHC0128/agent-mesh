@@ -242,13 +242,13 @@ function unquoteFrontmatterValue(value: string): string {
  */
 export function parseSkillFrontmatter(text: string): SkillFrontmatter {
   const lines = text.split(/\r?\n/);
-  if (lines.length === 0 || lines[0].trim() !== '---') return {};
+  if (lines[0]?.trim() !== '---') return {};
   const frontmatter: SkillFrontmatter = {};
   for (const line of lines.slice(1)) {
     if (line.trim() === '---') break;
     const match = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
     if (!match) continue;
-    const [, key, rawValue] = match;
+    const [, key, rawValue = ''] = match;
     const value = unquoteFrontmatterValue(rawValue);
     if (value.length === 0) continue;
     if (key === 'name') frontmatter.declaredName = value;

@@ -46,7 +46,7 @@ export function formatModelLabel(modelId: string | null | undefined, caps?: AmCa
   if (raw.startsWith('[')) {
     const tokens = raw.match(/"([^"]+)"/g);
     if (tokens && tokens.length > 0) {
-      const last = tokens[tokens.length - 1].slice(1, -1).trim();
+      const last = tokens.at(-1)?.slice(1, -1).trim();
       if (last) return last;
     }
   }
@@ -95,12 +95,13 @@ export function renderSelectOptions(options: AmCapOption[]): AmNode[] {
   const byGroup = new Map<string, AmCapOption[]>();
   for (const opt of options) {
     const key = opt.group || '';
-    if (!byGroup.has(key)) {
-      const bucket: AmCapOption[] = [];
+    let bucket = byGroup.get(key);
+    if (!bucket) {
+      bucket = [];
       byGroup.set(key, bucket);
       groups.push([key, bucket]);
     }
-    byGroup.get(key)!.push(opt);
+    bucket.push(opt);
   }
   return groups.map(([groupLabel, items]) =>
     groupLabel

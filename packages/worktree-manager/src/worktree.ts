@@ -177,7 +177,7 @@ function truncateUtf8(text: string, maxBytes: number): { text: string; truncated
   }
   let end = Math.max(0, maxBytes);
   // Step back over UTF-8 continuation bytes (10xxxxxx) to avoid splitting a multi-byte char.
-  while (end > 0 && (buf[end] & 0xc0) === 0x80) {
+  while (end > 0 && ((buf[end] ?? 0) & 0xc0) === 0x80) {
     end -= 1;
   }
   return { text: buf.subarray(0, end).toString('utf8'), truncated: true };
@@ -272,12 +272,12 @@ export async function createWorktree(
     ['rev-parse', '--show-toplevel', '--verify', `${baseRef}^{commit}`],
     path.resolve(repoRoot),
   );
-  const revLines = splitLines(revRes.stdout);
-  if (revLines.length < 2) {
+  const [topLevel, commitLine] = splitLines(revRes.stdout);
+  if (topLevel === undefined || commitLine === undefined) {
     throw new Error(`Path "${repoRoot}" is not inside a Git working tree or "${baseRef}" is not a commit.`);
   }
-  const resolvedRoot = path.resolve(revLines[0]);
-  const baseCommit = revLines[1].trim();
+  const resolvedRoot = path.resolve(topLevel);
+  const baseCommit = commitLine.trim();
 
   const worktreePath = options.baseDir
     ? path.join(path.resolve(options.baseDir), id)
@@ -443,16 +443,9 @@ function parseMergeTreeConflict(stdout: string, stderr: string): {
 } {
   const lines = stdout.split(/\r?\n/);
   // Line 0 is the resulting tree OID; lines until the first empty line are conflicted filenames.
-  const conflictedFiles: string[] = [];
-  let messageStartIdx = lines.length;
-  for (let i = 1; i < lines.length; i += 1) {
-    if (lines[i] === '') {
-      messageStartIdx = i + 1;
-      break;
-    }
-    conflictedFiles.push(lines[i]);
-  }
-  const messageLines = lines.slice(messageStartIdx).filter((l) => l.length > 0);
+  const blank = lines.indexOf('', 1);
+  const conflictedFiles = lines.slice(1, blank === -1 ? lines.length : blank);
+  const messageLines = blank === -1 ? [] : lines.slice(blank + 1).filter((l) => l.length > 0);
   const message =
     messageLines.join('\n') || stderr.trim() || 'Merge conflict detected during dry-run.';
 

@@ -44,7 +44,7 @@ import {
   type SwarmRuntime,
 } from './swarm-types.js';
 import { getWorktreeStatusFingerprint } from './worktree-gate.js';
-import { errorMessage } from '@agent-mesh/wire';
+import { errorMessage, onSettled } from '@agent-mesh/wire';
 
 /**
  * Turn and wake state machine: claims members, runs ACP turns, schedules/debounces wakes,
@@ -163,7 +163,7 @@ function openBlockerSeq(rt: SwarmRuntime, memberName: string): number | null {
     limit: BLOCKER_LOOKBACK_POSTS,
   });
   const open = openCoordinatorBlockers(board, memberName);
-  return open.length > 0 ? open[open.length - 1].seq : null;
+  return open.at(-1)?.seq ?? null;
 }
 
 /**
@@ -437,7 +437,7 @@ export function scheduleWake(
     if (member.wake?.timer !== timer) return;
     member.fire();
     host.notifyIdleChanged();
-    void runTurn(host, rt, memberName, scheduledAt);
+    void runTurn(host, rt, memberName, scheduledAt).catch((e) => host.emitWarning(rt.id, `Turn failed: ${errorMessage(e)}`));
   }, Math.max(0, delayMs));
   timer.unref();
   member.arm({ timer, due, scheduledAt });
@@ -509,7 +509,7 @@ async function runTurn(
     unblockOwnersOfSettledBatches(host, rt);
   })();
   rt.turns.add(turn);
-  void turn.finally(() => {
+  onSettled(turn, () => {
     rt.turns.delete(turn);
     host.notifyIdleChanged();
   });

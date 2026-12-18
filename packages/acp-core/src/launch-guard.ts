@@ -33,8 +33,7 @@ function reasonForFlag(name: string): string | undefined {
  * Canonicalizes before matching: case, --flag=value and --flag value forms are all caught.
  */
 export function findLaunchSpecViolation(spec: AcpLaunchSpec): string | undefined {
-  for (let i = 0; i < spec.args.length; i += 1) {
-    const arg = spec.args[i]!;
+  for (const [i, arg] of spec.args.entries()) {
     const { name, inlineValue } = splitFlag(arg);
     const flagReason = reasonForFlag(name);
     if (flagReason) return flagReason;

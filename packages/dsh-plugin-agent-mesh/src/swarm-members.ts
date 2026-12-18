@@ -514,6 +514,7 @@ export async function restorePreferences(
 
   for (const bucket of groups.values()) {
     const first = bucket[0];
+    if (first === undefined) continue;
     const liveSessionId = bucket
       .map((entry) => entry.sessionId)
       .find((sessionId) => {

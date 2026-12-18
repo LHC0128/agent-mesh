@@ -23,9 +23,12 @@ export interface ApiRequest {
   req: IncomingMessage;
   res: ServerResponse;
   url: URL;
-  /** Decoded capture groups of a pattern route, in order; empty for an exact path. */
-  params: string[];
+  /** Decoded capture groups of a pattern route, in order; '' for a group that did not take part. */
+  params: RouteParams;
 }
+
+/** No route pattern has more than three groups; matching one that does is a programming error. */
+export type RouteParams = readonly [string, string, string];
 
 export interface ApiRoute {
   method: ApiMethod;
@@ -70,14 +73,15 @@ function assertNotCrossSite(req: IncomingMessage, method: string): void {
     throw new HttpError(403, 'Cross-origin request rejected: Origin does not match Host.');
   }
   if (!STATE_CHANGING_METHODS.has(method)) return;
-  const mime = (headerValue(req, 'content-type') ?? '').split(';')[0].trim().toLowerCase();
+  const mime = ((headerValue(req, 'content-type') ?? '').split(';')[0] ?? '').trim().toLowerCase();
   if (mime !== 'application/json') {
     throw new HttpError(415, "State-changing requests must send 'content-type: application/json'.");
   }
 }
 
-function decodeParams(match: RegExpExecArray): string[] {
-  return match.slice(1).map((segment) => {
+function decodeParams(match: RegExpExecArray): RouteParams {
+  if (match.length > 4) throw new Error('An API route pattern has more than three capture groups.');
+  const [first = '', second = '', third = ''] = match.slice(1).map((segment) => {
     if (segment === undefined) return '';
     try {
       return decodeURIComponent(segment);
@@ -86,10 +90,11 @@ function decodeParams(match: RegExpExecArray): string[] {
       throw new HttpError(400, 'Malformed path segment in the request path.');
     }
   });
+  return [first, second, third];
 }
 
 type RouteMatch =
-  | { kind: 'route'; route: ApiRoute; params: string[] }
+  | { kind: 'route'; route: ApiRoute; params: RouteParams }
   | { kind: 'method_not_allowed'; allow: ApiMethod[] }
   | { kind: 'not_found' };
 
@@ -103,7 +108,7 @@ function matchRoute(routes: readonly ApiRoute[], method: string, pathname: strin
       allow.add(route.method);
       continue;
     }
-    return { kind: 'route', route, params: match ? decodeParams(match) : [] };
+    return { kind: 'route', route, params: match ? decodeParams(match) : ['', '', ''] };
   }
   return allow.size > 0 ? { kind: 'method_not_allowed', allow: [...allow] } : { kind: 'not_found' };
 }

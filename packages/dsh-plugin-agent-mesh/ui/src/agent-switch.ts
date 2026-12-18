@@ -31,7 +31,7 @@ export function carryRowsAcrossSwitch(rows: readonly AmChatMessage[], fromAdapte
     out.push(rest.adapterId || rest.role === 'user' ? rest : { ...rest, adapterId: fromAdapterId });
   }
   // Switching again before anyone spoke replaces the last divider instead of stacking another.
-  while (out.length > 0 && out[out.length - 1].kind === 'agent_switch') out.pop();
+  while (out.length > 0 && out.at(-1)?.kind === 'agent_switch') out.pop();
   return out;
 }
 

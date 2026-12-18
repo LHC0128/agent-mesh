@@ -200,6 +200,7 @@ export function PermissionSwitch(props: {
     PERMISSION_POLICY_OPTIONS.find((p) => p.id === props.value) ||
     PERMISSION_POLICY_OPTIONS.find((p) => p.id === 'ask_user') ||
     PERMISSION_POLICY_OPTIONS[0];
+  if (!current) throw new Error('agent-mesh: PERMISSION_POLICY_OPTIONS is empty');
   const visible = open && !props.disabled;
   const conflictOf = (policy: AcpPermissionPolicy) => (props.agentApproval ? approvalConflict(policy, props.agentApproval) : null);
   const conflict = conflictOf(current.id);

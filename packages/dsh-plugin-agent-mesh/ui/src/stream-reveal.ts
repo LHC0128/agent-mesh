@@ -142,11 +142,12 @@ export function safeRevealIndex(text: string, index: number): number {
       cursor += 1;
       continue;
     }
+    const nextCodePoint = text.codePointAt(cursor);
+    if (nextCodePoint === undefined) break;
     if (previousCode === ZWJ) {
-      cursor += codePointSize(text.codePointAt(cursor)!);
+      cursor += codePointSize(nextCodePoint);
       continue;
     }
-    const nextCodePoint = text.codePointAt(cursor)!;
     if (isExtendingCodePoint(nextCodePoint)) {
       cursor += codePointSize(nextCodePoint);
       continue;

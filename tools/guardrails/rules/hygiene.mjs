@@ -2,6 +2,7 @@
 import ts from 'typescript';
 import { violation, forEachNode } from '../lib.mjs';
 import { PROCESS_EXIT_ALLOWLIST } from '../config.mjs';
+import { isThenable, typedView } from '../typed.mjs';
 
 export default [
   {
@@ -95,4 +96,51 @@ export default [
       return out;
     },
   },
+{
+    id: 'hygiene/no-floating-promise',
+    title: 'Promise 必须 await / return / 挂上 rejection 处理（Node 侧 void 也不算处理）',
+    why: '没人接的 Promise 一旦 reject：Node 宿主里是 unhandledRejection（默认直接结束进程，否则只剩一行无法追溯的日志），UI 里错误悄悄消失。仓库里没有任何进程级兜底。',
+    fix: 'await 它；或 return 给调用方；或 .catch(err => 记录到能看见的地方：reportDiagnostic / onWarning / emitEvent)；只想在结束时做清理就用 @agent-mesh/wire 的 onSettled(p, cb)，不要 void p.finally(cb)。UI 里确属「发出去不管」的调用可写 void，Node 侧（packages/*/src）不行。',
+    check(ctx) {
+      const ruleId = this.id;
+      const out = [];
+      for (const [scope, files, voidIsHandled] of [['src', ctx.srcFiles, false], ['ui', ctx.uiSrcFiles || [], true]]) {
+        if (files.length === 0) continue;
+        const view = typedView(ctx, scope);
+        for (const file of files) {
+          const sf = view.sourceFile(file);
+          if (!sf) continue;
+          forEachNode(sf, function (node) {
+            if (!ts.isExpressionStatement(node)) return;
+            let expr = node.expression;
+            const voided = ts.isVoidExpression(expr);
+            if (voided) {
+              if (voidIsHandled) return;
+              expr = expr.expression;
+            }
+            if (!ts.isCallExpression(expr) && !ts.isAwaitExpression(expr) && !ts.isNewExpression(expr)) return;
+            if (ts.isAwaitExpression(expr) || hasRejectionHandler(expr)) return;
+            if (!isThenable(view.checker, view.checker.getTypeAtLocation(expr))) return;
+            out.push(
+              violation({ ...file, sf }, ruleId, node, {
+                detail: (voided ? 'void does not handle a rejection: ' : 'promise is neither awaited nor handled: ') +
+                  expr.getText(sf).slice(0, 80),
+              }),
+            );
+          });
+        }
+      }
+      return out;
+    },
+  },
 ];
+
+/** p.catch(h), p.then(ok, h), and .finally(...) chained on a handled promise. */
+function hasRejectionHandler(expr) {
+  if (!ts.isCallExpression(expr) || !ts.isPropertyAccessExpression(expr.expression)) return false;
+  const method = expr.expression.name.text;
+  if (method === 'catch') return expr.arguments.length > 0;
+  if (method === 'then') return expr.arguments.length >= 2;
+  if (method === 'finally') return hasRejectionHandler(expr.expression.expression);
+  return false;
+}

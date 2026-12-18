@@ -37,14 +37,15 @@ export interface SwarmBoardReadDeps {
 
 /** Normally contiguous. A missing log record or a migration can leave gaps. */
 function lowerBound(messages: SwarmBoardMessage[], seq: number): number {
-  if (!messages.length || seq <= messages[0].seq) return 0;
-  const offset = seq - messages[0].seq;
+  const first = messages[0];
+  if (!first || seq <= first.seq) return 0;
+  const offset = seq - first.seq;
   if (messages[offset]?.seq === seq) return offset;
   let lo = 0;
   let hi = messages.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (messages[mid].seq < seq) lo = mid + 1;
+    if ((messages[mid]?.seq ?? Infinity) < seq) lo = mid + 1;
     else hi = mid;
   }
   return lo;
@@ -102,8 +103,7 @@ export class SwarmBoardReads {
     const matches: SwarmBoardMessage[] = [];
 
     const scan = (messages: SwarmBoardMessage[], end: number): void => {
-      for (let i = lowerBound(messages, fromSeq); i < messages.length; i++) {
-        const message = messages[i];
+      for (const message of messages.slice(lowerBound(messages, fromSeq))) {
         if (message.seq > end) break;
         if (query.sender && message.sender !== query.sender) continue;
         if (query.mentionsMe && !message.mentions.includes(query.mentionsMe) &&

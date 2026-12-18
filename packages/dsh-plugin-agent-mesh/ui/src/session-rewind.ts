@@ -16,7 +16,7 @@ export function attachCursorToLatestUserMessage(
   }
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const entry = messages[index];
-    if (entry.role !== 'user') continue;
+    if (entry?.role !== 'user') continue;
     if (entry.cursorId) return null;
     const next = messages.slice();
     next[index] = { ...entry, cursorId };

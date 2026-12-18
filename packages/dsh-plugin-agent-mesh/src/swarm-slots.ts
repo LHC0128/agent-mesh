@@ -174,8 +174,5 @@ export function matchSlotPreference(
     (entry) => !entry.claimed && entry.adapterId === adapterId,
   );
   if (anyAdapterUnclaimed) return anyAdapterUnclaimed;
-  for (let i = preferences.length - 1; i >= 0; i -= 1) {
-    if (preferences[i].adapterId === adapterId) return preferences[i];
-  }
-  return undefined;
+  return [...preferences].reverse().find((entry) => entry.adapterId === adapterId);
 }

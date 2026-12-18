@@ -1,3 +1,4 @@
+import { onSettled } from '@agent-mesh/wire';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -82,7 +83,7 @@ export class InteractiveWarmCoordinator {
       this.deps.reportCleanupFailure('retire-interactive-warm', error),
     );
     this.retiring.add(cleanup);
-    void cleanup.then(() => this.retiring.delete(cleanup));
+    onSettled(cleanup, () => this.retiring.delete(cleanup));
   }
 
   private schedule(slot: InteractiveWarmSlot): void {

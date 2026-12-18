@@ -651,18 +651,18 @@ export class SwarmService implements SessionMcpProvider {
   /** Lists living background child processes for the coordinator and every active worker in one scan. */
   async listBackgroundProcesses(swarmId: string, options?: { force?: boolean }) {
     const rt = this.requireRuntime(swarmId);
-    const members = rt.store.listMembers().filter(
-      (m) => m.sessionId && m.state !== 'killed' && m.state !== 'stopped',
+    const members = rt.store.listMembers().flatMap(({ sessionId, ...m }) =>
+      sessionId && m.state !== 'killed' && m.state !== 'stopped' ? [{ ...m, sessionId }] : [],
     );
-    const sessionIds = [...new Set(members.map((m) => m.sessionId!))];
+    const sessionIds = [...new Set(members.map((m) => m.sessionId))];
     const bySession = await this.service.listBackgroundProcesses(sessionIds, options);
     const rows = members
       .map((m) => ({
         memberName: m.name,
         role: m.role,
         adapterId: m.adapterId,
-        sessionId: m.sessionId!,
-        processes: bySession[m.sessionId!] ?? [],
+        sessionId: m.sessionId,
+        processes: bySession[m.sessionId] ?? [],
       }))
       .filter((row) => row.processes.length > 0);
     const totalProcesses = rows.reduce((sum, row) => sum + row.processes.length, 0);

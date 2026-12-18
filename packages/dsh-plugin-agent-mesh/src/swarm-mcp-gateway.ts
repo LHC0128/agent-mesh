@@ -85,7 +85,7 @@ function readBody(req: http.IncomingMessage): Promise<string> {
 function extractToken(header: string | undefined): string | null {
   if (!header) return null;
   const match = /^Bearer\s+(.+)$/i.exec(header.trim());
-  return match ? match[1].trim() : null;
+  return match?.[1]?.trim() ?? null;
 }
 
 function toolResult(value: unknown, isError = false): Record<string, unknown> {

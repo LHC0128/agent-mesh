@@ -457,29 +457,11 @@ export class AcpConnection {
       );
     }
     const mcpServers = options?.mcpServers ?? [];
-    const extConn = this.conn as unknown as {
-      unstable_forkSession?: (params: {
-        sessionId: string;
-        cwd: string;
-        mcpServers: McpServer[];
-      }) => Promise<Record<string, unknown>>;
-      extMethod?: (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>>;
-    };
-    const raw = await withTimeout(
+    // A cursor fork is not in the ACP schema yet, so it goes through the extension channel.
+    const raw: Record<string, unknown> = await withTimeout(
       options?.cursorId
-        ? typeof extConn.extMethod === 'function'
-          ? extConn.extMethod('session/fork', {
-              sessionId,
-              cwd,
-              mcpServers,
-              cursorId: options.cursorId,
-            })
-          : Promise.reject(new Error(`${this.spec.id} does not support extMethod('session/fork')`))
-        : typeof extConn.unstable_forkSession === 'function'
-          ? extConn.unstable_forkSession({ sessionId, cwd, mcpServers })
-          : typeof extConn.extMethod === 'function'
-            ? extConn.extMethod('session/fork', { sessionId, cwd, mcpServers })
-            : Promise.reject(new Error(`${this.spec.id} does not support session/fork`)),
+        ? this.conn.extMethod('session/fork', { sessionId, cwd, mcpServers, cursorId: options.cursorId })
+        : this.conn.unstable_forkSession({ sessionId, cwd, mcpServers }).then((response) => ({ ...response })),
       this.requestTimeoutMs,
       `${this.spec.id}.session/fork`,
     );
@@ -505,12 +487,6 @@ export class AcpConnection {
         `${this.spec.id} does not support _session/steering (_meta.steering.supported !== true)`,
       );
     }
-    const extConn = this.conn as unknown as {
-      extMethod?: (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>>;
-    };
-    if (typeof extConn.extMethod !== 'function') {
-      throw new Error(`${this.spec.id} connection does not expose extMethod for _session/steering`);
-    }
     const blocks = buildPromptBlocks(text, options?.content);
     const params: Record<string, unknown> = {
       sessionId,
@@ -518,7 +494,7 @@ export class AcpConnection {
       ...(options?.idleBehavior ? { _meta: { steering: { idleBehavior: options.idleBehavior } } } : {}),
     };
     const raw = await withTimeout(
-      extConn.extMethod('_session/steering', params),
+      this.conn.extMethod('_session/steering', params),
       this.requestTimeoutMs,
       `${this.spec.id}._session/steering`,
     );
@@ -549,16 +525,9 @@ export class AcpConnection {
   }
 
   async setModel(sessionId: string, modelId: string): Promise<{ _meta?: Record<string, unknown> | null }> {
-    const extConn = this.conn as unknown as {
-      unstable_setSessionModel?: (params: { sessionId: string; modelId: string }) => Promise<Record<string, unknown>>;
-      extMethod?: (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>>;
-    };
+    // SDK 1.9 has no typed session/set_model; the extension channel is what every agent receives today.
     const raw = await withTimeout(
-      typeof extConn.unstable_setSessionModel === 'function'
-        ? extConn.unstable_setSessionModel({ sessionId, modelId })
-        : typeof extConn.extMethod === 'function'
-          ? extConn.extMethod('session/set_model', { sessionId, modelId })
-          : Promise.reject(new Error(`${this.spec.id} does not support session/set_model`)),
+      this.conn.extMethod('session/set_model', { sessionId, modelId }),
       this.requestTimeoutMs,
       `${this.spec.id}.session/set_model`,
     );

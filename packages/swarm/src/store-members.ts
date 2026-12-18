@@ -610,8 +610,8 @@ export class SwarmMemberOps {
         .map((member) => member.spawnedBy)
         .filter((name): name is string => Boolean(name)),
     );
-    const recipient =
-      spawners.size === 1 ? Array.from(spawners)[0] : SWARM_COORDINATOR_NAME;
+    const [onlySpawner] = spawners;
+    const recipient = spawners.size === 1 && onlySpawner ? onlySpawner : SWARM_COORDINATOR_NAME;
     const trimmedFeedback = (feedback ?? '').trim();
     const directiveBody = trimmedFeedback
       ? assertPostBody(
@@ -1043,9 +1043,7 @@ export class SwarmMemberOps {
     }
     const killedNames = new Set(killed.map((entry) => entry.name));
     for (let i = this.deps.joinGroups.length - 1; i >= 0; i -= 1) {
-      if (killedNames.has(this.deps.joinGroups[i].owner)) {
-        this.deps.joinGroups.splice(i, 1);
-      }
+      if (killedNames.has(this.deps.joinGroups[i]?.owner ?? '')) this.deps.joinGroups.splice(i, 1);
     }
     const releasedWakes: SwarmPlannedWake[] = [];
     for (const killedMember of killed) {
@@ -1139,7 +1137,7 @@ export class SwarmMemberOps {
   private releaseCompletedOwnedJoinGroups(owner: SwarmMemberRecord): void {
     for (let i = this.deps.joinGroups.length - 1; i >= 0; i -= 1) {
       const group = this.deps.joinGroups[i];
-      if (group.owner !== owner.name || group.pendingMembers.length > 0) continue;
+      if (!group || group.owner !== owner.name || group.pendingMembers.length > 0) continue;
       this.deps.joinGroups.splice(i, 1);
       this.deps.markDirty();
       this.releaseJoinGroupForOwner(group, group.heldWakeSeq);
@@ -1157,7 +1155,7 @@ export class SwarmMemberOps {
       this.deps.membersByName.get(name);
     for (let i = this.deps.joinGroups.length - 1; i >= 0; i -= 1) {
       const group = this.deps.joinGroups[i];
-      if (!group.pendingMembers.includes(memberName)) continue;
+      if (!group?.pendingMembers.includes(memberName)) continue;
       group.pendingMembers = group.pendingMembers.filter((name) => name !== memberName);
       if (!group.completedMembers.includes(memberName)) {
         group.completedMembers.push(memberName);

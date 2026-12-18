@@ -77,7 +77,11 @@ function readAnswers(result: unknown, questions: NativeQuestion[]): NativeAnswer
     });
   }
   if (pending.size) throw new Error('Incomplete DSH userQuestions answers');
-  return questions.map(question => answers.get(question.id)!);
+  return questions.map(question => {
+    const answer = answers.get(question.id);
+    if (!answer) throw new Error('Incomplete DSH userQuestions answers');
+    return answer;
+  });
 }
 
 /** Scope the blocking ask to this invocation. DSH authenticates the exact live Agent instance. */

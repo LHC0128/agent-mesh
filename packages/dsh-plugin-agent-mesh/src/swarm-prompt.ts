@@ -398,11 +398,11 @@ export function buildTurnPrompt(
   const ownerSteps = envelope.messages.filter((m) => m.mentions.includes(member.name) &&
     (m.review?.action === 'assign' || m.review?.action === 'changes'));
   if (ownerSteps.length) {
-    const target = ownerSteps.length === 1 ? ownerSteps[0].seq : 'each step #';
+    const target = ownerSteps.length === 1 ? ownerSteps[0]?.seq ?? 'each step #' : 'each step #';
     sections.push(`swarm_post kind=review_request review_action=submit reply_to_seq=${target} artifact_ref=<new revision>; no mentions. Give inspection steps.`);
   }
   if (formal.length) {
-    const target = formal.length === 1 ? formal[0].seq : 'each submission #';
+    const target = formal.length === 1 ? formal[0]?.seq ?? 'each submission #' : 'each submission #';
     sections.push(`Judge each revision independently. Verify evidence or alert coordinator (blocker). ` +
       `Formal: swarm_post reply_to_seq=${target}, no mentions/ack. Evidence + kind=result review_action=pass or kind=handoff review_action=changes.`);
   }

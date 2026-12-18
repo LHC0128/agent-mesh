@@ -528,8 +528,8 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
             ),
           ),
           ...spawnLinks.map((link) => {
-          const from = boxes.get(link.from)!;
-          const to = boxes.get(link.to)!;
+          const [from, to] = [boxes.get(link.from), boxes.get(link.to)];
+          if (!from || !to) return null;
           const { d } = buildConnectorPath(from, to);
           return h(
             'path',
@@ -554,8 +554,8 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
           );
         }),
         ...lines.map((edge) => {
-          const from = boxes.get(edge.from)!;
-          const to = boxes.get(edge.to)!;
+          const [from, to] = [boxes.get(edge.from), boxes.get(edge.to)];
+          if (!from || !to) return null;
           const { d } = buildConnectorPath(from, to);
           const sameDepth = Number(from.member.depth ?? 0) === Number(to.member.depth ?? 0);
           const isLatest = Boolean(edge.latest && !edge.paused);

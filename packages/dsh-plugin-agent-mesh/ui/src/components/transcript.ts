@@ -292,8 +292,9 @@ function sameTurnItem(a: AmTranscriptItem, b: AmTranscriptItem): boolean {
 function sameTurn(a: AmTurnView, b: AmTurnView): boolean {
   if (a === b) return true;
   if (a.key !== b.key || a.user !== b.user || a.items.length !== b.items.length) return false;
-  for (let i = 0; i < a.items.length; i += 1) {
-    if (!sameTurnItem(a.items[i], b.items[i])) return false;
+  for (const [i, item] of a.items.entries()) {
+    const other = b.items[i];
+    if (!other || !sameTurnItem(item, other)) return false;
   }
   return true;
 }
@@ -342,13 +343,14 @@ const TurnBlockInner = function TurnBlock(props: TurnBlockProps) {
     const m = item.message;
     const streamKey = `${streamScope}\u0000${m.id}`;
     if (m.role === 'user') {
-      const hasSegments = Array.isArray(m.segments) && m.segments.length > 0;
+      const segments = Array.isArray(m.segments) ? m.segments : [];
+      const hasSegments = segments.length > 0;
       const UserMessageBubble = hostUiComponent('UserMessageBubble');
       return h(
         UserMessageBubble || 'div',
         { key: item.key, className: UserMessageBubble ? 'am-native-user user' : 'am-msg user' },
         ...(hasSegments
-          ? m.segments!.map((seg, idx) =>
+          ? segments.map((seg, idx) =>
               seg.type === 'agent' || seg.type === 'member'
                 ? h(
                     'span',
@@ -523,8 +525,9 @@ export function TranscriptView(props: {
   const scrollQueuedRef = React.useRef(false);
   const [showJump, setShowJump] = React.useState(false);
   const contentRef = React.useRef<HTMLDivElement | null>(null);
+  const storePair = props.storePair;
   const subscribedHistory = useMeshStore(
-    props.storePair ? (st) => st.messagesByPair.get(props.storePair!) || null : NOOP_MESSAGES_SELECTOR,
+    storePair ? (st) => st.messagesByPair.get(storePair) || null : NOOP_MESSAGES_SELECTOR,
   );
   const rawMessages = (props.storePair ? subscribedHistory : null) ?? props.messages ?? [];
   const messages = props.storePair && props.storeSwarm
@@ -622,16 +625,12 @@ export function TranscriptView(props: {
   const onRewindRef = React.useRef<((message: AmChatMessage) => void) | undefined>(undefined);
   onRewindRef.current = props.onRewind;
   const stableRewindRef = React.useRef<((message: AmChatMessage) => void) | null>(null);
-  if (!stableRewindRef.current) {
-    stableRewindRef.current = (message: AmChatMessage) => onRewindRef.current?.(message);
-  }
+  const stableRewind = stableRewindRef.current ??= (message: AmChatMessage) => onRewindRef.current?.(message);
   const hasRewind = Boolean(props.onRewind);
   const growRef = React.useRef<(() => void) | null>(null);
   growRef.current = requestStickToBottom;
   const stableGrowRef = React.useRef<(() => void) | null>(null);
-  if (!stableGrowRef.current) {
-    stableGrowRef.current = () => growRef.current?.();
-  }
+  const stableGrow = stableGrowRef.current ??= () => growRef.current?.();
   const lastItem = items[items.length - 1];
   // Only the trailing burst is still running; older bursts are finished records.
   const runningKey = props.busy && lastItem?.kind === 'log' ? lastItem.key : '';
@@ -691,8 +690,8 @@ export function TranscriptView(props: {
             lastTurnDuration: isLast ? lastTurnDuration : undefined,
             hasRewind,
             showRewind: hasRewind && !props.busy && Boolean(turn.user?.cursorId),
-            onRewind: stableRewindRef.current!,
-            onGrow: stableGrowRef.current!,
+            onRewind: stableRewind,
+            onGrow: stableGrow,
           };
           return useMemoTurn
             ? h(TurnBlock, { key: turn.key, ...turnProps })

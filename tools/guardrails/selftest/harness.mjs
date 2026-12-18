@@ -26,6 +26,7 @@ export function ctxFor(options) {
     uiSrcFiles: (opts.uiSrc || []).map(function (item) {
       return syntheticFile(item.rel, item.text, 'ui');
     }),
+    tsconfigs: opts.tsconfigs || [],
   };
 }
 

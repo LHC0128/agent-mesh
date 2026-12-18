@@ -74,6 +74,18 @@
     return readCtxService(ctx, "betterSidebar") || injectedBetterSidebarSvc || readCtxService(appCtx, "betterSidebar") || null;
   }
   __name(getBetterSidebarService, "getBetterSidebarService");
+  async function createWorkspaceSession(workspaceId) {
+    const sessions = appCtx?.get?.("sessions");
+    if (!sessions?.create) throw new Error("DSH sessions service has no create()");
+    return sessions.create({ workspaceId });
+  }
+  __name(createWorkspaceSession, "createWorkspaceSession");
+  function renameReferencedSession(reference, title) {
+    const { session } = reference.binding;
+    if (!session.rename) throw new Error("DSH session has no rename()");
+    return session.rename(title);
+  }
+  __name(renameReferencedSession, "renameReferencedSession");
 
   // packages/dsh-plugin-agent-mesh/ui/src/i18n/en/chat.ts
   var chat = {
@@ -3259,7 +3271,7 @@ ${data.diffText || tr("common.noCodeChanges")}`;
     if (!raw) return "";
     const slashed = raw.replace(/\//g, "\\");
     const drive = /^[A-Za-z]:\\/.exec(slashed);
-    const head = drive ? `${drive[0][0].toUpperCase()}:\\` : "";
+    const head = drive ? `${drive[0].charAt(0).toUpperCase()}:\\` : "";
     const parts = [];
     for (const part of slashed.slice(head.length).split("\\")) {
       if (!part || part === ".") continue;
@@ -3896,11 +3908,12 @@ ${data.diffText || tr("common.noCodeChanges")}`;
         cursor += 1;
         continue;
       }
+      const nextCodePoint = text.codePointAt(cursor);
+      if (nextCodePoint === void 0) break;
       if (previousCode === ZWJ) {
-        cursor += codePointSize(text.codePointAt(cursor));
+        cursor += codePointSize(nextCodePoint);
         continue;
       }
-      const nextCodePoint = text.codePointAt(cursor);
       if (isExtendingCodePoint(nextCodePoint)) {
         cursor += codePointSize(nextCodePoint);
         continue;
@@ -4157,7 +4170,7 @@ ${data.diffText || tr("common.noCodeChanges")}`;
     }
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       const entry = messages[index];
-      if (entry.role !== "user") continue;
+      if (entry?.role !== "user") continue;
       if (entry.cursorId) return null;
       const next = messages.slice();
       next[index] = { ...entry, cursorId };
@@ -4192,7 +4205,7 @@ ${data.diffText || tr("common.noCodeChanges")}`;
   function catchUpSwarmReplies(live, saved) {
     const lastPrompt = /* @__PURE__ */ __name((messages) => {
       for (let i = messages.length - 1; i >= 0; i--) {
-        if (messages[i].role === "user") return i;
+        if (messages[i]?.role === "user") return i;
       }
       return -1;
     }, "lastPrompt");
@@ -4200,7 +4213,7 @@ ${data.diffText || tr("common.noCodeChanges")}`;
     const there = lastPrompt(saved);
     if (there < 0) return live;
     if (here < 0) return catchUpSwarmReplies([...saved.slice(0, there + 1), ...live], saved);
-    if (live[here].text !== saved[there].text) return live;
+    if (live[here]?.text !== saved[there]?.text) return live;
     const answers = saved.slice(there + 1).filter((m) => m.role === "assistant");
     const current = live.slice(here + 1).filter((m) => m.role === "assistant");
     const prefix = current.map((m) => m.text).join("");
@@ -4213,8 +4226,10 @@ ${data.diffText || tr("common.noCodeChanges")}`;
       if (seen === 0) {
         output.push(answer);
       } else if (seen < answer.text.length) {
-        const index = live.lastIndexOf(current[current.length - 1]);
-        output[index] = { ...output[index], text: output[index].text + answer.text.slice(seen) };
+        const last = current.at(-1);
+        const index = last ? live.lastIndexOf(last) : -1;
+        const row2 = output[index];
+        if (row2) output[index] = { ...row2, text: row2.text + answer.text.slice(seen) };
       }
       seen = Math.max(0, seen - answer.text.length);
     }
@@ -4246,13 +4261,14 @@ ${data.diffText || tr("common.noCodeChanges")}`;
     let end = history.length;
     for (let index = board.length - 1; index >= 0; index--) {
       const post = board[index];
-      if (post.sender !== null || post.kind !== "brief" && post.kind !== "directive") continue;
-      const question = post.body.split("\n\n<user_assigned_agents>")[0].trim();
+      if (!post || post.sender !== null || post.kind !== "brief" && post.kind !== "directive") continue;
+      const [head = ""] = post.body.split("\n\n<user_assigned_agents>");
+      const question = head.trim();
       let start = end - 1;
-      while (start >= 0 && (history[start].role !== "user" || history[start].text.trim() !== question)) start--;
+      while (start >= 0 && (history[start]?.role !== "user" || history[start]?.text.trim() !== question)) start--;
       if (start < 0) continue;
       let next = start + 1;
-      while (next < end && history[next].role !== "user") next++;
+      while (next < end && history[next]?.role !== "user") next++;
       const turn = history.slice(start + 1, next);
       if (!turn.some((m) => m.role === "assistant" && m.text.trim())) {
         const replies = results.get(post.seq) ?? [];
@@ -4277,8 +4293,7 @@ ${data.diffText || tr("common.noCodeChanges")}`;
     const merged = saved.map((message) => ({ ...message }));
     const idIndex = /* @__PURE__ */ new Map();
     const toolIndex = /* @__PURE__ */ new Map();
-    for (let i = 0; i < merged.length; i += 1) {
-      const row2 = merged[i];
+    for (const [i, row2] of merged.entries()) {
       if (row2.id) idIndex.set(row2.id, i);
       if (row2.role === "tool" && row2.toolCallId) toolIndex.set(row2.toolCallId, i);
     }
@@ -4482,7 +4497,7 @@ ${data.diffText || tr("common.noCodeChanges")}`;
     if (!toolCallId) return -1;
     for (let i = list.length - 1; i >= 0; i -= 1) {
       const row2 = list[i];
-      if (row2.role === "tool" && row2.toolCallId === toolCallId) return i;
+      if (row2?.role === "tool" && row2.toolCallId === toolCallId) return i;
     }
     return -1;
   }
@@ -4490,7 +4505,7 @@ ${data.diffText || tr("common.noCodeChanges")}`;
   function findLastPendingPermissionIndex(list) {
     for (let i = list.length - 1; i >= 0; i -= 1) {
       const row2 = list[i];
-      if (row2.role === "tool" && row2.status === "pending" && pendingPrefixOf(row2.text) !== null) {
+      if (row2?.role === "tool" && row2.status === "pending" && pendingPrefixOf(row2.text) !== null) {
         return i;
       }
     }
@@ -4530,8 +4545,8 @@ ${data.diffText || tr("common.noCodeChanges")}`;
   function applyToolTurnEvent(list, event, options) {
     if (event.type === "tool_call") {
       const idx = findLastToolIndex(list, event.toolCallId);
-      if (idx >= 0) {
-        const prev = list[idx];
+      const prev = list[idx];
+      if (prev !== void 0) {
         const nextStatus = event.status ?? prev.status;
         const keepPendingPrefix = prev.status === "pending" && pendingPrefixOf(prev.text) !== null && (!nextStatus || nextStatus === "pending");
         const rawTitle = event.title || stripPermissionPrefix(prev.text) || event.kind || tr("chat.toolCall");
@@ -4563,8 +4578,8 @@ ${data.diffText || tr("common.noCodeChanges")}`;
     }
     if (event.type === "tool_update") {
       const idx = findLastToolIndex(list, event.toolCallId);
-      if (idx >= 0) {
-        const prev = list[idx];
+      const prev = list[idx];
+      if (prev !== void 0) {
         const nextStatus = event.status ?? prev.status;
         const nextText = event.title ? event.title : nextStatus && nextStatus !== "pending" ? stripPermissionPrefix(prev.text) : prev.text;
         const next = [...list];
@@ -4593,8 +4608,8 @@ ${data.diffText || tr("common.noCodeChanges")}`;
     }
     if (event.type === "permission_requested") {
       const idx = findLastToolIndex(list, event.toolCallId);
-      if (idx >= 0) {
-        const prev = list[idx];
+      const prev = list[idx];
+      if (prev !== void 0) {
         const prevBase = stripPermissionPrefix(prev.text);
         const baseTitle2 = prevBase && prevBase !== tr("chat.toolCall") ? prevBase : event.title || prevBase || event.kind || tr("chat.toolCall");
         const nextKind = prev.kind || event.kind;
@@ -4628,8 +4643,8 @@ ${data.diffText || tr("common.noCodeChanges")}`;
       if (idx < 0 && !event.toolCallId) {
         idx = findLastPendingPermissionIndex(list);
       }
-      if (idx < 0) return null;
       const prev = list[idx];
+      if (prev === void 0) return null;
       const baseTitle = stripPermissionPrefix(prev.text) || tr("chat.toolCall");
       const decision = classifyPermissionOutcome(event.outcome);
       const next = [...list];
@@ -4687,7 +4702,7 @@ ${data.diffText || tr("common.noCodeChanges")}`;
           if (created.role === "assistant" && created.streaming) {
             for (let index = 0; index < next.length - 1; index += 1) {
               const record = next[index];
-              if (record.role === "assistant" && record.streaming) {
+              if (record?.role === "assistant" && record.streaming) {
                 next[index] = { ...record, streaming: false };
               }
             }
@@ -4813,7 +4828,7 @@ ${data.diffText || tr("common.noCodeChanges")}`;
         if (created.role === "assistant" && created.streaming) {
           for (let index = 0; index < next.length - 1; index += 1) {
             const record = next[index];
-            if (record.role === "assistant" && record.streaming) {
+            if (record?.role === "assistant" && record.streaming) {
               next[index] = { ...record, streaming: false };
             }
           }
@@ -4984,7 +4999,7 @@ ${data.diffText || tr("common.noCodeChanges")}`;
     if (raw.startsWith("[")) {
       const tokens = raw.match(/"([^"]+)"/g);
       if (tokens && tokens.length > 0) {
-        const last = tokens[tokens.length - 1].slice(1, -1).trim();
+        const last = tokens.at(-1)?.slice(1, -1).trim();
         if (last) return last;
       }
     }
@@ -5030,12 +5045,13 @@ ${data.diffText || tr("common.noCodeChanges")}`;
     const byGroup = /* @__PURE__ */ new Map();
     for (const opt of options) {
       const key = opt.group || "";
-      if (!byGroup.has(key)) {
-        const bucket = [];
+      let bucket = byGroup.get(key);
+      if (!bucket) {
+        bucket = [];
         byGroup.set(key, bucket);
         groups.push([key, bucket]);
       }
-      byGroup.get(key).push(opt);
+      bucket.push(opt);
     }
     return groups.map(
       ([groupLabel, items]) => groupLabel ? h(
@@ -5211,7 +5227,7 @@ ${data.diffText || tr("common.noCodeChanges")}`;
   }
   __name(writeStoredAutonomyMode, "writeStoredAutonomyMode");
   function autonomyLabel(mode) {
-    return AUTONOMY_LABELS[mode || "autonomous"] || AUTONOMY_LABELS.autonomous;
+    return AUTONOMY_LABELS[mode || "autonomous"] || tr("swarm.autonomyAuto");
   }
   __name(autonomyLabel, "autonomyLabel");
 
@@ -5445,7 +5461,7 @@ ${data.diffText || tr("common.noCodeChanges")}`;
       byName.set(member.name, member);
       order.push(member.name);
     }
-    return order.map((name) => byName.get(name));
+    return order.flatMap((name) => byName.get(name) ?? []);
   }
   __name(mergeSwarmMembers, "mergeSwarmMembers");
   function finishStream(rows) {
@@ -5484,7 +5500,9 @@ ${data.diffText || tr("common.noCodeChanges")}`;
   }
   __name(wakeSenderLabel, "wakeSenderLabel");
   function formatWakeLabel(posts) {
-    if (posts.length === 0) return tr("swarm.wakeSystem");
+    const first = posts[0];
+    const last = posts.at(-1);
+    if (first === void 0 || last === void 0) return tr("swarm.wakeSystem");
     const senders = [];
     for (const post of posts) {
       const label = wakeSenderLabel(post.sender);
@@ -5495,9 +5513,9 @@ ${data.diffText || tr("common.noCodeChanges")}`;
       const bi = priorityOrder.indexOf(best.kind);
       const pi = priorityOrder.indexOf(post.kind);
       return pi >= 0 && (bi < 0 || pi < bi) ? post : best;
-    }, posts[0]);
-    const firstSeq = posts[0].seq;
-    const lastSeq = posts[posts.length - 1].seq;
+    }, first);
+    const firstSeq = first.seq;
+    const lastSeq = last.seq;
     const range = firstSeq === lastSeq ? `#${firstSeq}` : `#${firstSeq}–#${lastSeq}`;
     return tr("swarm.wakeByPosts", {
       senders: senders.slice(0, 3).join(tr("swarm.wakeSenderSep")) + (senders.length > 3 ? ` +${senders.length - 3}` : ""),
@@ -5511,8 +5529,9 @@ ${data.diffText || tr("common.noCodeChanges")}`;
     for (const m of entry.members) {
       if (m.name && m.adapterId) adapterByMember.set(m.name, m.adapterId);
     }
-    const raw = Array.isArray(ev.triggerPosts) && ev.triggerPosts.length > 0 ? ev.triggerPosts : ev.fromSeq !== void 0 && ev.toSeq !== void 0 ? entry.board.filter(
-      (p) => p.seq >= ev.fromSeq && p.seq <= ev.toSeq && p.sender !== ev.memberName && p.body.trim().length > 0
+    const { fromSeq, toSeq } = ev;
+    const raw = Array.isArray(ev.triggerPosts) && ev.triggerPosts.length > 0 ? ev.triggerPosts : fromSeq !== void 0 && toSeq !== void 0 ? entry.board.filter(
+      (p) => p.seq >= fromSeq && p.seq <= toSeq && p.sender !== ev.memberName && p.body.trim().length > 0
     ) : [];
     return raw.map((p) => {
       const sender = p.sender ?? "system";
@@ -5639,7 +5658,7 @@ ${data.diffText || tr("common.noCodeChanges")}`;
       const live = this.swarms.find((entry) => candidateIds.has(entry.coordinatorSessionId) || entry.members.some((m) => m.sessionId && candidateIds.has(m.sessionId)));
       if (live || candidateIds.size) return live ?? null;
       const matches = this.swarms.filter((entry) => entry.conversationId === dshSessionId && (!target || entry.members.some((m) => m.role === "coordinator" && m.adapterId === target)));
-      return matches.length === 1 ? matches[0] : null;
+      return matches.length === 1 ? matches[0] ?? null : null;
     },
     selectedSwarmForSession(dshSessionId) {
       const byId = /* @__PURE__ */ __name((id) => id ? this.swarms.find((entry) => entry.swarm.id === id) || null : null, "byId");
@@ -5667,9 +5686,10 @@ ${data.diffText || tr("common.noCodeChanges")}`;
     },
     patchSwarm(swarmId, patch) {
       const index = this.swarms.findIndex((entry) => entry.swarm.id === swarmId);
-      if (index < 0) return false;
+      const current = this.swarms[index];
+      if (current === void 0) return false;
       const next = this.swarms.slice();
-      next[index] = { ...next[index], ...patch };
+      next[index] = { ...current, ...patch };
       this.swarms = next;
       return true;
     },
@@ -5738,7 +5758,7 @@ ${data.diffText || tr("common.noCodeChanges")}`;
             }
           };
           const existingFeed = this.sessionFeedBySessionId.get(sessionId) || [];
-          const isDuplicateInitialBrief = existingFeed.length === 0 && member?.role !== "coordinator" && Boolean(member?.brief?.trim()) && posts.length === 1 && posts[0].body.trim() === member.brief.trim();
+          const isDuplicateInitialBrief = existingFeed.length === 0 && member?.role !== "coordinator" && Boolean(member?.brief?.trim()) && posts.length === 1 && posts[0]?.body.trim() === member?.brief?.trim();
           if (posts.length > 0 && !isDuplicateInitialBrief) {
             this.sessionFeedBySessionId.set(sessionId, appendWakeDivider(existingFeed, wakeMsg));
           } else if (existingFeed.length > 0) {
@@ -6582,8 +6602,7 @@ ${data.diffText || tr("common.noCodeChanges")}`;
       const keysA = Object.keys(a);
       const keysB = Object.keys(b);
       if (keysA.length !== keysB.length) return false;
-      for (let i = 0; i < keysA.length; i += 1) {
-        const key = keysA[i];
+      for (const key of keysA) {
         if (!Object.prototype.hasOwnProperty.call(b, key) || !Object.is(a[key], b[key])) return false;
       }
       return true;
@@ -7825,7 +7844,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       const { cursorId: _cursor, streaming: _streaming, ...rest } = row2;
       out.push(rest.adapterId || rest.role === "user" ? rest : { ...rest, adapterId: fromAdapterId });
     }
-    while (out.length > 0 && out[out.length - 1].kind === "agent_switch") out.pop();
+    while (out.length > 0 && out.at(-1)?.kind === "agent_switch") out.pop();
     return out;
   }
   __name(carryRowsAcrossSwitch, "carryRowsAcrossSwitch");
@@ -8022,8 +8041,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
   function matchMentionTrigger(beforeText) {
     const source = String(beforeText || "");
     const match = /(?:^|[^A-Za-z0-9._%+-])@([^\s@]*)$/.exec(source);
-    if (!match) return null;
-    const query = match[1];
+    const query = match?.[1];
+    if (query === void 0) return null;
     return {
       query,
       atOffset: source.length - query.length - 1
@@ -8033,8 +8052,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
   function matchDollarTrigger(beforeText) {
     const source = String(beforeText || "");
     const match = /(?:^|[^A-Za-z0-9._%+-])\$([\w:.-]*)$/.exec(source);
-    if (!match) return null;
-    const query = match[1];
+    const query = match?.[1];
+    if (query === void 0) return null;
     return {
       query,
       atOffset: source.length - query.length - 1
@@ -8225,7 +8244,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
           continue;
         }
         const isBlock = tag === "DIV" || tag === "P";
-        if (isBlock && textParts.length > 0 && !textParts[textParts.length - 1].endsWith("\n")) {
+        if (isBlock && textParts.length > 0 && !textParts.at(-1)?.endsWith("\n")) {
           pushText("\n");
         }
         walk(child);
@@ -8281,12 +8300,12 @@ button.am-board-pill:hover{filter:brightness(.96)}
     if (!hasPills) {
       const fullBefore = (root.textContent || "").slice(0, offset).replace(/\u00a0/g, " ");
       if (fullBefore === beforeInNode) {
-        const command = /^\/([\w:.-]*)$/.exec(beforeInNode);
-        if (command) {
+        const command = /^\/([\w:.-]*)$/.exec(beforeInNode)?.[1];
+        if (command !== void 0) {
           return {
             kind: "command",
             sigil: "/",
-            query: command[1].toLowerCase(),
+            query: command.toLowerCase(),
             node: textNode,
             startOffset: 0,
             endOffset: offset
@@ -9153,7 +9172,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
     const board = detail?.board ?? [];
     for (let i = board.length - 1; i >= 0; i--) {
       const post = board[i];
-      if (post.sender === member.name) return post.kind === "result" ? "done" : "idle";
+      if (post?.sender === member.name) return post.kind === "result" ? "done" : "idle";
     }
     return "idle";
   }
@@ -9315,6 +9334,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
     const wrapRef = React.useRef(null);
     useDismissPopover(open, setOpen, wrapRef);
     const current = PERMISSION_POLICY_OPTIONS.find((p) => p.id === props.value) || PERMISSION_POLICY_OPTIONS.find((p) => p.id === "ask_user") || PERMISSION_POLICY_OPTIONS[0];
+    if (!current) throw new Error("agent-mesh: PERMISSION_POLICY_OPTIONS is empty");
     const visible = open && !props.disabled;
     const conflictOf = /* @__PURE__ */ __name((policy) => props.agentApproval ? approvalConflict(policy, props.agentApproval) : null, "conflictOf");
     const conflict = conflictOf(current.id);
@@ -9636,8 +9656,12 @@ button.am-board-pill:hover{filter:brightness(.96)}
     };
   }
   __name(pendingQuestionOf, "pendingQuestionOf");
+  function blankDraft() {
+    return { selected: [], custom: "", skipped: false };
+  }
+  __name(blankDraft, "blankDraft");
   function emptyDrafts(questions) {
-    return questions.map(() => ({ selected: [], custom: "", skipped: false }));
+    return questions.map(() => blankDraft());
   }
   __name(emptyDrafts, "emptyDrafts");
   function PendingQuestionCard(props) {
@@ -9660,12 +9684,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
     const closed = snapshot2?.closed === true;
     const canSubmit = snapshot2?.channel !== "none";
     const locked = busy !== "" || closed;
-    const currentDrafts = items.map((_, index) => drafts[index] || { selected: [], custom: "", skipped: false });
+    const currentDrafts = items.map((_, index) => drafts[index] || blankDraft());
     const choose = /* @__PURE__ */ __name((questionIndex, item, label) => {
       setDrafts((prev) => {
-        const base = emptyDrafts(items);
-        const next = items.map((_, index) => prev[index] || base[index]);
-        const draft = next[questionIndex];
+        const next = items.map((_, index) => prev[index] || blankDraft());
+        const draft = prev[questionIndex] || blankDraft();
         if (item.multiSelect === true) {
           const selected = draft.selected.includes(label) ? draft.selected.filter((value) => value !== label) : [...draft.selected, label];
           next[questionIndex] = { ...draft, selected, skipped: false };
@@ -9678,9 +9701,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
     }, "choose");
     const setCustom = /* @__PURE__ */ __name((questionIndex, item, custom) => {
       setDrafts((prev) => {
-        const base = emptyDrafts(items);
-        const next = items.map((_, index) => prev[index] || base[index]);
-        const draft = next[questionIndex];
+        const next = items.map((_, index) => prev[index] || blankDraft());
+        const draft = prev[questionIndex] || blankDraft();
         next[questionIndex] = {
           ...draft,
           custom,
@@ -9693,8 +9715,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
     }, "setCustom");
     const skipQuestion = /* @__PURE__ */ __name((questionIndex) => {
       setDrafts((prev) => {
-        const base = emptyDrafts(items);
-        const next = items.map((_, index) => prev[index] || base[index]);
+        const next = items.map((_, index) => prev[index] || blankDraft());
         next[questionIndex] = { selected: [], custom: "", skipped: true };
         return next;
       });
@@ -9706,7 +9727,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         return;
       }
       const answers = items.map((item, index) => {
-        const draft = currentDrafts[index];
+        const draft = currentDrafts[index] ?? blankDraft();
         if (draft.skipped) return { id: item.id, selected: [] };
         const custom = draft.custom.trim();
         return {
@@ -9738,7 +9759,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       "div",
       { className: "am-question-card", role: "group", "aria-label": tr("chat.questionAwaiting"), "data-question-key": question.key || "" },
       ...items.map((item, questionIndex) => {
-        const draft = currentDrafts[questionIndex];
+        const draft = currentDrafts[questionIndex] ?? blankDraft();
         const options = item.options || [];
         return h(
           "div",
@@ -9989,8 +10010,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
       } else if (token.startsWith("**")) {
         tokens.push({ t: "bold", v: token.slice(2, -2) });
       } else {
-        const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(token);
-        tokens.push({ t: "link", v: link[1], href: link[2] });
+        const [, label, href] = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(token) ?? [];
+        tokens.push(label !== void 0 && href !== void 0 ? { t: "link", v: label, href } : token);
       }
       last = match.index + token.length;
     }
@@ -10014,29 +10035,30 @@ button.am-board-pill:hover{filter:brightness(.96)}
     let fenceLines = [];
     const flushParagraph = /* @__PURE__ */ __name((keyPrefix) => {
       if (buffer.length === 0) return;
-      while (buffer.length > 0 && buffer[buffer.length - 1] === "") buffer.pop();
+      while (buffer.length > 0 && buffer.at(-1) === "") buffer.pop();
       if (buffer.length === 0) return;
       const paragraphs = buffer.join("\n").split(/\n{2,}/);
       for (const [pIndex, para] of paragraphs.entries()) {
         if (para.length === 0) continue;
         const pieces = para.split("\n");
         let firstLine = 0;
-        while (firstLine < pieces.length && pieces[firstLine].length === 0) firstLine += 1;
+        while (firstLine < pieces.length && pieces[firstLine] === "") firstLine += 1;
         if (firstLine === pieces.length) continue;
         const cleanPieces = pieces.slice(firstLine);
         const blockKey = `${keyPrefix}-p${pIndex}`;
-        if (cleanPieces.length === 1) {
-          if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(cleanPieces[0])) {
+        const only = cleanPieces.length === 1 ? cleanPieces[0] : void 0;
+        if (only !== void 0) {
+          if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(only)) {
             parsed.push({ type: "hr", key: blockKey, lines: [] });
             continue;
           }
-          const heading = /^\s*(#{1,6})\s+(.+?)\s*#*$/.exec(cleanPieces[0]);
-          if (heading) {
+          const [, hashes, title] = /^\s*(#{1,6})\s+(.+?)\s*#*$/.exec(only) ?? [];
+          if (hashes !== void 0 && title !== void 0) {
             parsed.push({
               type: "heading",
-              level: Math.min(6, Math.max(1, heading[1].length)),
+              level: Math.min(6, Math.max(1, hashes.length)),
               key: blockKey,
-              lines: [tokenizeInline(heading[2])]
+              lines: [tokenizeInline(title)]
             });
             continue;
           }
@@ -10170,7 +10192,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
     const [copied, setCopied] = React.useState(false);
     const copy = /* @__PURE__ */ __name(() => {
       try {
-        navigator?.clipboard?.writeText?.(props.code);
+        void navigator?.clipboard?.writeText?.(props.code);
         setCopied(true);
         setTimeout(() => setCopied(false), 1400);
       } catch {
@@ -10942,10 +10964,11 @@ ${newText.slice(0, 4e3)}`);
     const items = [];
     let burst = [];
     const flush = /* @__PURE__ */ __name(() => {
-      if (burst.length === 0) return;
+      const first = burst[0];
+      if (first === void 0) return;
       items.push({
         kind: "log",
-        key: `log:${burst[0].id}`,
+        key: `log:${first.id}`,
         entries: burst,
         ...projectActivity(burst)
       });
@@ -11200,8 +11223,9 @@ ${newText.slice(0, 4e3)}`);
   function sameTurn(a, b) {
     if (a === b) return true;
     if (a.key !== b.key || a.user !== b.user || a.items.length !== b.items.length) return false;
-    for (let i = 0; i < a.items.length; i += 1) {
-      if (!sameTurnItem(a.items[i], b.items[i])) return false;
+    for (const [i, item] of a.items.entries()) {
+      const other = b.items[i];
+      if (!other || !sameTurnItem(item, other)) return false;
     }
     return true;
   }
@@ -11229,12 +11253,13 @@ ${newText.slice(0, 4e3)}`);
       const m = item.message;
       const streamKey = `${streamScope}\0${m.id}`;
       if (m.role === "user") {
-        const hasSegments = Array.isArray(m.segments) && m.segments.length > 0;
+        const segments = Array.isArray(m.segments) ? m.segments : [];
+        const hasSegments = segments.length > 0;
         const UserMessageBubble = hostUiComponent("UserMessageBubble");
         return h(
           UserMessageBubble || "div",
           { key: item.key, className: UserMessageBubble ? "am-native-user user" : "am-msg user" },
-          ...hasSegments ? m.segments.map(
+          ...hasSegments ? segments.map(
             (seg, idx) => seg.type === "agent" || seg.type === "member" ? h(
               "span",
               {
@@ -11375,8 +11400,9 @@ ${newText.slice(0, 4e3)}`);
     const scrollQueuedRef = React.useRef(false);
     const [showJump, setShowJump] = React.useState(false);
     const contentRef = React.useRef(null);
+    const storePair = props.storePair;
     const subscribedHistory = useMeshStore(
-      props.storePair ? (st) => st.messagesByPair.get(props.storePair) || null : NOOP_MESSAGES_SELECTOR
+      storePair ? (st) => st.messagesByPair.get(storePair) || null : NOOP_MESSAGES_SELECTOR
     );
     const rawMessages = (props.storePair ? subscribedHistory : null) ?? props.messages ?? [];
     const messages = props.storePair && props.storeSwarm ? withBoardResults(rawMessages, props.storeSwarm) : rawMessages;
@@ -11458,16 +11484,12 @@ ${newText.slice(0, 4e3)}`);
     const onRewindRef = React.useRef(void 0);
     onRewindRef.current = props.onRewind;
     const stableRewindRef = React.useRef(null);
-    if (!stableRewindRef.current) {
-      stableRewindRef.current = (message) => onRewindRef.current?.(message);
-    }
+    const stableRewind = stableRewindRef.current ??= (message) => onRewindRef.current?.(message);
     const hasRewind = Boolean(props.onRewind);
     const growRef = React.useRef(null);
     growRef.current = requestStickToBottom;
     const stableGrowRef = React.useRef(null);
-    if (!stableGrowRef.current) {
-      stableGrowRef.current = () => growRef.current?.();
-    }
+    const stableGrow = stableGrowRef.current ??= () => growRef.current?.();
     const lastItem = items[items.length - 1];
     const runningKey = props.busy && lastItem?.kind === "log" ? lastItem.key : "";
     const activeTurn = turns[turns.length - 1];
@@ -11517,8 +11539,8 @@ ${newText.slice(0, 4e3)}`);
               lastTurnDuration: isLast ? lastTurnDuration : void 0,
               hasRewind,
               showRewind: hasRewind && !props.busy && Boolean(turn.user?.cursorId),
-              onRewind: stableRewindRef.current,
-              onGrow: stableGrowRef.current
+              onRewind: stableRewind,
+              onGrow: stableGrow
             };
             return useMemoTurn ? h(TurnBlock2, { key: turn.key, ...turnProps }) : TurnBlockInner(turnProps);
           })
@@ -11868,6 +11890,7 @@ ${newText.slice(0, 4e3)}`);
     if (event.key !== "Enter") return;
     if (canInterject && (event.ctrlKey || event.metaKey)) return "interject";
     if (!event.shiftKey) return canInterject && nativeSteering ? "interject" : "submit";
+    return void 0;
   }
   __name(editorKeyAction, "editorKeyAction");
 
@@ -11903,7 +11926,7 @@ ${newText.slice(0, 4e3)}`);
     if (interject && !actions.onInterject) return;
     if (!interject) {
       const match = /^\/(\w+)(?:\s|$)/.exec(text);
-      const name = match?.[1].toLowerCase();
+      const name = match?.[1]?.toLowerCase();
       const command = name && input.commands().local.get(name);
       const rest = match ? text.slice(match[0].length).trim() : "";
       if (command && !rest) {
@@ -12349,10 +12372,9 @@ ${newText.slice(0, 4e3)}`);
     const searchSeq = React.useRef(null);
     const composingRef = React.useRef(null);
     const lastRangeRef = React.useRef(null);
-    const editorSlotIdsRef = React.useRef(null);
+    const editorSlotIdsRef = React.useRef(/* @__PURE__ */ new Set());
     if (searchSeq.current === null) searchSeq.current = 0;
     if (composingRef.current === null) composingRef.current = false;
-    if (editorSlotIdsRef.current === null) editorSlotIdsRef.current = /* @__PURE__ */ new Set();
     const swarmMode = Boolean(props.swarmMode);
     const activeSwarm = props.activeSwarm || null;
     const swarmDraft = props.swarmDraft || {
@@ -12648,6 +12670,7 @@ ${newText.slice(0, 4e3)}`);
       requestAnimationFrame(() => editorRef.current?.focus?.());
     }, "applyMention");
     const applyCommand = /* @__PURE__ */ __name((command, rangeInfo = null) => {
+      if (!command) return;
       const run = command.source === "plugin" && commands().local.get(command.name);
       if (run) {
         run();
@@ -13614,7 +13637,9 @@ ${newText.slice(0, 4e3)}`);
     for (let k = max; k > 0; k -= 1) {
       let same = true;
       for (let i = 0; i < k && same; i += 1) {
-        same = itemKey(loaded[loaded.length - k + i]) === itemKey(tail[i]);
+        const a = loaded[loaded.length - k + i];
+        const b = tail[i];
+        same = a !== void 0 && b !== void 0 && itemKey(a) === itemKey(b);
       }
       if (same) return { items: [...loaded, ...tail.slice(k)], contiguous: true };
     }
@@ -13643,11 +13668,12 @@ ${newText.slice(0, 4e3)}`);
     const out = [];
     let wake = null;
     const flushWake = /* @__PURE__ */ __name(() => {
-      if (!wake) return;
+      const first = wake?.posts[0];
+      if (!wake || !first) return;
       out.push({
         at: wake.at,
         message: {
-          id: `board-in:${member.name}:${wake.posts[0].seq}`,
+          id: `board-in:${member.name}:${first.seq}`,
           role: "tool",
           kind: "swarm_wake",
           text: wake.posts.map((post) => `@${post.sender}`).join(", "),
@@ -13766,10 +13792,14 @@ ${newText.slice(0, 4e3)}`);
       const merged = [];
       let p = 0;
       for (const entry of journal) {
-        while (p < posts.length && posts[p].at <= entry.at) merged.push(posts[p++]);
+        let post = posts[p];
+        while (post && post.at <= entry.at) {
+          merged.push(post);
+          post = posts[++p];
+        }
         merged.push(entry);
       }
-      while (p < posts.length) merged.push(posts[p++]);
+      merged.push(...posts.slice(p));
       const markAt = current.feedMark ? feed.findIndex((item) => item.id === current.feedMark) : -1;
       const tail = (markAt >= 0 ? feed.slice(markAt + 1) : feed).filter((item) => item.kind !== "swarm_wake");
       return [...merged.map((entry) => entry.message), ...tail];
@@ -14522,7 +14552,7 @@ ${newText.slice(0, 4e3)}`);
               h(
                 "div",
                 { className: "am-eff-track", "aria-hidden": true },
-                h("div", { style: { width: `${100 * m.promptChars / (members[0].promptChars || 1)}%` } })
+                h("div", { style: { width: `${100 * m.promptChars / (members[0]?.promptChars || 1)}%` } })
               )
             ),
             h("td", null, usage(m))
@@ -14669,7 +14699,7 @@ ${newText.slice(0, 4e3)}`);
     const latestPairs = /* @__PURE__ */ new Set();
     for (let index = board.length - 1; index >= 0; index -= 1) {
       const post = board[index];
-      if (!post.sender) continue;
+      if (!post?.sender) continue;
       const targets = (post.mentions || []).filter(
         (name) => name && name !== "all" && name !== post.sender && members.has(name)
       );
@@ -14686,11 +14716,11 @@ ${newText.slice(0, 4e3)}`);
       let from = "";
       for (let index = board.length - 1; index >= 0; index -= 1) {
         const post = board[index];
-        if (post.sender === a && (post.mentions || []).includes(b)) {
+        if (post?.sender === a && (post.mentions || []).includes(b)) {
           from = a;
           break;
         }
-        if (post.sender === b && (post.mentions || []).includes(a)) {
+        if (post?.sender === b && (post.mentions || []).includes(a)) {
           from = b;
           break;
         }
@@ -15129,8 +15159,8 @@ ${newText.slice(0, 4e3)}`);
               )
             ),
             ...spawnLinks.map((link) => {
-              const from = boxes.get(link.from);
-              const to = boxes.get(link.to);
+              const [from, to] = [boxes.get(link.from), boxes.get(link.to)];
+              if (!from || !to) return null;
               const { d } = buildConnectorPath(from, to);
               return h(
                 "path",
@@ -15155,8 +15185,8 @@ ${newText.slice(0, 4e3)}`);
               );
             }),
             ...lines.map((edge) => {
-              const from = boxes.get(edge.from);
-              const to = boxes.get(edge.to);
+              const [from, to] = [boxes.get(edge.from), boxes.get(edge.to)];
+              if (!from || !to) return null;
               const { d } = buildConnectorPath(from, to);
               const sameDepth = Number(from.member.depth ?? 0) === Number(to.member.depth ?? 0);
               const isLatest = Boolean(edge.latest && !edge.paused);
@@ -16499,7 +16529,7 @@ ${newText.slice(0, 4e3)}`);
                 disabled: Boolean(props.pending),
                 onClick: /* @__PURE__ */ __name(() => {
                   setConfirmingPreview(null);
-                  onConfirmMerge(diffState.member, diffState.sessionId);
+                  if (diffState.sessionId) onConfirmMerge(diffState.member, diffState.sessionId);
                 }, "onClick")
               },
               props.pending === tr("swarm.mergeWorktree") ? tr("swarm.merging") : tr("swarm.runMerge")
@@ -19347,9 +19377,9 @@ ${newText.slice(0, 4e3)}`);
         onFork: /* @__PURE__ */ __name(() => void forkConversation({ sessionKey: sessionId, adapterId: active, cwd }), "onFork"),
         onRewindLatest: /* @__PURE__ */ __name(() => {
           const current = s.messagesByPair.get(pair) || [];
-          for (let i = current.length - 1; i >= 0; i -= 1) {
-            if (current[i].role === "user" && current[i].cursorId) {
-              void handleRewindMessage(current[i]);
+          for (const message of current.slice().reverse()) {
+            if (message.role === "user" && message.cursorId) {
+              void handleRewindMessage(message);
               break;
             }
           }
@@ -19815,7 +19845,7 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
         await sessions.using(
           sessionId,
           { source: "agent-mesh" },
-          (reference) => reference.binding.session.rename(title)
+          (reference) => renameReferencedSession(reference, title)
         );
         return;
       }
@@ -19937,7 +19967,7 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
         const items = appCtx?.get?.("workspaces")?.list?.getSnapshot?.()?.items || [];
         const workspace = items.find((w) => w.workspaceId === workspaceId);
         cwd = workspace?.path || cwd;
-        sessionId = await appCtx.get("sessions").create({ workspaceId });
+        sessionId = await createWorkspaceSession(workspaceId);
       } else {
         cwd ||= resolveSessionCwd(appCtx, baseSessionId);
         sessionId = await createDshSession(cwd);
@@ -20140,8 +20170,8 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
     const pair = `${sessionKey}:${adapterId}`;
     if (store.busyPairs.has(pair)) return;
     const queue = store.queueByPair.get(pair) || [];
-    if (queue.length === 0) return;
     const [next, ...rest] = queue;
+    if (next === void 0) return;
     store.queueByPair.set(pair, rest);
     store.notify();
     await sendToExternalAgent({
@@ -22164,6 +22194,7 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
     }, [ticking, connected]);
     if (!stats || !stats.interactiveWarm && !live && !stats.recent?.length) return null;
     const tick = connected ? Math.max(0, now - (startupReceivedAt ?? now)) : 0;
+    const latest = stats.recent[0];
     return h(
       "section",
       { "aria-label": tr("settings.startupAria") },
@@ -22181,10 +22212,10 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
         ...stats.waiting.map((job) => row(job, tr("common.statusQueued"), "warn", tick, job.blockedBy === "adapter_limit" ? tr("settings.adapterSlotsFull", { max: stats.maxPerAdapter }) : tr("settings.globalSlotsFull", { max: stats.maxConcurrent }))),
         stats.omitted ? h("div", { className: "am-sub" }, tr("settings.moreQueued", { count: stats.omitted })) : null
       ) : null,
-      stats.recent.length ? h(
+      latest ? h(
         "details",
         null,
-        h("summary", { style: { cursor: "pointer" } }, tr("settings.recentStarts", { count: stats.recent.length, agent: displayAdapterName(stats.recent[0].adapter), outcome: outcomes[stats.recent[0].outcome] })),
+        h("summary", { style: { cursor: "pointer" } }, tr("settings.recentStarts", { count: stats.recent.length, agent: displayAdapterName(latest.adapter), outcome: outcomes[latest.outcome] })),
         h("div", { className: "am-list" }, ...stats.recent.map((job) => row(
           job,
           outcomes[job.outcome],

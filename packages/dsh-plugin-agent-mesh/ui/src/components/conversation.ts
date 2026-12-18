@@ -983,9 +983,9 @@ export function MeshConversation(props: MeshConversationProps) {
       onFork: () => void forkConversation({ sessionKey: sessionId, adapterId: active, cwd }),
       onRewindLatest: () => {
         const current = s.messagesByPair.get(pair) || [];
-        for (let i = current.length - 1; i >= 0; i -= 1) {
-          if (current[i].role === 'user' && current[i].cursorId) {
-            void handleRewindMessage(current[i]);
+        for (const message of current.slice().reverse()) {
+          if (message.role === 'user' && message.cursorId) {
+            void handleRewindMessage(message);
             break;
           }
         }

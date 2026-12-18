@@ -95,7 +95,7 @@ export function normalizeCatalogCwd(cwd: string): string {
   if (!raw) return '';
   const slashed = raw.replace(/\//g, '\\');
   const drive = /^[A-Za-z]:\\/.exec(slashed);
-  const head = drive ? `${drive[0][0].toUpperCase()}:\\` : '';
+  const head = drive ? `${drive[0].charAt(0).toUpperCase()}:\\` : '';
   const parts: string[] = [];
   for (const part of slashed.slice(head.length).split('\\')) {
     if (!part || part === '.') continue;

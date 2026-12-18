@@ -57,7 +57,7 @@ function findLastToolIndex(list: readonly AmChatMessage[], toolCallId?: string):
   if (!toolCallId) return -1;
   for (let i = list.length - 1; i >= 0; i -= 1) {
     const row = list[i];
-    if (row.role === 'tool' && row.toolCallId === toolCallId) return i;
+    if (row?.role === 'tool' && row.toolCallId === toolCallId) return i;
   }
   return -1;
 }
@@ -65,7 +65,7 @@ function findLastToolIndex(list: readonly AmChatMessage[], toolCallId?: string):
 function findLastPendingPermissionIndex(list: readonly AmChatMessage[]): number {
   for (let i = list.length - 1; i >= 0; i -= 1) {
     const row = list[i];
-    if (row.role === 'tool' && row.status === 'pending' && pendingPrefixOf(row.text) !== null) {
+    if (row?.role === 'tool' && row.status === 'pending' && pendingPrefixOf(row.text) !== null) {
       return i;
     }
   }
@@ -128,8 +128,8 @@ export function applyToolTurnEvent(
 ): AmChatMessage[] | null {
   if (event.type === 'tool_call') {
     const idx = findLastToolIndex(list, event.toolCallId);
-    if (idx >= 0) {
-      const prev = list[idx];
+    const prev = list[idx];
+    if (prev !== undefined) {
       const nextStatus = event.status ?? prev.status;
       const keepPendingPrefix =
         prev.status === 'pending' &&
@@ -165,8 +165,8 @@ export function applyToolTurnEvent(
 
   if (event.type === 'tool_update') {
     const idx = findLastToolIndex(list, event.toolCallId);
-    if (idx >= 0) {
-      const prev = list[idx];
+    const prev = list[idx];
+    if (prev !== undefined) {
       const nextStatus = event.status ?? prev.status;
       const nextText = event.title
         ? event.title
@@ -200,8 +200,8 @@ export function applyToolTurnEvent(
 
   if (event.type === 'permission_requested') {
     const idx = findLastToolIndex(list, event.toolCallId);
-    if (idx >= 0) {
-      const prev = list[idx];
+    const prev = list[idx];
+    if (prev !== undefined) {
       const prevBase = stripPermissionPrefix(prev.text);
       const baseTitle =
         prevBase && prevBase !== tr('chat.toolCall')
@@ -239,8 +239,8 @@ export function applyToolTurnEvent(
     if (idx < 0 && !event.toolCallId) {
       idx = findLastPendingPermissionIndex(list);
     }
-    if (idx < 0) return null;
     const prev = list[idx];
+    if (prev === undefined) return null;
     const baseTitle = stripPermissionPrefix(prev.text) || tr('chat.toolCall');
     const decision = classifyPermissionOutcome(event.outcome);
     const next = [...list];

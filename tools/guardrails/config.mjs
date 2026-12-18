@@ -124,3 +124,15 @@ export const CANONICAL_HELPERS = {
   fsErrorMessage: 'packages/wire/src/errors.ts',
   errorText: 'packages/wire/src/errors.ts',
 };
+
+/**
+ * Compiler flags every package tsconfig (packages/<pkg>/tsconfig.json and packages/<pkg>/ui/tsconfig.json)
+ * must resolve to, after `extends`. exactOptionalPropertyTypes is deliberately absent: here it only
+ * forces `| undefined` onto pass-through options and catches no bug class the others miss.
+ */
+export const STRICT_COMPILER_FLAGS = {
+  strict: true,
+  noUncheckedIndexedAccess: true,
+  noImplicitReturns: true,
+  noFallthroughCasesInSwitch: true,
+};

@@ -62,13 +62,6 @@ export type AcpTurnEvent =
     }
   | { type: 'permission_decided'; sessionId: string; toolCallId: string; outcome: string };
 
-interface RawCursorUpdate {
-  sessionUpdate: 'cursor_update';
-  cursorId?: unknown;
-  capabilities?: unknown;
-  anchor?: unknown;
-}
-
 function asCursorCapabilities(value: unknown): AcpCursorCapabilities | undefined {
   if (!isRecord(value)) return undefined;
   return value as AcpCursorCapabilities;
@@ -79,7 +72,7 @@ function normalizeCursorUpdate(
   update: unknown,
 ): AcpTurnEvent | undefined {
   if (!isRecord(update) || update.sessionUpdate !== 'cursor_update') return undefined;
-  const raw = update as unknown as RawCursorUpdate;
+  const raw = update;
   if (typeof raw.cursorId !== 'string' || !raw.cursorId) return undefined;
   const capabilities = asCursorCapabilities(raw.capabilities);
   return {

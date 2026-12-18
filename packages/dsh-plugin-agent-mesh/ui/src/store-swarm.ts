@@ -27,7 +27,7 @@ function mergeSwarmMembers(
     byName.set(member.name, member);
     order.push(member.name);
   }
-  return order.map((name) => byName.get(name)!);
+  return order.flatMap((name) => byName.get(name) ?? []);
 }
 
 function finishStream<T extends { streaming?: boolean }>(rows: T[]): T[] {
@@ -58,7 +58,9 @@ function wakeSenderLabel(sender: string): string {
 }
 
 function formatWakeLabel(posts: AmWakePost[]): string {
-  if (posts.length === 0) return tr('swarm.wakeSystem');
+  const first = posts[0];
+  const last = posts.at(-1);
+  if (first === undefined || last === undefined) return tr('swarm.wakeSystem');
   const senders: string[] = [];
   for (const post of posts) {
     const label = wakeSenderLabel(post.sender);
@@ -69,9 +71,9 @@ function formatWakeLabel(posts: AmWakePost[]): string {
     const bi = priorityOrder.indexOf(best.kind);
     const pi = priorityOrder.indexOf(post.kind);
     return (pi >= 0 && (bi < 0 || pi < bi)) ? post : best;
-  }, posts[0]);
-  const firstSeq = posts[0].seq;
-  const lastSeq = posts[posts.length - 1].seq;
+  }, first);
+  const firstSeq = first.seq;
+  const lastSeq = last.seq;
   const range = firstSeq === lastSeq ? `#${firstSeq}` : `#${firstSeq}–#${lastSeq}`;
   return tr('swarm.wakeByPosts', {
     senders: senders.slice(0, 3).join(tr('swarm.wakeSenderSep')) + (senders.length > 3 ? ` +${senders.length - 3}` : ''),
@@ -88,11 +90,12 @@ function buildWakePosts(
   for (const m of entry.members) {
     if (m.name && m.adapterId) adapterByMember.set(m.name, m.adapterId);
   }
+  const { fromSeq, toSeq } = ev;
   const raw = Array.isArray(ev.triggerPosts) && ev.triggerPosts.length > 0
     ? ev.triggerPosts
-    : (ev.fromSeq !== undefined && ev.toSeq !== undefined
+    : (fromSeq !== undefined && toSeq !== undefined
         ? entry.board.filter(
-            (p) => p.seq >= ev.fromSeq! && p.seq <= ev.toSeq! && p.sender !== ev.memberName && p.body.trim().length > 0,
+            (p) => p.seq >= fromSeq && p.seq <= toSeq && p.sender !== ev.memberName && p.body.trim().length > 0,
           )
         : []);
   return raw.map((p) => {
@@ -236,7 +239,7 @@ export const swarmSlice = {
     // A cold mount has no running ACP id. Never infer ownership from the visible graph or cwd.
     const matches = this.swarms.filter((entry) => entry.conversationId === dshSessionId &&
       (!target || entry.members.some((m) => m.role === 'coordinator' && m.adapterId === target)));
-    return matches.length === 1 ? matches[0] : null;
+    return matches.length === 1 ? matches[0] ?? null : null;
   },
 
   selectedSwarmForSession(dshSessionId) {
@@ -271,9 +274,10 @@ export const swarmSlice = {
 
   patchSwarm(swarmId, patch) {
     const index = this.swarms.findIndex((entry) => entry.swarm.id === swarmId);
-    if (index < 0) return false;
+    const current = this.swarms[index];
+    if (current === undefined) return false;
     const next = this.swarms.slice();
-    next[index] = { ...next[index], ...patch };
+    next[index] = { ...current, ...patch };
     this.swarms = next;
     return true;
   },
@@ -355,7 +359,7 @@ export const swarmSlice = {
           member?.role !== 'coordinator' &&
           Boolean(member?.brief?.trim()) &&
           posts.length === 1 &&
-          posts[0].body.trim() === member!.brief!.trim();
+          posts[0]?.body.trim() === member?.brief?.trim();
         if (posts.length > 0 && !isDuplicateInitialBrief) {
           this.sessionFeedBySessionId.set(sessionId, appendWakeDivider(existingFeed, wakeMsg));
         } else if (existingFeed.length > 0) {

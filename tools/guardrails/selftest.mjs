@@ -13,6 +13,7 @@ import './selftest/hygiene-api.mjs';
 import './selftest/clean-ui.mjs';
 import './selftest/structure.mjs';
 import './selftest/dup-json.mjs';
+import './selftest/types.mjs';
 import './selftest/docs-tests-deadcode.mjs';
 import './selftest/meta-baseline.mjs';
 

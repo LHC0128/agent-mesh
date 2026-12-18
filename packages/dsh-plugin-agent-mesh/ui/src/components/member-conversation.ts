@@ -39,11 +39,12 @@ function boardMessages(member: SwarmMemberRecord, members: SwarmMemberRecord[], 
   const out: Array<{ at: string; message: AmChatMessage }> = [];
   let wake: { at: string; posts: AmWakePost[] } | null = null;
   const flushWake = () => {
-    if (!wake) return;
+    const first = wake?.posts[0];
+    if (!wake || !first) return;
     out.push({
       at: wake.at,
       message: {
-        id: `board-in:${member.name}:${wake.posts[0].seq}`,
+        id: `board-in:${member.name}:${first.seq}`,
         role: 'tool',
         kind: 'swarm_wake',
         text: wake.posts.map((post) => `@${post.sender}`).join(', '),
@@ -201,10 +202,11 @@ export function useMemberConversation(input: {
     const merged: Array<{ at: string; message: AmChatMessage }> = [];
     let p = 0;
     for (const entry of journal) {
-      while (p < posts.length && posts[p].at <= entry.at) merged.push(posts[p++]);
+      let post = posts[p];
+      while (post && post.at <= entry.at) { merged.push(post); post = posts[++p]; }
       merged.push(entry);
     }
-    while (p < posts.length) merged.push(posts[p++]);
+    merged.push(...posts.slice(p));
     const markAt = current.feedMark ? feed.findIndex((item) => item.id === current.feedMark) : -1;
     // Wake cards in the live feed repeat the board posts merged above.
     // No mark (the feed was empty when the journal was read) or a mark trimmed away: all of it is new.

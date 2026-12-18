@@ -425,7 +425,7 @@ export class AcpSessionManager {
       const snap = this.snapshot(entry);
       this.emit({ type: 'session_spawned', session: snap, timestamp: info.createdAt });
 
-      void conn.exited.then(() => this.transition(entry, 'error'));
+      void conn.exited.then(() => this.transition(entry, 'error')).catch((e) => reportDiagnostic(this.onDiagnostic, 'session.exit', e));
 
       return snap;
     } catch (error) {

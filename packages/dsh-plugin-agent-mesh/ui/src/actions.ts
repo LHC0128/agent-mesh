@@ -4,7 +4,7 @@
  */
 import type { AmBindingExtra, AmHostContext, AmSendOptions, AmSessionListRow, AmSessionsSnapshot, AmSlotOwner, AmStartConversationOptions, AmSteerOptions } from './ui-types.js';
 import { store } from './store.js';
-import { appCtx, getBetterSidebarService, getLayoutService, getSessionsService, getSidebarRightService, getUiWorkspaceService, getWorkspacesService, standaloneHost } from './host.js';
+import { appCtx, createWorkspaceSession, getBetterSidebarService, getLayoutService, getSessionsService, getSidebarRightService, getUiWorkspaceService, getWorkspacesService, renameReferencedSession, standaloneHost } from './host.js';
 import { apiJson, cancelAsk, cancelSession, closeAcpSession, deleteBinding, describeError, forkSession, prepareHandoff, rewindSession, steerSession } from './api.js';
 import { MeshConversation } from './components/conversation.js';
 import { pendingQuestionOf } from './components/question-card.js';
@@ -394,7 +394,7 @@ export async function renameDshSession(sessionId: string, title: string): Promis
   try {
     if (sessions.using) {
       await sessions.using(sessionId, { source: 'agent-mesh' }, (reference) =>
-        reference.binding.session.rename!(title),
+        renameReferencedSession(reference, title),
       );
       return;
     }
@@ -544,7 +544,7 @@ export async function startConversation(options: AmStartConversationOptions): Pr
       const items = appCtx?.get?.('workspaces')?.list?.getSnapshot?.()?.items || [];
       const workspace = items.find((w) => w.workspaceId === workspaceId);
       cwd = workspace?.path || cwd;
-      sessionId = (await appCtx!.get!('sessions')!.create!({ workspaceId })) as string | null;
+      sessionId = (await createWorkspaceSession(workspaceId)) as string | null;
     } else {
       cwd ||= resolveSessionCwd(appCtx, baseSessionId);
       sessionId = await createDshSession(cwd);
@@ -789,8 +789,8 @@ async function flushQueue(sessionKey: string, adapterId: string, cwd: string): P
   const pair = `${sessionKey}:${adapterId}`;
   if (store.busyPairs.has(pair)) return;
   const queue = store.queueByPair.get(pair) || [];
-  if (queue.length === 0) return;
   const [next, ...rest] = queue;
+  if (next === undefined) return;
   store.queueByPair.set(pair, rest);
   store.notify();
   await sendToExternalAgent({

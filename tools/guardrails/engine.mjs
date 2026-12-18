@@ -105,7 +105,20 @@ export function loadRepo(root) {
   const ratchetDoc = readJson(path.join(root, SIZE_RATCHET_FILE));
   const sizeRatchet = ratchetDoc && ratchetDoc.files ? ratchetDoc.files : {};
 
-  return { root, packages, srcFiles, testFiles, ruleFiles, rootDocs, uiFiles, uiSrcFiles, toolFiles, sizeRatchet };
+  const tsconfigs = walk(packagesDir, function (name) {
+    return name === 'tsconfig.json';
+  }).map(function (abs) {
+    return { rel: path.relative(root, abs).split(path.sep).join('/'), options: resolveCompilerOptions(abs) };
+  });
+
+  return { root, packages, srcFiles, testFiles, ruleFiles, rootDocs, uiFiles, uiSrcFiles, toolFiles, sizeRatchet, tsconfigs };
+}
+
+/** Effective compilerOptions of a tsconfig after following `extends`. */
+function resolveCompilerOptions(abs) {
+  const read = ts.readConfigFile(abs, ts.sys.readFile);
+  if (read.error) return {};
+  return ts.parseJsonConfigFileContent(read.config, ts.sys, path.dirname(abs), undefined, abs).options;
 }
 
 export function analyze(options) {

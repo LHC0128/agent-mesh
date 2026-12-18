@@ -24,7 +24,9 @@ export function mergeJournalTail(loaded: JournalItem[], tail: JournalItem[]): { 
   for (let k = max; k > 0; k -= 1) {
     let same = true;
     for (let i = 0; i < k && same; i += 1) {
-      same = itemKey(loaded[loaded.length - k + i]) === itemKey(tail[i]);
+      const a = loaded[loaded.length - k + i];
+      const b = tail[i];
+      same = a !== undefined && b !== undefined && itemKey(a) === itemKey(b);
     }
     if (same) return { items: [...loaded, ...tail.slice(k)], contiguous: true };
   }

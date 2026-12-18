@@ -14,8 +14,8 @@ import { tr } from '../i18n/index.js';
 export function matchMentionTrigger(beforeText: string): AmMentionTrigger | null {
   const source = String(beforeText || '');
   const match = /(?:^|[^A-Za-z0-9._%+-])@([^\s@]*)$/.exec(source);
-  if (!match) return null;
-  const query = match[1];
+  const query = match?.[1];
+  if (query === undefined) return null;
   return {
     query,
     atOffset: source.length - query.length - 1,
@@ -27,8 +27,8 @@ export function matchMentionTrigger(beforeText: string): AmMentionTrigger | null
 export function matchDollarTrigger(beforeText: string): AmMentionTrigger | null {
   const source = String(beforeText || '');
   const match = /(?:^|[^A-Za-z0-9._%+-])\$([\w:.-]*)$/.exec(source);
-  if (!match) return null;
-  const query = match[1];
+  const query = match?.[1];
+  if (query === undefined) return null;
   return {
     query,
     atOffset: source.length - query.length - 1,
@@ -250,7 +250,7 @@ export function serializeEditorNode(
         continue;
       }
       const isBlock = tag === 'DIV' || tag === 'P';
-      if (isBlock && textParts.length > 0 && !textParts[textParts.length - 1].endsWith('\n')) {
+      if (isBlock && textParts.length > 0 && !textParts.at(-1)?.endsWith('\n')) {
         pushText('\n');
       }
       walk(child);
@@ -313,12 +313,12 @@ export function getCaretTriggerInfo(root: HTMLElement | null): AmCaretTrigger | 
   if (!hasPills) {
     const fullBefore = (root.textContent || '').slice(0, offset).replace(/\u00a0/g, ' ');
     if (fullBefore === beforeInNode) {
-      const command = /^\/([\w:.-]*)$/.exec(beforeInNode);
-      if (command) {
+      const command = /^\/([\w:.-]*)$/.exec(beforeInNode)?.[1];
+      if (command !== undefined) {
         return {
           kind: 'command',
           sigil: '/',
-          query: command[1].toLowerCase(),
+          query: command.toLowerCase(),
           node: textNode,
           startOffset: 0,
           endOffset: offset,

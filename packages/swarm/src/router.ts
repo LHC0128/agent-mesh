@@ -279,7 +279,7 @@ export function routePost(input: SwarmRouteInput): SwarmRouteResult {
         if (released.size > 0) {
           for (let i = joinGroups.length - 1; i >= 0; i -= 1) {
             const group = joinGroups[i];
-            if (!released.has(group)) continue;
+            if (!group || !released.has(group)) continue;
             // A mixed batch may hold silent completions recorded before the last worker posted.
             // Hand them to the owner before deleting the group so they are not lost with it.
             appendJoinCompletions(

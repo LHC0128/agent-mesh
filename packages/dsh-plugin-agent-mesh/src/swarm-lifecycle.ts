@@ -282,7 +282,7 @@ export async function startExternal(host: SwarmHost, input: ExternalSwarmStartIn
       hostSessionId: '',
       coordinatorAdapterId: EXTERNAL_COORDINATOR_ADAPTER_ID,
       coordinatorModel: input.client,
-      title: `${input.client} · ${goal.split('\n')[0].slice(0, 60)}`,
+      title: `${input.client} · ${(goal.split('\n')[0] ?? '').slice(0, 60)}`,
       goal,
       permissionCeiling: input.permissionCeiling,
       allowedAdapters: defaultAllowedAdapters(host),

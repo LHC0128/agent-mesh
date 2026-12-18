@@ -309,7 +309,7 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
                           disabled: Boolean(props.pending),
                           onClick: () => {
                             setConfirmingPreview(null);
-                            onConfirmMerge(diffState.member, diffState.sessionId!);
+                            if (diffState.sessionId) onConfirmMerge(diffState.member, diffState.sessionId);
                           },
                         },
                         props.pending === tr('swarm.mergeWorktree') ? tr('swarm.merging') : tr('swarm.runMerge'),

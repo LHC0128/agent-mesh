@@ -38,8 +38,7 @@ export function parseBoardLog(raw: string, filePath: string): BoardLogParseResul
   let consumedBytes = 0;
   let truncateToBytes: number | null = null;
 
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index];
+  for (const [index, line] of lines.entries()) {
     const trimmed = line.trim();
     const recordStart = consumedBytes;
     const nextRecordStart = recordStart + Buffer.byteLength(line, 'utf8') + (index < lines.length - 1 ? 1 : 0);
@@ -179,9 +178,10 @@ export function readArchiveLog(
   // Retrying a rotation after a crash can repeat a prefix of the last chunk.
   // Normalize once so both range reads and parent lookups use the first copy.
   const messages = parsed.entries.map((entry) => entry.message);
-  if (messages.some((m, i) => i > 0 && m.seq <= messages[i - 1].seq)) {
+  const previousSeq = (list: SwarmBoardMessage[], i: number): number => list[i - 1]?.seq ?? -Infinity;
+  if (messages.some((m, i) => m.seq <= previousSeq(messages, i))) {
     messages.sort((a, b) => a.seq - b.seq);
-    return { key, messages: messages.filter((m, i) => i === 0 || m.seq !== messages[i - 1].seq) };
+    return { key, messages: messages.filter((m, i) => m.seq !== previousSeq(messages, i)) };
   }
   return { key, messages };
 }

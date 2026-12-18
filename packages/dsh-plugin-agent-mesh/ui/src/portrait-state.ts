@@ -50,7 +50,7 @@ export function memberScene(s: MeshStore | null | undefined, detail: SwarmDetail
   const board = detail?.board ?? [];
   for (let i = board.length - 1; i >= 0; i--) {
     const post = board[i];
-    if (post.sender === member.name) return post.kind === 'result' ? 'done' : 'idle';
+    if (post?.sender === member.name) return post.kind === 'result' ? 'done' : 'idle';
   }
   return 'idle';
 }

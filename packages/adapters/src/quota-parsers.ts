@@ -22,7 +22,7 @@ function clampPercent(value: number): number {
 function capitalizeWord(value: string): string {
   const trimmed = value.trim();
   if (!trimmed) return '';
-  return trimmed[0]!.toUpperCase() + trimmed.slice(1);
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
 }
 
 function normalizeIsoTimestamp(value: unknown): string | undefined {

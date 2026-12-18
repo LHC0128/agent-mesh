@@ -201,7 +201,8 @@ export function registerDshSwarmCommand(
       const readyAdapters = service
         .listAdapterDetails({ cloneCapabilities: false })
         .filter((adapter) => adapter.found && adapter.enabled);
-      if (readyAdapters.length === 0) {
+      const [firstAdapter] = readyAdapters;
+      if (firstAdapter === undefined) {
         return { kind: 'error', text: '未检测到可用的 Agent Mesh CLI 适配器，请先在工作台检查配置。' };
       }
 
@@ -223,7 +224,7 @@ export function registerDshSwarmCommand(
         const detail = await swarmService.start({
           ...(useBoundCoordinator && binding?.acpSessionId
             ? { coordinatorSessionId: binding.acpSessionId }
-            : { coordinatorAdapterId: readyAdapters[0].id, cwd }),
+            : { coordinatorAdapterId: firstAdapter.id, cwd }),
           goal,
           allowedAdapters: readyAdapters.map((adapter) => adapter.id),
         });
@@ -231,7 +232,7 @@ export function registerDshSwarmCommand(
         return {
           kind: 'success',
           text: [
-            `已启动 Swarm ${detail.swarm.id}（协调者：${coord?.adapterId ?? readyAdapters[0].id}）。`,
+            `已启动 Swarm ${detail.swarm.id}（协调者：${coord?.adapterId ?? firstAdapter.id}）。`,
             `目标: ${goal}`,
             '可在 Agent Mesh 协同面板实时查看工作图与留言板，或使用 /swarm status 查看进度。',
           ].join('\n'),

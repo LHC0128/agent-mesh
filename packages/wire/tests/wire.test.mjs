@@ -72,3 +72,22 @@ test('null is fail-closed unless the schema allows it or the caller opts in to n
   assert.match(schemaErrors(schema, { id: null }, 'args', { nullAsOmitted: true }).join(), /id must be string/);
   assert.deepEqual(dropNullOptionals(schema, { id: 'x', goal: null, focus: null }), { id: 'x', focus: null });
 });
+
+test('onSettled runs on both outcomes and leaves no unhandled rejection behind', async () => {
+  const { onSettled } = await import('../dist/index.js');
+  const unhandled = [];
+  const listener = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', listener);
+  try {
+    const calls = [];
+    const failing = Promise.reject(new Error('boom'));
+    onSettled(failing, () => calls.push('rejected'));
+    onSettled(Promise.resolve(1), () => calls.push('resolved'));
+    await failing.catch(() => undefined);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(calls.sort(), ['rejected', 'resolved']);
+    assert.deepEqual(unhandled, [], 'unlike void p.finally(cb), no derived promise re-rejects');
+  } finally {
+    process.off('unhandledRejection', listener);
+  }
+});

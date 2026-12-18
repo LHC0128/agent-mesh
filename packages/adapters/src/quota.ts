@@ -130,13 +130,12 @@ async function runReadOnlyCli(
   let spawnError: string | undefined;
 
   const outcomePromise = new Promise<{ exitCode: number | null }>((resolve) => {
-    proc.child.once('error', (error) => {
+    const failed = (error: unknown): void => {
       spawnError = errorMessage(error);
       resolve({ exitCode: null });
-    });
-    void proc.exited.then(({ code }) => {
-      resolve({ exitCode: code });
-    });
+    };
+    proc.child.once('error', failed);
+    void proc.exited.then(({ code }) => resolve({ exitCode: code }), failed);
   });
 
   proc.child.stdout.on('data', (chunk: Buffer) => {
@@ -260,7 +259,7 @@ async function runCodexAppServerReadOnly(
         finish({
           error: stderr || `codex app-server 提前退出（退出码 ${code ?? 'null'}）。`,
         });
-      });
+      }, (error) => finish({ error: errorMessage(error) }));
 
       proc.child.stdout.on('data', (chunk: Buffer) => {
         if (settled) return;
@@ -438,7 +437,7 @@ async function runClaudeAcpQuotaReadOnly(
         finish({
           error: stderr || `claude-agent-acp 提前退出（退出码 ${code ?? 'null'}）。`,
         });
-      });
+      }, (error) => finish({ error: errorMessage(error) }));
 
       proc.child.stdout.on('data', (chunk: Buffer) => {
         if (settled) return;

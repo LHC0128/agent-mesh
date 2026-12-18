@@ -2,12 +2,12 @@
   "version": 1,
   "policy": "存量大文件的行数上限：只许 run.mjs --tighten 降低或删除，任何抬高或新增条目都会被 CI 的 ratchet 检查拒绝。新文件走 config.mjs 的 FILE_SIZE_LIMITS。",
   "files": {
-    "packages/acp-core/src/client.ts": 620,
-    "packages/acp-core/src/pool.ts": 790,
+    "packages/acp-core/src/client.ts": 587,
+    "packages/acp-core/src/pool.ts": 788,
     "packages/acp-core/src/session-manager.ts": 663,
     "packages/adapters/src/quota-parsers.ts": 828,
-    "packages/adapters/src/quota.ts": 692,
-    "packages/dsh-plugin-agent-mesh/src/config-store.ts": 637,
+    "packages/adapters/src/quota.ts": 691,
+    "packages/dsh-plugin-agent-mesh/src/config-store.ts": 635,
     "packages/dsh-plugin-agent-mesh/src/dsh-bridge.ts": 640,
     "packages/dsh-plugin-agent-mesh/src/service.ts": 727,
     "packages/dsh-plugin-agent-mesh/src/swarm-cold-resume.ts": 636,
@@ -29,14 +29,14 @@
     "packages/dsh-plugin-agent-mesh/ui/src/components/skill-board.ts": 608,
     "packages/dsh-plugin-agent-mesh/ui/src/components/swarm-workbench.ts": 1049,
     "packages/dsh-plugin-agent-mesh/ui/src/components/topology.ts": 1007,
-    "packages/dsh-plugin-agent-mesh/ui/src/components/transcript.ts": 824,
+    "packages/dsh-plugin-agent-mesh/ui/src/components/transcript.ts": 823,
     "packages/dsh-plugin-agent-mesh/ui/src/theme.ts": 1038,
     "packages/dsh-plugin-agent-mesh/ui/src/ui-types.ts": 728,
     "packages/skill-sync/src/sync.ts": 694,
     "packages/swarm/src/contracts.ts": 754,
-    "packages/swarm/src/store-members.ts": 1044,
+    "packages/swarm/src/store-members.ts": 1042,
     "packages/swarm/src/store.ts": 898,
     "packages/swarm/tests/swarm.test.mjs": 1139,
-    "packages/worktree-manager/src/worktree.ts": 620
+    "packages/worktree-manager/src/worktree.ts": 613
   }
 }

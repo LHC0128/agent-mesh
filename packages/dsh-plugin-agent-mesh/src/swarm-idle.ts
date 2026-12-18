@@ -1,4 +1,5 @@
 import { hasPendingSwarmWake } from '@agent-mesh/swarm';
+import { errorMessage } from '@agent-mesh/wire';
 
 import type { MeshEvent } from './service-contracts.js';
 import type { SwarmHost } from './swarm-host.js';
@@ -109,7 +110,9 @@ export class SwarmIdle {
     const timer = setTimeout(() => {
       if (this.timers.get(rt) !== timer) return;
       this.timers.delete(rt);
-      void this.expire(rt);
+      void this.expire(rt).catch((error) =>
+        this.host.emitWarning(rt.id, `Idle hibernation check failed: ${errorMessage(error)}`),
+      );
     }, delayMs);
     timer.unref();
     this.timers.set(rt, timer);

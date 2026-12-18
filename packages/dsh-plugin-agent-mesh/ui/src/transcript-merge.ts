@@ -16,8 +16,7 @@ export function mergeMidTurnTranscript(
   const merged = saved.map((message) => ({ ...message }));
   const idIndex = new Map<string, number>();
   const toolIndex = new Map<string, number>();
-  for (let i = 0; i < merged.length; i += 1) {
-    const row = merged[i];
+  for (const [i, row] of merged.entries()) {
     if (row.id) idIndex.set(row.id, i);
     if (row.role === 'tool' && row.toolCallId) toolIndex.set(row.toolCallId, i);
   }

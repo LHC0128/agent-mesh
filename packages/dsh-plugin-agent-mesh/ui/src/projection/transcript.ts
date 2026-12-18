@@ -87,10 +87,11 @@ export function groupTranscriptItems(messages: AmChatMessage[]): AmTranscriptIte
   const items: AmTranscriptItem[] = [];
   let burst: AmChatMessage[] = [];
   const flush = (): void => {
-    if (burst.length === 0) return;
+    const first = burst[0];
+    if (first === undefined) return;
     items.push({
       kind: 'log',
-      key: `log:${burst[0].id}`,
+      key: `log:${first.id}`,
       entries: burst,
       ...projectActivity(burst),
     });

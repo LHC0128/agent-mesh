@@ -20,7 +20,7 @@ import type {
 import { SWARM_DEFAULT_MAX_ACTIVE_WORKERS } from '@agent-mesh/swarm';
 import { isAcpPermissionPolicy } from './permissions.js';
 import { parseContextLimit } from './context-limit.js';
-import { errorMessage } from '@agent-mesh/wire';
+import { errorMessage, onSettled } from '@agent-mesh/wire';
 
 export interface AdapterOverrideConfig {
   enabled?: boolean;
@@ -294,10 +294,8 @@ function enqueueFileWrite(target: string, op: () => Promise<void>): Promise<void
     () => undefined,
   );
   fileWriteQueues.set(target, tail);
-  void tail.finally(() => {
-    if (fileWriteQueues.get(target) === tail) {
-      fileWriteQueues.delete(target);
-    }
+  onSettled(tail, () => {
+    if (fileWriteQueues.get(target) === tail) fileWriteQueues.delete(target);
   });
   return next;
 }

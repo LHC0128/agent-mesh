@@ -18,20 +18,25 @@ function parseArgs(argv: string[]) {
 
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
+    const value = rest[i + 1];
     if (arg === '--apply') dryRun = false;
     else if (arg === '--dry-run') dryRun = true;
     else if (arg === '--prune') prune = true;
     else if (arg === '--include-optional') includeOptional = true;
     else if (arg === '--json') json = true;
-    else if (arg === '--scope' && rest[i + 1]) {
-      scope = rest[++i] === 'project' ? 'project' : 'global';
-    } else if (arg === '--project' && rest[i + 1]) {
-      projectDir = rest[++i];
+    else if (arg === '--scope' && value) {
+      i += 1;
+      scope = value === 'project' ? 'project' : 'global';
+    } else if (arg === '--project' && value) {
+      i += 1;
+      projectDir = value;
       scope = 'project';
-    } else if (arg === '--source' && rest[i + 1]) {
-      sourceDir = rest[++i];
-    } else if (arg === '--targets' && rest[i + 1]) {
-      targets = rest[++i]
+    } else if (arg === '--source' && value) {
+      i += 1;
+      sourceDir = value;
+    } else if (arg === '--targets' && value) {
+      i += 1;
+      targets = value
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);

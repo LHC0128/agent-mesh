@@ -55,7 +55,7 @@ function snapshot({ runtime, reviews }: SwarmMetricsView): AmNode {
           h('td', null, count(m.attempts)),
           h('td', null, count(m.promptChars),
             h('div', { className: 'am-eff-track', 'aria-hidden': true },
-              h('div', { style: { width: `${100 * m.promptChars / (members[0].promptChars || 1)}%` } }))),
+              h('div', { style: { width: `${100 * m.promptChars / (members[0]?.promptChars || 1)}%` } }))),
           h('td', null, usage(m)),
         ))),
       ),

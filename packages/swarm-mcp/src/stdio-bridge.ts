@@ -14,7 +14,7 @@ import {
   type ExternalGatewayDiscovery,
 } from './external-gateway.js';
 import { EXTERNAL_SWARM_MCP_TOOLS } from './server.js';
-import { errorMessage, parseJson } from '@agent-mesh/wire';
+import { errorMessage, onSettled, parseJson } from '@agent-mesh/wire';
 import { toJsonRpcMessage, type JsonRpcMessage } from './json-rpc.js';
 
 const BRIDGE_VERSION: string = (
@@ -175,7 +175,7 @@ export async function runStdioBridge(options: StdioBridgeOptions): Promise<void>
         }
         const task = forwardToolCall(message, id);
         pending.add(task);
-        void task.finally(() => pending.delete(task));
+        onSettled(task, () => pending.delete(task));
         return;
       }
       default:

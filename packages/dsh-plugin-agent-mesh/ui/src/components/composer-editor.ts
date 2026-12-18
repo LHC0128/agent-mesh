@@ -111,4 +111,5 @@ export function editorKeyAction(event: AmDomEvent, composing: boolean, hasItems:
   if (event.key !== 'Enter') return;
   if (canInterject && (event.ctrlKey || event.metaKey)) return 'interject';
   if (!event.shiftKey) return canInterject && nativeSteering ? 'interject' : 'submit';
+  return undefined;
 }

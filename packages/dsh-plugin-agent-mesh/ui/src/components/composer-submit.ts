@@ -78,7 +78,7 @@ export async function submitDraft(
   if (interject && !actions.onInterject) return;
   if (!interject) {
     const match = /^\/(\w+)(?:\s|$)/.exec(text);
-    const name = match?.[1].toLowerCase();
+    const name = match?.[1]?.toLowerCase();
     const command = name && input.commands().local.get(name);
     const rest = match ? text.slice(match[0].length).trim() : '';
     if (command && !rest) {

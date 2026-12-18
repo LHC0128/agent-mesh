@@ -82,10 +82,9 @@ export function MeshComposer(props: MeshComposerProps) {
   const searchSeq = React.useRef<number | null>(null);
   const composingRef = React.useRef<boolean | null>(null);
   const lastRangeRef = React.useRef<Range | null>(null);
-  const editorSlotIdsRef = React.useRef<Set<string> | null>(null);
+  const editorSlotIdsRef = React.useRef<Set<string>>(new Set());
   if (searchSeq.current === null) searchSeq.current = 0;
   if (composingRef.current === null) composingRef.current = false;
-  if (editorSlotIdsRef.current === null) editorSlotIdsRef.current = new Set();
   const swarmMode = Boolean(props.swarmMode);
   const activeSwarm = props.activeSwarm || null;
   const swarmDraft: AmSwarmDraft = props.swarmDraft || {
@@ -100,7 +99,7 @@ export function MeshComposer(props: MeshComposerProps) {
   const clearEditorDom = (): void => {
     const el = editorRef.current;
     if (el) el.textContent = '';
-    editorSlotIdsRef.current!.clear();
+    editorSlotIdsRef.current.clear();
     lastRangeRef.current = null;
     setDraft('');
   };
@@ -127,9 +126,9 @@ export function MeshComposer(props: MeshComposerProps) {
     }
     setDraft(serialized.text);
     if (options.pruneRemovedSlots !== false) {
-      for (const prevId of Array.from(editorSlotIdsRef.current!)) {
+      for (const prevId of Array.from(editorSlotIdsRef.current)) {
         if (!serialized.activeSlotIds.has(prevId)) {
-          editorSlotIdsRef.current!.delete(prevId);
+          editorSlotIdsRef.current.delete(prevId);
           if (editingSlotId === prevId) setEditingSlotId(null);
           s.removeSwarmSlot(sessionId, prevId);
         }
@@ -181,7 +180,7 @@ export function MeshComposer(props: MeshComposerProps) {
       const slot = slotById.get(sid);
       if (!slot) {
         pill.remove();
-        editorSlotIdsRef.current!.delete(sid);
+        editorSlotIdsRef.current.delete(sid);
         mutated = true;
         continue;
       }
@@ -355,7 +354,7 @@ export function MeshComposer(props: MeshComposerProps) {
     const { labelById } = resolveSwarmSlots(latestSlots);
     const label =
       (slot && labelById.get(slot.id)) || displayAdapterName(adapter.id, adapter.title);
-    if (slot) editorSlotIdsRef.current!.add(slot.id);
+    if (slot) editorSlotIdsRef.current.add(slot.id);
     const pillEl = createMentionPillElement({
       kind: 'adapter',
       slotId: slot?.id || '',
@@ -375,7 +374,7 @@ export function MeshComposer(props: MeshComposerProps) {
     requestAnimationFrame(() => editorRef.current?.focus?.());
   };
 
-  const applyMention = (item: AmComposerMenuItem): void => {
+  const applyMention = (item: AmComposerMenuItem | undefined): void => {
     if (!menu || !item) return;
     const rangeInfo = menu.rangeInfo || null;
     if (item.entryKind === 'adapter') {
@@ -410,7 +409,8 @@ export function MeshComposer(props: MeshComposerProps) {
     requestAnimationFrame(() => editorRef.current?.focus?.());
   };
 
-  const applyCommand = (command: AmComposerCommandItem, rangeInfo: AmCaretTrigger | null = null): void => {
+  const applyCommand = (command: AmComposerCommandItem | undefined, rangeInfo: AmCaretTrigger | null = null): void => {
+    if (!command) return;
     const run = command.source === 'plugin' && commands().local.get(command.name);
     if (run) {
       run();

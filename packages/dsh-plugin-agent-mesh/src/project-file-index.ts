@@ -70,7 +70,7 @@ async function scanProjectFiles(root: string): Promise<ProjectFileIndex> {
   const worker = async (): Promise<void> => {
     while (cursor < queue.length && !truncated) {
       const current = queue[cursor++];
-      if (current.depth > MAX_FILE_DEPTH) continue;
+      if (current === undefined || current.depth > MAX_FILE_DEPTH) continue;
       let entries;
       try {
         entries = await fs.readdir(current.dir, { withFileTypes: true });

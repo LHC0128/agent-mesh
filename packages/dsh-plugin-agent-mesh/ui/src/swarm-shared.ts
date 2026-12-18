@@ -67,5 +67,5 @@ export function writeStoredAutonomyMode(mode: SwarmAutonomyMode): void {
 
 /** Missing field = a swarm started before autonomy modes existed: autonomous. */
 export function autonomyLabel(mode: string | undefined): string {
-  return AUTONOMY_LABELS[mode || 'autonomous'] || AUTONOMY_LABELS.autonomous;
+  return AUTONOMY_LABELS[mode || 'autonomous'] || tr('swarm.autonomyAuto');
 }

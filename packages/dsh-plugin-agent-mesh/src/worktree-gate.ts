@@ -150,7 +150,7 @@ export function parseVerifyCommand(command: string): string[] {
   let quote: '"' | "'" | null = null;
 
   for (let i = 0; i < source.length; i += 1) {
-    const char = source[i]!;
+    const char = source.charAt(i);
     if (quote === "'") {
       if (char === "'") quote = null;
       else token += char;
@@ -160,7 +160,7 @@ export function parseVerifyCommand(command: string): string[] {
       if (char === '"') {
         quote = null;
       } else if (char === '\\' && i + 1 < source.length) {
-        const next = source[i + 1]!;
+        const next = source.charAt(i + 1);
         if (next === '"' || next === '\\') {
           token += next;
           i += 1;
@@ -181,7 +181,7 @@ export function parseVerifyCommand(command: string): string[] {
     }
     if (char === '\\') {
       if (i + 1 < source.length) {
-        token += source[i + 1]!;
+        token += source.charAt(i + 1);
         i += 1;
       } else {
         token += char;
@@ -241,7 +241,8 @@ export function parseVerifyCommand(command: string): string[] {
   if (argv.length === 0) {
     throw unparsableVerifyCommand(command, `verify command 不能是空命令。${SHELL_SYNTAX_HINT}`);
   }
-  if (!argv[0]!.trim()) {
+  const [executable = ''] = argv;
+  if (!executable.trim()) {
     throw unparsableVerifyCommand(
       command,
       `verify command 的可执行文件不能为空。${SHELL_SYNTAX_HINT}`,
@@ -271,7 +272,7 @@ function truncateTailUtf8(buf: Buffer, maxBytes: number): string {
   if (buf.byteLength <= maxBytes) return buf.toString('utf8');
   let start = buf.byteLength - maxBytes;
   // Advance past UTF-8 continuation bytes (10xxxxxx) so we never emit a broken code point.
-  while (start < buf.byteLength && (buf[start] & 0xc0) === 0x80) {
+  while (start < buf.byteLength && ((buf[start] ?? 0) & 0xc0) === 0x80) {
     start += 1;
   }
   return buf.subarray(start).toString('utf8');
@@ -321,13 +322,15 @@ async function runGateCommand(
       chunks.push(chunk);
       totalBytes += chunk.length;
       while (totalBytes > capBytes && chunks.length > 1) {
-        const dropped = chunks.shift()!;
+        const dropped = chunks.shift();
+        if (dropped === undefined) break;
         totalBytes -= dropped.length;
       }
-      if (totalBytes > capBytes && chunks.length === 1) {
-        const only = chunks[0]!;
-        chunks[0] = only.subarray(only.length - capBytes);
-        totalBytes = chunks[0].length;
+      const only = chunks[0];
+      if (totalBytes > capBytes && chunks.length === 1 && only !== undefined) {
+        const tail = only.subarray(only.length - capBytes);
+        chunks[0] = tail;
+        totalBytes = tail.length;
       }
     };
 
@@ -356,6 +359,8 @@ async function runGateCommand(
         onDiagnostic: (event) => {
           console.warn('[agent-mesh] verify command tree kill failed', event.scope, event.error);
         },
+      }).catch((error) => {
+        console.warn('[agent-mesh] verify command tree kill failed', errorMessage(error));
       }).finally(() => {
         // Give the close event a moment to fire naturally, otherwise settle explicitly.
         const fallback = setTimeout(() => finish(null), 1000);

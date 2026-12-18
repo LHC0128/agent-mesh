@@ -81,6 +81,7 @@ export function StartupActivity() {
   }, [ticking, connected]);
   if (!stats || (!stats.interactiveWarm && !live && !stats.recent?.length)) return null;
   const tick = connected ? Math.max(0, now - (startupReceivedAt ?? now)) : 0;
+  const latest = stats.recent[0];
   return h('section', { 'aria-label': tr('settings.startupAria') },
     stats.interactiveWarm ? warmSummary(stats.interactiveWarm, tick, connected) : null,
     live ? h('div', { className: 'am-list', style: { maxHeight: '40vh', overflowY: 'auto' } },
@@ -93,8 +94,8 @@ export function StartupActivity() {
         : tr('settings.globalSlotsFull', { max: stats.maxConcurrent }))),
       stats.omitted ? h('div', { className: 'am-sub' }, tr('settings.moreQueued', { count: stats.omitted })) : null,
     ) : null,
-    stats.recent.length ? h('details', null,
-      h('summary', { style: { cursor: 'pointer' } }, tr('settings.recentStarts', { count: stats.recent.length, agent: displayAdapterName(stats.recent[0].adapter), outcome: outcomes[stats.recent[0].outcome] })),
+    latest ? h('details', null,
+      h('summary', { style: { cursor: 'pointer' } }, tr('settings.recentStarts', { count: stats.recent.length, agent: displayAdapterName(latest.adapter), outcome: outcomes[latest.outcome] })),
       h('div', { className: 'am-list' }, ...stats.recent.map((job) => row(job, outcomes[job.outcome],
         job.outcome === 'failed' ? 'err' : job.outcome === 'succeeded' ? 'ok' : 'muted', 0,
         Object.entries(job.stageMs).map(([stage, ms]) => `${stageNames[stage as Trace['stage']]} ${elapsed(ms)}`).join(' · '),

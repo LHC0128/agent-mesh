@@ -63,7 +63,7 @@ export const transcriptSlice = {
           // A new answer ends the previous one's caret, so a turn never shows two live cursors.
           for (let index = 0; index < next.length - 1; index += 1) {
             const record = next[index];
-            if (record.role === 'assistant' && record.streaming) {
+            if (record?.role === 'assistant' && record.streaming) {
               next[index] = { ...record, streaming: false };
             }
           }
@@ -214,7 +214,7 @@ export const transcriptSlice = {
       if (created.role === 'assistant' && created.streaming) {
         for (let index = 0; index < next.length - 1; index += 1) {
           const record = next[index];
-          if (record.role === 'assistant' && record.streaming) {
+          if (record?.role === 'assistant' && record.streaming) {
             next[index] = { ...record, streaming: false };
           }
         }

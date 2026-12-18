@@ -89,7 +89,7 @@ export function resolveSkillCatalogPath(options: SkillCatalogStoreOptions = {}):
 export function normalizeCatalogCwd(cwd: string): string {
   const resolved = path.resolve(cwd).replace(/\//g, '\\');
   return WINDOWS_DRIVE_PREFIX.test(resolved)
-    ? `${resolved[0].toUpperCase()}${resolved.slice(1)}`
+    ? `${resolved.charAt(0).toUpperCase()}${resolved.slice(1)}`
     : resolved;
 }
 
@@ -227,8 +227,8 @@ function compareCatalogSkills(left: SkillCatalogSkill, right: SkillCatalogSkill)
 
 function serializeCatalog(file: SkillCatalogFile): string {
   const entries: Record<string, SkillCatalogEntry> = {};
-  for (const key of Object.keys(file.entries).sort((a, b) => a.localeCompare(b))) {
-    const entry = file.entries[key];
+  const sorted = Object.entries(file.entries).sort(([a], [b]) => a.localeCompare(b));
+  for (const [key, entry] of sorted) {
     entries[key] = { ...entry, skills: [...entry.skills].sort(compareCatalogSkills) };
   }
   return `${JSON.stringify({ schemaVersion: file.schemaVersion, entries }, null, 2)}\n`;

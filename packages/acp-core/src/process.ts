@@ -197,13 +197,15 @@ export function spawnAcpProcess(
     stderrChunks.push(chunk);
     stderrBytes += chunk.length;
     while (stderrBytes > MAX_STDERR_BYTES && stderrChunks.length > 1) {
-      const dropped = stderrChunks.shift()!;
+      const dropped = stderrChunks.shift();
+      if (!dropped) break;
       stderrBytes -= dropped.length;
     }
-    if (stderrBytes > MAX_STDERR_BYTES && stderrChunks.length === 1) {
-      const only = stderrChunks[0]!;
-      stderrChunks = [only.subarray(only.length - MAX_STDERR_BYTES)];
-      stderrBytes = stderrChunks[0]!.length;
+    const [only] = stderrChunks;
+    if (only && stderrBytes > MAX_STDERR_BYTES && stderrChunks.length === 1) {
+      const kept = only.subarray(only.length - MAX_STDERR_BYTES);
+      stderrChunks = [kept];
+      stderrBytes = kept.length;
     }
   });
 
@@ -240,10 +242,14 @@ export function spawnAcpProcess(
         new Promise<boolean>((resolve) => {
           const timer = setTimeout(() => resolve(false), ms);
           timer.unref();
-          void exited.then(() => {
-            clearTimeout(timer);
-            resolve(true);
-          });
+          void exited.then(
+            () => {
+              clearTimeout(timer);
+              resolve(true);
+            },
+            // Exit tracking failed: let the timer fire so teardown escalates instead of assuming exit.
+            (error) => reportDiagnostic(options.onDiagnostic, 'process.exit-wait', error),
+          );
         });
 
       if (await waitExit(Math.min(graceMs, EOF_GRACE_MS))) return;
@@ -341,11 +347,11 @@ async function snapshotOsProcesses(): Promise<RawOsProcess[]> {
   for (const line of stdout.split(/\r?\n/)) {
     const match = /^\s*(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/.exec(line);
     if (!match) continue;
-    const pid = Number(match[1]);
-    const parentPid = Number(match[2]);
+    const [, pidText, parentPidText, name = '', rest = ''] = match;
+    const pid = Number(pidText);
+    const parentPid = Number(parentPidText);
     if (!Number.isSafeInteger(pid) || pid <= 0 || !Number.isSafeInteger(parentPid)) continue;
-    const name = match[3];
-    const commandLine = (match[4] || name).trim();
+    const commandLine = (rest || name).trim();
     out.push({ pid, parentPid, name, commandLine });
   }
   return out;
@@ -387,8 +393,7 @@ export async function listDescendantProcesses(
     const visited = new Set<number>([root]);
     const queue = [root];
     const found: AcpBackgroundProcess[] = [];
-    while (queue.length > 0) {
-      const current = queue.shift()!;
+    for (let current = queue.shift(); current !== undefined; current = queue.shift()) {
       const children = childrenByParent.get(current);
       if (!children) continue;
       for (const child of children) {

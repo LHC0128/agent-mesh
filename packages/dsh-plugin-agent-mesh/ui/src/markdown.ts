@@ -42,8 +42,8 @@ function tokenizeInline(text: string): Array<string | AmInlineToken> {
     } else if (token.startsWith('**')) {
       tokens.push({ t: 'bold', v: token.slice(2, -2) });
     } else {
-      const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(token)!;
-      tokens.push({ t: 'link', v: link[1], href: link[2] });
+      const [, label, href] = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(token) ?? [];
+      tokens.push(label !== undefined && href !== undefined ? { t: 'link', v: label, href } : token);
     }
     last = match.index + token.length;
   }
@@ -77,7 +77,7 @@ export function parseMarkdownBlocks(rawText: string, keyOffset = 0): AmMarkdownB
     // A blank line at the end of the buffer is the separator that closed the paragraph (or the
     // one before a fence); keeping it would render a stray line break that a full parse of the
     // same text may or may not have, depending on where the fragment boundary fell.
-    while (buffer.length > 0 && buffer[buffer.length - 1] === '') buffer.pop();
+    while (buffer.length > 0 && buffer.at(-1) === '') buffer.pop();
     if (buffer.length === 0) return;
     const paragraphs = buffer.join('\n').split(/\n{2,}/);
     for (const [pIndex, para] of paragraphs.entries()) {
@@ -86,22 +86,23 @@ export function parseMarkdownBlocks(rawText: string, keyOffset = 0): AmMarkdownB
       // A blank line directly after a closed fence enters the buffer as a leading empty line; it
       // separates blocks and must not become a line break at the top of the next paragraph.
       let firstLine = 0;
-      while (firstLine < pieces.length && pieces[firstLine].length === 0) firstLine += 1;
+      while (firstLine < pieces.length && pieces[firstLine] === '') firstLine += 1;
       if (firstLine === pieces.length) continue;
       const cleanPieces = pieces.slice(firstLine);
       const blockKey = `${keyPrefix}-p${pIndex}`;
-      if (cleanPieces.length === 1) {
-        if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(cleanPieces[0])) {
+      const only = cleanPieces.length === 1 ? cleanPieces[0] : undefined;
+      if (only !== undefined) {
+        if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(only)) {
           parsed.push({ type: 'hr', key: blockKey, lines: [] });
           continue;
         }
-        const heading = /^\s*(#{1,6})\s+(.+?)\s*#*$/.exec(cleanPieces[0]);
-        if (heading) {
+        const [, hashes, title] = /^\s*(#{1,6})\s+(.+?)\s*#*$/.exec(only) ?? [];
+        if (hashes !== undefined && title !== undefined) {
           parsed.push({
             type: 'heading',
-            level: Math.min(6, Math.max(1, heading[1].length)) as 1 | 2 | 3 | 4 | 5 | 6,
+            level: Math.min(6, Math.max(1, hashes.length)) as 1 | 2 | 3 | 4 | 5 | 6,
             key: blockKey,
-            lines: [tokenizeInline(heading[2])],
+            lines: [tokenizeInline(title)],
           });
           continue;
         }
@@ -265,7 +266,7 @@ export function CopyCodeButton(props: { code: string }) {
   const [copied, setCopied] = React.useState(false);
   const copy = () => {
     try {
-      navigator?.clipboard?.writeText?.(props.code);
+      void navigator?.clipboard?.writeText?.(props.code);
       setCopied(true);
       setTimeout(() => setCopied(false), 1400);
     } catch {

@@ -44,13 +44,14 @@ function main(argv: string[]): number {
   const force = argv.includes('--force');
   const preferOffline = !argv.includes('--online');
 
-  if (!explicitDir && (!profileArg || !profileArg.trim())) {
+  const profileName = profileArg?.trim() ?? '';
+  if (!explicitDir && !profileName) {
     return fail(
       'Missing required --profile <name> (or --dir <path>). Refusing to default to the desktop profile: ' +
         'pass the profile explicitly after confirming which DSH profile may be modified.',
     );
   }
-  if (!explicitDir && profileArg!.trim().toLowerCase() === 'desktop') {
+  if (!explicitDir && profileName.toLowerCase() === 'desktop') {
     return fail(
       "Refusing to modify the user's desktop DSH profile via --profile desktop. " +
         'After explicit user approval, pass --dir "<explicit desktop profile path>".',
@@ -58,7 +59,7 @@ function main(argv: string[]): number {
   }
 
   const profileDir =
-    explicitDir ?? path.join(os.homedir(), '.dsh', 'profiles', profileArg!.trim());
+    explicitDir ?? path.join(os.homedir(), '.dsh', 'profiles', profileName);
 
   if (!verifyOnly && !apply) {
     console.log(

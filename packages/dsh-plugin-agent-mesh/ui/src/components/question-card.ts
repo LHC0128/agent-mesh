@@ -94,8 +94,12 @@ interface QuestionDraft {
   skipped: boolean;
 }
 
+function blankDraft(): QuestionDraft {
+  return { selected: [], custom: '', skipped: false };
+}
+
 function emptyDrafts(questions: readonly PendingQuestionItem[]): QuestionDraft[] {
-  return questions.map(() => ({ selected: [], custom: '', skipped: false }));
+  return questions.map(() => blankDraft());
 }
 
 export function PendingQuestionCard(props: { question: PendingQuestionCarrier }): AmNode {
@@ -123,13 +127,12 @@ export function PendingQuestionCard(props: { question: PendingQuestionCarrier })
   // refuse to submit while the carrier reports no channel.
   const canSubmit = snapshot?.channel !== 'none';
   const locked = busy !== '' || closed;
-  const currentDrafts = items.map((_, index) => drafts[index] || { selected: [], custom: '', skipped: false });
+  const currentDrafts = items.map((_, index) => drafts[index] || blankDraft());
 
   const choose = (questionIndex: number, item: PendingQuestionItem, label: string): void => {
     setDrafts((prev) => {
-      const base = emptyDrafts(items);
-      const next = items.map((_, index) => prev[index] || base[index]);
-      const draft = next[questionIndex];
+      const next = items.map((_, index) => prev[index] || blankDraft());
+      const draft = prev[questionIndex] || blankDraft();
       if (item.multiSelect === true) {
         const selected = draft.selected.includes(label)
           ? draft.selected.filter((value) => value !== label)
@@ -145,9 +148,8 @@ export function PendingQuestionCard(props: { question: PendingQuestionCarrier })
 
   const setCustom = (questionIndex: number, item: PendingQuestionItem, custom: string): void => {
     setDrafts((prev) => {
-      const base = emptyDrafts(items);
-      const next = items.map((_, index) => prev[index] || base[index]);
-      const draft = next[questionIndex];
+      const next = items.map((_, index) => prev[index] || blankDraft());
+      const draft = prev[questionIndex] || blankDraft();
       next[questionIndex] = {
         ...draft,
         custom,
@@ -161,8 +163,7 @@ export function PendingQuestionCard(props: { question: PendingQuestionCarrier })
 
   const skipQuestion = (questionIndex: number): void => {
     setDrafts((prev) => {
-      const base = emptyDrafts(items);
-      const next = items.map((_, index) => prev[index] || base[index]);
+      const next = items.map((_, index) => prev[index] || blankDraft());
       next[questionIndex] = { selected: [], custom: '', skipped: true };
       return next;
     });
@@ -175,7 +176,7 @@ export function PendingQuestionCard(props: { question: PendingQuestionCarrier })
       return;
     }
     const answers: PendingQuestionAnswerItem[] = items.map((item, index) => {
-      const draft = currentDrafts[index];
+      const draft = currentDrafts[index] ?? blankDraft();
       if (draft.skipped) return { id: item.id, selected: [] };
       const custom = draft.custom.trim();
       return {
@@ -209,7 +210,7 @@ export function PendingQuestionCard(props: { question: PendingQuestionCarrier })
     'div',
     { className: 'am-question-card', role: 'group', 'aria-label': tr('chat.questionAwaiting'), 'data-question-key': question.key || '' },
     ...items.map((item, questionIndex) => {
-      const draft = currentDrafts[questionIndex];
+      const draft = currentDrafts[questionIndex] ?? blankDraft();
       const options = item.options || [];
       return h(
         'div',

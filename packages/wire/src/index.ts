@@ -6,3 +6,4 @@
 export { isRecord, parseJson, trimToUndefined } from './guards.js';
 export { describeFsError, errorCode, errorMessage } from './errors.js';
 export { assertMatchesSchema, dropNullOptionals, schemaErrors, type JsonSchema, type SchemaOptions } from './json-schema.js';
+export { onSettled } from './promises.js';

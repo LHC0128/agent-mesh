@@ -7,7 +7,7 @@ import { tr } from './i18n/index.js';
 export function catchUpSwarmReplies(live: AmChatMessage[], saved: AmChatMessage[]): AmChatMessage[] {
   const lastPrompt = (messages: AmChatMessage[]) => {
     for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].role === 'user') return i;
+      if (messages[i]?.role === 'user') return i;
     }
     return -1;
   };
@@ -16,7 +16,7 @@ export function catchUpSwarmReplies(live: AmChatMessage[], saved: AmChatMessage[
   if (there < 0) return live;
   // The first SSE delta can arrive before the initial transcript fetch finishes.
   if (here < 0) return catchUpSwarmReplies([...saved.slice(0, there + 1), ...live], saved);
-  if (live[here].text !== saved[there].text) return live;
+  if (live[here]?.text !== saved[there]?.text) return live;
   const answers = saved.slice(there + 1).filter((m) => m.role === 'assistant');
   const current = live.slice(here + 1).filter((m) => m.role === 'assistant');
   const prefix = current.map((m) => m.text).join('');
@@ -30,8 +30,10 @@ export function catchUpSwarmReplies(live: AmChatMessage[], saved: AmChatMessage[
       output.push(answer);
     } else if (seen < answer.text.length) {
       // Keep a partially received paragraph intact for Markdown and formula rendering.
-      const index = live.lastIndexOf(current[current.length - 1]);
-      output[index] = { ...output[index], text: output[index].text + answer.text.slice(seen) };
+      const last = current.at(-1);
+      const index = last ? live.lastIndexOf(last) : -1;
+      const row = output[index];
+      if (row) output[index] = { ...row, text: row.text + answer.text.slice(seen) };
     }
     seen = Math.max(0, seen - answer.text.length);
   }
@@ -65,13 +67,14 @@ export function withBoardResults(history: AmChatMessage[], detail: SwarmDetailVi
   let end = history.length;
   for (let index = board.length - 1; index >= 0; index--) {
     const post = board[index];
-    if (post.sender !== null || (post.kind !== 'brief' && post.kind !== 'directive')) continue;
-    const question = post.body.split('\n\n<user_assigned_agents>')[0].trim();
+    if (!post || post.sender !== null || (post.kind !== 'brief' && post.kind !== 'directive')) continue;
+    const [head = ''] = post.body.split('\n\n<user_assigned_agents>');
+    const question = head.trim();
     let start = end - 1;
-    while (start >= 0 && (history[start].role !== 'user' || history[start].text.trim() !== question)) start--;
+    while (start >= 0 && (history[start]?.role !== 'user' || history[start]?.text.trim() !== question)) start--;
     if (start < 0) continue;
     let next = start + 1;
-    while (next < end && history[next].role !== 'user') next++;
+    while (next < end && history[next]?.role !== 'user') next++;
     const turn = history.slice(start + 1, next);
     if (!turn.some((m) => m.role === 'assistant' && m.text.trim())) {
       const replies = results.get(post.seq) ?? [];

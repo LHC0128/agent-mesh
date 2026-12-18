@@ -381,7 +381,8 @@ export function registerDshMeshTools(
   ctx: CordisLikeContext,
   service: MeshServiceBackend,
 ): Array<() => void> {
-  if (!ctx.tools) return [];
+  const tools = ctx.tools;
+  if (!tools) return [];
 
   const definitions: DshToolDefinition[] = [
     {
@@ -647,7 +648,7 @@ export function registerDshMeshTools(
   ];
 
   return definitions.map((def) =>
-    ctx.tools!.register({
+    tools.register({
       ...def,
       async execute(args, exec) {
         // `?? null` only catches a tool that returns undefined; every other value keeps its type.
@@ -656,8 +657,7 @@ export function registerDshMeshTools(
       presentCall: (args: unknown) => ({
         card: 'generic',
         title: def.name,
-        kind: 'other',
-        rawInput: args ?? null,
+        kind: 'other', rawInput: args ?? null,
       }),
     }),
   );

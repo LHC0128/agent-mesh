@@ -32,7 +32,8 @@ export function resolveReview(
         reviewAction !== undefined || artifactRef !== undefined) {
       invalid('Assign with kind=directive, one owner mention and reviewer only.');
     }
-    const owner = input.mentions[0];
+    const [owner] = input.mentions ?? [];
+    if (owner === undefined) return invalid('Assign with kind=directive, one owner mention and reviewer only.');
     if (owner === reviewer || participant(owner).role !== 'worker' || participant(reviewer).role !== 'worker' ||
         participant(reviewer).permission !== 'read_only') {
       invalid('Choose distinct workers and a read_only reviewer.');

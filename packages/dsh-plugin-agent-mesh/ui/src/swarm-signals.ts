@@ -48,7 +48,7 @@ export function directedEdges(detail: SwarmDetailView): AmTopoEdge[] {
   const latestPairs = new Set<string>();
   for (let index = board.length - 1; index >= 0; index -= 1) {
     const post = board[index];
-    if (!post.sender) continue;
+    if (!post?.sender) continue;
     const targets = (post.mentions || []).filter(
       (name) => name && name !== 'all' && name !== post.sender && members.has(name),
     );
@@ -65,11 +65,11 @@ export function directedEdges(detail: SwarmDetailView): AmTopoEdge[] {
     let from = '';
     for (let index = board.length - 1; index >= 0; index -= 1) {
       const post = board[index];
-      if (post.sender === a && (post.mentions || []).includes(b)) {
+      if (post?.sender === a && (post.mentions || []).includes(b)) {
         from = a;
         break;
       }
-      if (post.sender === b && (post.mentions || []).includes(a)) {
+      if (post?.sender === b && (post.mentions || []).includes(a)) {
         from = b;
         break;
       }

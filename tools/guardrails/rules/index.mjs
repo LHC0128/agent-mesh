@@ -14,6 +14,7 @@ import processRules from './process.mjs';
 import redlineRules from './redline.mjs';
 import structureRules from './structure.mjs';
 import testsRules from './tests.mjs';
+import typesRules from './types.mjs';
 import uiRules from './ui.mjs';
 
 export const RULES = [
@@ -21,6 +22,7 @@ export const RULES = [
   ...processRules,
   ...redlineRules,
   ...hygieneRules,
+  ...typesRules,
   ...apiRules,
   ...testsRules,
   ...deadcodeRules,

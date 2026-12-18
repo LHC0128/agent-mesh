@@ -177,9 +177,8 @@ function capMessagesForBudget(
 ): { kept: HandoffMessage[]; omitted: number } {
   const tail: HandoffMessage[] = [];
   let used = 0;
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
+  for (const msg of [...messages].reverse()) {
     if (tail.length >= maxMessages) break;
-    const msg = messages[i];
     const remaining = maxChars - used;
     if (remaining <= 0) break;
     if (msg.text.length <= remaining) {
@@ -202,8 +201,8 @@ function capFileMessages(messages: readonly HandoffMessage[]): { kept: HandoffMe
   if (total <= HANDOFF_FILE_MAX_CHARS) {
     return { kept: [...messages], omitted: 0 };
   }
-  if (messages.length === 1) {
-    const only = messages[0];
+  const only = messages[0];
+  if (messages.length === 1 && only !== undefined) {
     return {
       kept: [{ role: only.role, text: `…${only.text.slice(-(HANDOFF_FILE_MAX_CHARS - 1))}` }],
       omitted: 0,

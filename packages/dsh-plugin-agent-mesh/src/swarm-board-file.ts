@@ -237,7 +237,9 @@ export function scheduleBoardRefresh(
   if (rt.boardTimer) clearTimeout(rt.boardTimer);
   const timer = setTimeout(() => {
     rt.boardTimer = null;
-    void flushBoardRefresh(host, rt);
+    void flushBoardRefresh(host, rt).catch((error) =>
+      host.emitWarning(rt.id, `Board file refresh failed: ${errorMessage(error)}`),
+    );
   }, Math.max(0, delayMs));
   timer.unref();
   rt.boardTimer = timer;
