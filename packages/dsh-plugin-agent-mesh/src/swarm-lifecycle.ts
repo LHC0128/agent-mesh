@@ -29,8 +29,9 @@ import type {
   SwarmStartInput,
 } from './swarm-types.js';
 import { ConflictError, NotFoundError, ValidationError } from './mesh-errors.js';
-import { currentModelId, errorMessage, requireRuntime } from './swarm-util.js';
+import { currentModelId, requireRuntime } from './swarm-util.js';
 import { DEFAULT_GATE_TIMEOUT_MS, assertVerifyCommandsRunnable } from './worktree-gate.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 /**
  * Swarm lifecycle: start (coordinator attach + state file + prewarm), retire, shutdown teardown
@@ -52,7 +53,7 @@ export async function start(
   } catch (error) {
     throw new SwarmError(
       'INVALID_REQUEST',
-      error instanceof Error ? error.message : String(error),
+      errorMessage(error),
     );
   }
 

@@ -14,6 +14,8 @@ import {
   type ExternalGatewayDiscovery,
 } from './external-gateway.js';
 import { EXTERNAL_SWARM_MCP_TOOLS } from './server.js';
+import { errorMessage, parseJson } from '@agent-mesh/wire';
+import { toJsonRpcMessage, type JsonRpcMessage } from './json-rpc.js';
 
 const BRIDGE_VERSION: string = (
   createRequire(import.meta.url)('../package.json') as { version: string }
@@ -35,13 +37,6 @@ const INSTRUCTIONS =
 const MEMBER_REFUSAL =
   'This agent was started by Agent Mesh as a swarm member: use your own agent-mesh-swarm tools, not the external entry.';
 
-interface JsonRpcMessage {
-  jsonrpc?: string;
-  id?: string | number | null;
-  method?: string;
-  params?: Record<string, unknown>;
-}
-
 export interface StdioBridgeOptions {
   input: NodeJS.ReadableStream;
   output: NodeJS.WritableStream;
@@ -51,10 +46,6 @@ export interface StdioBridgeOptions {
   readFile?: (file: string) => Promise<string>;
   /** Diagnostics only (stderr in the CLI): stdout belongs to the MCP protocol. */
   log?: (message: string) => void;
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function toolError(id: string | number, text: string): Record<string, unknown> {
@@ -90,7 +81,7 @@ export async function runStdioBridge(options: StdioBridgeOptions): Promise<void>
       raw = await readFile(discoveryFile);
     } catch (error) {
       throw new Error(
-        `Agent Mesh is not running or has external callers disabled (no ${discoveryFile}: ${errorText(error)}). ` +
+        `Agent Mesh is not running or has external callers disabled (no ${discoveryFile}: ${errorMessage(error)}). ` +
           'Start dsh web with the Agent Mesh plugin, then retry.',
       );
     }
@@ -113,7 +104,7 @@ export async function runStdioBridge(options: StdioBridgeOptions): Promise<void>
         ...(signal ? { signal } : {}),
       });
     } catch (error) {
-      throw new Error(`Agent Mesh gateway ${gateway.url} is unreachable (${errorText(error)}). Is dsh web still running?`);
+      throw new Error(`Agent Mesh gateway ${gateway.url} is unreachable (${errorMessage(error)}). Is dsh web still running?`);
     }
   };
 
@@ -131,11 +122,15 @@ export async function runStdioBridge(options: StdioBridgeOptions): Promise<void>
         write(toolError(id, `Agent Mesh gateway answered HTTP ${res.status}: ${text.slice(0, 500)}`));
         return;
       }
-      const reply = JSON.parse(text) as JsonRpcMessage;
+      const reply = toJsonRpcMessage(parseJson(text));
+      if (!reply) {
+        write(toolError(id, `Agent Mesh gateway answered with a non-JSON-RPC body: ${text.slice(0, 500)}`));
+        return;
+      }
       write({ ...reply, id });
     } catch (error) {
       if (controller.signal.aborted) return;
-      write(toolError(id, errorText(error)));
+      write(toolError(id, errorMessage(error)));
     } finally {
       inflight.delete(id);
     }
@@ -191,18 +186,19 @@ export async function runStdioBridge(options: StdioBridgeOptions): Promise<void>
   const lines = readline.createInterface({ input: options.input, crlfDelay: Infinity });
   for await (const line of lines) {
     if (!line.trim()) continue;
-    let message: unknown;
+    let data: unknown;
     try {
-      message = JSON.parse(line);
+      data = parseJson(line);
     } catch (error) {
-      write({ jsonrpc: '2.0', id: null, error: { code: -32700, message: `Parse error: ${errorText(error)}` } });
+      write({ jsonrpc: '2.0', id: null, error: { code: -32700, message: `Parse error: ${errorMessage(error)}` } });
       continue;
     }
-    if (!message || typeof message !== 'object' || Array.isArray(message)) {
+    const message = toJsonRpcMessage(data);
+    if (!message) {
       write({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Expected one JSON-RPC object per line.' } });
       continue;
     }
-    handle(message as JsonRpcMessage);
+    handle(message);
   }
 
   // The client is gone: nobody can read answers to calls still in flight.
@@ -216,6 +212,6 @@ export async function runStdioBridge(options: StdioBridgeOptions): Promise<void>
       AbortSignal.timeout(CLOSE_NOTICE_TIMEOUT_MS),
     );
   } catch (error) {
-    log(`agent-mesh bridge: close notice not delivered (${errorText(error)})`);
+    log(`agent-mesh bridge: close notice not delivered (${errorMessage(error)})`);
   }
 }

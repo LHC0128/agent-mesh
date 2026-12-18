@@ -10,6 +10,7 @@
 import type { AmDomEvent, AmNode } from '../ui-types.js';
 import { h, React } from '../runtime.js';
 import { tr } from '../i18n/index.js';
+import { isRecord } from '../guards.js';
 
 export interface PendingQuestionOption {
   label: string;
@@ -49,10 +50,6 @@ export interface PendingQuestionCarrier {
   dismiss(): Promise<void>;
   snapshot?(): PendingQuestionSnapshot;
   subscribe?(listener: () => void): () => void;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isQuestionItem(value: unknown): value is PendingQuestionItem {

@@ -3,6 +3,7 @@ import * as fsSync from 'node:fs';
 import * as fs from 'node:fs/promises';
 import { parseBoardLog, serializeEntry } from './board-log.js';
 import type { SwarmBoardLogEntry } from './store-types.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 const TRANSIENT_FS_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
 const RENAME_MAX_ATTEMPTS = 8;
@@ -23,7 +24,7 @@ export async function renameWithRetry(from: string, to: string): Promise<void> {
           // The rename error below is the actionable failure; a failed cleanup must still be visible.
           console.warn(
             `[agent-mesh-swarm] failed to remove temporary file ${from}: ${
-              cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
+              errorMessage(cleanupError)
             }`,
           );
         });

@@ -27,6 +27,8 @@ import type {
 } from './quota-types.js';
 import { getAdapterDefinition } from './registry.js';
 import type { AdapterDiscoveryContext } from './types.js';
+import { errorMessage } from '@agent-mesh/wire';
+import { toCodexRpcResponse, type CodexRpcResponse } from './codex-rpc.js';
 
 const DEFAULT_QUOTA_TIMEOUT_MS = 15_000;
 const MAX_QUOTA_STDOUT_BYTES = 512 * 1024;
@@ -129,7 +131,7 @@ async function runReadOnlyCli(
 
   const outcomePromise = new Promise<{ exitCode: number | null }>((resolve) => {
     proc.child.once('error', (error) => {
-      spawnError = error instanceof Error ? error.message : String(error);
+      spawnError = errorMessage(error);
       resolve({ exitCode: null });
     });
     void proc.exited.then(({ code }) => {
@@ -192,12 +194,6 @@ async function runReadOnlyCli(
   }
 }
 
-interface CodexRpcResponse {
-  id?: number;
-  result?: unknown;
-  error?: { message?: unknown };
-}
-
 async function runCodexAppServerReadOnly(
   command: string,
   options: {
@@ -255,7 +251,7 @@ async function runCodexAppServerReadOnly(
       timer.unref();
 
       proc.child.once('error', (error) => {
-        finish({ error: error instanceof Error ? error.message : String(error) });
+        finish({ error: errorMessage(error) });
       });
 
       void proc.exited.then(({ code }) => {
@@ -278,12 +274,8 @@ async function runCodexAppServerReadOnly(
           const line = buf.slice(0, idx).trim();
           buf = buf.slice(idx + 1);
           if (!line) continue;
-          let msg: CodexRpcResponse;
-          try {
-            msg = JSON.parse(line) as CodexRpcResponse;
-          } catch {
-            continue;
-          }
+          const msg = toCodexRpcResponse(line);
+          if (!msg) continue;
           if (msg.id === 1 && stage === 0) {
             if (msg.error) {
               finish({
@@ -347,7 +339,7 @@ async function runCodexAppServerReadOnly(
           params: { clientInfo: { name: 'agent-mesh', version: '0.1.0' } },
         });
       } catch (error) {
-        finish({ error: error instanceof Error ? error.message : String(error) });
+        finish({ error: errorMessage(error) });
       }
     });
   } finally {
@@ -437,7 +429,7 @@ async function runClaudeAcpQuotaReadOnly(
       timer.unref();
 
       proc.child.once('error', (error) => {
-        finish({ error: error instanceof Error ? error.message : String(error) });
+        finish({ error: errorMessage(error) });
       });
 
       void proc.exited.then(({ code }) => {
@@ -460,12 +452,8 @@ async function runClaudeAcpQuotaReadOnly(
           const line = buf.slice(0, idx).trim();
           buf = buf.slice(idx + 1);
           if (!line) continue;
-          let msg: CodexRpcResponse;
-          try {
-            msg = JSON.parse(line) as CodexRpcResponse;
-          } catch {
-            continue;
-          }
+          const msg = toCodexRpcResponse(line);
+          if (!msg) continue;
 
           if (msg.id === 1 && stage === 0) {
             if (msg.error) {
@@ -546,7 +534,7 @@ async function runClaudeAcpQuotaReadOnly(
           },
         });
       } catch (error) {
-        finish({ error: error instanceof Error ? error.message : String(error) });
+        finish({ error: errorMessage(error) });
       }
     });
   } finally {

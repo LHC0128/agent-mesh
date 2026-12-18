@@ -41,6 +41,7 @@ import {
 import { createApiHandler, type ApiRequest, type ApiRoute } from './web-router.js';
 import { panelQuestions } from './web-questions.js';
 import { buildSwarmRoutes } from './web-swarm-routes.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 const SSE_HEARTBEAT_MS = 25_000;
 const SSE_DELTA_COALESCE_MS = 16;
@@ -143,7 +144,7 @@ export function registerDshWebPanel(
     try {
       await swarmService.resolveBlockersForSession(sessionId, { throughSeq });
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorMessage(error);
       ctx.logger?.warn?.(
         "[agent-mesh] failed to auto-resolve attention for session " + sessionId + ":",
         message,
@@ -284,7 +285,7 @@ export function registerDshWebPanel(
       }
       sendStatic(req, res, contentType, cached.body, cached.etag);
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
+      const msg = errorMessage(error);
       sendJson(res, 500, { error: `Failed to load UI asset ${filename}: ${msg}` });
     }
   };
@@ -394,7 +395,7 @@ export function registerDshWebPanel(
       // Headers are already out, so the failure travels as a body the client unwraps instead
       // of as an HTTP status; the panel turns `error` into the same plain-language message.
       if (!abandon.signal.aborted && !res.writableEnded) {
-        res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+        res.end(JSON.stringify({ error: errorMessage(error) }));
       }
     } finally {
       if (heartbeat) clearInterval(heartbeat);
@@ -594,7 +595,7 @@ export function registerDshWebPanel(
           });
           sendJson(res, 200, result);
         } catch (error) {
-          throw new HttpError(400, error instanceof Error ? error.message : String(error));
+          throw new HttpError(400, errorMessage(error));
         }
       },
     },

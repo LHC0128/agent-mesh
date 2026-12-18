@@ -5812,6 +5812,16 @@ ${data.diffText || tr("common.noCodeChanges")}`;
     }
   };
 
+  // packages/dsh-plugin-agent-mesh/ui/src/guards.ts
+  function isRecord(value) {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+  __name(isRecord, "isRecord");
+  function isServerEvent(value) {
+    return isRecord(value) && typeof value.type === "string";
+  }
+  __name(isServerEvent, "isServerEvent");
+
   // packages/dsh-plugin-agent-mesh/ui/src/store-sse.ts
   async function diagnoseLink() {
     try {
@@ -5901,13 +5911,20 @@ ${data.diffText || tr("common.noCodeChanges")}`;
       };
       es.onmessage = (msg) => {
         if (this.es !== es) return;
-        let ev;
+        let data;
         try {
-          ev = JSON.parse(msg.data);
+          data = JSON.parse(msg.data);
         } catch (error) {
           this.reportError(tr("common.sourceLiveEvents"), error, { fallback: tr("common.liveEventUnparsable") });
           return;
         }
+        if (!isServerEvent(data)) {
+          this.reportError(tr("common.sourceLiveEvents"), new Error("live event is not an object with a type"), {
+            fallback: tr("common.liveEventUnparsable")
+          });
+          return;
+        }
+        const ev = data;
         try {
           if (ev.type === "snapshot") {
             const hasInlineSwarms = Array.isArray(ev.swarms) && (ev.swarms.length === 0 || Array.isArray(ev.swarms[0]?.board));
@@ -9589,10 +9606,6 @@ button.am-board-pill:hover{filter:brightness(.96)}
   __name(ApprovalQueueRows, "ApprovalQueueRows");
 
   // packages/dsh-plugin-agent-mesh/ui/src/components/question-card.ts
-  function isRecord(value) {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-  }
-  __name(isRecord, "isRecord");
   function isQuestionItem(value) {
     if (!isRecord(value)) return false;
     if (typeof value.id !== "string" || !value.id || typeof value.question !== "string") return false;

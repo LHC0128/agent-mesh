@@ -8,6 +8,7 @@ import boundaryRules from './boundary.mjs';
 import contractsRules from './contracts.mjs';
 import deadcodeRules from './deadcode.mjs';
 import docsRules from './docs.mjs';
+import dupRules from './dup.mjs';
 import hygieneRules from './hygiene.mjs';
 import processRules from './process.mjs';
 import redlineRules from './redline.mjs';
@@ -23,6 +24,7 @@ export const RULES = [
   ...apiRules,
   ...testsRules,
   ...deadcodeRules,
+  ...dupRules,
   ...docsRules,
   ...contractsRules,
   ...uiRules,

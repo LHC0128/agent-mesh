@@ -23,7 +23,7 @@ import {
 import { isWithinRoots } from './path-confinement.js';
 import type { SwarmHost } from './swarm-host.js';
 import type { SwarmRuntime } from './swarm-types.js';
-import { errorMessage } from './swarm-util.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 /** Coalesces a burst of membership/turn-end changes into one atomic write. */
 export const SWARM_BOARD_WRITE_DEBOUNCE_MS = 50;

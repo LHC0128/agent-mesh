@@ -15,7 +15,8 @@ import {
 import type { SwarmHost } from './swarm-host.js';
 import { afterPost } from './swarm-turns.js';
 import type { SwarmRuntime } from './swarm-types.js';
-import { errorMessage, requireRuntime } from './swarm-util.js';
+import { requireRuntime } from './swarm-util.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 export interface SwarmEdgesResult {
   swarm: SwarmRecord;

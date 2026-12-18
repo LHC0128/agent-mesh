@@ -7,6 +7,7 @@ import type { AcpPermissionPolicy, AcpPromptContent } from '@agent-mesh/acp-core
 import { isAcpPermissionPolicy } from './permissions.js';
 import { normalizePromptContent, type AgentMeshService } from './service.js';
 import type { SwarmSlotPreference } from './swarm-service.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 /** Hard cap on a JSON body; larger requests are rejected before they are buffered. */
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
@@ -191,7 +192,7 @@ export function parsePromptContent(body: Record<string, unknown>): AcpPromptCont
   try {
     return normalizePromptContent(body.content);
   } catch (error) {
-    throw new HttpError(400, error instanceof Error ? error.message : String(error));
+    throw new HttpError(400, errorMessage(error));
   }
 }
 

@@ -121,6 +121,9 @@ importers:
 
   packages/acp-core:
     dependencies:
+      '@agent-mesh/wire':
+        specifier: workspace:*
+        version: link:../wire
       '@agentclientprotocol/sdk':
         specifier: ^1.4.0
         version: 1.9.0(zod@4.6.7)
@@ -130,6 +133,9 @@ importers:
       '@agent-mesh/acp-core':
         specifier: workspace:*
         version: link:../acp-core
+      '@agent-mesh/wire':
+        specifier: workspace:*
+        version: link:../wire
 
   packages/dsh-plugin-agent-mesh:
     dependencies:
@@ -148,6 +154,9 @@ importers:
       '@agent-mesh/swarm-mcp':
         specifier: workspace:*
         version: link:../swarm-mcp
+      '@agent-mesh/wire':
+        specifier: workspace:*
+        version: link:../wire
       '@agent-mesh/worktree-manager':
         specifier: workspace:*
         version: link:../worktree-manager
@@ -164,10 +173,23 @@ importers:
       '@agent-mesh/adapters':
         specifier: workspace:*
         version: link:../adapters
+      '@agent-mesh/wire':
+        specifier: workspace:*
+        version: link:../wire
 
-  packages/swarm: {}
+  packages/swarm:
+    dependencies:
+      '@agent-mesh/wire':
+        specifier: workspace:*
+        version: link:../wire
 
-  packages/swarm-mcp: {}
+  packages/swarm-mcp:
+    dependencies:
+      '@agent-mesh/wire':
+        specifier: workspace:*
+        version: link:../wire
+
+  packages/wire: {}
 
   packages/worktree-manager: {}
 

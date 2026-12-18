@@ -7,7 +7,7 @@ import type {
 } from './dsh-bridge.js';
 import type { MeshServiceBackend, MeshSwarmBackend } from './mesh-backend.js';
 import type { SwarmDetailView } from './swarm-types.js';
-import { errorMessage } from './swarm-util.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 const STATUS_POST_LIMIT = 5;
 

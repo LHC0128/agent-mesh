@@ -6,7 +6,7 @@ import type { SwarmHost } from './swarm-host.js';
 import type { SwarmRuntime } from './swarm-types.js';
 import { assertRecoveredSwarmId } from './swarm-recovery.js';
 import { cleanHistoryText, publicArchiveEvents, readSessionArchive, sessionArchivePath, toolSummary } from './swarm-history.js';
-import { errorMessage } from './swarm-util.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 interface JournalItem {
   role: 'user' | 'assistant' | 'tool';

@@ -11,10 +11,7 @@ import type { AdapterFeatureFlags } from './config-store.js';
 import { isAcpPermissionPolicy } from './permissions.js';
 import type { MeshSessionView, MeshSpawnOptions } from './service-contracts.js';
 import { ConflictError, NotFoundError } from './mesh-errors.js';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+import { isRecord } from '@agent-mesh/wire';
 
 /**
  * Extracts protocol-advertised capability flags from `initialize` results without probing

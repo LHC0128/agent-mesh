@@ -12,7 +12,7 @@ import {
   findInboxMemberForSession,
   toInboxSwarmSource,
 } from './swarm-inbox.js';
-import { errorMessage } from './swarm-util.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 export interface SwarmBlockersForSessionOptions {
   /**

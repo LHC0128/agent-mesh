@@ -20,7 +20,8 @@ import type {
 } from './swarm-types.js';
 import { WARM_WORKTREE_LABEL } from './swarm-types.js';
 import { ConflictError } from './mesh-errors.js';
-import { currentModelId, errorMessage } from './swarm-util.js';
+import { currentModelId } from './swarm-util.js';
+import { errorMessage } from '@agent-mesh/wire';
 /**
  * Member ACP sessions: warm-slot prewarming/claiming, worktree hand-off, model/reasoning-effort
  * application and restore bookkeeping. Tokens go through `host.tokens`, bound sessions through

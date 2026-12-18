@@ -5,6 +5,7 @@ import { readHostEndpoint } from './mesh-client.js';
 import type { AgentMeshPluginConfig } from './service.js';
 import { sendJson } from './web-http.js';
 import { createApiHandler, type ApiMethod } from './web-router.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 /** Request headers worth forwarding; identity (cookie, authorization) never leaves DSH. */
 const FORWARDED_REQUEST_HEADERS = ['content-type', 'accept', 'last-event-id', 'if-none-match', 'cache-control'];
@@ -20,7 +21,7 @@ function forward(lockFile: string, req: http.IncomingMessage, res: http.ServerRe
   try {
     endpoint = readHostEndpoint(lockFile);
   } catch (error) {
-    sendJson(res, 502, { error: error instanceof Error ? error.message : String(error) });
+    sendJson(res, 502, { error: errorMessage(error) });
     return Promise.resolve();
   }
   const target = new URL(req.url ?? '/', endpoint.apiUrl);

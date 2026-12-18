@@ -43,8 +43,8 @@ import {
   SWARM_TOOL_TITLE_RE,
   type SwarmRuntime,
 } from './swarm-types.js';
-import { errorMessage } from './swarm-util.js';
 import { getWorktreeStatusFingerprint } from './worktree-gate.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 /**
  * Turn and wake state machine: claims members, runs ACP turns, schedules/debounces wakes,

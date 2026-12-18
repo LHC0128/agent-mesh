@@ -5,6 +5,7 @@ import type {
   ToolCallContent,
 } from '@agentclientprotocol/sdk';
 import type { AcpCursorCapabilities } from './types.js';
+import { isRecord } from '@agent-mesh/wire';
 
 export type AcpTurnEvent =
   | { type: 'thought_delta'; sessionId: string; text: string }
@@ -66,10 +67,6 @@ interface RawCursorUpdate {
   cursorId?: unknown;
   capabilities?: unknown;
   anchor?: unknown;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function asCursorCapabilities(value: unknown): AcpCursorCapabilities | undefined {

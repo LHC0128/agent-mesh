@@ -1,7 +1,7 @@
 import { SWARM_COORDINATOR_NAME, type SwarmMemberRecord, type SwarmStore } from '@agent-mesh/swarm';
 import type { SwarmHost } from './swarm-host.js';
 import type { SwarmRuntime } from './swarm-types.js';
-import { errorMessage } from './swarm-util.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 /** On old snapshots only a unique Mesh session match proves which chat owned the graph. */
 export function legacyConversationId(host: SwarmHost, store: SwarmStore): string | undefined {

@@ -18,7 +18,8 @@ import type {
   SwarmRuntime,
   SwarmWarmSlot,
 } from './swarm-types.js';
-import { errorMessage, requireRuntime } from './swarm-util.js';
+import { requireRuntime } from './swarm-util.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 function requireOpenRuntime(host: SwarmHost, swarmId: string): SwarmRuntime {
   const rt = requireRuntime(host.runtimes, swarmId);

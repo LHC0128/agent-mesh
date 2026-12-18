@@ -17,8 +17,9 @@ import { captureWorktreeCommit, writeSessionArchive } from './swarm-history.js';
 import { createSwarmMcpServerEntry } from './swarm-mcp-gateway.js';
 import { emitMember, scheduleWake } from './swarm-turns.js';
 import type { SwarmRolloverOptions, SwarmRolloverResult, SwarmRuntime } from './swarm-types.js';
-import { errorMessage, requireRuntime } from './swarm-util.js';
+import { requireRuntime } from './swarm-util.js';
 import { collectWorktreeDiffSummary } from './worktree-gate.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 /**
  * Worker rollover: rotates a member onto a fresh ACP session while keeping its worktree, branch,

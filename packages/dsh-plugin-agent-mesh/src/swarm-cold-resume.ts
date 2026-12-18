@@ -29,8 +29,8 @@ import type {
   SwarmRuntime,
   SwarmWorktreeHealth,
 } from './swarm-types.js';
-import { errorMessage } from './swarm-util.js';
 import { DEFAULT_GATE_TIMEOUT_MS } from './worktree-gate.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 /**
  * Explicit cold resume: mount an interrupted swarm state file back into an active runtime

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { buildWindowsBatchCommandLine, terminateProcessTree } from '@agent-mesh/acp-core';
 import type { SwarmPostKind } from '@agent-mesh/swarm';
+import { errorMessage } from '@agent-mesh/wire';
 
 const execFileAsync = promisify(execFile);
 
@@ -461,7 +462,7 @@ export async function runWorktreeGate(
       durationMs: Math.max(0, Date.now() - startedAt),
       commands: [],
       failedCommand: rejected,
-      error: error instanceof Error ? error.message : String(error),
+      error: errorMessage(error),
       diffStat: '',
       changedFiles: [],
     };

@@ -8,6 +8,7 @@ import {
   type SkillSyncScope,
   type SkillTargetSpec,
 } from './targets.js';
+import { describeFsError } from '@agent-mesh/wire';
 
 export interface DiscoveredSkill {
   name: string;
@@ -144,12 +145,6 @@ function isInsideDir(candidatePath: string, parentDir: string): boolean {
   return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
-function describeError(error: unknown): string {
-  const code = (error as NodeJS.ErrnoException | undefined)?.code;
-  const message = error instanceof Error ? error.message : String(error);
-  return typeof code === 'string' && code.length > 0 ? `${code} (${message})` : message;
-}
-
 /** ENOENT/ENOTDIR mean "the path is not there" (dangling link, raced deletion): expected, not a fault. */
 function isMissingPathError(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
@@ -162,7 +157,7 @@ function reportWarning(
   targetPath: string,
   error: unknown,
 ): string {
-  const message = `${action} "${targetPath}" failed: ${describeError(error)}`;
+  const message = `${action} "${targetPath}" failed: ${describeFsError(error)}`;
   warnings.push(message);
   return message;
 }
@@ -280,7 +275,7 @@ async function resolveLinkTarget(
       return { kind: 'missing' };
     }
     reportWarning(warnings, 'Resolving symlink', linkPath, error);
-    return { kind: 'failed', error: describeError(error) };
+    return { kind: 'failed', error: describeFsError(error) };
   }
 }
 
@@ -311,7 +306,7 @@ async function isLinkTargetMissing(
   } catch (error) {
     if (isMissingPathError(error)) return true;
     warnings.push(
-      `Inspecting symlink target "${linkPath}" failed: ${describeError(error)}; link is treated as valid and preserved.`,
+      `Inspecting symlink target "${linkPath}" failed: ${describeFsError(error)}; link is treated as valid and preserved.`,
     );
     return false;
   }

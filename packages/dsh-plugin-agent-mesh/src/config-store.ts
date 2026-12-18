@@ -20,6 +20,7 @@ import type {
 import { SWARM_DEFAULT_MAX_ACTIVE_WORKERS } from '@agent-mesh/swarm';
 import { isAcpPermissionPolicy } from './permissions.js';
 import { parseContextLimit } from './context-limit.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 export interface AdapterOverrideConfig {
   enabled?: boolean;
@@ -253,7 +254,7 @@ function readJsonDataFileSync(target: string, label: string): unknown {
 }
 
 function quarantineCorruptFileSync(target: string, label: string, error: unknown): void {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = errorMessage(error);
   const backup = `${target}.corrupt-${Date.now()}`;
   try {
     fsSync.renameSync(target, backup);
@@ -261,7 +262,7 @@ function quarantineCorruptFileSync(target: string, label: string, error: unknown
       `[agent-mesh] ${label} at ${target} was unreadable (${message}); quarantined to ${backup} and fell back to defaults.`,
     );
   } catch (renameError) {
-    const renameMessage = renameError instanceof Error ? renameError.message : String(renameError);
+    const renameMessage = errorMessage(renameError);
     console.warn(
       `[agent-mesh] ${label} at ${target} was unreadable (${message}); quarantine failed (${renameMessage}).`,
     );

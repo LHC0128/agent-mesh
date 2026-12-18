@@ -169,6 +169,33 @@ test('an external caller spawns a mesh worker and collects its reply with swarm_
   }
 });
 
+test('an invalid first swarm_spawn is rejected before it creates a live swarm', async () => {
+  // Arguments used to be validated only after ensureSwarm() had already started the swarm.
+  const harness = await createHarness();
+  try {
+    const discovery = JSON.parse(await fs.readFile(harness.discoveryFile, 'utf8'));
+    const client = externalClient(discovery, harness.project);
+    const valid = { idempotency_key: 'k', name: 'w1', brief: 'do it', adapter_id: 'worker', permission: 'read_only' };
+    for (const args of [
+      { ...valid, brief: undefined },
+      { ...valid, brief: '   ' },
+      { ...valid, brief: 42 },
+      { ...valid, wake: 'later' },
+      { ...valid, permission: 'root' },
+      { ...valid, typo_field: true },
+    ]) {
+      const res = await client.call('swarm_spawn', args);
+      assert.equal(res.isError, true, JSON.stringify(args));
+      assert.match(res.text, /Invalid swarm_spawn arguments/);
+      assert.equal(harness.swarm.listDetails().length, 0, 'no swarm was created for ' + JSON.stringify(args));
+    }
+    const status = await client.call('swarm_status');
+    assert.equal(status.json.swarm, null);
+  } finally {
+    await harness.dispose();
+  }
+});
+
 /** Calls swarm_wait until something is delivered; returns every message body it carried. */
 async function waitForDelivery(client, label) {
   for (let i = 0; i < 20; i += 1) {

@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { errorMessage, isRecord, parseJson } from '@agent-mesh/wire';
 
 export interface ProfileInstallDeps {
   fileExists(target: string): boolean;
@@ -161,19 +162,23 @@ export function readProfileManifest(
       'pass the absolute path of a DSH profile directory (the one containing package.json).',
     );
   }
-  let manifest: {
-    dependencies?: Record<string, unknown>;
-    dsh?: { profile?: { bundles?: unknown } };
-  };
+  let manifest: unknown;
   try {
-    manifest = JSON.parse(d.readText(manifestPath)) as typeof manifest;
+    manifest = parseJson(d.readText(manifestPath));
   } catch (error) {
     throw new ProfileInstallError(
-      `Profile manifest ${manifestPath} is not valid JSON: ${(error as Error).message}`,
+      `Profile manifest ${manifestPath} is not valid JSON: ${errorMessage(error)}`,
       'restore the manifest from a backup before touching the profile.',
     );
   }
-  const bundles = manifest.dsh?.profile?.bundles;
+  if (!isRecord(manifest)) {
+    throw new ProfileInstallError(
+      `Profile manifest ${manifestPath} is not a JSON object.`,
+      'restore the manifest from a backup before touching the profile.',
+    );
+  }
+  const dsh = isRecord(manifest.dsh) ? manifest.dsh : undefined;
+  const bundles = dsh && isRecord(dsh.profile) ? dsh.profile.bundles : undefined;
   if (!Array.isArray(bundles) || bundles.length === 0) {
     throw new ProfileInstallError(
       `Profile manifest ${manifestPath} declares no dsh.profile.bundles.`,
@@ -181,7 +186,7 @@ export function readProfileManifest(
     );
   }
   return {
-    dependencies: Object.keys(manifest.dependencies ?? {}),
+    dependencies: isRecord(manifest.dependencies) ? Object.keys(manifest.dependencies) : [],
     bundles: bundles.filter((entry): entry is string => typeof entry === 'string'),
   };
 }

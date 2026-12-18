@@ -7,6 +7,7 @@ import {
   EXTERNAL_SWARM_MCP_TOOLS,
   SWARM_WAIT_MAX_SECONDS,
   callSwarmTool,
+  validateToolArgs,
   waitHoldMs,
   type ExternalGatewayDiscovery,
   type SwarmMcpBackend,
@@ -20,8 +21,8 @@ import type { ExternalDelivery } from './swarm-external-channel.js';
 import { startExternal } from './swarm-lifecycle.js';
 import type { SwarmMcpGatewayRoute, SwarmMcpJsonRpcMessage } from './swarm-mcp-gateway.js';
 import type { SwarmRuntime } from './swarm-types.js';
-import { errorMessage } from './swarm-util.js';
 import { adapterChoices, type AdapterChoices } from './adapter-choices.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 /** Identity the stdio bridge sends with the external token (decoded header values). */
 export interface ExternalCallerMeta {
@@ -228,11 +229,16 @@ export class ExternalCallerHub {
     }
     const caller = this.caller(callerId, meta);
     const name = typeof message.params?.name === 'string' ? message.params.name : '';
-    const args = (message.params?.arguments ?? {}) as Record<string, unknown>;
+    const args: unknown = message.params?.arguments ?? {};
     try {
       let rt = this.liveRuntime(caller);
       if (!rt && name === 'swarm_status') return toolText(id, this.preflightStatus(caller));
-      if (!rt && name === 'swarm_spawn') rt = await this.ensureSwarm(caller, args);
+      if (!rt && name === 'swarm_spawn') {
+        // Reject bad arguments before the first spawn creates a live swarm as a side effect.
+        const spawnTool = EXTERNAL_SWARM_MCP_TOOLS.find((tool) => tool.name === name);
+        if (!spawnTool) throw new Error('swarm_spawn is not served to external callers.');
+        rt = await this.ensureSwarm(caller, validateToolArgs(spawnTool, args));
+      }
       if (!rt) {
         throw new Error('You have no Agent Mesh swarm yet: call swarm_spawn to start a sub-agent first.');
       }

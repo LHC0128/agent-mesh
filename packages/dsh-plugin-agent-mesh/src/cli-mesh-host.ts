@@ -6,6 +6,7 @@ import { DEFAULT_CONFIG_FILE } from './config-store.js';
 import { RemoteMesh, readHostEndpoint } from './mesh-client.js';
 import { startMeshHost } from './mesh-host.js';
 import { OwnerLockHeldError, ownerLockPath, processAlive } from './owner-lock.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 const USAGE = 'Usage: agent-mesh-host [start|stop|status|open] [--config <file>] [--port <n>] [--log <file>]';
 /** Exit codes the launchers rely on. */
@@ -68,7 +69,7 @@ function status(args: CliArgs, io: ReturnType<typeof openOutput>): number {
     io.out(`Agent Mesh host is running (pid ${endpoint.pid})\n  panel: ${endpoint.apiUrl}/agent-mesh/\n`);
     return EXIT.ok;
   } catch (error) {
-    io.out(`${error instanceof Error ? error.message : String(error)}\n`);
+    io.out(`${errorMessage(error)}\n`);
     return EXIT.notRunning;
   }
 }
@@ -80,7 +81,7 @@ function printLoginLink(args: CliArgs, io: ReturnType<typeof openOutput>): numbe
     io.out(`${endpoint.apiUrl}/agent-mesh/login?token=${endpoint.apiToken}\n`);
     return EXIT.ok;
   } catch (error) {
-    io.out(`${error instanceof Error ? error.message : String(error)}\n`);
+    io.out(`${errorMessage(error)}\n`);
     return EXIT.notRunning;
   }
 }
@@ -92,14 +93,14 @@ async function stop(args: CliArgs, io: ReturnType<typeof openOutput>): Promise<n
   try {
     endpoint = readHostEndpoint(lockFile);
   } catch (error) {
-    io.out(`${error instanceof Error ? error.message : String(error)}\n`);
+    io.out(`${errorMessage(error)}\n`);
     return EXIT.notRunning;
   }
   const remote = new RemoteMesh(lockFile, (message, error) => io.err(`[warn] ${message} ${String(error ?? '')}\n`));
   try {
     await remote.call('host.shutdown', []);
   } catch (error) {
-    io.out(`Could not ask the host (pid ${endpoint.pid}) to stop: ${error instanceof Error ? error.message : String(error)}\n`);
+    io.out(`Could not ask the host (pid ${endpoint.pid}) to stop: ${errorMessage(error)}\n`);
     return EXIT.stopFailed;
   }
   const deadline = Date.now() + STOP_WAIT_MS;

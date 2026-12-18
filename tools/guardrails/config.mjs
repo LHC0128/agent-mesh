@@ -5,12 +5,13 @@
 
 /** Workspace packages and the only packages they may import (besides node builtins). */
 export const PACKAGE_LAYERS = {
-  'acp-core': { internalDeps: [], role: 'protocol kernel: ACP client + process tree' },
-  adapters: { internalDeps: ['acp-core'], role: 'CLI discovery + read-only probe' },
+  wire: { internalDeps: [], role: 'leaf: type guards, error text, JSON input helpers (no deps, no Node types)' },
+  'acp-core': { internalDeps: ['wire'], role: 'protocol kernel: ACP client + process tree' },
+  adapters: { internalDeps: ['acp-core', 'wire'], role: 'CLI discovery + read-only probe' },
   'worktree-manager': { internalDeps: [], role: 'git worktree lifecycle' },
-  swarm: { internalDeps: [], role: 'swarm state kernel + append-only board' },
-  'swarm-mcp': { internalDeps: [], role: 'member-side HTTP MCP server' },
-  'skill-sync': { internalDeps: ['adapters'], role: 'native skill directory links' },
+  swarm: { internalDeps: ['wire'], role: 'swarm state kernel + append-only board' },
+  'swarm-mcp': { internalDeps: ['wire'], role: 'member-side HTTP MCP server' },
+  'skill-sync': { internalDeps: ['adapters', 'wire'], role: 'native skill directory links' },
   'dsh-plugin-agent-mesh': {
     internalDeps: [
       'acp-core',
@@ -18,6 +19,7 @@ export const PACKAGE_LAYERS = {
       'skill-sync',
       'swarm',
       'swarm-mcp',
+      'wire',
       'worktree-manager',
     ],
     role: 'DSH composition root (only package allowed to touch every layer)',
@@ -66,10 +68,10 @@ export const PROCESS_EXIT_ALLOWLIST = {
 };
 
 /**
- * Default line limits for files without a ratchet entry (code = package src, panel src, tools;
+ * Default code-line limits (comments, blank lines and imports excluded) for files without a ratchet entry (code = package src, panel src, tools;
  * test = package tests). Larger legacy files are pinned in size-ratchet.json and may only shrink.
  */
-export const FILE_SIZE_LIMITS = { code: 600, test: 800 };
+export const FILE_SIZE_LIMITS = { code: 550, test: 700 };
 
 /**
  * Contract types that have a summary (lite) variant, mapped to the summary an agent must use.
@@ -103,3 +105,22 @@ export const DOC_PATH_HINT = 'docs/';
  * Rules that cannot be auto-fixed must state WHY banned + HOW to fix, in the same message.
  * Keep prescriptions imperative: an agent must be able to fix in one pass from the error alone.
  */
+
+/**
+ * Helpers that have exactly one home. Defining a function/const with one of these names anywhere
+ * else in packages/<pkg>/src is rejected: AI copies the nearest local helper, and copies drift
+ * (two `optionalString`s already disagreed on blank and wrong-typed input).
+ */
+export const CANONICAL_HELPERS = {
+  isRecord: 'packages/wire/src/guards.ts',
+  isObject: 'packages/wire/src/guards.ts',
+  isPlainObject: 'packages/wire/src/guards.ts',
+  trimToUndefined: 'packages/wire/src/guards.ts',
+  parseJson: 'packages/wire/src/guards.ts',
+  errorMessage: 'packages/wire/src/errors.ts',
+  errorCode: 'packages/wire/src/errors.ts',
+  describeError: 'packages/wire/src/errors.ts',
+  describeFsError: 'packages/wire/src/errors.ts',
+  fsErrorMessage: 'packages/wire/src/errors.ts',
+  errorText: 'packages/wire/src/errors.ts',
+};

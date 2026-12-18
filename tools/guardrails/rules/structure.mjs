@@ -1,9 +1,30 @@
 /** Guardrail rules: structure/*. Each rule carries { id, title, why, fix, check }. */
+import ts from 'typescript';
 import { violation } from '../lib.mjs';
 import { FILE_SIZE_LIMITS } from '../config.mjs';
 
-function lineCount(text) {
-  return text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
+/**
+ * Code lines: lines that carry at least one token, excluding comments, blank lines and import
+ * declarations. Physical lines would reward deleting comments or squeezing imports to pass.
+ */
+export function lineCount(text, fileName) {
+  const kind = /\.[cm]?js$/.test(fileName || '') ? ts.ScriptKind.JS : ts.ScriptKind.TS;
+  const sf = ts.createSourceFile(fileName || 'file.ts', text, ts.ScriptTarget.Latest, true, kind);
+  const lines = new Set();
+  function visit(node) {
+    if (ts.isImportDeclaration(node)) return;
+    const children = node.getChildren(sf);
+    if (children.length === 0) {
+      if (node.kind === ts.SyntaxKind.EndOfFileToken) return;
+      const first = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line;
+      const last = sf.getLineAndCharacterOfPosition(Math.max(node.getStart(sf), node.getEnd() - 1)).line;
+      for (let line = first; line <= last; line += 1) lines.add(line);
+      return;
+    }
+    for (const child of children) visit(child);
+  }
+  visit(sf);
+  return lines.size;
 }
 
 function limitKind(file) {
@@ -37,7 +58,7 @@ export default [
       const seen = new Set();
       for (const file of sizedFiles(ctx)) {
         seen.add(file.rel);
-        const lines = lineCount(file.text);
+        const lines = lineCount(file.text, file.rel);
         const kind = limitKind(file);
         const defaultLimit = FILE_SIZE_LIMITS[kind];
         const recorded = Object.prototype.hasOwnProperty.call(ratchet, file.rel) ? ratchet[file.rel] : undefined;
@@ -45,7 +66,7 @@ export default [
         if (lines > limit) {
           out.push(
             violation(file, ruleId, null, {
-              snippet: file.rel + ' has ' + lines + ' lines (limit ' + limit + (recorded === undefined ? ', default ' + kind : ', ratchet') + ')',
+              snippet: file.rel + ' has ' + lines + ' code lines (limit ' + limit + (recorded === undefined ? ', default ' + kind : ', ratchet') + ')',
               detail: recorded === undefined ? 'file exceeds the default size limit' : 'ratcheted file grew',
             }),
           );
@@ -86,7 +107,7 @@ export function tightenedRatchet(ctx) {
   for (const rel of Object.keys(ratchet).sort()) {
     const file = byRel.get(rel);
     if (!file) continue;
-    const lines = lineCount(file.text);
+    const lines = lineCount(file.text, file.rel);
     if (lines <= FILE_SIZE_LIMITS[limitKind(file)]) continue;
     next[rel] = Math.min(ratchet[rel], lines);
   }

@@ -11,6 +11,7 @@ import type {
 } from './dsh-bridge.js';
 import { isWithinRoots } from './path-confinement.js';
 import type { AgentMeshService } from './service.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 export const HANDOFF_INLINE_MAX_CHARS = 6_000;
 export const HANDOFF_INLINE_MAX_MESSAGES = 12;
@@ -443,7 +444,7 @@ export async function readHandoffSource(
         }
       } catch (error) {
         deps.onWarning?.(
-          `sessionQuery.readSurface failed (${sourceSessionId}); falling back to live sessions: ${error instanceof Error ? error.message : String(error)}`,
+          `sessionQuery.readSurface failed (${sourceSessionId}); falling back to live sessions: ${errorMessage(error)}`,
         );
       }
     }
@@ -518,7 +519,7 @@ export async function packageConversationHandoff(
       filePath = input.workspaceMode === 'worktree' ? written.absPath : written.relPath;
     } catch (error) {
       deps.onWarning?.(
-        `Project handoff write failed (${effectiveCwd}); falling back: ${error instanceof Error ? error.message : String(error)}`,
+        `Project handoff write failed (${effectiveCwd}); falling back: ${errorMessage(error)}`,
       );
     }
   }
@@ -528,7 +529,7 @@ export async function packageConversationHandoff(
       filePath = await writeFallbackHandoffFile(deps.service.config.configFile, id, markdown);
     } catch (error) {
       deps.onWarning?.(
-        `Fallback handoff write failed; using inline truncation: ${error instanceof Error ? error.message : String(error)}`,
+        `Fallback handoff write failed; using inline truncation: ${errorMessage(error)}`,
       );
     }
   }

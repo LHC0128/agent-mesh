@@ -3,6 +3,7 @@ import type { AgentMeshService } from './service.js';
 import type { SwarmService } from './swarm-service.js';
 import { HttpError, readJsonBody } from './web-http.js';
 import { createApiHandler } from './web-router.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 export const MESH_RPC_PATH = '/agent-mesh/rpc/call';
 /** Keeps an idle long call (an agent turn) under undici's 300s body timeout. */
@@ -103,7 +104,7 @@ export function registerMeshRpc(
                 res.end(`${JSON.stringify({ result: result ?? null })}\n`);
               } catch (error) {
                 const status = error instanceof HttpError ? error.status : undefined;
-                res.end(`${JSON.stringify({ error: error instanceof Error ? error.message : String(error), status })}\n`);
+                res.end(`${JSON.stringify({ error: errorMessage(error), status })}\n`);
               } finally {
                 clearInterval(beat);
               }

@@ -1,4 +1,5 @@
 import { SwarmError, type SwarmGoalActor, type SwarmGoalUpdate, type SwarmRecord } from './contracts.js';
+import { isRecord } from '@agent-mesh/wire';
 
 export class SwarmGoalConflictError extends SwarmError {
   constructor(readonly expectedRevision: number, readonly currentRevision: number) {
@@ -25,13 +26,9 @@ function goalText(field: keyof typeof textLimits, value: unknown): string {
   return text;
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 /** Accept a JSON patch, never a supplied actor, original goal or history. */
 export function parseSwarmGoalUpdate(input: unknown): SwarmGoalUpdate {
-  if (!isObject(input)) invalid('Goal update must be an object.');
+  if (!isRecord(input)) invalid('Goal update must be an object.');
   const proto = Object.getPrototypeOf(input);
   if (proto !== null && proto !== Object.prototype) invalid('Goal update must be a plain object.');
   if (!Object.hasOwn(input, 'expectedRevision') || !validRevision(input.expectedRevision)) {
@@ -133,7 +130,7 @@ function validStamp(value: Record<string, unknown>): boolean {
 export function validateObjective(swarm: Record<string, unknown>, filePath: string): void {
   const value = swarm.objective;
   const error = `Corrupt swarm state file ${filePath}: invalid swarm.objective`;
-  if (!isObject(value) || !validStamp(value) || !validRevision(value.revision) ||
+  if (!isRecord(value) || !validStamp(value) || !validRevision(value.revision) ||
       typeof value.locked !== 'boolean' || !Array.isArray(value.history) ||
       (value.originalGoal !== null && typeof value.originalGoal !== 'string')) {
     invalid(error);
@@ -145,7 +142,7 @@ export function validateObjective(swarm: Record<string, unknown>, filePath: stri
   let lastGoal = value.originalGoal;
   let revision = 0;
   for (const row of value.history) {
-    if (!isObject(row) || !validStamp(row) || !validRevision(row.revision) ||
+    if (!isRecord(row) || !validStamp(row) || !validRevision(row.revision) ||
         row.revision <= revision || row.revision > value.revision ||
         typeof row.goal !== 'string' || !row.goal.trim() || row.goal === lastGoal) {
       invalid(`${error}.history`);

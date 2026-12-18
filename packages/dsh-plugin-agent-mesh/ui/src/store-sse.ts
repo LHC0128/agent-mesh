@@ -12,6 +12,7 @@ import type { SwarmDetailView } from './contracts.js';
 import { releaseSession, transcripts } from './store-transcripts.js';
 import { tr } from './i18n/index.js';
 import { apiJson, ApiError } from './api.js';
+import { isServerEvent } from './guards.js';
 
 // EventSource hides HTTP status. Probe the same API guard once per interruption.
 async function diagnoseLink() {
@@ -102,13 +103,20 @@ export const sseSlice = {
     };
     es.onmessage = (msg) => {
       if (this.es !== es) return;
-      let ev: AmServerEvent;
+      let data: unknown;
       try {
-        ev = JSON.parse(msg.data) as AmServerEvent;
+        data = JSON.parse(msg.data) as unknown;
       } catch (error) {
         this.reportError(tr('common.sourceLiveEvents'), error, { fallback: tr('common.liveEventUnparsable') });
         return;
       }
+      if (!isServerEvent(data)) {
+        this.reportError(tr('common.sourceLiveEvents'), new Error('live event is not an object with a type'), {
+          fallback: tr('common.liveEventUnparsable'),
+        });
+        return;
+      }
+      const ev = data;
       try {
         if (ev.type === 'snapshot') {
           const hasInlineSwarms =

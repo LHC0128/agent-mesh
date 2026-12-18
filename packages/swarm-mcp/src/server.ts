@@ -10,6 +10,8 @@ import {
   parseWaitInput,
   type SwarmMcpWaitInput,
 } from './external-tools.js';
+import { assertMatchesSchema, dropNullOptionals, errorMessage, isRecord, type JsonSchema } from '@agent-mesh/wire';
+import { parseJsonRpcBody, type JsonRpcMessage } from './json-rpc.js';
 
 export type { SwarmMcpUpdateGoalInput } from './update-goal.js';
 
@@ -104,13 +106,17 @@ export interface SwarmMcpBackend {
 export interface SwarmMcpToolDefinition {
   name: string;
   description: string;
-  inputSchema: {
+  /** Enforced on every call by callSwarmTool: the advertised schema is the contract. */
+  inputSchema: JsonSchema & {
     type: 'object';
-    properties: Record<string, unknown>;
-    required?: string[];
+    properties: Readonly<Record<string, JsonSchema>>;
+    required?: readonly string[];
     additionalProperties: boolean;
   };
 }
+
+/** Non-blank: a required string that is empty or only whitespace is rejected, not defaulted. */
+const NON_BLANK = '\\S';
 
 export interface SwarmMcpLogEntry {
   httpMethod: string;
@@ -137,7 +143,7 @@ const POST_TOOL: SwarmMcpToolDefinition = {
   inputSchema: {
     type: 'object',
     properties: {
-      idempotency_key: { type: 'string', description: 'Stable key so a retried post is not duplicated.' },
+      idempotency_key: { type: 'string', pattern: NON_BLANK, description: 'Stable key so a retried post is not duplicated.' },
       kind: {
         type: 'string',
         enum: [
@@ -152,18 +158,18 @@ const POST_TOOL: SwarmMcpToolDefinition = {
           'status_update',
         ],
       },
-      body: { type: 'string', description: 'Message body (max 16000 characters).' },
+      body: { type: 'string', pattern: NON_BLANK, description: 'Message body (max 16000 characters).' },
       mentions: {
         type: 'array',
-        items: { type: 'string' },
+        items: { type: 'string', pattern: NON_BLANK },
         description: 'Member names to wake. "all" is only allowed for the coordinator. Blocker/question posts must mention someone (usually coordinator).',
       },
       priority: { type: 'string', enum: ['normal', 'urgent'] },
-      reply_to_seq: { type: 'integer', description: 'Board sequence this message replies to.' },
-      reviewer: { type: 'string', description: 'Optional coordinator directive: mention one owner and name a separate read_only reviewer. Put acceptance criteria in body.' },
+      reply_to_seq: { type: 'integer', minimum: 1, description: 'Board sequence this message replies to.' },
+      reviewer: { type: 'string', pattern: NON_BLANK, description: 'Optional coordinator directive: mention one owner and name a separate read_only reviewer. Put acceptance criteria in body.' },
       review_action: { type: 'string', enum: ['submit', 'changes', 'pass'],
         description: 'For assigned reviews only: reply_to_seq=current step, omit mentions. submit=review_request, changes=handoff, pass=result.' },
-      artifact_ref: { type: 'string', description: 'Only with review_action=submit on a review step assigned by the coordinator: unique revision ID, preferably an immutable commit hash. Plain results put the hash in the body.' },
+      artifact_ref: { type: 'string', pattern: NON_BLANK, description: 'Only with review_action=submit on a review step assigned by the coordinator: unique revision ID, preferably an immutable commit hash. Plain results put the hash in the body.' },
       wake: {
         type: 'string',
         enum: ['each', 'all'],
@@ -183,10 +189,10 @@ const READ_BOARD_TOOL: SwarmMcpToolDefinition = {
   inputSchema: {
     type: 'object',
     properties: {
-      from_seq: { type: 'integer' },
-      to_seq: { type: 'integer' },
-      limit: { type: 'integer', description: '1-200, default 50.' },
-      sender: { type: 'string' },
+      from_seq: { type: 'integer', minimum: 0 },
+      to_seq: { type: 'integer', minimum: 0 },
+      limit: { type: 'integer', minimum: 1, maximum: 200, description: '1-200, default 50.' },
+      sender: { type: 'string', pattern: NON_BLANK },
       mentions_me: { type: 'boolean' },
     },
     additionalProperties: false,
@@ -200,11 +206,11 @@ const SPAWN_TOOL: SwarmMcpToolDefinition = {
   inputSchema: {
     type: 'object',
     properties: {
-      idempotency_key: { type: 'string' },
-      name: { type: 'string', description: 'Lowercase member name, e.g. "frontend".' },
-      brief: { type: 'string', description: 'Assignment brief (max 16000 characters).' },
+      idempotency_key: { type: 'string', pattern: NON_BLANK },
+      name: { type: 'string', pattern: NON_BLANK, description: 'Lowercase member name, e.g. "frontend".' },
+      brief: { type: 'string', pattern: NON_BLANK, description: 'Assignment brief (max 16000 characters).' },
       standby: { type: 'boolean', description: 'For a role-only brief, start the session without inference. Dispatch later via a waking post (no wake="all" at spawn). Default false.' },
-      adapter_id: { type: 'string', description: 'Adapter to run, e.g. qoder / antigravity / dsh.' },
+      adapter_id: { type: 'string', pattern: NON_BLANK, description: 'Adapter to run, e.g. qoder / antigravity / dsh.' },
       permission: { type: 'string', enum: ['read_only', 'workspace_full'] },
       workspace_mode: {
         type: 'string',
@@ -233,7 +239,7 @@ const RETIRE_TOOL: SwarmMcpToolDefinition = {
   inputSchema: {
     type: 'object',
     properties: {
-      name: { type: 'string', description: 'Worker you spawned.' },
+      name: { type: 'string', pattern: NON_BLANK, description: 'Worker you spawned.' },
     },
     required: ['name'],
     additionalProperties: false,
@@ -247,7 +253,7 @@ const RESTART_TOOL: SwarmMcpToolDefinition = {
   inputSchema: {
     type: 'object',
     properties: {
-      name: { type: 'string', description: 'Retired worker you spawned.' },
+      name: { type: 'string', pattern: NON_BLANK, description: 'Retired worker you spawned.' },
     },
     required: ['name'],
     additionalProperties: false,
@@ -309,13 +315,6 @@ export function toolsForMember(ctx: SwarmMcpMemberContext): SwarmMcpToolDefiniti
   });
 }
 
-interface JsonRpcMessage {
-  jsonrpc?: string;
-  id?: string | number | null;
-  method?: string;
-  params?: Record<string, unknown>;
-}
-
 function readBody(req: http.IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -338,41 +337,6 @@ function toolResult(value: unknown, isError = false): Record<string, unknown> {
   };
 }
 
-function requireString(args: Record<string, unknown>, key: string): string {
-  const value = args[key];
-  if (typeof value !== 'string' || !value.trim()) {
-    throw new Error(`"${key}" must be a non-empty string.`);
-  }
-  return value;
-}
-
-function optionalString(args: Record<string, unknown>, key: string): string | undefined {
-  const value = args[key];
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== 'string') throw new Error(`"${key}" must be a string.`);
-  return value;
-}
-
-function optionalNumber(args: Record<string, unknown>, key: string): number | undefined {
-  const value = args[key];
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error(`"${key}" must be a number.`);
-  }
-  return value;
-}
-
-/** The legacy group-id field is rejected, never silently treated as the default wake mode. */
-function optionalWake(args: Record<string, unknown>): SwarmWakeMode | undefined {
-  if (args.join_group !== undefined) {
-    throw new Error('"join_group" was removed; use "wake": "each" or "all" (default "each").');
-  }
-  const value = args.wake;
-  if (value === undefined) return undefined;
-  if (value === 'each' || value === 'all') return value;
-  throw new Error(`"wake" must be "each" or "all" (got ${JSON.stringify(value)}).`);
-}
-
 function parseMemberTarget(
   args: Record<string, unknown>,
   toolName: string,
@@ -390,73 +354,56 @@ function parseMemberTarget(
   return { name: raw.trim() };
 }
 
+/**
+ * Checks arguments against the tool's own advertised inputSchema (unknown fields, wrong types,
+ * integers, ranges, enums, blank required strings) and drops optional nulls. Every transport goes
+ * through here, so a field the schema rejects can never reach a backend.
+ */
+export function validateToolArgs(tool: SwarmMcpToolDefinition, args: unknown): Record<string, unknown> {
+  if (!isRecord(args)) throw new Error(`${tool.name} arguments must be an object.`);
+  const nullAsOmitted = NULL_AS_OMITTED_TOOLS.has(tool.name);
+  assertMatchesSchema(tool.inputSchema, args, `${tool.name} arguments`, { nullAsOmitted });
+  return nullAsOmitted ? dropNullOptionals(tool.inputSchema, args) : args;
+}
+
+/**
+ * The backend input types mirror the tool schemas field for field, so arguments that passed
+ * validateToolArgs already have the input's shape. This is the one place that says so: call it
+ * only with arguments validateToolArgs returned, never with raw input.
+ */
+function validated<T>(args: Record<string, unknown>): T {
+  return args as T;
+}
+
+/**
+ * Tools whose optional fields always read null as "not set". Everything else is strict: in
+ * swarm_update_goal null means "clear", and retire/restart take exactly one name.
+ */
+const NULL_AS_OMITTED_TOOLS: ReadonlySet<string> = new Set(['swarm_post', 'swarm_read_board', 'swarm_spawn', WAIT_TOOL_NAME]);
+
 /** Shared HTTP and gateway dispatch. The transport must resolve ctx from the bearer token. */
 export async function callSwarmTool(
   backend: SwarmMcpBackend,
   ctx: SwarmMcpMemberContext,
   name: string,
-  args: Record<string, unknown>,
+  rawArgs: unknown,
 ): Promise<unknown> {
-  if (!toolsForMember(ctx).some((tool) => tool.name === name)) {
+  const tool = toolsForMember(ctx).find((candidate) => candidate.name === name);
+  if (!tool) {
     throw new Error(`Tool "${name}" is not available to member "${ctx.memberName}".`);
   }
+  const args = validateToolArgs(tool, rawArgs);
   switch (name) {
     case 'swarm_status':
       return backend.status(ctx);
     case UPDATE_GOAL_TOOL.name:
       return backend.updateGoal(ctx, parseGoalUpdate(args));
-    case 'swarm_post': {
-      const mentions = args.mentions;
-      if (mentions !== undefined && !Array.isArray(mentions)) {
-        throw new Error('"mentions" must be an array of member names.');
-      }
-      const wake = optionalWake(args);
-      const action = args.review_action;
-      if (action !== undefined && action !== 'submit' && action !== 'changes' && action !== 'pass') {
-        throw new Error('Invalid review_action.');
-      }
-      return backend.post(ctx, {
-        ...(args.reviewer !== undefined ? { reviewer: requireString(args, 'reviewer') } : {}),
-        ...(action !== undefined ? { review_action: action } : {}),
-        ...(args.artifact_ref !== undefined ? { artifact_ref: requireString(args, 'artifact_ref') } : {}),
-        idempotency_key: requireString(args, 'idempotency_key'),
-        kind: requireString(args, 'kind'),
-        body: requireString(args, 'body'),
-        mentions: (mentions ?? []).map((m) => {
-          if (typeof m !== 'string') throw new Error('"mentions" must contain only strings.');
-          return m;
-        }),
-        priority: optionalString(args, 'priority'),
-        reply_to_seq: optionalNumber(args, 'reply_to_seq'),
-        ...(wake !== undefined ? { wake } : {}),
-      });
-    }
+    case 'swarm_post':
+      return backend.post(ctx, validated<SwarmMcpPostInput>(args));
     case 'swarm_read_board':
-      return backend.readBoard(ctx, {
-        from_seq: optionalNumber(args, 'from_seq'),
-        to_seq: optionalNumber(args, 'to_seq'),
-        limit: optionalNumber(args, 'limit'),
-        sender: optionalString(args, 'sender'),
-        mentions_me: typeof args.mentions_me === 'boolean' ? args.mentions_me : undefined,
-      });
-    case 'swarm_spawn': {
-      const wake = optionalWake(args);
-      if (args.standby !== undefined && typeof args.standby !== 'boolean') {
-        throw new Error('standby must be a boolean.');
-      }
-      return backend.spawn(ctx, {
-        idempotency_key: requireString(args, 'idempotency_key'),
-        name: requireString(args, 'name'),
-        brief: requireString(args, 'brief'),
-        ...(args.standby !== undefined ? { standby: args.standby } : {}),
-        adapter_id: requireString(args, 'adapter_id'),
-        permission: requireString(args, 'permission'),
-        workspace_mode: optionalString(args, 'workspace_mode'),
-        model: optionalString(args, 'model'),
-        reasoning_effort: optionalString(args, 'reasoning_effort'),
-        ...(wake !== undefined ? { wake } : {}),
-      });
-    }
+      return backend.readBoard(ctx, validated<SwarmMcpReadBoardInput>(args));
+    case 'swarm_spawn':
+      return backend.spawn(ctx, validated<SwarmMcpSpawnInput>(args));
     case 'swarm_retire':
       return backend.retire(ctx, parseMemberTarget(args, 'swarm_retire'));
     case 'swarm_restart':
@@ -484,7 +431,7 @@ export class SwarmMcpHttpServer {
         if (!res.headersSent) {
           res.writeHead(500, { 'content-type': 'application/json' });
         }
-        res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+        res.end(JSON.stringify({ error: errorMessage(error) }));
       });
     });
   }
@@ -556,17 +503,15 @@ export class SwarmMcpHttpServer {
     }
 
     const raw = await readBody(req);
-    let parsed: JsonRpcMessage | JsonRpcMessage[];
-    try {
-      parsed = JSON.parse(raw) as JsonRpcMessage | JsonRpcMessage[];
-    } catch {
+    const parsed = parseJsonRpcBody(raw);
+    if (!parsed.ok) {
       this.log('POST', path, ctx.memberName, rpcMethods, 400);
       res.writeHead(400, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ error: 'invalid json' }));
+      res.end(JSON.stringify({ error: parsed.error }));
       return;
     }
 
-    const messages = Array.isArray(parsed) ? parsed : [parsed];
+    const messages = parsed.messages;
     const responses: unknown[] = [];
     for (const message of messages) {
       if (typeof message.method === 'string') rpcMethods.push(message.method);
@@ -621,12 +566,12 @@ export class SwarmMcpHttpServer {
       }
       case 'tools/call': {
         const name = typeof params.name === 'string' ? params.name : '';
-        const args = (params.arguments ?? {}) as Record<string, unknown>;
+        const args: unknown = params.arguments ?? {};
         try {
           const value = await callSwarmTool(this.backend, ctx, name, args);
           return { jsonrpc: '2.0', id, result: toolResult(value) };
         } catch (error) {
-          const text = error instanceof Error ? error.message : String(error);
+          const text = errorMessage(error);
           return { jsonrpc: '2.0', id, result: toolResult(text, true) };
         }
       }

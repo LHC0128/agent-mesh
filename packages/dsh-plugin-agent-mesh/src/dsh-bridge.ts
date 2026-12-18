@@ -7,6 +7,7 @@ import type { AgentMeshService } from './service.js';
 import type { SwarmService } from './swarm-service.js';
 import type { MeshServiceBackend } from './mesh-backend.js';
 import { createNativeQuestionHandler } from './native-question.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 export interface DshWebPeer {
   readonly principal?: { readonly kind: string };
@@ -274,7 +275,7 @@ export function registerDshSubagentProviders(
             if (request.signal.aborted || disposed) {
               return { output: [], stopReason: 'aborted' };
             }
-            const message = error instanceof Error ? error.message : String(error);
+            const message = errorMessage(error);
             return {
               output: [],
               diagnostic: message.slice(0, 2000),

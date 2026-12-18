@@ -2,6 +2,7 @@ import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseMinimaxCodingPlanRemainsJson } from './quota-parsers.js';
 import type { AdapterQuotaSnapshot } from './quota-types.js';
+import { errorMessage, isRecord } from '@agent-mesh/wire';
 
 const MINIMAX_CN_ORIGIN = 'https://www.minimaxi.com';
 const MINIMAX_GLOBAL_ORIGIN = 'https://platform.minimax.io';
@@ -19,10 +20,6 @@ type MinimaxAuthLookup =
   | { state: 'authenticated'; record: MinimaxAuthRecord }
   | { state: 'expired' }
   | { state: 'unauthenticated' };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function resolveMinimaxOrigin(region: string): string {
   return region.trim().toLowerCase() === 'cn' ? MINIMAX_CN_ORIGIN : MINIMAX_GLOBAL_ORIGIN;
@@ -224,7 +221,7 @@ export async function fetchMinimaxQuota(options: {
       source: MINIMAX_SOURCE,
       note: aborted
         ? 'MiniMax 额度查询超时。'
-        : `MiniMax 额度查询失败：${error instanceof Error ? error.message : String(error)}`,
+        : `MiniMax 额度查询失败：${errorMessage(error)}`,
       groups: [],
       fetchedAt: options.fetchedAt,
       durationMs,

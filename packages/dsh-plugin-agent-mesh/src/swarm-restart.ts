@@ -12,7 +12,8 @@ import { bindMemberSession } from './swarm-members.js';
 import { emitBudgetIfChanged, emitMember, scheduleWake } from './swarm-turns.js';
 import type { SwarmColdMemberResumeResult, SwarmRuntime } from './swarm-types.js';
 import type { MeshSessionView } from './service.js';
-import { errorMessage, requireRuntime } from './swarm-util.js';
+import { requireRuntime } from './swarm-util.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 /**
  * Restart of a retired (`killed`) worker, reusing the cold-resume session path: the slot is

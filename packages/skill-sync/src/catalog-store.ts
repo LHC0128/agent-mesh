@@ -14,6 +14,7 @@ import {
   type SkillOriginScope,
 } from './catalog-types.js';
 import { discoverCatalogSkills, mergeSkills, normalizeSkillName } from './discover.js';
+import { describeFsError, errorCode, isRecord } from '@agent-mesh/wire';
 
 export interface SkillCatalogStoreOptions {
   /** Alternate home directory (tests, non-default profiles); defaults to os.homedir(). */
@@ -54,26 +55,10 @@ export interface RefreshCatalogOptions extends SkillCatalogStoreOptions {
 
 const WINDOWS_DRIVE_PREFIX = /^[A-Za-z]:/;
 
-function describeError(error: unknown): string {
-  const code = errorCode(error);
-  const message = error instanceof Error ? error.message : String(error);
-  return code ? `${code} (${message})` : message;
-}
-
-function errorCode(error: unknown): string | undefined {
-  if (typeof error !== 'object' || error === null) return undefined;
-  const candidate = (error as { code?: unknown }).code;
-  return typeof candidate === 'string' ? candidate : undefined;
-}
-
 /** ENOENT/ENOTDIR mean "no cache yet": expected, not a fault. */
 function isMissingPathError(error: unknown): boolean {
   const code = errorCode(error);
   return code === 'ENOENT' || code === 'ENOTDIR';
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function readString(record: Record<string, unknown>, key: string): string | undefined {
@@ -181,7 +166,7 @@ function parseCatalogFile(filePath: string, text: string): ParsedCatalog {
     return {
       file: null,
       warnings: [
-        `Skill catalog "${filePath}" is not valid JSON (${describeError(error)}); rebuilding from an empty catalog.`,
+        `Skill catalog "${filePath}" is not valid JSON (${describeFsError(error)}); rebuilding from an empty catalog.`,
       ],
     };
   }

@@ -18,6 +18,7 @@ import type { CapabilityCache } from './capability-cache.js';
 import type { AdapterCapabilitySnapshot, AgentMeshSettings } from './config-store.js';
 import { injectContextLimit } from './context-limit.js';
 import type { QuotaCache } from './quota-cache.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 /** Adapter catalog: launch-spec resolution (custom specs + settings overrides + discovery) and
  * the detail view returned to the settings UI. Capability data is read through the cache. */
@@ -175,7 +176,6 @@ export function listDiscoveredAdapters(
   return [...builtIn, ...extras];
 }
 
-
 export function buildProbeFailureReport(
   id: string,
   code: 'DISABLED' | 'GUARDRAIL_VIOLATION' | 'NOT_FOUND',
@@ -233,7 +233,7 @@ export function listAdapterDetails(
     try {
       effectiveSpec = resolveLaunchSpec(entry.id, settings, customSpecs);
     } catch (err) {
-      guardrailError = err instanceof Error ? err.message : String(err);
+      guardrailError = errorMessage(err);
     }
     const found = !guardrailError && (entry.found || Boolean(override?.command));
     const cached = capabilities.getFresh(entry.id, effectiveSpec);

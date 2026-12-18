@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { inspectSkillSync, syncSkills } from './sync.js';
 import type { SkillSyncScope } from './targets.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 function parseArgs(argv: string[]) {
   const command = argv[0] && !argv[0].startsWith('-') ? argv[0] : 'status';
@@ -102,6 +103,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error) => {
-  console.error(error instanceof Error ? error.message : String(error));
+  console.error(errorMessage(error));
   process.exit(1);
 });

@@ -36,6 +36,7 @@
     "@agent-mesh/skill-sync": "workspace:*",
     "@agent-mesh/swarm": "workspace:*",
     "@agent-mesh/swarm-mcp": "workspace:*",
+    "@agent-mesh/wire": "workspace:*",
     "@agent-mesh/worktree-manager": "workspace:*"
   },
   "dsh": {

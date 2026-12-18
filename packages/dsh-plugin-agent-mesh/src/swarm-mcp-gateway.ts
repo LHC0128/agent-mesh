@@ -12,22 +12,21 @@ import {
   SWARM_MCP_TOOLS,
   callSwarmTool,
   decodeHeaderValue,
+  parseJsonRpcBody,
   toolsForMember,
+  type JsonRpcMessage,
   type SwarmMcpBackend,
   type SwarmMcpMemberContext,
 } from '@agent-mesh/swarm-mcp';
+import { errorMessage } from '@agent-mesh/wire';
 
 /** Reported in initialize; sourced from the plugin manifest so it tracks the released build. */
 const SWARM_MCP_VERSION: string = (
   createRequire(import.meta.url)('../package.json') as { version: string }
 ).version;
 
-export interface SwarmMcpJsonRpcMessage {
-  jsonrpc?: string;
-  id?: string | number | null;
-  method?: string;
-  params?: Record<string, unknown>;
-}
+/** The one JSON-RPC message shape, owned by @agent-mesh/swarm-mcp. */
+export type SwarmMcpJsonRpcMessage = JsonRpcMessage;
 
 /**
  * How the gateway should serve one bearer token.
@@ -173,7 +172,7 @@ export function createSwarmMcpDispatcher(backend: SwarmMcpBackend): SwarmMcpDisp
       }
       case 'tools/call': {
         const name = typeof params.name === 'string' ? params.name : '';
-        const args = (params.arguments ?? {}) as Record<string, unknown>;
+        const args: unknown = params.arguments ?? {};
         try {
           return {
             jsonrpc: '2.0',
@@ -181,7 +180,7 @@ export function createSwarmMcpDispatcher(backend: SwarmMcpBackend): SwarmMcpDisp
             result: toolResult(await callSwarmTool(backend, ctx, name, args)),
           };
         } catch (error) {
-          const text = error instanceof Error ? error.message : String(error);
+          const text = errorMessage(error);
           return { jsonrpc: '2.0', id, result: toolResult(text, true) };
         }
       }
@@ -213,7 +212,7 @@ export class SwarmMcpGateway {
         if (!res.headersSent) {
           res.writeHead(500, { 'content-type': 'application/json' });
         }
-        res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+        res.end(JSON.stringify({ error: errorMessage(error) }));
       });
     });
     this.server.unref();
@@ -257,7 +256,7 @@ export class SwarmMcpGateway {
     } catch (error) {
       this.log(req.method ?? 'UNKNOWN', req.url ?? '/', null, rpcMethods, 400);
       res.writeHead(400, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+      res.end(JSON.stringify({ error: errorMessage(error) }));
       return;
     }
     const route = tokenValue ? this.route(tokenValue, caller) : { kind: 'unauthorized' as const };
@@ -296,17 +295,15 @@ export class SwarmMcpGateway {
     }
 
     const raw = await readBody(req);
-    let parsed: SwarmMcpJsonRpcMessage | SwarmMcpJsonRpcMessage[];
-    try {
-      parsed = JSON.parse(raw) as SwarmMcpJsonRpcMessage | SwarmMcpJsonRpcMessage[];
-    } catch {
+    const parsed = parseJsonRpcBody(raw);
+    if (!parsed.ok) {
       this.log('POST', path, member, rpcMethods, 400);
       res.writeHead(400, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ error: 'invalid json' }));
+      res.end(JSON.stringify({ error: parsed.error }));
       return;
     }
 
-    const messages = Array.isArray(parsed) ? parsed : [parsed];
+    const messages = parsed.messages;
     for (const message of messages) {
       if (typeof message.method === 'string') rpcMethods.push(message.method);
     }

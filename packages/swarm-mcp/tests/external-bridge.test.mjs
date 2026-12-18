@@ -35,8 +35,13 @@ test('swarm_wait is clamped and only served by hosts that implement it', async (
   await assert.rejects(callSwarmTool({}, ctx, 'swarm_wait', {}), /does not serve swarm_wait/);
   await assert.rejects(
     callSwarmTool({ wait: async () => 'x' }, ctx, 'swarm_wait', { timeout: 3 }),
-    /Unexpected swarm_wait field/,
+    /timeout is not an accepted field \(accepted: timeout_seconds\)/,
   );
+  // The advertised 1..50 integer is enforced, not silently clamped (it used to turn 999 into 50, 1.5 into 1.5s).
+  for (const timeout_seconds of [0, 51, 999, 1.5, '3']) {
+    await assert.rejects(callSwarmTool({ wait: async () => 'x' }, ctx, 'swarm_wait', { timeout_seconds }), /timeout_seconds/);
+  }
+  assert.deepEqual(await callSwarmTool({ wait: async (_c, input) => input }, ctx, 'swarm_wait', { timeout_seconds: null }), {});
   assert.equal(await callSwarmTool({ wait: async (_c, input) => input }, ctx, 'swarm_wait', { timeout_seconds: 3 }).then((v) => v.timeout_seconds), 3);
 });
 

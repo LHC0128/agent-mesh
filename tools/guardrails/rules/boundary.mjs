@@ -1,6 +1,7 @@
 /** Guardrail rules: boundary/*. Each rule carries { id, title, why, fix, check }. */
 import path from 'node:path';
-import { violation, importsOf } from '../lib.mjs';
+import ts from 'typescript';
+import { violation, importsOf, forEachNode } from '../lib.mjs';
 import { PACKAGE_LAYERS } from '../config.mjs';
 
 function findPackageCycles(edges, packages) {
@@ -127,6 +128,36 @@ export default [
             fix: 'Break the cycle by moving the shared contract into a lower-layer package or accepting a callback port.',
           }),
         );
+      }
+      return out;
+    },
+  },
+  {
+    id: 'boundary/no-json-parse-cast',
+    title: '外部 JSON 不得直接 as 成具体类型：先得到 unknown，再用守卫收窄',
+    why:
+      'JSON.parse(x) as T 让编译器相信外部输入已经是 T：一行 null、一个数字或一个数组就会在 .id/.method 处抛 TypeError。' +
+      'Codex 的一行 "null" 会在 stdout data 回调里炸掉进程；MCP 服务收到 [null] 会 500 而不是 400。',
+    fix:
+      "包代码用 parseJson(text)（@agent-mesh/wire，返回 unknown），界面用 JSON.parse(text) as unknown；" +
+      '再用 isRecord / 专用守卫（例如 swarm-mcp 的 toJsonRpcMessage、parseJsonRpcBody）收窄，非法输入走显式错误分支。',
+    check(ctx) {
+      const ruleId = this.id;
+      const out = [];
+      for (const file of (ctx.srcFiles || []).concat(ctx.uiSrcFiles || [])) {
+        if (!file.sf) continue;
+        forEachNode(file.sf, function (node) {
+          if (!ts.isAsExpression(node) && !ts.isTypeAssertionExpression(node)) return;
+          let inner = node.expression;
+          while (ts.isParenthesizedExpression(inner)) inner = inner.expression;
+          if (!ts.isCallExpression(inner) || inner.expression.getText(file.sf) !== 'JSON.parse') return;
+          if (node.type.kind === ts.SyntaxKind.UnknownKeyword) return;
+          out.push(
+            violation(file, ruleId, node, {
+              detail: 'JSON.parse result asserted to ' + node.type.getText(file.sf),
+            }),
+          );
+        });
       }
       return out;
     },

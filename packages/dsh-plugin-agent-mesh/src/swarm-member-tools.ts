@@ -31,7 +31,6 @@ import type { SwarmHost } from './swarm-host.js';
 import { afterPost, emitBoardPost, emitBudgetIfChanged, emitMember, scheduleWake, scheduleWakes } from './swarm-turns.js';
 import type { SwarmGateIntentCache, SwarmRuntime, SwarmWarmSlot } from './swarm-types.js';
 import { NotFoundError } from './mesh-errors.js';
-import { errorMessage, trimToUndefined } from './swarm-util.js';
 import {
   formatGateEvidenceBlock,
   formatGateFailureBlocker,
@@ -39,6 +38,7 @@ import {
   runWorktreeGate,
   type WorktreeGateReport,
 } from './worktree-gate.js';
+import { errorMessage, trimToUndefined } from '@agent-mesh/wire';
 
 /**
  * Member-facing swarm MCP tools (`swarm_status`, `swarm_post`, `swarm_read_board`,

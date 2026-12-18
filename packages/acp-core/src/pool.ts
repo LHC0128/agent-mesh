@@ -237,7 +237,7 @@ function makeKey(
 }
 
 /** JSON-RPC errors often hide the agent-side reason in `data.details`. */
-function describeError(error: unknown): string {
+function describeAcpError(error: unknown): string {
   if (!error || typeof error !== 'object') return String(error);
   const obj = error as { message?: unknown; data?: unknown };
   const base = typeof obj.message === 'string' ? obj.message : String(error);
@@ -550,7 +550,7 @@ export class AcpWarmPool {
           ? error
           : new AcpWarmPoolError(
               'WARM_FAILED',
-              `${spec.id} warm failed in ${cwd} after ${durationMs}ms: ${describeError(error)}${
+              `${spec.id} warm failed in ${cwd} after ${durationMs}ms: ${describeAcpError(error)}${
                 stderrTail ? ` | stderr: ${stderrTail.slice(-400)}` : ''
               }`,
               { cause: error, ...(stderrTail ? { stderrTail } : {}) },

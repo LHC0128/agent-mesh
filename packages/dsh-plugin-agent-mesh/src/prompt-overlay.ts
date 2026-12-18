@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { DEFAULT_CONFIG_FILE } from './config-store.js';
 import { isWithinRoots } from './path-confinement.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 /**
  * Three-layer, copy-free prompt overlay.
@@ -118,10 +119,6 @@ export const BUILTIN_PROMPT_BLOCKS: Readonly<Record<PromptBlockId, string>> = {
 type ParsedPromptBlock =
   | { ok: true; disabled: boolean; body: string }
   | { ok: false; code: 'frontmatter-unterminated' | 'frontmatter-invalid' | 'block-empty'; message: string };
-
-function fsErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function isNotFound(error: unknown): boolean {
   return error instanceof Error && (error as NodeJS.ErrnoException).code === 'ENOENT';
@@ -286,7 +283,7 @@ export class PromptOverlayResolver {
           layer,
           directory,
           'layer-unreadable',
-          `Prompt overlay layer ${directory} could not be inspected (${fsErrorMessage(error)}); it is ignored.`,
+          `Prompt overlay layer ${directory} could not be inspected (${errorMessage(error)}); it is ignored.`,
         ),
       );
       return;
@@ -323,7 +320,7 @@ export class PromptOverlayResolver {
           layer,
           directory,
           'layer-unreadable',
-          `Prompt overlay layer ${directory} could not be resolved (${fsErrorMessage(error)}); it is ignored.`,
+          `Prompt overlay layer ${directory} could not be resolved (${errorMessage(error)}); it is ignored.`,
         ),
       );
       return;
@@ -339,7 +336,7 @@ export class PromptOverlayResolver {
             layer,
             projectRoot,
             'project-root-unreadable',
-            `Project root ${projectRoot} could not be resolved (${fsErrorMessage(error)}); the project prompt layer is ignored.`,
+            `Project root ${projectRoot} could not be resolved (${errorMessage(error)}); the project prompt layer is ignored.`,
           ),
         );
         return;
@@ -366,7 +363,7 @@ export class PromptOverlayResolver {
           layer,
           realDir,
           'layer-unreadable',
-          `Prompt overlay layer ${realDir} could not be listed (${fsErrorMessage(error)}); it is ignored.`,
+          `Prompt overlay layer ${realDir} could not be listed (${errorMessage(error)}); it is ignored.`,
         ),
       );
       return;
@@ -427,7 +424,7 @@ export class PromptOverlayResolver {
             layer,
             filePath,
             'entry-unreadable',
-            `Ignoring prompt file ${filePath}: it could not be inspected (${fsErrorMessage(error)}).`,
+            `Ignoring prompt file ${filePath}: it could not be inspected (${errorMessage(error)}).`,
             blockId,
           ),
         );
@@ -479,7 +476,7 @@ export class PromptOverlayResolver {
             layer,
             filePath,
             'entry-unreadable',
-            `Ignoring prompt file ${filePath}: its real path could not be resolved (${fsErrorMessage(error)}).`,
+            `Ignoring prompt file ${filePath}: its real path could not be resolved (${errorMessage(error)}).`,
             blockId,
           ),
         );
@@ -507,7 +504,7 @@ export class PromptOverlayResolver {
             layer,
             filePath,
             'entry-unreadable',
-            `Ignoring prompt file ${filePath}: it could not be read (${fsErrorMessage(error)}).`,
+            `Ignoring prompt file ${filePath}: it could not be read (${errorMessage(error)}).`,
             blockId,
           ),
         );

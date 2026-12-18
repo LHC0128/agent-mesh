@@ -6,6 +6,7 @@
 import { SwarmError, type SwarmErrorCode } from '@agent-mesh/swarm';
 import { ConflictError, NotFoundError, ValidationError } from './mesh-errors.js';
 import { HttpError } from './web-http.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 const SWARM_CODE_STATUS: Record<SwarmErrorCode, number> = {
   INVALID_REQUEST: 400,
@@ -36,7 +37,7 @@ export interface ApiErrorResponse {
 }
 
 export function apiErrorResponse(error: unknown): ApiErrorResponse {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = errorMessage(error);
   if (error instanceof HttpError) {
     return { status: error.status, body: { error: message }, untyped: false };
   }

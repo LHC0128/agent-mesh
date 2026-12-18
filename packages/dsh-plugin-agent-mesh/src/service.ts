@@ -95,6 +95,7 @@ import {
   steerManagedSession,
 } from './session-controls.js';
 import { ConflictError, NotFoundError, ValidationError } from './mesh-errors.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 export type { AdapterCapabilitySnapshot };
 export {
@@ -381,7 +382,7 @@ export class AgentMeshService {
       type: 'diagnostics',
       level: 'warning',
       scope,
-      message: error instanceof Error ? error.message : String(error),
+      message: errorMessage(error),
       timestamp: new Date().toISOString(),
     });
   }
@@ -629,7 +630,7 @@ export class AgentMeshService {
     try {
       spec = this.resolveLaunchSpec(id);
     } catch (err) {
-      return buildProbeFailureReport(id, 'GUARDRAIL_VIOLATION', err instanceof Error ? err.message : String(err), cwd, this.settings);
+      return buildProbeFailureReport(id, 'GUARDRAIL_VIOLATION', errorMessage(err), cwd, this.settings);
     }
     if (!spec) {
       return buildProbeFailureReport(id, 'NOT_FOUND', `Adapter '${id}' was not found on this machine.`, cwd, this.settings);

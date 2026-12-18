@@ -8,7 +8,7 @@ import {
 import type { AgentMeshSettings } from './config-store.js';
 import { toSwarmPermission } from './permissions.js';
 import type { SwarmSlotPreference, TrackedSlotPreference } from './swarm-types.js';
-import { trimToUndefined } from './swarm-util.js';
+import { trimToUndefined } from '@agent-mesh/wire';
 
 /** User @Agent slot preferences: rendering into prompts and one-shot claiming per spawn. */
 

@@ -92,7 +92,7 @@ import {
   type SwarmEdgesResult,
 } from './swarm-loop-edges.js';
 import { NotFoundError } from './mesh-errors.js';
-import { errorMessage, resolveSwarmDir } from './swarm-util.js';
+import { resolveSwarmDir } from './swarm-util.js';
 import {
   IDLE_TIMEOUT_MS,
   SWARM_MCP_SERVER_NAME,
@@ -120,6 +120,7 @@ import {
   type SwarmShutdownResult,
   type SwarmStartInput,
 } from './swarm-types.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 export { SWARM_MCP_SERVER_NAME } from './swarm-types.js';
 export { resolveSwarmDir } from './swarm-util.js';

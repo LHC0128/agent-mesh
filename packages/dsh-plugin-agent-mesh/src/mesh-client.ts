@@ -3,6 +3,7 @@ import { MESH_RPC_PATH, type MeshRpcSnapshot } from './mesh-rpc.js';
 import { isOwnerLive, readOwnerLock } from './owner-lock.js';
 import type { AgentMeshService } from './service.js';
 import type { SwarmService } from './swarm-service.js';
+import { errorMessage, isRecord, parseJson } from '@agent-mesh/wire';
 
 /** How often the cached snapshot (settings, adapters) is refreshed from the host. */
 const SNAPSHOT_REFRESH_MS = 30_000;
@@ -115,13 +116,14 @@ export class RemoteMesh {
       });
     } catch (error) {
       if (signal?.aborted) throw error;
-      throw new Error(`Agent Mesh host at ${endpoint.apiUrl} is unreachable: ${error instanceof Error ? error.message : String(error)}`);
+      throw new Error(`Agent Mesh host at ${endpoint.apiUrl} is unreachable: ${errorMessage(error)}`);
     }
     const text = await res.text();
     if (!res.ok) {
       let message = text;
       try {
-        message = (JSON.parse(text) as { error?: string }).error ?? text;
+        const body = parseJson(text);
+        if (isRecord(body) && typeof body.error === 'string') message = body.error;
       } catch (parseError) {
         if (!(parseError instanceof SyntaxError)) throw parseError;
       }
@@ -130,11 +132,12 @@ export class RemoteMesh {
     const last = text
       .split('\n')
       .filter((line) => line.trim())
-      .map((line) => JSON.parse(line) as { heartbeat?: true; result?: T; error?: string })
-      .filter((line) => !line.heartbeat)
+      .map((line) => parseJson(line))
+      .filter((line) => !(isRecord(line) && line.heartbeat === true))
       .at(-1);
-    if (!last) throw new Error(`Agent Mesh host closed ${method} without a result.`);
-    if (last.error !== undefined) throw new Error(last.error);
+    if (!isRecord(last)) throw new Error(`Agent Mesh host closed ${method} without a result.`);
+    if (last.error !== undefined) throw new Error(typeof last.error === 'string' ? last.error : JSON.stringify(last.error));
+    // The host's RPC table fixes the result type per method; the caller names it.
     return last.result as T;
   }
 }

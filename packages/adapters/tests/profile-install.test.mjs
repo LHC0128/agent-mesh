@@ -46,6 +46,17 @@ describe('profile manifest', () => {
     );
   });
 
+  it('rejects a manifest that is valid JSON but not an object, without a TypeError', () => {
+    for (const text of ['null', '[]', '42', '"x"']) {
+      const { deps } = makeDeps({ readText: () => text });
+      assert.throws(
+        () => readProfileManifest(PROFILE_DIR, deps),
+        (error) => error instanceof ProfileInstallError && /not a JSON object/.test(error.message),
+        text,
+      );
+    }
+  });
+
   it('rejects a manifest that declares no bundles', () => {
     const { deps } = makeDeps({ readText: () => JSON.stringify({ dsh: { profile: {} } }) });
     assert.throws(

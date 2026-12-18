@@ -8,6 +8,8 @@ import {
   SwarmMcpHttpServer,
   callSwarmTool,
   defaultSwarmWake,
+  parseJsonRpcBody,
+  toJsonRpcMessage,
 } from '../dist/index.js';
 
 const manifestVersion = JSON.parse(
@@ -188,7 +190,7 @@ describe('swarm mcp tool exposure', () => {
       }
       await assert.rejects(
         callSwarmTool(backend, members.get('tok-coord'), toolName, { name: 'w1', swarmId: 's2' }),
-        /Unexpected/,
+        /swarmId is not an accepted field/,
       );
     }
     assert.equal(calls.length, 0, 'rejected calls must never reach the backend');
@@ -330,7 +332,6 @@ describe('swarm mcp tool calls', () => {
       body: 'done',
       mentions: ['coordinator'],
       priority: 'urgent',
-      reply_to_seq: undefined,
     });
   });
 
@@ -339,9 +340,7 @@ describe('swarm mcp tool calls', () => {
     await callTool('tok-coord', 'swarm_read_board', { from_seq: 3, limit: 10, mentions_me: true });
     assert.deepEqual(calls[0].input, {
       from_seq: 3,
-      to_seq: undefined,
       limit: 10,
-      sender: undefined,
       mentions_me: true,
     });
   });
@@ -423,7 +422,7 @@ describe('swarm mcp tool calls', () => {
       wake: 'batch',
     });
     assert.equal(invalidWake.body.result.isError, true);
-    assert.match(invalidWake.body.result.content[0].text, /"wake" must be "each" or "all"/);
+    assert.match(invalidWake.body.result.content[0].text, /wake must be one of "each", "all"/);
 
     for (const [name, args] of [
       ['swarm_spawn', {
@@ -447,5 +446,72 @@ describe('swarm mcp tool calls', () => {
       assert.match(legacy.body.result.content[0].text, /join_group.*wake/);
     }
     assert.equal(calls.length, 0, 'rejected calls must never reach the backend');
+  });
+});
+
+describe('json-rpc body narrowing', () => {
+  it('answers 400 to bodies that are not JSON-RPC objects instead of dereferencing them', async () => {
+    // `[null]` used to reach `message.method` on null inside the request handler.
+    for (const body of [null, 42, 'x', [null], [1, { jsonrpc: '2.0' }], { id: {} }, { method: 7 }, { params: [] }]) {
+      const res = await rpc('tok-coord', body);
+      assert.equal(res.status, 400, JSON.stringify(body));
+      assert.match(res.body.error, /json-rpc/);
+    }
+  });
+
+  it('parses single and batch messages and reports invalid JSON', () => {
+    assert.deepEqual(parseJsonRpcBody('{"jsonrpc":"2.0","id":1,"method":"ping"}'), {
+      ok: true,
+      messages: [{ jsonrpc: '2.0', id: 1, method: 'ping' }],
+    });
+    const batch = parseJsonRpcBody('[{"id":"a","method":"x"},{"method":"note"}]');
+    assert.equal(batch.ok, true);
+    assert.equal(batch.messages.length, 2);
+    assert.deepEqual(parseJsonRpcBody('{'), { ok: false, error: 'invalid json' });
+    assert.equal(toJsonRpcMessage(null), null);
+    assert.equal(toJsonRpcMessage({ id: 1, method: 'x', params: { a: 1 } }).method, 'x');
+  });
+});
+
+describe('advertised schema is the enforced contract (every tool, every transport)', () => {
+  const coordinator = members.get('tok-coord');
+
+  it('every tool rejects a field its schema does not declare, before the backend runs', async () => {
+    calls.length = 0;
+    for (const tool of SWARM_MCP_TOOLS) {
+      await assert.rejects(
+        callSwarmTool(backend, coordinator, tool.name, { __not_in_schema: 1 }),
+        /__not_in_schema is not an accepted field/,
+        tool.name,
+      );
+    }
+    assert.equal(calls.length, 0);
+  });
+
+  it('integers, ranges, booleans and blank strings follow the schema instead of failing open', async () => {
+    calls.length = 0;
+    const post = { idempotency_key: 'k', kind: 'result', body: 'done' };
+    const bad = [
+      ['swarm_post', { ...post, reply_to_seq: 1.5 }, /reply_to_seq must be integer/],
+      ['swarm_post', { ...post, reply_to_seq: -7 }, /reply_to_seq must be >= 1/],
+      ['swarm_post', { ...post, body: '   ' }, /body must match/],
+      ['swarm_post', { ...post, mentions: ['  '] }, /mentions\[0\] must match/],
+      ['swarm_read_board', { mentions_me: 'false' }, /mentions_me must be boolean/],
+      ['swarm_read_board', { mentions_me: 1 }, /mentions_me must be boolean/],
+      ['swarm_read_board', { limit: 0 }, /limit must be >= 1/],
+      ['swarm_read_board', { limit: 500 }, /limit must be <= 200/],
+      ['swarm_read_board', { from_seq: 2.5 }, /from_seq must be integer/],
+      ['swarm_read_board', { sender: '' }, /sender must match/],
+    ];
+    for (const [name, args, message] of bad) {
+      await assert.rejects(callSwarmTool(backend, coordinator, name, args), message, name + ' ' + JSON.stringify(args));
+    }
+    assert.equal(calls.length, 0, 'rejected calls must never reach the backend');
+  });
+
+  it('an optional field sent as null counts as omitted', async () => {
+    calls.length = 0;
+    await callSwarmTool(backend, coordinator, 'swarm_read_board', { limit: null, sender: null, mentions_me: null });
+    assert.deepEqual(calls[0].input, {});
   });
 });

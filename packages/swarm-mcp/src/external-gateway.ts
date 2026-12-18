@@ -1,5 +1,6 @@
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { errorMessage } from '@agent-mesh/wire';
 
 /**
  * Rendezvous between a running Agent Mesh host and the stdio bridge an external CLI launches.
@@ -66,6 +67,6 @@ export function decodeHeaderValue(value: string | string[] | undefined): string 
   try {
     return decodeURIComponent(raw);
   } catch (error) {
-    throw new Error(`Malformed agent-mesh header value: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`Malformed agent-mesh header value: ${errorMessage(error)}`);
   }
 }

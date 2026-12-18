@@ -24,7 +24,7 @@ import type {
   SwarmMemberVersionsView,
   SwarmRuntime,
 } from './swarm-types.js';
-import { errorMessage } from './swarm-util.js';
+import { errorMessage, isRecord } from '@agent-mesh/wire';
 
 /** Durable per-version archive written right before the old ACP session is torn down. */
 export interface SwarmSessionArchive {
@@ -54,10 +54,6 @@ const TURN_EVENT_TYPES = new Set([
   'permission_requested',
   'permission_decided',
 ]);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 /** Structural guard for the ACP turn events embedded in an archive. */
 function isTurnEvent(value: unknown): value is AcpTurnEvent {

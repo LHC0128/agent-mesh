@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import type { DshWebRoute } from './dsh-bridge.js';
 import { sendJson, sendStatic } from './web-http.js';
+import { errorMessage } from '@agent-mesh/wire';
 
 interface CachedAsset {
   mtimeMs: number;
@@ -34,7 +35,7 @@ export function registerStandalonePanel(web: { register(route: DshWebRoute): () 
       }
       sendStatic(req, res, contentType, cached.body, cached.etag);
     } catch (error) {
-      sendJson(res, 500, { error: `Failed to load UI asset ${filename}: ${error instanceof Error ? error.message : String(error)}` });
+      sendJson(res, 500, { error: `Failed to load UI asset ${filename}: ${errorMessage(error)}` });
     }
   };
   const page = (path: string, filename: string, contentType: string) =>

@@ -44,7 +44,7 @@ expectClean(
         { rel: PACKAGE + 'normal.ts', text: 'export const x = 1;\n'.repeat(50) },
         { rel: PACKAGE + 'legacy.ts', text: 'export const x = 1;\n'.repeat(900) },
       ],
-      tests: [{ rel: 'packages/demo/tests/a.test.mjs', text: 'x;\n'.repeat(790) }],
+      tests: [{ rel: 'packages/demo/tests/a.test.mjs', text: 'x;\n'.repeat(690) }],
     }),
     { sizeRatchet: { [PACKAGE + 'legacy.ts']: 900 } },
   ),
