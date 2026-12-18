@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { AcpAgentId, AcpLaunchSpec } from '@agent-mesh/acp-core';
+import type { AcpAdapterTier, AcpAgentId, AcpLaunchSpec } from '@agent-mesh/acp-core';
 import { findInPath, firstExisting } from '../helpers.js';
 import type { AdapterQuotaSupport } from '../quota-types.js';
 import type {
@@ -9,9 +9,15 @@ import type {
   NativeSkillSourceScope,
 } from '../types.js';
 
-/** Declarative spec for an agent that ships its own official ACP adapter binary. */
+/**
+ * Declarative spec for an agent found only by bin name on PATH and the global npm/pnpm dirs:
+ * either a separate ACP adapter binary (the default tier) or a CLI whose own ACP subcommand
+ * needs nothing beyond that lookup (`tier: 'native-acp'`).
+ */
 export interface OfficialAcpAdapterSpec {
   readonly id: AcpAgentId;
+  /** Defaults to 'official-acp-adapter'; the UI then labels a missing bin as a missing adapter. */
+  readonly tier?: Exclude<AcpAdapterTier, 'shim'>;
   readonly title: string;
   readonly shortName: string;
   /** Bare executable names (no extension); Windows PATH lookup tries .exe and .cmd for each. */
@@ -70,7 +76,7 @@ export function defineOfficialAcpAdapter(spec: OfficialAcpAdapterSpec): AdapterD
   if (!stem) {
     throw new Error(`Official ACP adapter '${spec.id}' declares no binNames.`);
   }
-  const tier = 'official-acp-adapter' as const;
+  const tier = spec.tier ?? 'official-acp-adapter';
   return {
     id: spec.id,
     title: spec.title,

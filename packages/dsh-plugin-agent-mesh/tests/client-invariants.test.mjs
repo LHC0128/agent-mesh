@@ -7782,14 +7782,13 @@ test('AgentRoster and AgentProfileCard render subscription quotas cleanly and ma
   assert.equal(quotaTone(80), 'ok');
   assert.equal(quotaTone(20), 'warn');
   assert.equal(quotaTone(0), 'err');
-  assert.equal(
-    formatCompactBucketLabel('Gemini Models', { id: 'b1', label: '5 小时窗口', window: '5h', remainingPercent: 62, usedPercent: 38 }, true),
-    'Gemini · 5h',
-  );
-  assert.equal(
-    formatCompactBucketLabel('Codex', { id: 'b2', label: '周窗口', window: 'weekly', remainingPercent: 84, usedPercent: 16 }, false),
-    '周 窗口',
-  );
+  for (const [group, bucket, multiGroup, want] of [
+    ['Gemini Models', { id: 'b1', label: '5 小时窗口', window: '5h' }, true, 'Gemini · 5h'],
+    ['Codex', { id: 'b2', label: '周窗口', window: 'weekly' }, false, '周 窗口'],
+    ['OpenCode Go', { id: 'b3', label: '月窗口', window: 'monthly' }, false, '月 窗口'],
+  ]) {
+    assert.equal(formatCompactBucketLabel(group, { ...bucket, remainingPercent: 60, usedPercent: 40 }, multiGroup), want);
+  }
   const baseMs = Date.parse('2026-12-14T00:00:00.000Z');
   assert.equal(formatQuotaResetCountdown('2026-12-14T02:20:00.000Z', baseMs), '2 小时 20 分后重置');
   assert.equal(formatQuotaResetCountdown('2026-12-16T04:00:00.000Z', baseMs), '2 天 4 小时后重置');

@@ -486,6 +486,7 @@
     sourceRefreshAll: "Refresh all subscription quotas",
     windowGeneric: "Window",
     weekShort: "Weekly",
+    monthShort: "Monthly",
     windowLabel: "{win} window",
     resetSoon: "Resets soon",
     resetInDaysHours: "Resets in {days}d {hours}h",
@@ -1707,6 +1708,7 @@
     sourceRefreshAll: "批量刷新订阅额度",
     windowGeneric: "窗口",
     weekShort: "周",
+    monthShort: "月",
     windowLabel: "{win} 窗口",
     resetSoon: "即将重置",
     resetInDaysHours: "{days} 天 {hours} 小时后重置",
@@ -3118,6 +3120,8 @@ ${data.diffText || tr("common.noCodeChanges")}`;
     if (id === "codex") return "Codex";
     if (id === "claude") return "Claude Code";
     if (id === "minimax") return "MiniMax Code";
+    if (id === "opencode") return "OpenCode";
+    if (id === "pi") return "Pi";
     return title || id;
   }
   __name(displayAdapterName, "displayAdapterName");
@@ -3795,9 +3799,11 @@ ${data.diffText || tr("common.noCodeChanges")}`;
   }
   __name(quotaTone, "quotaTone");
   var WEEK_TOKEN = "weekly";
+  var MONTH_TOKEN = "monthly";
   function compactWindowToken(bucket) {
     if (bucket.window === "5h" || /5\s*小时|five\s*hour/i.test(bucket.label)) return "5h";
     if (bucket.window === "weekly" || /周|weekly/i.test(bucket.label)) return WEEK_TOKEN;
+    if (bucket.window === "monthly" || /月|monthly/i.test(bucket.label)) return MONTH_TOKEN;
     return bucket.label.trim() || bucket.window || tr("quota.windowGeneric");
   }
   __name(compactWindowToken, "compactWindowToken");
@@ -3809,9 +3815,9 @@ ${data.diffText || tr("common.noCodeChanges")}`;
   __name(compactGroupPrefix, "compactGroupPrefix");
   function formatCompactBucketLabel(groupName, bucket, multiGroup) {
     const token = compactWindowToken(bucket);
-    const win = token === WEEK_TOKEN ? tr("quota.weekShort") : token;
+    const win = token === WEEK_TOKEN ? tr("quota.weekShort") : token === MONTH_TOKEN ? tr("quota.monthShort") : token;
     if (!multiGroup) {
-      return token === "5h" || token === WEEK_TOKEN ? tr("quota.windowLabel", { win }) : win;
+      return token === "5h" || token === WEEK_TOKEN || token === MONTH_TOKEN ? tr("quota.windowLabel", { win }) : win;
     }
     const prefix = compactGroupPrefix(groupName);
     return prefix ? `${prefix} · ${win}` : win;

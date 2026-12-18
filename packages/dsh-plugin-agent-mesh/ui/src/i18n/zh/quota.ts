@@ -4,6 +4,7 @@ export const quota = {
   sourceRefreshAll: '批量刷新订阅额度',
   windowGeneric: '窗口',
   weekShort: '周',
+  monthShort: '月',
   windowLabel: '{win} 窗口',
   resetSoon: '即将重置',
   resetInDaysHours: '{days} 天 {hours} 小时后重置',

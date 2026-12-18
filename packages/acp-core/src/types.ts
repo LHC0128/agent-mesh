@@ -19,7 +19,7 @@ import type {
 } from '@agentclientprotocol/sdk';
 import type { AcpTurnEvent } from './events.js';
 
-export type AcpAgentId = 'dsh' | 'qoder' | 'antigravity' | 'codex' | 'claude' | 'minimax' | (string & {});
+export type AcpAgentId = 'dsh' | 'qoder' | 'antigravity' | 'codex' | 'claude' | 'minimax' | 'opencode' | 'pi' | (string & {});
 
 export type AcpAdapterTier = 'native-acp' | 'official-acp-adapter' | 'shim';
 

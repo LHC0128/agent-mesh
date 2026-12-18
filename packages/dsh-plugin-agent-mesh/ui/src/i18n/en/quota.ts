@@ -6,6 +6,7 @@ export const quota: DictShape<typeof zh> = {
   sourceRefreshAll: 'Refresh all subscription quotas',
   windowGeneric: 'Window',
   weekShort: 'Weekly',
+  monthShort: 'Monthly',
   windowLabel: '{win} window',
   resetSoon: 'Resets soon',
   resetInDaysHours: 'Resets in {days}d {hours}h',

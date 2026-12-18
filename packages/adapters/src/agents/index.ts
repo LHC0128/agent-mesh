@@ -4,6 +4,8 @@ import { claudeAdapter } from './claude.js';
 import { codexAdapter } from './codex.js';
 import { dshAdapter } from './dsh.js';
 import { minimaxAdapter } from './minimax.js';
+import { opencodeAdapter } from './opencode.js';
+import { piAdapter } from './pi.js';
 import { qoderAdapter } from './qoder.js';
 
 export { antigravityAdapter } from './antigravity.js';
@@ -11,6 +13,8 @@ export { claudeAdapter } from './claude.js';
 export { codexAdapter } from './codex.js';
 export { dshAdapter, resolveDshDesktopPatchFile } from './dsh.js';
 export { minimaxAdapter } from './minimax.js';
+export { opencodeAdapter } from './opencode.js';
+export { piAdapter } from './pi.js';
 export { qoderAdapter } from './qoder.js';
 
 /**
@@ -24,4 +28,6 @@ export const BUILTIN_ADAPTERS: readonly AdapterDefinition[] = Object.freeze([
   codexAdapter,
   claudeAdapter,
   minimaxAdapter,
+  opencodeAdapter,
+  piAdapter,
 ]);
