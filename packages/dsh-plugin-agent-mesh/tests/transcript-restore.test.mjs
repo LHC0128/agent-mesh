@@ -502,3 +502,31 @@ test('smart transcript trimming preserves earlier user and assistant turns when 
   assert.equal(stored[0].text, '第一轮提问');
   assert.equal(stored.some((m) => m.text === '第一轮长回复'), true);
 });
+
+test('a settled restore adopts local row ids when server-saved rows carry different ids', async () => {
+  const { store, groupTranscriptItems, groupTranscriptTurns } = loadClientModule().__testables;
+  const binding = { adapterId: 'qoder', updatedAt: 't1' };
+  store.applySnapshot(liteSnapshot({ chat: binding }));
+  store.messagesByPair.set('chat:qoder', [
+    { id: 'local-u1', role: 'user', text: '总结一下' },
+    { id: 'local-a1', role: 'assistant', text: '总结', streaming: true },
+  ]);
+  const keys = () => groupTranscriptTurns(groupTranscriptItems(store.messagesByPair.get('chat:qoder') || []))
+    .map((turn) => turn.key);
+  const before = keys();
+  const saved = [
+    { id: 'board-post-7', role: 'user', text: '总结一下' },
+    { id: 'uuid-server-8', role: 'assistant', text: '总结完成' },
+  ];
+  const fetcher = stubFetch(() => jsonResponse({ bindings: { chat: { ...binding, messages: saved } } }));
+  try {
+    assert.equal(await store.restoreBeforeSend('chat', 'qoder'), true);
+    const rows = store.messagesByPair.get('chat:qoder') || [];
+    assert.deepEqual(rows.map((row) => row.id), ['local-u1', 'local-a1'], 'the rows on screen keep their ids');
+    assert.deepEqual(rows.map((row) => row.text), ['总结一下', '总结完成'], 'server text stays authoritative');
+    assert.equal(rows[1].streaming, false);
+    assert.deepEqual(keys(), before, 'turn keys must not change or the settled conversation remounts');
+  } finally {
+    fetcher.restore();
+  }
+});

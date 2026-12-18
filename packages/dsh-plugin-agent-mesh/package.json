@@ -5,6 +5,9 @@
   "type": "module",
   "description": "DeepSeek Harness plugin for native ACP multi-agent orchestration.",
   "main": "./dist/index.js",
+  "bin": {
+    "agent-mesh-host": "./dist/cli-mesh-host.js"
+  },
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
@@ -53,5 +56,9 @@
       ],
       "immediately": false
     }
+  },
+  "devDependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   }
 }

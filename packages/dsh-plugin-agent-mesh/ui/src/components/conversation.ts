@@ -25,11 +25,13 @@ import { AgentSwitch, ModelConfigSwitch, PermissionSwitch, WorktreeToggle } from
 import { ToastStack, NoticeRows, shorten, StatusPill, UsageMeter } from './common.js';
 import { sessionPill } from './runtime-phase.js';
 import { ApprovalQueueRows, filterSessionApprovals } from './approval-card.js';
+import { PendingQuestionCard, type PendingQuestionCarrier } from './question-card.js';
 import { PlanBlock, TranscriptView } from './transcript.js';
 import { MeshComposer } from './composer.js';
 import { ConversationWidthHandles } from './conversation-width.js';
 import { RightPaneSwarm } from './swarm.js';
 import { SwarmMemberFocusView } from './swarm-focus.js';
+import { BackgroundProcessesStrip, useSessionBackgroundProcesses } from './swarm-context-cards.js';
 import { planFocusedSend } from '../swarm-focus-routing.js';
 import { withBoardResults } from '../swarm-results.js';
 import type { AcpPermissionPolicy, AdapterDetailView, SwarmDetailView } from '../contracts.js';
@@ -178,7 +180,7 @@ export function WorktreeActions(props: WorktreeActionsProps) {
 
 interface MeshConversationProps {
   sessionId: string;
-  matched?: { sessionId?: string } | null;
+  matched?: { sessionId?: string; pendingQuestion?: PendingQuestionCarrier | null } | null;
   inPane?: boolean;
 }
 
@@ -209,59 +211,113 @@ function swarmProgress(detail: SwarmDetailView) {
 }
 
 export function MeshConversation(props: MeshConversationProps) {
-  const s = useMeshStore();
   const sessionId = props.matched?.sessionId || props.sessionId;
-  const active = s.targetFor(sessionId);      const [diffOpen, setDiffOpen] = React.useState(false);
+  const s = store;
+  const snap = useMeshStore((st) => {
+    const active = st.targetFor(sessionId);
+    const pair = `${sessionId}:${active}`;
+    const adapter = st.adapters.find((a) => a.id === active);
+    const activeSwarm = st.findSwarmForSession(sessionId);
+    const boundSessionId = st.boundSessionByPair.get(pair) || activeSwarm?.coordinatorSessionId || '';
+    const liveView = boundSessionId
+      ? st.sessions.find((v) => v.session?.id === boundSessionId) || null
+      : null;
+    const pin = st.memberFocusBySession.get(sessionId) || null;
+    const focusedGraph = pin ? st.swarms.find((entry) => entry.swarm.id === pin.swarmId) || null : null;
+    const focusedWorker = focusedGraph ? st.focusedSwarmMember(sessionId) : null;
+    const rawHistory = st.messagesByPair.get(pair);
+    const hasHistory = Boolean(rawHistory && rawHistory.length > 0);
+    const hasBoardResult = Boolean(
+      !hasHistory &&
+      activeSwarm &&
+      activeSwarm.coordinatorSessionId === boundSessionId &&
+      withBoardResults([], activeSwarm).length > 0,
+    );
+    const hasRewindableCursor = Boolean(rawHistory?.some((m) => m.role === 'user' && Boolean(m.cursorId)));
+    return {
+      active,
+      pair,
+      adapter,
+      activeSwarm,
+      boundSessionId,
+      liveView,
+      pin,
+      focusedGraph,
+      focusedWorker,
+      swarmDraftRaw: st.swarmDraftBySession.get(sessionId) || null,
+      pendingHandoff: st.pendingHandoffBySession.get(sessionId) || null,
+      isProbing: st.probingIds.has(active),
+      wsMode: st.getWorkspaceMode(sessionId),
+      busy: st.busyPairs.has(pair),
+      diffText: st.diffByPair.get(pair),
+      hasMessages: hasHistory || hasBoardResult,
+      hasRewindableCursor,
+      sessionCommands: boundSessionId ? st.commandsBySession.get(boundSessionId) : undefined,
+      queue: st.queueByPair.get(pair),
+      plan: st.planByPair.get(pair),
+      notices: st.noticesByPair.get(pair),
+      pairStats: st.statsByPair.get(pair),
+      usage: st.usageByPair.get(pair),
+      totals: st.tokenTotalsByPair.get(pair),
+      bindingUpdatedAt: st.bindings[sessionId]?.updatedAt,
+      defaultCwd: st.settings?.defaultCwd,
+      interactiveWarmMode: st.settings?.interactiveWarmMode,
+      defaultPermissionPolicy: st.settings?.defaultPermissionPolicy,
+      selectedModel: st.selectedModelByPair.get(pair),
+      selectedEffort: st.selectedEffortByPair.get(pair),
+      selectedMode: st.selectedModeByPair.get(pair),
+      selectedPermission: st.selectedPermissionByPair.get(pair),
+      pendingApprovals: st.pendingApprovals,
+    };
+  });
+  const pendingQuestion = props.matched?.pendingQuestion || null;
+  const active = snap.active;
+  const [diffOpen, setDiffOpen] = React.useState(false);
   const [splitError, setSplitError] = React.useState('');
   const [cancelling, setCancelling] = React.useState(false);
   const [seedDraft, setSeedDraft] = React.useState<{ seq: number; text: string } | null>(null);
 
-  const pair = `${sessionId}:${active}`;
-  const adapter = s.adapters.find((a) => a.id === active);
-  const activeSwarm = s.findSwarmForSession(sessionId);
-  const boundSessionId = s.boundSessionByPair.get(pair) || activeSwarm?.coordinatorSessionId;
-  const liveView = boundSessionId
-    ? s.sessions.find((v) => v.session?.id === boundSessionId)
-    : null;
+  const pair = snap.pair;
+  const adapter = snap.adapter;
+  const activeSwarm = snap.activeSwarm;
+  const boundSessionId = snap.boundSessionId;
+  const liveView = snap.liveView;
   const liveBoundSessionId =
     boundSessionId && liveView && liveView.session?.status !== 'closed' ? boundSessionId : '';
+  const bgProcs = useSessionBackgroundProcesses(liveBoundSessionId || null);
   // The left pane shows the focused member's own session while a swarm worker holds focus.
-  const pin = s.memberFocusBySession.get(sessionId);
-  const focusedGraph = pin && s.swarms.find((entry) => entry.swarm.id === pin.swarmId);
-  const focusedWorker = focusedGraph && s.focusedSwarmMember(sessionId);
-  const swarmDraft = s.getSwarmDraft(sessionId);
+  const focusedGraph = snap.focusedGraph;
+  const focusedWorker = snap.focusedWorker;
+  const swarmDraft = snap.swarmDraftRaw || s.getSwarmDraft(sessionId);
   const swarmMode = Boolean(activeSwarm || swarmDraft.active);
-  const pendingHandoff = s.pendingHandoffBySession.get(sessionId) || null;
+  const pendingHandoff = snap.pendingHandoff;
   const [swarmBusy, setSwarmBusy] = React.useState(false);
   const progress = activeSwarm && activeSwarm.coordinatorSessionId === boundSessionId
     ? swarmProgress(activeSwarm) : undefined;
   const live = liveBoundSessionId ? liveView : null;
   const caps = extractCaps(adapter, live?.session);
-  const isProbing = s.probingIds.has(active);
-  const wsMode = s.getWorkspaceMode(sessionId);
-  const busy = s.busyPairs.has(pair);
+  const isProbing = snap.isProbing;
+  const wsMode = snap.wsMode;
+  const busy = snap.busy;
   const sessionRunning = liveView?.session?.status === 'running';
   const swarmRunning = Boolean(progress?.running);
   const activeRunning = activeSwarm && progress ? swarmRunning : sessionRunning;
   const composerBusy = busy || swarmBusy || activeRunning;
-  const diffText = s.diffByPair.get(pair);
-  const history = s.messagesByPair.get(pair) || [];
-  const messages = activeSwarm && progress
-    ? withBoardResults(history, activeSwarm) : history;
+  const diffText = snap.diffText;
+  const hasMessages = snap.hasMessages;
   const cwd = liveView?.session?.cwd || resolveSessionCwd(appCtx, sessionId);
   const promptCaps = live?.session?.agentCapabilities?.promptCapabilities ?? null;
   const supportsNativeSteering = sessionSupportsNativeSteering(live, adapter);
   const supportsFork = sessionSupportsNativeFork(live, adapter);
-  const rewindableMessages = messages.filter((m) => m.role === 'user' && Boolean(m.cursorId));
-  const hasRewindableCursor = rewindableMessages.length > 0;
+  const hasRewindableCursor = snap.hasRewindableCursor;
   // Catalog first (it exists before any session), live-session commands as the fallback.
-  const catalog = useSkillCatalog(active, cwd || s.settings?.defaultCwd || '');
-  const commands = skillComposerCommands(catalog, boundSessionId ? s.commandsBySession.get(boundSessionId) || [] : []);
-  const queue = s.queueByPair.get(pair) || [];
-  const plan = s.planByPair.get(pair) || [];
-  const notices = s.noticesByPair.get(pair) || [];
+  const catalog = useSkillCatalog(active, cwd || snap.defaultCwd || '');
+  const commands = skillComposerCommands(catalog, snap.sessionCommands || []);
+  const queue = snap.queue || [];
+  const plan = snap.plan || [];
+  const notices = snap.notices || [];
   // Host-measured duration of the last finished turn, used when this pane was closed for its end.
-  const pairStats = s.statsByPair.get(pair);
+  const pairStats = snap.pairStats;
 
   React.useEffect(() => {
     setSplitError('');
@@ -428,7 +484,7 @@ export function MeshConversation(props: MeshConversationProps) {
 
   /** A conversation with nothing in it keeps the composer alone in the resident composer's spot. */
   const blankComposer =
-    messages.length === 0 && !liveBoundSessionId && !activeSwarm && !props.inPane;
+    !hasMessages && !liveBoundSessionId && !activeSwarm && !props.inPane && !pendingQuestion;
   const blankRef = React.useRef<HTMLDivElement | null>(null);
   // The resident hero card is a measured band: pin this card's top edge to it and give the
   // height difference back as bottom padding, so choosing an Agent moves neither the logo,
@@ -457,7 +513,7 @@ export function MeshConversation(props: MeshConversationProps) {
     const observer = new ResizeObserver(place);
     observer.observe(card);
     return () => observer.disconnect();
-  }, [blankComposer, sessionId, messages.length]);
+  }, [blankComposer, sessionId, hasMessages]);
 
   // Every hook above already ran, so swapping the whole takeover body for a member view is safe.
   if (focusedGraph && focusedWorker) {
@@ -675,7 +731,7 @@ export function MeshConversation(props: MeshConversationProps) {
             exitSwarmMode();
             return;
           }
-          if (!liveBoundSessionId && messages.length > 0 && !pendingHandoff) {
+          if (!liveBoundSessionId && hasMessages && !pendingHandoff) {
             const targetSessionId = sessionId;
             const targetAdapter = active;
             void prepareHandoff({
@@ -792,7 +848,9 @@ export function MeshConversation(props: MeshConversationProps) {
             h(
               'button',
               { type: 'button', className: 'am-btn tiny', onClick: () => openSwarmDock('board') },
-              tr('chat.boardCount', { count: (activeSwarm.board || []).length }),
+              tr('chat.boardCount', {
+                count: Math.max(activeSwarm.swarm.boardHeadSeq || 0, (activeSwarm.board || []).length),
+              }),
             ),
             h(
               'button',
@@ -816,9 +874,11 @@ export function MeshConversation(props: MeshConversationProps) {
         )
       : null,
     h(NoticeRows, { notices, onDismiss: (id) => s.dismissNotice(pair, id) }),
-    messages.length > 0
+    hasMessages
       ? h(TranscriptView, {
-          messages,
+          messages: activeSwarm && progress ? withBoardResults(s.messagesByPair.get(pair) || [], activeSwarm) : (s.messagesByPair.get(pair) || []),
+          storePair: pair,
+          storeSwarm: activeSwarm && progress ? activeSwarm : null,
           adapterId: active,
           pair,
           streamScope: `chat:${pair}`,
@@ -851,6 +911,22 @@ export function MeshConversation(props: MeshConversationProps) {
         ),
     diffOpen && diffText ? h('pre', { className: 'am-diff-box' }, diffText) : null,
     relatedApprovals.length > 0 ? h(ApprovalQueueRows, { approvals: relatedApprovals }) : null,
+    pendingQuestion
+      ? h(PendingQuestionCard, { key: pendingQuestion.key || sessionId, question: pendingQuestion })
+      : null,
+    bgProcs.processes.length > 0
+      ? h(BackgroundProcessesStrip, {
+          groups: [{
+            memberName: activeSwarm ? 'coordinator' : undefined,
+            role: activeSwarm ? 'coordinator' : undefined,
+            adapterId: active,
+            processes: bgProcs.processes,
+          }],
+          showHibernateHint: Boolean(activeSwarm),
+          refreshing: bgProcs.refreshing,
+          onRefresh: bgProcs.refresh,
+        })
+      : null,
     h(MeshComposer, {
       sessionId,
       adapterId: active,
@@ -868,7 +944,7 @@ export function MeshConversation(props: MeshConversationProps) {
       activeSwarm,
       swarmDraft,
       handoff: pendingHandoff,
-      reuseLiveSwarmContext: Boolean(liveBoundSessionId && messages.length > 0 && !activeSwarm),
+      reuseLiveSwarmContext: Boolean(liveBoundSessionId && hasMessages && !activeSwarm),
       supportsNativeSteering,
       supportsFork,
       hasRewindableCursor,
@@ -906,8 +982,13 @@ export function MeshConversation(props: MeshConversationProps) {
         }),
       onFork: () => void forkConversation({ sessionKey: sessionId, adapterId: active, cwd }),
       onRewindLatest: () => {
-        const latest = rewindableMessages[rewindableMessages.length - 1];
-        if (latest) void handleRewindMessage(latest);
+        const current = s.messagesByPair.get(pair) || [];
+        for (let i = current.length - 1; i >= 0; i -= 1) {
+          if (current[i].role === 'user' && current[i].cursorId) {
+            void handleRewindMessage(current[i]);
+            break;
+          }
+        }
       },
       onNewSession: openNewConversation,
       onShowDiff: () => {
@@ -927,7 +1008,7 @@ export function MeshConversation(props: MeshConversationProps) {
         void steerQueuedItem({ sessionKey: sessionId, adapterId: active, cwd, itemId: id }),
       onCancel: () => void cancelTurn(),
     }),
-    messages.length > 0 && !props.inPane ? h(ConversationWidthHandles) : null,
+    hasMessages && !props.inPane ? h(ConversationWidthHandles) : null,
   );
 }
 

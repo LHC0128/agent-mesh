@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import type { AcpPermissionPolicy, McpServer } from '@agent-mesh/acp-core';
 import {
   SWARM_BUDGET_REFILL_DEFAULT,
@@ -15,12 +16,15 @@ import {
   type SwarmRecord,
   type SwarmSnapshot,
 } from '@agent-mesh/swarm';
-import type { SwarmMcpBackend } from '@agent-mesh/swarm-mcp';
+import { EXTERNAL_GATEWAY_FILE_NAME, type SwarmMcpBackend } from '@agent-mesh/swarm-mcp';
 
 import { toSwarmPermission } from './permissions.js';
 import type { AgentMeshService, SessionMcpAttachment, SessionMcpProvider } from './service.js';
 import { start, retireMember, shutdown, hibernate } from './swarm-lifecycle.js';
 import { SwarmCatalog } from './swarm-catalog.js';
+import { DEFAULT_CONFIG_FILE } from './config-store.js';
+import { ExternalCallerHub } from './swarm-external.js';
+import { externalChannelOf } from './swarm-external-channel.js';
 import { SwarmIdle, SwarmIdleWaiters } from './swarm-idle.js';
 import { journalUser, readJournal } from './swarm-journal.js';
 import { reviewStats } from './swarm-metrics.js';
@@ -59,7 +63,7 @@ import {
   readMemberVersionTranscript,
 } from './swarm-history.js';
 import { rolloverMember } from './swarm-rollover.js';
-import { mountRecoveredSwarm, resumeRecoveredTargets } from './swarm-cold-resume.js';
+import { mountRecoveredSwarm, startRecoveredTargets } from './swarm-cold-resume.js';
 import {
   appendSlotBlock,
   normalizeMemberName,
@@ -189,6 +193,7 @@ export class SwarmService implements SessionMcpProvider {
   private readonly dispatch: SwarmMcpDispatcher;
   private readonly idleWaiters = new SwarmIdleWaiters(this.runtimes);
   private gateway: SwarmMcpGateway | null = null;
+  private readonly external: ExternalCallerHub;
   private gatewayBaseUrl = '';
   private gatewayPromise: Promise<string> | null = null;
   private disposed = false;
@@ -234,7 +239,7 @@ export class SwarmService implements SessionMcpProvider {
         notifyIdleChanged: () => this.notifyIdleChanged(),
       }),
     };
-    this.idlePolicy = new SwarmIdle(this.host, (id) => this.hibernate(id));
+    this.idlePolicy = new SwarmIdle(this.host, (id) => this.releaseIdle(id));
     this.catalog = new SwarmCatalog(
       this.swarmDir,
       (id) => this.runtimes.has(id) || this.mounting.has(id),
@@ -242,12 +247,22 @@ export class SwarmService implements SessionMcpProvider {
     );
     this.backend = this.createBackend();
     this.dispatch = createSwarmMcpDispatcher(this.backend);
+    this.external = new ExternalCallerHub({
+      host: this.host,
+      backend: this.backend,
+      ceiling: () => this.service.getSettings().externalCallerCeiling,
+      shutdown: (id) => this.shutdown(id),
+    });
     // Approvals live on AgentMeshService, not on the board: their events must still refresh the
     // inbox, otherwise a decision made from the classic approval bar would leave a stale item.
     this.serviceEventsUnsub = service.subscribe((event) => {
       this.idlePolicy.onMesh(event);
       if (event.type === 'approval_requested' || event.type === 'approval_resolved') {
         this.scheduleInboxBroadcast();
+      }
+      if (event.type === 'config_updated') {
+        void this.external.reconcile().catch((error: unknown) =>
+          this.service.reportCleanupFailure('external-callers-reconcile', error));
       }
     });
   }
@@ -534,7 +549,8 @@ export class SwarmService implements SessionMcpProvider {
     if (!this.gatewayPromise) {
       this.gatewayPromise = (async () => {
         const gateway = new SwarmMcpGateway({
-          route: (token) => routeSwarmToken(this.host, this.dispatch, token),
+          route: (token, caller) =>
+            this.external.route(token, caller) ?? routeSwarmToken(this.host, this.dispatch, token),
           ...(this.onMcpLog
             ? { onLog: (entry) => this.onMcpLog?.({ source: 'gateway', ...entry }) }
             : {}),
@@ -551,6 +567,31 @@ export class SwarmService implements SessionMcpProvider {
       this.gatewayPromise = null;
       throw error;
     }
+  }
+
+  /**
+   * Publishes the external-caller entry (gateway URL + token) for the `agent-mesh-mcp` bridge.
+   * Defaults to the file beside the config; an in-memory config (`configFile: null`) publishes
+   * nothing unless a file is given. Returns the file written, or null when disabled.
+   */
+  async enableExternalCallers(discoveryFile?: string): Promise<string | null> {
+    const configFile = this.service.config.configFile;
+    const target = discoveryFile ??
+      (configFile === null ? null : path.join(path.dirname(configFile ?? DEFAULT_CONFIG_FILE), EXTERNAL_GATEWAY_FILE_NAME));
+    if (!target || this.disposed) return null;
+    const baseUrl = await this.ensureGateway();
+    return (await this.external.publish(baseUrl, target)) ? target : null;
+  }
+
+  /** Where external CLIs currently find this host (null while external callers are off). */
+  externalEntryFile(): string | null {
+    return this.external.entryFile;
+  }
+
+  /** A swarm driven by an external CLI has no coordinator session to resume: close it instead. */
+  private releaseIdle(swarmId: string): Promise<SwarmShutdownResult> {
+    const rt = this.runtimes.get(swarmId);
+    return rt && externalChannelOf(rt) ? this.shutdown(swarmId) : this.hibernate(swarmId);
   }
 
   private createBackend(): SwarmMcpBackend {
@@ -604,6 +645,27 @@ export class SwarmService implements SessionMcpProvider {
   metrics(swarmId: string) {
     const rt = this.requireHistoryRuntime(swarmId);
     return { swarmId, runtime: rt.metrics.snapshot(), reviews: reviewStats(rt.store) };
+  }
+
+  /** Lists living background child processes for the coordinator and every active worker in one scan. */
+  async listBackgroundProcesses(swarmId: string, options?: { force?: boolean }) {
+    const rt = this.requireRuntime(swarmId);
+    const members = rt.store.listMembers().filter(
+      (m) => m.sessionId && m.state !== 'killed' && m.state !== 'stopped',
+    );
+    const sessionIds = [...new Set(members.map((m) => m.sessionId!))];
+    const bySession = await this.service.listBackgroundProcesses(sessionIds, options);
+    const rows = members
+      .map((m) => ({
+        memberName: m.name,
+        role: m.role,
+        adapterId: m.adapterId,
+        sessionId: m.sessionId!,
+        processes: bySession[m.sessionId!] ?? [],
+      }))
+      .filter((row) => row.processes.length > 0);
+    const totalProcesses = rows.reduce((sum, row) => sum + row.processes.length, 0);
+    return { swarmId, totalProcesses, members: rows };
   }
 
   detail(swarmId: string): SwarmDetailView {
@@ -725,16 +787,30 @@ export class SwarmService implements SessionMcpProvider {
       ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
     });
     // Operator-origin only: a message to a cold-resumed member is an explicit request to bring it
-    // back, so its session is started here. Member-origin posts never reach this path.
-    const wakes = await resumeRecoveredTargets(this.host, rt, result.plannedWakes);
-    const posted =
-      wakes.length === result.plannedWakes.length ? result : { ...result, plannedWakes: wakes };
-    if (input.fromConversation === true) {
-      await saveSwarmMessage(this.host, rt, 'user', input.body, result.message.id);
+    // back. Kick off its session without blocking `/send`; the resume completion hook saves any
+    // conversation-origin user message once bound and schedules the pending wake.
+    const persistConversation =
+      input.fromConversation === true
+        ? () => saveSwarmMessage(this.host, rt, 'user', input.body, result.message.id)
+        : undefined;
+    const { immediateWakes, resumingCoordinator } = startRecoveredTargets(
+      this.host,
+      rt,
+      result.plannedWakes,
+      persistConversation,
+    );
+    if (persistConversation && !resumingCoordinator) {
+      await persistConversation();
     }
-    await journalUser(this.host, rt, input.body, posted);
-    afterPost(this.host, rt, posted);
-    return posted;
+    await journalUser(this.host, rt, input.body, result);
+    afterPost(
+      this.host,
+      rt,
+      immediateWakes.length === result.plannedWakes.length
+        ? result
+        : { ...result, plannedWakes: immediateWakes },
+    );
+    return result;
   }
 
   /**
@@ -972,9 +1048,10 @@ export class SwarmService implements SessionMcpProvider {
     this.disposed = true;
     this.idlePolicy.dispose();
     await Promise.allSettled(this.mounting.values());
+    await this.external.dispose().catch((error) => this.service.reportCleanupFailure('dispose-external-callers', error));
     await Promise.all(Array.from(this.runtimes.keys(), async (swarmId) => {
       try {
-        await this.hibernate(swarmId);
+        await this.releaseIdle(swarmId);
       } catch (error) {
         // Keep tearing down the remaining swarms; each failure stays observable.
         this.service.reportCleanupFailure('dispose-swarm-runtime', error);

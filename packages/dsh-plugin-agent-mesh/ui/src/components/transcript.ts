@@ -10,6 +10,9 @@
 import type { AmPlanEntry } from '../ui-models.js';
 import { h, hostEl, hostUiComponent, memoComponent, React } from '../runtime.js';
 import type { HostStateDotState } from '../runtime.js';
+import { useMeshStore } from '../store.js';
+import type { SwarmDetailView } from '../contracts.js';
+import { withBoardResults } from '../swarm-results.js';
 import { glyph, shimmerText, stateDot } from '../host-ui.js';
 import { renderToolResult } from './tool-result.js';
 import { measuredTurnDuration, noteTurnActive, noteTurnFinished, turnStartedAt } from '../turn-timer.js';
@@ -21,6 +24,7 @@ import { runningScene } from '../portrait-state.js';
 import { describeToolContent } from '../prompt.js';
 import type { AmNode } from '../ui-types.js';
 import { renderSystemAwareMarkdown, renderSystemAwareText } from './swarm-wrappers.js';
+import { SwarmWakeDivider } from './swarm-context-cards.js';
 import { tr } from '../i18n/index.js';
 
 import {
@@ -271,106 +275,52 @@ function TurnRunning(props: {
 }
 
 
-export function TranscriptView(props: {
-  messages: AmChatMessage[];
-  adapterId: string;
-  /** Session pair (dsh:adapter) scoping the timer, so two sessions never share a turn clock. */
-  pair?: string;
-  /** Reveal-clock scope. Chat rows use chat:<pair>; swarm member feeds use feed:<sessionId>. */
-  streamScope?: string;
-  /** The host-reported duration of the last turn, used when this pane did not watch it finish. */
-  lastTurnMs?: number;
-  busy?: boolean;
-  phase?: string;
-  waitingApproval?: boolean;
-  idleLabel?: string;
-  className?: string;
-  onRewind?: (message: AmChatMessage) => void;
-}) {
-  const bodyRef = React.useRef<HTMLDivElement | null>(null);
-  const stickyRef = React.useRef<boolean | null>(null);
-  if (stickyRef.current === null) stickyRef.current = true;
-  const pairRef = React.useRef<string | undefined | null>(null);
-  if (pairRef.current === null) pairRef.current = props.pair ?? '';
-  const scrollQueuedRef = React.useRef(false);
-  const [showJump, setShowJump] = React.useState(false);
-
-  const nextPair = props.pair ?? '';
-  const pairChanged = pairRef.current !== nextPair;
-  if (pairChanged) {
-    pairRef.current = nextPair;
-    stickyRef.current = true;
-    scrollQueuedRef.current = false;
+function sameTurnItem(a: AmTranscriptItem, b: AmTranscriptItem): boolean {
+  if (a === b) return true;
+  if (a.kind !== b.kind || a.key !== b.key) return false;
+  if (a.kind === 'message' && b.kind === 'message') return a.message === b.message;
+  if (a.kind === 'log' && b.kind === 'log') {
+    if (a.failed !== b.failed || a.entries.length !== b.entries.length) return false;
+    for (let i = 0; i < a.entries.length; i += 1) {
+      if (a.entries[i] !== b.entries[i]) return false;
+    }
+    return true;
   }
+  return false;
+}
 
-  const handleScroll = () => {
-    const el = bodyRef.current;
-    if (!el) return;
-    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
-    stickyRef.current = nearBottom;
-    setShowJump((prev) => (prev === !nearBottom ? prev : !nearBottom));
-  };
+function sameTurn(a: AmTurnView, b: AmTurnView): boolean {
+  if (a === b) return true;
+  if (a.key !== b.key || a.user !== b.user || a.items.length !== b.items.length) return false;
+  for (let i = 0; i < a.items.length; i += 1) {
+    if (!sameTurnItem(a.items[i], b.items[i])) return false;
+  }
+  return true;
+}
 
-  /**
-   * Follows the growing answer. Writing scrollTop on the transcript's own scroller is deliberate:
-   * scrollIntoView also scrolls every host ancestor (the desktop conversation, the workspace),
-   * which was visible as whole-window jitter. The write is coalesced to one per frame and happens
-   * after React committed the new text.
-   */
-  const stickToBottom = () => {
-    const el = bodyRef.current;
-    if (!el) return;
-    el.scrollTop = el.scrollHeight;
-  };
-  const requestStickToBottom = () => {
-    if (!stickyRef.current || scrollQueuedRef.current) return;
-    scrollQueuedRef.current = true;
-    const paint = () => {
-      scrollQueuedRef.current = false;
-      if (stickyRef.current) stickToBottom();
-    };
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(paint);
-    } else {
-      paint();
-    }
-  };
+interface TurnBlockProps {
+  turn: AmTurnView;
+  adapterId: string;
+  streamScope: string;
+  completed: WeakMap<AmChatMessage, AmNode[]>;
+  isLast: boolean;
+  isActive: boolean;
+  busy: boolean;
+  runningKey: string;
+  lastItemKey: string;
+  startedAt?: number;
+  phase?: string;
+  waitingApproval: boolean;
+  idleLabel?: string;
+  lastTurnDuration?: number;
+  hasRewind: boolean;
+  showRewind: boolean;
+  onRewind: (message: AmChatMessage) => void;
+  onGrow: () => void;
+}
 
-  const lastMessage = props.messages[props.messages.length - 1];
-  React.useEffect(() => {
-    setShowJump((prev) => (prev ? false : prev));
-  }, [props.pair]);
-
-  (React.useLayoutEffect ?? React.useEffect)(() => {
-    const el = bodyRef.current;
-    if (!el || !stickyRef.current) return;
-    el.scrollTop = el.scrollHeight;
-  }, [props.pair, props.messages.length]);
-
-  React.useEffect(() => {
-    requestStickToBottom();
-  }, [props.pair, props.messages.length, lastMessage?.text, props.busy]);
-
-  React.useEffect(() => {
-    const el = bodyRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(() => {
-      if (stickyRef.current) requestStickToBottom();
-    });
-    observer.observe(el);
-    for (const child of Array.from(el.children ?? [])) {
-      observer.observe(child);
-    }
-    return () => observer.disconnect();
-  }, [props.pair, props.messages.length]);
-
-  const group = () => {
-    const items = groupTranscriptItems(props.messages);
-    return { items, turns: groupTranscriptTurns(items) };
-  };
-  const { items, turns } = React.useMemo ? React.useMemo(group, [props.messages]) : group();
-  const answers = React.useRef<WeakMap<AmChatMessage, AmNode[]> | null>(null);
-  const completed = answers.current ??= new WeakMap<AmChatMessage, AmNode[]>();
+const TurnBlockInner = function TurnBlock(props: TurnBlockProps) {
+  const { turn, adapterId, streamScope, completed, isLast, isActive, busy, runningKey, lastItemKey } = props;
   const answerBody = (message: AmChatMessage): AmNode[] => {
     const cached = completed.get(message);
     if (cached) return cached;
@@ -378,33 +328,6 @@ export function TranscriptView(props: {
     completed.set(message, nodes);
     return nodes;
   };
-  const lastItem = items[items.length - 1];
-  // Only the trailing burst is still running; older bursts are finished records.
-  const runningKey = props.busy && lastItem?.kind === 'log' ? lastItem.key : '';
-  const activeTurn = turns[turns.length - 1];
-
-  // Wall-clock timing lives in the turn-timer module, not in a component ref: switching the
-  // conversation away unmounts this component, and a ref-local start would reset on the way back.
-  // Only a pane that watched the busy -> idle transition may record an end time; a turn that
-  // finished while the user was elsewhere falls back to the host-reported last turn duration.
-  const timerScope = props.pair || props.adapterId;
-  const activeTurnKey = activeTurn ? turnTimerKey(activeTurn) : '';
-  const observedBusyRef = React.useRef<boolean | null>(null);
-  if (pairChanged) {
-    observedBusyRef.current = null;
-  }
-  if (props.busy && activeTurn) {
-    noteTurnActive(timerScope, activeTurnKey);
-  } else if (observedBusyRef.current === true && activeTurn) {
-    noteTurnFinished(timerScope, activeTurnKey);
-  }
-  observedBusyRef.current = Boolean(props.busy);
-  const startedAt = props.busy && activeTurn ? turnStartedAt(timerScope, activeTurnKey) : undefined;
-  const lastTurnDuration = activeTurn
-    ? measuredTurnDuration(timerScope, activeTurnKey) ?? (props.busy ? undefined : props.lastTurnMs)
-    : undefined;
-  const streamScope = props.streamScope || `chat:${props.pair || props.adapterId}`;
-
   const renderItem = (item: AmTranscriptItem): AmNode => {
     if (item.kind === 'log') {
       return h(ExecutionLog, {
@@ -413,6 +336,7 @@ export function TranscriptView(props: {
         entries: item.entries,
         failed: item.failed,
         running: item.key === runningKey,
+        streamScope,
       });
     }
     const m = item.message;
@@ -459,7 +383,7 @@ export function TranscriptView(props: {
               ),
             )
           : null,
-        !props.busy && m.cursorId && props.onRewind
+        props.showRewind && m.cursorId
           ? h(
               'div',
               { className: 'am-msg-actions' },
@@ -469,7 +393,7 @@ export function TranscriptView(props: {
                   type: 'button',
                   className: 'am-msg-action-btn',
                   title: tr('chat.rewindTitle'),
-                  onClick: () => props.onRewind?.(m),
+                  onClick: () => props.onRewind(m),
                 },
                 tr('chat.rewindHere'),
               ),
@@ -481,9 +405,12 @@ export function TranscriptView(props: {
       return h(
         'div',
         { key: item.key, className: 'am-agent-switch', role: 'separator', 'data-adapter': m.adapterId || '' },
-        h(AgentFace, { adapterId: m.adapterId || props.adapterId, size: 22 }),
+        h(AgentFace, { adapterId: m.adapterId || adapterId, size: 22 }),
         h('span', null, m.text),
       );
+    }
+    if (m.role === 'tool' && m.kind === 'swarm_wake') {
+      return h(SwarmWakeDivider, { key: item.key, message: m });
     }
     if (m.role === 'tool') {
       // Panel notices have no toolCallId, so they are not folded into the execution log.
@@ -500,8 +427,8 @@ export function TranscriptView(props: {
         'data-streaming': m.streaming ? 'true' : 'false',
       },
       h('span', { className: 'am-msg-face' }, h(AgentFace, {
-        adapterId: m.boardSource?.adapterId ?? m.adapterId ?? props.adapterId, size: 32,
-        scene: item === lastItem && !m.boardSource ? (props.waitingApproval ? 'waiting' : props.busy ? runningScene(m) : 'done') : undefined,
+        adapterId: m.boardSource?.adapterId ?? m.adapterId ?? adapterId, size: 32,
+        scene: item.key === lastItemKey && !m.boardSource ? (props.waitingApproval ? 'waiting' : busy ? runningScene(m) : 'done') : undefined,
       })),
       h(
         'div',
@@ -513,7 +440,7 @@ export function TranscriptView(props: {
                 scope: streamScope,
                 message: m,
                 active: Boolean(m.streaming),
-                onGrow: requestStickToBottom,
+                onGrow: props.onGrow,
               }),
             ]
           : answerBody(m)),
@@ -521,54 +448,257 @@ export function TranscriptView(props: {
     );
   };
 
+  const children: AmNode[] = turn.items.map(renderItem);
+  if (isActive) {
+    children.push(
+      h(TurnRunning, {
+        key: 'running',
+        turn,
+        adapterId,
+        startedAt: props.startedAt,
+        phase: props.phase,
+        waitingApproval: props.waitingApproval,
+      }),
+    );
+  } else if (isLast && props.idleLabel) {
+    children.push(
+      h('div', { key: 'idle', className: 'am-turn-status', role: 'status' },
+        h('span', { className: 'am-turn-status-phase' }, props.idleLabel),
+        props.lastTurnDuration
+          ? h('span', { className: 'am-turn-status-time' }, formatDuration(props.lastTurnDuration))
+          : null),
+    );
+  } else if (isLast && turnHasOutcome(turn)) {
+    children.push(
+      h(TurnCompletion, {
+        key: 'done',
+        summary: summarizeTurn(turn),
+        durationMs: props.lastTurnDuration,
+      }),
+    );
+  }
+  return h(
+    'div',
+    {
+      className: 'am-turn',
+      'data-state': isActive ? 'running' : 'done',
+    },
+    ...children,
+  );
+};
+
+let turnBlockMemo: typeof TurnBlockInner | null = null;
+function getTurnBlock(): typeof TurnBlockInner {
+  return (turnBlockMemo ??= memoComponent(TurnBlockInner));
+}
+
+
+const NOOP_MESSAGES_SELECTOR = () => null;
+
+export function TranscriptView(props: {
+  messages?: AmChatMessage[];
+  /** When set, subscribes directly to `store.messagesByPair.get(storePair)` so parent panes stay idle during turn updates. */
+  storePair?: string;
+  /** Optional active swarm whose board results merge into the subscribed transcript. */
+  storeSwarm?: SwarmDetailView | null;
+  adapterId: string;
+  /** Session pair (dsh:adapter) scoping the timer, so two sessions never share a turn clock. */
+  pair?: string;
+  /** Reveal-clock scope. Chat rows use chat:<pair>; swarm member feeds use feed:<sessionId>. */
+  streamScope?: string;
+  /** The host-reported duration of the last turn, used when this pane did not watch it finish. */
+  lastTurnMs?: number;
+  busy?: boolean;
+  phase?: string;
+  waitingApproval?: boolean;
+  idleLabel?: string;
+  className?: string;
+  onRewind?: (message: AmChatMessage) => void;
+}) {
+  const bodyRef = React.useRef<HTMLDivElement | null>(null);
+  const stickyRef = React.useRef<boolean | null>(null);
+  if (stickyRef.current === null) stickyRef.current = true;
+  const pairRef = React.useRef<string | undefined | null>(null);
+  if (pairRef.current === null) pairRef.current = props.pair ?? '';
+  const scrollQueuedRef = React.useRef(false);
+  const [showJump, setShowJump] = React.useState(false);
+  const contentRef = React.useRef<HTMLDivElement | null>(null);
+  const subscribedHistory = useMeshStore(
+    props.storePair ? (st) => st.messagesByPair.get(props.storePair!) || null : NOOP_MESSAGES_SELECTOR,
+  );
+  const rawMessages = (props.storePair ? subscribedHistory : null) ?? props.messages ?? [];
+  const messages = props.storePair && props.storeSwarm
+    ? withBoardResults(rawMessages, props.storeSwarm)
+    : rawMessages;
+
+  const nextPair = props.pair ?? '';
+  const pairChanged = pairRef.current !== nextPair;
+  if (pairChanged) {
+    pairRef.current = nextPair;
+    stickyRef.current = true;
+    scrollQueuedRef.current = false;
+  }
+
+  const handleScroll = () => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+    stickyRef.current = nearBottom;
+    setShowJump((prev) => (prev === !nearBottom ? prev : !nearBottom));
+  };
+
+  /**
+   * Follows the growing answer. Writing scrollTop on the transcript's own scroller is deliberate:
+   * scrollIntoView also scrolls every host ancestor (the desktop conversation, the workspace),
+   * which was visible as whole-window jitter. The write is coalesced to one per frame and happens
+   * after React committed the new text.
+   */
+  const stickToBottom = () => {
+    const el = bodyRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  };
+  const requestStickToBottom = () => {
+    if (!stickyRef.current || scrollQueuedRef.current) return;
+    scrollQueuedRef.current = true;
+    const paint = () => {
+      scrollQueuedRef.current = false;
+      if (stickyRef.current) stickToBottom();
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(paint);
+    } else {
+      paint();
+    }
+  };
+
+  const lastMessage = messages[messages.length - 1];
+  React.useEffect(() => {
+    setShowJump((prev) => (prev ? false : prev));
+  }, [props.pair]);
+
+  (React.useLayoutEffect ?? React.useEffect)(() => {
+    const el = bodyRef.current;
+    if (!el || !stickyRef.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [props.pair, messages.length]);
+
+  React.useEffect(() => {
+    requestStickToBottom();
+  }, [props.pair, messages.length, lastMessage?.text, props.busy]);
+
+  React.useEffect(() => {
+    const el = bodyRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => {
+      if (stickyRef.current) requestStickToBottom();
+    });
+    observer.observe(el);
+    if (contentRef.current) observer.observe(contentRef.current);
+    return () => observer.disconnect();
+  }, [props.pair]);
+
+  const prevTurnsRef = React.useRef<Map<string, AmTurnView> | null>(null);
+  const group = () => {
+    const items = groupTranscriptItems(messages);
+    const rawTurns = groupTranscriptTurns(items);
+    const prevMap = prevTurnsRef.current;
+    const nextMap = new Map<string, AmTurnView>();
+    const stableTurns = rawTurns.map((turn) => {
+      const prev = prevMap?.get(turn.key);
+      if (prev && sameTurn(prev, turn)) {
+        nextMap.set(turn.key, prev);
+        return prev;
+      }
+      nextMap.set(turn.key, turn);
+      return turn;
+    });
+    prevTurnsRef.current = nextMap;
+    return { items, turns: stableTurns };
+  };
+  const { items, turns } = React.useMemo ? React.useMemo(group, [messages]) : group();
+  const answers = React.useRef<WeakMap<AmChatMessage, AmNode[]> | null>(null);
+  const completed = answers.current ??= new WeakMap<AmChatMessage, AmNode[]>();
+  const onRewindRef = React.useRef<((message: AmChatMessage) => void) | undefined>(undefined);
+  onRewindRef.current = props.onRewind;
+  const stableRewindRef = React.useRef<((message: AmChatMessage) => void) | null>(null);
+  if (!stableRewindRef.current) {
+    stableRewindRef.current = (message: AmChatMessage) => onRewindRef.current?.(message);
+  }
+  const hasRewind = Boolean(props.onRewind);
+  const growRef = React.useRef<(() => void) | null>(null);
+  growRef.current = requestStickToBottom;
+  const stableGrowRef = React.useRef<(() => void) | null>(null);
+  if (!stableGrowRef.current) {
+    stableGrowRef.current = () => growRef.current?.();
+  }
+  const lastItem = items[items.length - 1];
+  // Only the trailing burst is still running; older bursts are finished records.
+  const runningKey = props.busy && lastItem?.kind === 'log' ? lastItem.key : '';
+  const activeTurn = turns[turns.length - 1];
+
+  // Wall-clock timing lives in the turn-timer module, not in a component ref: switching the
+  // conversation away unmounts this component, and a ref-local start would reset on the way back.
+  // Only a pane that watched the busy -> idle transition may record an end time; a turn that
+  // finished while the user was elsewhere falls back to the host-reported last turn duration.
+  const timerScope = props.pair || props.adapterId;
+  const activeTurnKey = activeTurn ? turnTimerKey(activeTurn) : '';
+  const observedBusyRef = React.useRef<boolean | null>(null);
+  if (pairChanged) {
+    observedBusyRef.current = null;
+  }
+  if (props.busy && activeTurn) {
+    noteTurnActive(timerScope, activeTurnKey);
+  } else if (observedBusyRef.current === true && activeTurn) {
+    noteTurnFinished(timerScope, activeTurnKey);
+  }
+  observedBusyRef.current = Boolean(props.busy);
+  const startedAt = props.busy && activeTurn ? turnStartedAt(timerScope, activeTurnKey) : undefined;
+  const lastTurnDuration = activeTurn
+    ? measuredTurnDuration(timerScope, activeTurnKey) ?? (props.busy ? undefined : props.lastTurnMs)
+    : undefined;
+  const streamScope = props.streamScope || `chat:${props.pair || props.adapterId}`;
+
+  const useMemoTurn = typeof React.memo === 'function';
+  const TurnBlock = useMemoTurn ? getTurnBlock() : TurnBlockInner;
+
   return h(
     'div',
     { className: 'am-scroll-wrap' },
     h(
       'div',
       { ref: bodyRef, className: props.className || 'am-mesh-body', onScroll: handleScroll },
-      ...turns.map((turn, index) => {
-        const isLast = index === turns.length - 1;
-        const isActive = Boolean(props.busy) && isLast;
-        const children: AmNode[] = turn.items.map(renderItem);
-        if (isActive) {
-          children.push(
-            h(TurnRunning, {
-              key: 'running',
-              turn,
-              adapterId: props.adapterId,
-              startedAt,
-              phase: props.phase,
-              waitingApproval: props.waitingApproval,
-            }),
-          );
-        } else if (isLast && props.idleLabel) {
-          children.push(
-            h('div', { key: 'idle', className: 'am-turn-status', role: 'status' },
-              h('span', { className: 'am-turn-status-phase' }, props.idleLabel),
-              lastTurnDuration
-                ? h('span', { className: 'am-turn-status-time' }, formatDuration(lastTurnDuration))
-                : null),
-          );
-        } else if (isLast && turnHasOutcome(turn)) {
-          children.push(
-            h(TurnCompletion, {
-              key: 'done',
-              summary: summarizeTurn(turn),
-              durationMs: lastTurnDuration,
-            }),
-          );
-        }
-        return h(
-          'div',
-          {
-            key: turn.key,
-            className: 'am-turn',
-            'data-state': isActive ? 'running' : 'done',
-          },
-          ...children,
-        );
-      }),
+      h(
+        'div',
+        { ref: contentRef, className: 'am-mesh-turns', style: { display: 'flex', flexDirection: 'column', gap: 'inherit', minWidth: 0 } },
+        ...turns.map((turn, index) => {
+          const isLast = index === turns.length - 1;
+          const isActive = Boolean(props.busy) && isLast;
+          const turnProps: TurnBlockProps = {
+            turn,
+            adapterId: props.adapterId,
+            streamScope,
+            completed,
+            isLast,
+            isActive,
+            busy: isLast ? Boolean(props.busy) : false,
+            runningKey: isLast ? runningKey : '',
+            lastItemKey: isLast && lastItem ? lastItem.key : '',
+            startedAt: isActive ? startedAt : undefined,
+            phase: isActive ? props.phase : undefined,
+            waitingApproval: isLast ? Boolean(props.waitingApproval) : false,
+            idleLabel: isLast ? props.idleLabel : undefined,
+            lastTurnDuration: isLast ? lastTurnDuration : undefined,
+            hasRewind,
+            showRewind: hasRewind && !props.busy && Boolean(turn.user?.cursorId),
+            onRewind: stableRewindRef.current!,
+            onGrow: stableGrowRef.current!,
+          };
+          return useMemoTurn
+            ? h(TurnBlock, { key: turn.key, ...turnProps })
+            : TurnBlockInner(turnProps);
+        }),
+      ),
     ),
     showJump
       ? h(
@@ -667,6 +797,7 @@ export interface AmExecutionLogProps {
   activity?: ReturnType<typeof projectActivity>;
   failed: number;
   running?: boolean;
+  streamScope?: string;
 }
 
 const ACTIVITY_LABELS = {
@@ -700,6 +831,7 @@ export function ExecutionLog(props: AmExecutionLogProps) {
   const total = tr('chat.execLogCount', { count });
   const lastEntry = props.entries[count - 1];
   const bodyRef = React.useRef<HTMLDivElement | null>(null);
+  const contentRef = React.useRef<HTMLDivElement | null>(null);
   const stickyRef = React.useRef<boolean | null>(null);
   if (stickyRef.current === null) stickyRef.current = true;
 
@@ -731,7 +863,7 @@ export function ExecutionLog(props: AmExecutionLogProps) {
         'div',
         { ref: bodyRef, className: 'am-exec-log-body', onScroll: handleBodyScroll },
         ...props.entries.map((entry, index) =>
-          renderLogRecord(entry, index, running && index === count - 1),
+          renderLogRecord(entry, index, running && index === count - 1, props.streamScope),
         ),
       )
     : null;
@@ -785,7 +917,7 @@ export function ExecutionLog(props: AmExecutionLogProps) {
 
 
 /** Expanded records reuse the existing tool row and thought block; both open their body by default. */
-function renderLogRecord(entry: AmChatMessage, index: number, liveTail: boolean): AmNode {
+function renderLogRecord(entry: AmChatMessage, index: number, liveTail: boolean, streamScope?: string): AmNode {
   const key = entry.id || `record-${index}`;
   if (entry.role === 'thought') {
     return h(getThoughtBlock(), {
@@ -793,6 +925,7 @@ function renderLogRecord(entry: AmChatMessage, index: number, liveTail: boolean)
       text: entry.text,
       defaultOpen: true,
       streaming: liveTail && Boolean(entry.streaming),
+      streamKey: streamScope && entry.id ? `${streamScope}\u0000${entry.id}` : undefined,
     });
   }
   return h(getToolRow(), { key, message: entry, detailed: true });

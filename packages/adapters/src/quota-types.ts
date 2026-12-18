@@ -60,6 +60,7 @@ export interface AdapterQuotaFetchOptions {
   commandOverride?: string;
   cachedPlan?: string;
   contextOverrides?: Partial<AdapterDiscoveryContext>;
+  fetchImpl?: typeof fetch;
   onDiagnostic?: AcpDiagnosticListener;
 }
 

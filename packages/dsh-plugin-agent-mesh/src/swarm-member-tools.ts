@@ -11,14 +11,15 @@ import {
   type SwarmPriority,
   type SwarmWorkspaceMode,
 } from '@agent-mesh/swarm';
-import type {
-  SwarmMcpMemberContext,
-  SwarmMcpPostInput,
-  SwarmMcpReadBoardInput,
-  SwarmMcpRestartInput,
-  SwarmMcpRetireInput,
-  SwarmMcpSpawnInput,
-  SwarmWakeMode,
+import {
+  defaultSwarmWake,
+  type SwarmMcpMemberContext,
+  type SwarmMcpPostInput,
+  type SwarmMcpReadBoardInput,
+  type SwarmMcpRestartInput,
+  type SwarmMcpRetireInput,
+  type SwarmMcpSpawnInput,
+  type SwarmWakeMode,
 } from '@agent-mesh/swarm-mcp';
 
 import { scheduleBoardRefresh } from './swarm-board-file.js';
@@ -74,9 +75,12 @@ function requireMemberContext(
   return rt;
 }
 
-function resolveWakeMode(value: SwarmWakeMode | undefined): SwarmWakeMode {
-  if (value === undefined || value === 'each') return 'each';
-  if (value === 'all') return 'all';
+function resolveWakeMode(
+  value: SwarmWakeMode | undefined,
+  fallback: SwarmWakeMode,
+): SwarmWakeMode {
+  if (value === undefined) return fallback;
+  if (value === 'each' || value === 'all') return value;
   throw new Error(`Unknown wake "${String(value)}". Allowed: each, all.`);
 }
 
@@ -217,7 +221,7 @@ export async function memberPost(
   if (input.priority !== undefined && input.priority !== 'normal' && input.priority !== 'urgent') {
     throw new Error(`Unknown priority "${input.priority}". Allowed: normal, urgent.`);
   }
-  const wake = resolveWakeMode(input.wake);
+  const wake = resolveWakeMode(input.wake, defaultSwarmWake({ op: 'post' }));
   const wakeBatchId = wakeBatchIdFor(rt, ctx.memberName, wake);
 
   const kind = input.kind as SwarmPostKind;
@@ -352,7 +356,9 @@ export async function memberPost(
     ...(activeWakeBatch ? { wakeBatch: wakeBatchView(activeWakeBatch) } : {}),
     ...(result.plannedWakes.length > 0
       ? {
-          nextStep: activeWakeBatch
+          nextStep: ctx.host === 'external'
+            ? EXTERNAL_COLLECT_HINT
+            : activeWakeBatch
             ? `Wake batch (wake="all") is waiting on [${activeWakeBatch.pendingMembers.join(', ')}]. End your turn now (0-token sleep; do not call wait_agent or poll for swarm replies) and you will be woken once when all complete.`
             : 'Mentioned member(s) scheduled asynchronously. End your turn now (do not call wait_agent or poll for swarm replies) so the swarm runtime can wake you immediately when they reply.',
         }
@@ -403,7 +409,10 @@ export async function memberSpawn(
 ) {
     throw new Error(`Unknown workspace_mode "${input.workspace_mode}". Allowed: inherit, worktree.`);
   }
-  const wake = resolveWakeMode(input.wake);
+  const wake = resolveWakeMode(
+    input.wake,
+    defaultSwarmWake({ op: 'spawn', standby: input.standby === true }),
+  );
   const wakeBatchId = wakeBatchIdFor(rt, ctx.memberName, wake);
 
   const pref = matchSlotPreference(rt.slotPreferences, input.adapter_id, input.name);
@@ -635,6 +644,10 @@ export async function memberRestart(
 }
 
 /** Result shape of one `swarm_spawn`; the idempotent replay path reuses it with live member state. */
+/** External coordinators are never woken: they collect replies by calling swarm_wait. */
+const EXTERNAL_COLLECT_HINT =
+  'Dispatched asynchronously. Call swarm_wait to collect replies (it returns as soon as something addressed to you arrives).';
+
 function memberSpawnView(
   rt: SwarmRuntime,
   ctx: SwarmMcpMemberContext,
@@ -665,12 +678,14 @@ function memberSpawnView(
     ...(member.standby ? { standby: true } : {}),
     ...(replayed ? { replayed: true } : {}),
     ...(activeWakeBatch ? { wakeBatch: wakeBatchView(activeWakeBatch) } : {}),
-    nextStep: replayed
+    nextStep: ctx.host === 'external' && !replayed && !member.standby
+      ? EXTERNAL_COLLECT_HINT
+      : replayed
       ? `Idempotent replay: "${member.name}" already exists in state "${member.state}"; no new session or wake was created. Do not spawn it again.`
       : member.standby
         ? 'Role saved without a wake. Dispatch the actual task now; a named reviewer wakes on submission.'
         : activeWakeBatch
-        ? `Worker scheduled in the wake="all" batch (waiting on [${activeWakeBatch.pendingMembers.join(', ')}]). After dispatching all workers in this batch, end your turn (0-token sleep; do not call wait_agent or poll for swarm replies) to wake once when all complete.`
+        ? `Worker scheduled in the wake="all" batch (waiting on [${activeWakeBatch.pendingMembers.join(', ')}]). Spawn any other workers of this batch, then end your turn now (0-token sleep; do not call wait_agent or poll for swarm replies) to be woken once when all complete.`
         : 'Worker scheduled asynchronously. End your turn now (do not call wait_agent or poll for swarm replies) so the swarm runtime can wake you immediately when it posts back.',
   };
 }

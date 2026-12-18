@@ -47,8 +47,16 @@ export interface AgentMeshSettings {
   defaultCwd: string;
   /** Active-worker ceiling for newly started swarms; the coordinator allocates workers within it. */
   maxActiveWorkers: number;
+  /**
+   * External CLIs (Claude Code, Codex, Antigravity…) reaching Agent Mesh through the
+   * `agent-mesh-mcp` stdio bridge: `off` publishes no entry; otherwise the highest worker
+   * permission they may spawn. Conservative default: read-only workers.
+   */
+  externalCallerCeiling: ExternalCallerCeiling;
   adapters: Record<string, AdapterOverrideConfig>;
 }
+
+export type ExternalCallerCeiling = 'off' | 'read_only' | 'workspace_full';
 
 export interface SessionBindingMessage {
   id: string;
@@ -96,6 +104,7 @@ export function createDefaultSettings(): AgentMeshSettings {
     defaultWorkspaceMode: 'inherit',
     defaultCwd: '',
     maxActiveWorkers: SWARM_DEFAULT_MAX_ACTIVE_WORKERS,
+    externalCallerCeiling: 'read_only',
     adapters: {},
   };
 }
@@ -212,6 +221,12 @@ export function normalizeSettings(
       obj.maxActiveWorkers >= 1
         ? obj.maxActiveWorkers
         : fallback.maxActiveWorkers ?? base.maxActiveWorkers,
+    externalCallerCeiling:
+      obj.externalCallerCeiling === 'off' ||
+      obj.externalCallerCeiling === 'read_only' ||
+      obj.externalCallerCeiling === 'workspace_full'
+        ? obj.externalCallerCeiling
+        : fallback.externalCallerCeiling ?? base.externalCallerCeiling,
     adapters,
   };
 }

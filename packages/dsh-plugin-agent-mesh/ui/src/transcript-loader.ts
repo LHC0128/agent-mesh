@@ -1,5 +1,6 @@
 import type { SessionBindingRecord, SessionBindingSummary } from './contracts.js';
 import type { MeshStore } from './ui-types.js';
+import type { AmChatMessage } from './ui-composer-types.js';
 import { apiJson } from './api.js';
 import { keepRowsVisible } from './actions.js';
 import { catchUpSwarmReplies } from './swarm-results.js';
@@ -109,12 +110,46 @@ export function mergeSavedTranscripts(
         }
       } else if (versioned && !target.sessions.some((view) =>
         view.session.id === target.boundSessionByPair.get(pair) && view.session.status === 'running')) {
-        // Stream row ids are local to each browser. A settled binding has the canonical ids;
-        // concatenating by id would duplicate every remote assistant message on reconnect.
+        // Stream row ids are local to each browser. A settled binding has the canonical ids,
+        // but rows the server persisted itself (swarm turns) carry server ids for the same
+        // messages. Adopt a row already on screen instead of minting a new id: transcript
+        // keys derive from ids, so a changed id remounts the turn (replaying its entrance
+        // animation and dropping expanded state) for a message the user is already reading.
         const local = new Map(live.map((row) => [row.id, row]));
-        target.messagesByPair.set(pair, messages.map((row) => {
-          const prior = local.get(row.id);
-          return prior?.role === row.role ? { ...prior, ...row, streaming: false } : { ...row };
+        const claimed = new Set<string>();
+        const contentKey = (row: { role?: string; text?: string }): string => `${row.role ?? ''}\u0000${row.text ?? ''}`;
+        const unclaimedByContent = new Map<string, string[]>();
+        for (const row of live) {
+          const key = contentKey(row);
+          const queue = unclaimedByContent.get(key);
+          if (queue) queue.push(row.id);
+          else unclaimedByContent.set(key, [row.id]);
+        }
+        const adopt = (prior: AmChatMessage, row: AmChatMessage): AmChatMessage =>
+          prior.role === row.role
+            ? { ...prior, ...row, id: prior.id, streaming: false }
+            : { ...row };
+        target.messagesByPair.set(pair, messages.map((row, index) => {
+          const direct = local.get(row.id);
+          if (direct && !claimed.has(direct.id)) {
+            claimed.add(direct.id);
+            return adopt(direct, row);
+          }
+          const sameContent = (unclaimedByContent.get(contentKey(row)) ?? [])
+            .find((id) => !claimed.has(id));
+          const positional = live[index];
+          const reuse = sameContent
+            ?? (positional && !claimed.has(positional.id) && positional.role === row.role
+              ? positional.id
+              : undefined);
+          if (reuse !== undefined) {
+            const prior = local.get(reuse);
+            if (prior) {
+              claimed.add(prior.id);
+              return adopt(prior, row);
+            }
+          }
+          return { ...row };
         }));
         restored = true;
       } else if (!live.some((m) => m.role === 'user')) {

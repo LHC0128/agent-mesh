@@ -192,6 +192,7 @@ async function spawnWorker(harness, swarmId, options) {
     workspace_mode: options.workspaceMode ?? 'worktree',
   };
   if (options.model) args.model = options.model;
+  if (options.wake) args.wake = options.wake;
 
   await harness.swarm.send(swarmId, {
     body: `NATIVE_TOOL@coordinator\nSWARM_CALL@coordinator:swarm_spawn:${JSON.stringify(args)}`,
@@ -840,8 +841,11 @@ test('budget exhaustion surfaces needs_attention and a refill recovers the swarm
     });
     await harness.swarm.idle(started.swarm.id);
 
-    await spawnWorker(harness, started.swarm.id, { name: 'w1', brief: 'work one', workspaceMode: 'inherit' });
-    await spawnWorker(harness, started.swarm.id, { name: 'w2', brief: 'work two', workspaceMode: 'inherit' });
+    // wake="each": these workers stay silent, so no batch-completion turn follows the spawn turn
+    // and the coordinator's last turn keeps its tool evidence; the text-only breaker stays out
+    // of the way of the budget under test.
+    await spawnWorker(harness, started.swarm.id, { name: 'w1', brief: 'work one', workspaceMode: 'inherit', wake: 'each' });
+    await spawnWorker(harness, started.swarm.id, { name: 'w2', brief: 'work two', workspaceMode: 'inherit', wake: 'each' });
 
     const coordinatorLog = await coordinatorRecord(harness, coordinator.session.acpSessionId);
     const entry = swarmEntry(coordinatorLog);
@@ -1576,7 +1580,7 @@ test('wake="all" batches every dispatch in one coordinator turn and wakes once w
   }
 });
 
-test('wake defaults to each, and wake="all" batches only dispatches from the same coordinator turn', async () => {
+test('spawns batch by default, explicit wake="each" wakes per reply, and a batch never spans coordinator turns', async () => {
   const harness = await createHarness();
   try {
     const coordinator = await harness.service.spawnSession({
@@ -1599,6 +1603,7 @@ test('wake defaults to each, and wake="all" batches only dispatches from the sam
       { name: 'e1', sleepMs: 60, result: 'each-one' },
       { name: 'e2', sleepMs: 1400, result: 'each-two' },
     ].map(({ name, sleepMs, result }) => ({
+      wake: 'each',
       idempotency_key: `each-${name}`,
       name,
       brief: `SLEEP_MS@${name}:${sleepMs}\nSWARM_CALL@${name}:swarm_post:{"idempotency_key":"res-${name}","kind":"result","body":"${result}","mentions":["coordinator"]}`,
@@ -1613,15 +1618,15 @@ test('wake defaults to each, and wake="all" batches only dispatches from the sam
       mentions: ['coordinator'],
     });
     await waitFor(async () => (await coordPrompts()).length >= 3, {
-      label: 'first default-each worker wake',
+      label: 'first wake="each" worker wake',
     });
     const afterFirst = await coordPrompts();
     assert.ok(afterFirst[2].text.includes('each-one'));
     assert.equal(afterFirst[2].text.includes('each-two'), false, 'the slower worker has not reported yet');
-    assert.equal(harness.swarm.detail(id).joinGroups.length, 0, 'default each creates no wake batch');
+    assert.equal(harness.swarm.detail(id).joinGroups.length, 0, 'wake="each" creates no wake batch');
     await harness.swarm.idle(id);
     const afterEach = await coordPrompts();
-    assert.equal(afterEach.length, 4, 'two staggered default-each workers wake the coordinator separately');
+    assert.equal(afterEach.length, 4, 'two staggered wake="each" workers wake the coordinator separately');
     assert.ok(afterEach[3].text.includes('each-two'));
 
     const slow = {
@@ -1632,7 +1637,6 @@ test('wake defaults to each, and wake="all" batches only dispatches from the sam
       adapter_id: 'worker',
       permission: 'workspace_full',
       workspace_mode: 'inherit',
-      wake: 'all',
     };
     await harness.swarm.send(id, {
       body: `SWARM_CALL@coordinator:swarm_spawn:${JSON.stringify(slow)}`,
@@ -1642,7 +1646,7 @@ test('wake defaults to each, and wake="all" batches only dispatches from the sam
       const detail = harness.swarm.detail(id);
       return detail.members.find((member) => member.name === 'a1')?.state === 'working' &&
         detail.members.find((member) => member.name === 'coordinator')?.state === 'waiting';
-    }, { label: 'a1 running while coordinator waits in its wake="all" batch' });
+    }, { label: 'a1 running while coordinator waits in its default wake="all" batch' });
 
     const fast = {
       idempotency_key: 'round-b-w2',
@@ -1652,7 +1656,6 @@ test('wake defaults to each, and wake="all" batches only dispatches from the sam
       adapter_id: 'worker',
       permission: 'workspace_full',
       workspace_mode: 'inherit',
-      wake: 'all',
     };
     await harness.swarm.send(id, {
       body: `SWARM_CALL@coordinator:swarm_spawn:${JSON.stringify(fast)}`,
@@ -1980,7 +1983,7 @@ test('one @Agent capsule fans out homogeneous workers: warm adoption, parallel c
     assert.ok(startPrompt, 'expected the coordinator start prompt');
     assert.match(startPrompt.text, /<user_assigned_agents>/);
     assert.match(startPrompt.text, /NOT a headcount cap/);
-    assert.match(startPrompt.text, /wake="all" on every spawn in the same turn/);
+    assert.match(startPrompt.text, /same-turn spawns batch by default/);
     assert.match(
       startPrompt.text,
       /inherits the capsule's model, reasoning_effort, permission and workspace_mode/,

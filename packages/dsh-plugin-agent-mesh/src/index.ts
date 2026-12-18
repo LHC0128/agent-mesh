@@ -11,6 +11,9 @@ import { registerDshSwarmCommand } from './dsh-commands.js';
 import { AgentMeshService, type AgentMeshPluginConfig } from './service.js';
 import { SwarmService } from './swarm-service.js';
 import { registerDshWebPanel } from './web-panel.js';
+import { OwnerLock, OwnerLockHeldError, ownerLockPath } from './owner-lock.js';
+import { registerOwnerElsewhereNotice } from './owner-notice.js';
+import { applyClientMode } from './client-mode.js';
 
 export const name = 'agent-mesh';
 export const inject: string[] = [];
@@ -26,6 +29,7 @@ export * from './web-panel.js';
 export * from './swarm-mcp-gateway.js';
 export * from './swarm-service.js';
 export * from './worktree-gate.js';
+export * from './owner-lock.js';
 
 function isDshSessionStore(value: unknown): value is DshSessionStoreLike {
   return (
@@ -60,12 +64,53 @@ function attachDisposers(
   });
 }
 
-export function apply(ctx: CordisLikeContext, config: AgentMeshPluginConfig = {}): AgentMeshService {
+/**
+ * DSH entry. The plugin owns the Agent Mesh state only while it holds the owner lock. When the
+ * standalone host (`agent-mesh-host`) owns it, the plugin runs as that host's client (proxied panel,
+ * integrations over RPC); another DSH owner only gets a notice page. Either way no second process
+ * writes the state, and apply returns undefined (there is no local service).
+ */
+export function apply(ctx: CordisLikeContext, config: AgentMeshPluginConfig = {}): AgentMeshService | undefined {
+  const lockFile = ownerLockPath(config.configFile);
+  let lock: OwnerLock | null = null;
+  if (lockFile) {
+    try {
+      lock = OwnerLock.acquire(lockFile, {
+        kind: 'dsh-embedded',
+        onError: (error) => ctx.logger?.warn?.('[agent-mesh] owner lock heartbeat failed:', error),
+      });
+    } catch (error) {
+      if (!(error instanceof OwnerLockHeldError)) throw error;
+      if (error.holder.kind === 'daemon' && error.holder.apiUrl && error.holder.apiToken) {
+        applyClientMode(ctx, config, lockFile);
+        return undefined;
+      }
+      ctx.logger?.warn?.('[agent-mesh]', error.message);
+      const notices = registerOwnerElsewhereNotice(ctx, error.holder);
+      ctx.on('dispose', () => {
+        for (const dispose of notices.splice(0)) dispose();
+      });
+      return undefined;
+    }
+  }
+  try {
+    return applyOwner(ctx, config, lock);
+  } catch (error) {
+    lock?.release();
+    throw error;
+  }
+}
+
+function applyOwner(ctx: CordisLikeContext, config: AgentMeshPluginConfig, lock: OwnerLock | null): AgentMeshService {
   const service = new AgentMeshService(config, Boolean(ctx.get?.('userQuestions')));
   const swarmService = new SwarmService(service, {
     ...(config.swarmDir ? { swarmDir: config.swarmDir } : {}),
   });
   const removeSwarmProvider = service.addSessionMcpProvider(swarmService);
+  // External CLIs (agent-mesh-mcp bridge) find the gateway through a file beside the config.
+  void swarmService
+    .enableExternalCallers()
+    .catch((error) => service.reportCleanupFailure('enable-external-callers', error));
   if (typeof ctx.provide === 'function') {
     ctx.provide('agentMesh', service);
     ctx.provide('agentMeshSwarm', swarmService);
@@ -199,6 +244,7 @@ export function apply(ctx: CordisLikeContext, config: AgentMeshPluginConfig = {}
       .dispose()
       .catch((error) => service.reportCleanupFailure('dispose-swarm-service', error));
     await service.dispose();
+    lock?.release();
   });
 
   return service;

@@ -339,6 +339,14 @@ export interface RecoveredSwarmBoardOptions {
   limit?: number;
 }
 
+/** Human-readable board post that woke a swarm turn (no system wrappers). */
+export interface SwarmTurnTriggerPost {
+  seq: number;
+  sender: string;
+  kind: SwarmPostKind;
+  body: string;
+}
+
 export type SwarmEvent =
   | {
       type: 'swarm_started';
@@ -381,6 +389,8 @@ export type SwarmEvent =
       error?: string;
       /** Appended: the managed session the turn ran on, when the member has one. */
       sessionId?: string | null;
+      /** Board posts in [fromSeq, toSeq] that woke this turn, for timeline context dividers. */
+      triggerPosts?: SwarmTurnTriggerPost[];
       timestamp: string;
     }
   | {

@@ -6,8 +6,12 @@ import { permitsSwarmCall, qoderToolView, swarmServerName, type SwarmToolView } 
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import {
+  EXTERNAL_CALLER_HEADER,
+  EXTERNAL_CLIENT_HEADER,
+  EXTERNAL_CWD_HEADER,
   SWARM_MCP_TOOLS,
   callSwarmTool,
+  decodeHeaderValue,
   toolsForMember,
   type SwarmMcpBackend,
   type SwarmMcpMemberContext,
@@ -40,7 +44,16 @@ export type SwarmMcpGatewayRoute =
       kind: 'bound';
       memberName: string;
       dispatch: (message: SwarmMcpJsonRpcMessage) => Promise<Record<string, unknown>>;
+      /** JSON-RPC notifications (no id) of this caller; members have none to act on. */
+      notify?: (message: SwarmMcpJsonRpcMessage) => void;
     };
+
+/** Identity headers an external caller (stdio bridge) sends alongside its bearer token. */
+export interface SwarmMcpCallerHeaders {
+  callerId?: string;
+  cwd?: string;
+  client?: string;
+}
 
 export interface SwarmMcpGatewayLogEntry {
   httpMethod: string;
@@ -183,14 +196,14 @@ export function createSwarmMcpDispatcher(backend: SwarmMcpBackend): SwarmMcpDisp
 }
 
 export class SwarmMcpGateway {
-  private readonly route: (token: string) => SwarmMcpGatewayRoute;
+  private readonly route: (token: string, caller: SwarmMcpCallerHeaders) => SwarmMcpGatewayRoute;
   private readonly onLog?: (entry: SwarmMcpGatewayLogEntry) => void;
   private readonly server: http.Server;
   private readonly openStreams = new Set<http.ServerResponse>();
   private baseUrlValue = '';
 
   constructor(options: {
-    route: (token: string) => SwarmMcpGatewayRoute;
+    route: (token: string, caller: SwarmMcpCallerHeaders) => SwarmMcpGatewayRoute;
     onLog?: (entry: SwarmMcpGatewayLogEntry) => void;
   }) {
     this.route = options.route;
@@ -234,7 +247,20 @@ export class SwarmMcpGateway {
   private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const rpcMethods: string[] = [];
     const tokenValue = extractToken(req.headers.authorization);
-    const route = tokenValue ? this.route(tokenValue) : { kind: 'unauthorized' as const };
+    let caller: SwarmMcpCallerHeaders;
+    try {
+      caller = {
+        callerId: decodeHeaderValue(req.headers[EXTERNAL_CALLER_HEADER]),
+        cwd: decodeHeaderValue(req.headers[EXTERNAL_CWD_HEADER]),
+        client: decodeHeaderValue(req.headers[EXTERNAL_CLIENT_HEADER]),
+      };
+    } catch (error) {
+      this.log(req.method ?? 'UNKNOWN', req.url ?? '/', null, rpcMethods, 400);
+      res.writeHead(400, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+      return;
+    }
+    const route = tokenValue ? this.route(tokenValue, caller) : { kind: 'unauthorized' as const };
     const member = route.kind === 'bound' ? route.memberName : null;
     const path = req.url ?? '/';
 
@@ -287,7 +313,10 @@ export class SwarmMcpGateway {
 
     const responses: unknown[] = [];
     for (const message of messages) {
-      if (message.id === undefined || message.id === null) continue;
+      if (message.id === undefined || message.id === null) {
+        if (route.kind === 'bound') route.notify?.(message);
+        continue;
+      }
       responses.push(
         route.kind === 'bound' ? await route.dispatch(message) : dispatchIdle(message, route.view),
       );

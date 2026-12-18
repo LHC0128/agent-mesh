@@ -6,8 +6,10 @@ import test from 'node:test';
 import {
   fetchAdapterQuota,
   parseAntigravityUsageJson,
+  parseClaudeAcpQuotaResult,
   parseClaudeAuthStatusJson,
   parseCodexRateLimitsResult,
+  parseMinimaxCodingPlanRemainsJson,
   parseQoderStatusJson,
 } from '../dist/index.js';
 
@@ -274,17 +276,128 @@ test('fetchAdapterQuota runs end-to-end with fake read-only CLI shims and cleans
     assert.equal(codexSnap.groups[0].buckets[0].remainingPercent, 75);
     assert.equal(JSON.stringify(codexSnap).includes('drop@me'), false);
 
-    // claude auth status --json exits with code 1 when loggedIn is false while printing valid JSON.
-    const claudeShim = await createFakeCliShim(
+    // claude-agent-acp JSON-RPC flow: initialize -> auth/status -> session/new -> quota/status.
+    const claudeAcpShim = await createFakeCliShim(
       dir,
-      'fake-claude',
+      'fake-claude-acp',
       `
-      console.log(JSON.stringify({ loggedIn: false, authMethod: 'none' }));
-      process.exitCode = 1;
+      import readline from 'node:readline';
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on('line', (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === 'initialize') {
+          console.log(JSON.stringify({
+            jsonrpc: '2.0',
+            id: msg.id,
+            result: { agentCapabilities: { quota: {} } }
+          }));
+        } else if (msg.method === 'auth/status') {
+          console.log(JSON.stringify({
+            jsonrpc: '2.0',
+            id: msg.id,
+            result: {
+              state: 'authenticated',
+              accounts: [{
+                label: 'Claude Pro',
+                active: true,
+                email: 'claude-drop@example.com',
+                organization: 'Secret Org',
+                _meta: { claudeCode: { kind: 'account', plan: 'pro' } }
+              }]
+            }
+          }));
+        } else if (msg.method === 'session/new') {
+          console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-1' } }));
+        } else if (msg.method === 'quota/status') {
+          console.log(JSON.stringify({
+            jsonrpc: '2.0',
+            id: msg.id,
+            result: {
+              pools: [
+                {
+                  poolId: 'plan',
+                  label: 'Plan usage',
+                  state: 'available',
+                  meters: [
+                    { meterId: 'five_hour', label: '5-hour limit', usedPercent: 12.4, window: 'PT5H', resetsAt: '2026-12-17T20:20:00.000Z' },
+                    { meterId: 'seven_day', label: 'Weekly limit', usedPercent: 64.6, window: 'P7D', resetsAt: '2026-12-21T13:00:00.000Z' }
+                  ]
+                }
+              ]
+            }
+          }));
+        }
+      });
       `,
     );
-    const claudeSnap = await fetchAdapterQuota('claude', { commandOverride: claudeShim, cwd: dir });
-    assert.equal(claudeSnap.status, 'unauthenticated');
+    const claudeSnap = await fetchAdapterQuota('claude', { commandOverride: claudeAcpShim, cwd: dir });
+    assert.equal(claudeSnap.status, 'ok');
+    assert.equal(claudeSnap.plan, 'Claude Pro');
+    assert.equal(claudeSnap.groups.length, 1);
+    assert.equal(claudeSnap.groups[0].buckets[0].window, '5h');
+    assert.equal(claudeSnap.groups[0].buckets[0].remainingPercent, 88);
+    assert.equal(claudeSnap.groups[0].buckets[1].window, 'weekly');
+    assert.equal(claudeSnap.groups[0].buckets[1].remainingPercent, 35);
+    assert.equal(JSON.stringify(claudeSnap).includes('claude-drop@example.com'), false);
+    assert.equal(JSON.stringify(claudeSnap).includes('Secret Org'), false);
+
+    // MiniMax managed-login quota flow with isolated fake HOME + fetchImpl.
+    const fakeMinimaxHome = path.join(dir, 'minimax-home');
+    const minimaxAuthDir = path.join(fakeMinimaxHome, '.minimax', 'auth', 'prod', 'cn', 'mcode-public');
+    await fs.mkdir(minimaxAuthDir, { recursive: true });
+    await fs.writeFile(
+      path.join(minimaxAuthDir, 'auth-state.json'),
+      JSON.stringify({ status: 'authenticated', region: 'cn', buildEnv: 'prod', expiresAtMs: Date.now() + 60_000 }),
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(minimaxAuthDir, 'auth.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        records: {
+          rec1: { accessToken: 'secret-minimax-token-xyz', expiresAtMs: Date.now() + 60_000 },
+        },
+      }),
+      'utf8',
+    );
+    let requestedUrl = '';
+    const minimaxSnap = await fetchAdapterQuota('minimax', {
+      contextOverrides: { homeDir: fakeMinimaxHome },
+      fetchImpl: async (input) => {
+        requestedUrl = String(input);
+        return new Response(
+          JSON.stringify({
+            base_resp: { status_code: 0, status_msg: 'success' },
+            model_remains: [
+              {
+                model_name: 'general',
+                end_time: 1797541200000,
+                weekly_end_time: 1797782400000,
+                current_interval_status: 1,
+                current_interval_remaining_percent: 92,
+                current_weekly_status: 1,
+                current_weekly_remaining_percent: 78,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      },
+    });
+    assert.match(requestedUrl, /^https:\/\/www\.minimaxi\.com\/v1\/api\/openplatform\/coding_plan\/remains/);
+    assert.equal(minimaxSnap.status, 'ok');
+    assert.equal(minimaxSnap.support, 'full');
+    assert.equal(minimaxSnap.groups.length, 1);
+    assert.equal(minimaxSnap.groups[0].buckets[0].window, '5h');
+    assert.equal(minimaxSnap.groups[0].buckets[0].remainingPercent, 92);
+    assert.equal(minimaxSnap.groups[0].buckets[1].window, 'weekly');
+    assert.equal(minimaxSnap.groups[0].buckets[1].remainingPercent, 78);
+    assert.equal(JSON.stringify(minimaxSnap).includes('secret-minimax-token-xyz'), false);
+
+    const minimaxUnauth = await fetchAdapterQuota('minimax', {
+      contextOverrides: { homeDir: path.join(dir, 'empty-home') },
+    });
+    assert.equal(minimaxUnauth.status, 'unauthenticated');
 
     const slowShim = await createFakeCliShim(
       dir,
@@ -299,11 +412,70 @@ test('fetchAdapterQuota runs end-to-end with fake read-only CLI shims and cleans
     assert.equal(timeoutSnap.status, 'error');
     assert.match(timeoutSnap.note, /超时/);
 
-    const minimaxSnap = await fetchAdapterQuota('minimax');
-    assert.equal(minimaxSnap.status, 'unsupported');
     const dshSnap = await fetchAdapterQuota('dsh');
     assert.equal(dshSnap.status, 'unsupported');
   } finally {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
+});
+
+test('parseClaudeAcpQuotaResult and parseMinimaxCodingPlanRemainsJson cover limited, unauthenticated, and error states', () => {
+  const claudeUnauth = parseClaudeAcpQuotaResult({ state: 'unauthenticated' }, { pools: [] });
+  assert.equal(claudeUnauth.status, 'unauthenticated');
+
+  const claudeLimited = parseClaudeAcpQuotaResult(
+    {
+      state: 'authenticated',
+      accounts: [{ label: 'Claude Max', active: true, email: 'hidden@example.com', _meta: { claudeCode: { plan: 'max' } } }],
+    },
+    {
+      pools: [
+        {
+          poolId: 'plan',
+          state: 'exhausted',
+          meters: [
+            { meterId: 'five_hour', usedPercent: 100, window: 'PT5H', status: 'exceeded', resetsAt: '2026-12-17T20:20:00.000Z' },
+            { meterId: 'seven_day', usedPercent: 40, window: 'P7D', resetsAt: '2026-12-21T13:00:00.000Z' },
+          ],
+        },
+        {
+          poolId: 'extra_usage',
+          state: 'available',
+          meters: [{ meterId: 'monthly_cap', used: 2.5, limit: 20, unit: 'USD' }],
+        },
+      ],
+    },
+  );
+  assert.equal(claudeLimited.status, 'limited');
+  assert.equal(claudeLimited.plan, 'Claude Max');
+  assert.equal(claudeLimited.groups[0].buckets[0].remainingPercent, 0);
+  assert.equal(claudeLimited.groups[0].buckets[1].remainingPercent, 60);
+  assert.deepEqual(claudeLimited.credits, { hasCredits: true, unlimited: false, balance: '17.50 USD' });
+  assert.equal(JSON.stringify(claudeLimited).includes('hidden@example.com'), false);
+
+  const minimaxExpired = parseMinimaxCodingPlanRemainsJson({
+    base_resp: { status_code: 1000048, status_msg: 'token expired' },
+  });
+  assert.equal(minimaxExpired.status, 'unauthenticated');
+
+  const minimaxLimited = parseMinimaxCodingPlanRemainsJson({
+    base_resp: { status_code: 0, status_msg: 'success' },
+    model_remains: [
+      { model_name: 'video', current_interval_status: 3, current_interval_remaining_percent: 100 },
+      {
+        model_name: 'general',
+        current_interval_status: 1,
+        current_interval_remaining_percent: 0,
+        end_time: 1797541200000,
+        current_weekly_status: 1,
+        current_weekly_remaining_percent: 55,
+        weekly_end_time: 1797782400000,
+      },
+    ],
+  });
+  assert.equal(minimaxLimited.status, 'limited');
+  assert.equal(minimaxLimited.groups[0].buckets[0].window, '5h');
+  assert.equal(minimaxLimited.groups[0].buckets[0].remainingPercent, 0);
+  assert.equal(minimaxLimited.groups[0].buckets[1].window, 'weekly');
+  assert.equal(minimaxLimited.groups[0].buckets[1].remainingPercent, 55);
 });

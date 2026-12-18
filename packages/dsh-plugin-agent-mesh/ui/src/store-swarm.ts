@@ -2,6 +2,7 @@
  * Swarm data slice of the mesh store: the swarm requests and the SSE swarm-event reducer.
  */
 import type { AmSwarmActionResponse, AmSwarmSpawnResult, MeshStore } from './ui-types.js';
+import type { AmChatMessage, AmWakePost } from './ui-composer-types.js';
 import { apiJson } from './api.js';
 import { mergeObjectiveSnapshot, newerObjective } from './swarm-objective.js';
 import type { AmSwarmsResponse } from './ui-models.js';
@@ -32,6 +33,89 @@ function mergeSwarmMembers(
 function finishStream<T extends { streaming?: boolean }>(rows: T[]): T[] {
   return rows.map((row) => row.streaming ? { ...row, streaming: false } : row);
 }
+
+function wakeActionLabel(kind: string): string {
+  switch (kind) {
+    case 'result': return tr('swarm.wakeKindResult');
+    case 'review_request': return tr('swarm.wakeKindReview');
+    case 'question': return tr('swarm.wakeKindQuestion');
+    case 'blocker': return tr('swarm.wakeKindBlocker');
+    case 'brief':
+    case 'directive':
+    case 'handoff':
+    case 'task': return tr('swarm.wakeKindTask');
+    case 'status_update':
+    case 'status': return tr('swarm.wakeKindStatus');
+    case 'ack': return tr('swarm.wakeKindAck');
+    default: return tr('swarm.wakeKindNote');
+  }
+}
+
+function wakeSenderLabel(sender: string): string {
+  if (sender === 'user') return tr('swarm.wakeSenderUser');
+  if (sender === 'system') return tr('swarm.wakeSenderSystem');
+  return `@${sender}`;
+}
+
+function formatWakeLabel(posts: AmWakePost[]): string {
+  if (posts.length === 0) return tr('swarm.wakeSystem');
+  const senders: string[] = [];
+  for (const post of posts) {
+    const label = wakeSenderLabel(post.sender);
+    if (!senders.includes(label)) senders.push(label);
+  }
+  const priorityOrder = ['blocker', 'question', 'review_request', 'result', 'task', 'note', 'status', 'ack'];
+  const primary = posts.reduce((best, post) => {
+    const bi = priorityOrder.indexOf(best.kind);
+    const pi = priorityOrder.indexOf(post.kind);
+    return (pi >= 0 && (bi < 0 || pi < bi)) ? post : best;
+  }, posts[0]);
+  const firstSeq = posts[0].seq;
+  const lastSeq = posts[posts.length - 1].seq;
+  const range = firstSeq === lastSeq ? `#${firstSeq}` : `#${firstSeq}–#${lastSeq}`;
+  return tr('swarm.wakeByPosts', {
+    senders: senders.slice(0, 3).join(tr('swarm.wakeSenderSep')) + (senders.length > 3 ? ` +${senders.length - 3}` : ''),
+    action: wakeActionLabel(primary.kind),
+    range,
+  });
+}
+
+function buildWakePosts(
+  entry: SwarmDetailView,
+  ev: { memberName: string; fromSeq?: number; toSeq?: number; triggerPosts?: Array<{ seq: number; sender: string; kind: string; body: string }> },
+): AmWakePost[] {
+  const adapterByMember = new Map<string, string>();
+  for (const m of entry.members) {
+    if (m.name && m.adapterId) adapterByMember.set(m.name, m.adapterId);
+  }
+  const raw = Array.isArray(ev.triggerPosts) && ev.triggerPosts.length > 0
+    ? ev.triggerPosts
+    : (ev.fromSeq !== undefined && ev.toSeq !== undefined
+        ? entry.board.filter(
+            (p) => p.seq >= ev.fromSeq! && p.seq <= ev.toSeq! && p.sender !== ev.memberName && p.body.trim().length > 0,
+          )
+        : []);
+  return raw.map((p) => {
+    const sender = p.sender ?? 'system';
+    return {
+      seq: p.seq,
+      sender,
+      kind: p.kind,
+      body: p.body,
+      adapterId: adapterByMember.get(sender),
+    };
+  });
+}
+
+function appendWakeDivider(list: AmChatMessage[], wakeMsg: AmChatMessage): AmChatMessage[] {
+  const settled = finishStream(list);
+  const last = settled[settled.length - 1];
+  if (last && last.kind === 'swarm_wake' && last.id === wakeMsg.id) return settled;
+  const next = [...settled, wakeMsg];
+  return next.length > 150 ? next.slice(next.length - 150) : next;
+}
+
+const SWARM_SEND_TIMEOUT_MS = 20_000;
 
 export const swarmSlice = {
   /** One request for every swarm; the detail is inlined, so there is no per-swarm follow-up. */
@@ -98,6 +182,7 @@ export const swarmSlice = {
     return apiJson<AmSwarmActionResponse>(`/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}${suffix}`, {
       method: 'POST',
       body: JSON.stringify(payload ?? {}),
+      ...(suffix === '/send' ? { timeoutMs: SWARM_SEND_TIMEOUT_MS } : {}),
     });
   },
 
@@ -246,7 +331,53 @@ export const swarmSlice = {
     }
     if (!entry) return false;
 
-    if (ev.type === 'swarm_turn' && ev.phase !== 'started') {
+    if (ev.type === 'swarm_turn' && ev.phase === 'started') {
+      const member = entry.members.find((m) => m.name === ev.memberName);
+      const sessionId = ev.sessionId ?? member?.sessionId;
+      if (sessionId) {
+        const posts = buildWakePosts(entry, ev);
+        const wakeId = `wake-${swarmId}-${ev.memberName}-${ev.fromSeq ?? 0}-${ev.toSeq ?? 0}`;
+        const wakeMsg: AmChatMessage = {
+          id: wakeId,
+          role: 'tool',
+          kind: 'swarm_wake',
+          text: formatWakeLabel(posts),
+          wake: {
+            posts,
+            memberName: ev.memberName,
+            memberRole: member?.role === 'coordinator' ? 'coordinator' : 'worker',
+          },
+        };
+        const existingFeed = this.sessionFeedBySessionId.get(sessionId) || [];
+        // Skip duplicating the initial brief on a worker's very first turn (the top Brief card already shows it).
+        const isDuplicateInitialBrief =
+          existingFeed.length === 0 &&
+          member?.role !== 'coordinator' &&
+          Boolean(member?.brief?.trim()) &&
+          posts.length === 1 &&
+          posts[0].body.trim() === member!.brief!.trim();
+        if (posts.length > 0 && !isDuplicateInitialBrief) {
+          this.sessionFeedBySessionId.set(sessionId, appendWakeDivider(existingFeed, wakeMsg));
+        } else if (existingFeed.length > 0) {
+          this.sessionFeedBySessionId.set(sessionId, finishStream(existingFeed));
+        }
+        const pair = this.findPairByBoundSession(sessionId);
+        if (pair) {
+          const messages = this.messagesByPair.get(pair) || [];
+          const settled = finishStream(messages);
+          const lastNonNotice = [...settled].reverse().find((m) => m.role !== 'tool' || m.kind === 'swarm_wake');
+          const userJustPrompted =
+            lastNonNotice?.role === 'user' &&
+            posts.length > 0 &&
+            posts.every((p) => p.sender === 'user');
+          if (!userJustPrompted && (settled.length > 0 || posts.some((p) => p.sender !== 'user'))) {
+            this.messagesByPair.set(pair, appendWakeDivider(settled, wakeMsg));
+          } else if (settled !== messages) {
+            this.messagesByPair.set(pair, settled);
+          }
+        }
+      }
+    } else if (ev.type === 'swarm_turn' && ev.phase !== 'started') {
       const sessionId = ev.sessionId ?? entry.members.find((m) => m.name === ev.memberName)?.sessionId;
       if (sessionId) {
         const feed = this.sessionFeedBySessionId.get(sessionId);

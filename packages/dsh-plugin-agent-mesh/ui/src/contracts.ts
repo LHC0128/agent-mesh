@@ -6,6 +6,7 @@
  * type-only: it has no runtime import, and esbuild erases it from the bundle.
  */
 export type {
+  AcpBackgroundProcess,
   AcpCursorCapabilities,
   AcpPermissionPolicy,
   AcpSessionCursor,

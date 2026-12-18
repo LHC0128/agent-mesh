@@ -31,6 +31,11 @@ import {
   hadExternalEvidence,
 } from './swarm-prompt.js';
 import { scheduleBoardRefresh } from './swarm-board-file.js';
+import {
+  externalChannelOf,
+  toExternalDelivery,
+  type ExternalCoordinatorChannel,
+} from './swarm-external-channel.js';
 import type { MemberRuntime } from './swarm-member-phase.js';
 import {
   HOST_SUBAGENT_SPAWN_RE,
@@ -134,6 +139,16 @@ function unblockWaitingMember(
   void host.service
     .cancel(sessionId)
     .catch((error) => host.service.reportCleanupFailure('cancel-host-wait-turn', error));
+}
+
+/**
+ * A settled wake="all" batch is held while its owner's turn runs. An owner blocked in a host-side
+ * wait_agent would hold it until that wait times out, so cancel the wait like any arriving wake.
+ */
+function unblockOwnersOfSettledBatches(host: SwarmHost, rt: SwarmRuntime): void {
+  for (const group of rt.store.readJoinGroups()) {
+    if (group.pendingMembers.length === 0) unblockWaitingMember(host, rt, group.owner);
+  }
 }
 
 const BLOCKER_LOOKBACK_POSTS = 200;
@@ -437,7 +452,10 @@ async function runTurn(
   // awaited can never start a second concurrent turn (and `idle()` never misses it).
   const member = rt.members.ensure(memberName);
   member.claim();
-  member.beginWakeRound();
+  // An external coordinator's dispatches are not made inside these delivery turns: its wake="all"
+  // batch is closed by swarm_wait instead (see ExternalCallerHub.wait).
+  const ownsWakeRound = !(externalChannelOf(rt) && memberName === SWARM_COORDINATOR_NAME);
+  if (ownsWakeRound) member.beginWakeRound();
   host.notifyIdleChanged();
 
   let envelope: SwarmTurnEnvelope | null;
@@ -479,7 +497,7 @@ async function runTurn(
       );
     } finally {
       member.release();
-      member.endWakeRound();
+      if (ownsWakeRound) member.endWakeRound();
       // A finished turn always changes the roster view (state + latest progress): refresh the
       // read-only board once, coalesced with the other triggers. 0 model calls.
       scheduleBoardRefresh(host, rt);
@@ -488,6 +506,7 @@ async function runTurn(
     // wake is never dropped by the "never interrupt a working member" guard.
     if (requeue) scheduleWake(host, rt, memberName, 0);
     if (releasedWakes.length > 0) scheduleWakes(host, rt, releasedWakes);
+    unblockOwnersOfSettledBatches(host, rt);
   })();
   rt.turns.add(turn);
   void turn.finally(() => {
@@ -531,6 +550,9 @@ async function executeTurn(
     }
     runtime.reviewContext = { sessionId, task };
   }
+  const triggerPosts = envelope.messages
+    .filter((m) => m.sender !== memberName && m.body.trim().length > 0)
+    .map((m) => ({ seq: m.seq, sender: m.sender ?? 'system', kind: m.kind, body: m.body }));
   emitMember(host, rt, member);
   host.emit({
     type: 'swarm_turn',
@@ -540,8 +562,14 @@ async function executeTurn(
     fromSeq: envelope.fromSeq,
     toSeq: envelope.toSeq,
     sessionId,
+    ...(triggerPosts.length > 0 ? { triggerPosts } : {}),
     timestamp: host.timestamp(),
   });
+
+  const external = externalChannelOf(rt);
+  if (!sessionId && external && member.role === 'coordinator') {
+    return deliverExternalTurn(host, rt, memberName, envelope, external);
+  }
 
   if (!sessionId) {
     const releasedWakes = await settleFailed(host, rt, memberName, 'Member has no ACP session.', envelope);
@@ -693,6 +721,40 @@ async function executeTurn(
     runtime.endTurnTracking();
     if (dispatched) await journal.finish(journalResult);
   }
+}
+
+/**
+ * The coordinator is a CLI outside the mesh: the wake cannot prompt it, so the delta goes to its
+ * mailbox (collected by `swarm_wait`) and the turn settles at once. 0 model calls on the mesh side.
+ */
+async function deliverExternalTurn(
+  host: SwarmHost,
+  rt: SwarmRuntime,
+  memberName: string,
+  envelope: SwarmTurnEnvelope,
+  external: ExternalCoordinatorChannel,
+): Promise<{ requeue: boolean; releasedWakes: SwarmPlannedWake[] }> {
+  external.deliver(toExternalDelivery(envelope, memberName, host.timestamp()));
+  await markStructureDeltaSeen(host, rt, memberName, envelope.structureEvents ?? []);
+  const settled = await rt.store.endTurn(memberName, {
+    outcome: 'succeeded',
+    // The caller acts outside the mesh, so the anti-loop text-only heuristics must not trip on it.
+    hadExternalEvidence: true,
+    summary: `delivered board #${envelope.fromSeq}-#${envelope.toSeq} to the external caller`,
+  });
+  emitMember(host, rt, settled.member);
+  host.emit({
+    type: 'swarm_turn',
+    swarmId: rt.id,
+    memberName,
+    phase: 'settled',
+    outcome: 'succeeded',
+    hadExternalEvidence: true,
+    sessionId: null,
+    timestamp: host.timestamp(),
+  });
+  emitBudgetIfChanged(host, rt);
+  return { requeue: settled.requeue, releasedWakes: settled.releasedWakes };
 }
 
 async function settleFailed(

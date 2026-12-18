@@ -5,6 +5,7 @@
 
   // packages/dsh-plugin-agent-mesh/ui/src/host.ts
   var appCtx = null;
+  var standaloneHost = false;
   var injectedSessionsSvc = null;
   var injectedWorkspacesSvc = null;
   var injectedUiWorkspaceSvc = null;
@@ -125,6 +126,15 @@
     collapseCommand: "Hide command",
     showFullContent: "Show full content",
     submitApproval: "Submit decision",
+    questionAwaiting: "Waiting for your answer",
+    questionPlaceholder: "Type an answer…",
+    questionOther: "Other answer…",
+    questionSubmit: "Submit answer",
+    questionSubmitting: "Submitting…",
+    questionIncomplete: "Answer every question first",
+    questionUnavailable: "Not ready to submit yet",
+    questionSkip: "Skip",
+    questionSkipped: "Skipped",
     phaseReady: "Session ready",
     phaseRunning: "Running",
     phaseAwaitingApproval: "Awaiting approval",
@@ -433,7 +443,29 @@
   var host = {
     nav: "Agent Mesh",
     panel: "Agent Mesh",
-    newSession: "New Session"
+    newSession: "New Session",
+    standaloneBadge: "Local host",
+    standaloneLanguage: "Chinese",
+    standaloneLanguageHint: "Switch the interface language",
+    standaloneEmpty: "The panel is not ready yet; reload the page.",
+    standaloneViewWorkbench: "Workbench",
+    standaloneViewLaunch: "Start & history",
+    standaloneViewConversations: "Conversations",
+    launchStartTitle: "Start a swarm",
+    convFilterExternal: "External",
+    convFilterAll: "All",
+    convLive: "Live",
+    convHistory: "History",
+    convEmpty: "No swarm matches yet.",
+    convPick: "Pick a swarm on the left to read its conversations.",
+    convBoardTab: "Coordination",
+    convBoardPlaceholder: "Post to the board; the coordinator receives it…",
+    convOlderPosts: "Older posts",
+    convBroadcast: "everyone",
+    convLoading: "Loading…",
+    convReadOnly: "This swarm has ended; it is read-only.",
+    convSend: "Send",
+    convNoPosts: "No posts on the board yet."
   };
 
   // packages/dsh-plugin-agent-mesh/ui/src/i18n/en/quota.ts
@@ -627,7 +659,36 @@
     prewarmResponsiveOption: "Responsiveness first · up to 4",
     defaultWorkDirDesc: "Leave empty to follow the project directory of the current session automatically",
     followProjectPlaceholder: "Follow the current project automatically",
-    saveSettings: "Save changes"
+    saveSettings: "Save changes",
+    tabHost: "Host",
+    hostTitle: "How it runs",
+    hostNone: "(none)",
+    hostLoadFailed: "Could not read host info",
+    hostEmbedded: "Running inside DSH",
+    hostEmbeddedDesc: "Agent Mesh is hosted by the DSH plugin and starts and stops with dsh web. To let external CLIs use it while DSH is closed, run the standalone agent-mesh-host instead.",
+    hostStandalone: "Standalone host",
+    hostStandaloneDesc: "Agent Mesh is hosted by agent-mesh-host; DSH connects to it as a client when open.",
+    hostStartedAt: "Started",
+    hostPanel: "Panel address",
+    hostPanelDesc: "The port is fixed, so you can bookmark it; a browser stays signed in after one login.",
+    hostPortFallback: "The default port {requested} was taken, so a temporary port is used; bookmarks work again after a restart once it is free.",
+    hostExternalEntry: "External entry",
+    hostExternalEntryDesc: "The agent-mesh-mcp bridge finds this Agent Mesh through this file.",
+    hostExternalOff: "Off (external callers are disabled)",
+    hostRegister: "Register in Claude Code",
+    hostRegisterDesc: "Run once in a terminal; new sessions in every project can then use it. Codex, Antigravity and others configure their MCP with the same command line.",
+    hostStateDir: "State directory",
+    hostLog: "Log file",
+    hostToken: "Login token file",
+    hostTokenDesc: "Delete this file and restart the host to sign out every browser.",
+    hostStop: "Start and stop",
+    hostStopDesc: "Use the Agent Mesh start / stop shortcuts or run agent-mesh-host start / stop. Stopping ends all sub-agents first and releases the lock.",
+    externalCallersTitle: "External callers",
+    externalCallerCeiling: "Highest permission for external CLIs",
+    externalCallerCeilingDesc: 'The most a sub-agent dispatched by Claude Code, Codex and others through agent-mesh-mcp may get. "Off" withdraws the external entry at once; changes apply to external swarms started afterwards.',
+    ceilingOff: "Off",
+    ceilingReadOnly: "Read-only",
+    ceilingWorkspaceFull: "Writable workspace"
   };
 
   // packages/dsh-plugin-agent-mesh/ui/src/i18n/en/skills.ts
@@ -747,7 +808,6 @@
     interruptedAt: "Interrupted at {time} · {id} · {file}",
     restoreTitle: "Remount the member roster, message board and any worktrees that still exist; no ACP process is started and no model request is sent",
     restoring: "Restoring…",
-    coldResumed: 'Cold-resumed: {count} old sessions were archived to sessionHistory and every non-terminated member is parked as waiting; click "Continue" or send a message to start new sessions.',
     subAgentTag: "sub",
     readOnlyVersion: "Read-only v{version}",
     versionSwitchTitle: "Switch session version: earlier versions are read-only replays and make no ACP calls",
@@ -1053,6 +1113,7 @@
     stepRejectProposal: "Reject proposal",
     stepMergePrecheck: "Merge preflight",
     noActiveSwarm: 'No Swarm is in progress. Click "Swarm" in the chat box on the left, or type /swarm followed by the objective, to start one.',
+    noActiveSwarmStandalone: 'No swarm is in progress. Start one from "Start & history" at the top, or dispatch sub-agents through agent-mesh from Claude Code and other external tools.',
     runningSessions: "Running agent sessions ({count})",
     backgroundSession: "Independent background session",
     jumpToLinkedTitle: "Click to jump to the linked conversation",
@@ -1082,8 +1143,6 @@
     hibernate: "Hibernate",
     closeSwarmTitle: "End the Swarm; its history becomes read-only and cannot continue. Hibernate instead if you want to continue later.",
     closeSwarm: "Close Swarm",
-    restoreDefaultsTitle: "Closing the Swarm restores the original default model/reasoning effort automatically",
-    restoreOnClose: "Closing will automatically restore {count} persisted CLI preferences",
     collapseStartForm: "Hide start form",
     workbenchHint: "Full screen and the right dock share the same interactive work graph: pause/continue, + child node and Diff & merge work right on the cards.",
     topoWorking: "Working",
@@ -1115,6 +1174,9 @@
     foldedLabel: "Standing by · {count} members without posts",
     expandCount: "Expand ({count})",
     foldMembers: "Fold {count} standby members without posts",
+    killedFoldedTitle: "Folded {count} terminated tasks: {names}",
+    expandKilledMembers: "Show {count} terminated tasks",
+    foldKilledMembers: "Fold {count} terminated tasks",
     focusModel: "Model {model}",
     focusEffort: "Effort {effort}",
     focusWsInherit: "Workspace: current directory",
@@ -1191,9 +1253,36 @@
     stillShowingLast: "; still showing the last result.",
     workGraph: "Work graph",
     boardTab: "Board ({count})",
+    boardTruncatedNotice: "Showing latest {shown} of {total} messages",
     swarmBarMeta: "{count} members{subAgents} · budget {used}/{limit}",
     subAgentsSuffix: " (incl. {count} sub-agents)",
-    purposeSwarmLabel: "Swarm"
+    purposeSwarmLabel: "Swarm",
+    memberBriefFrom: "Initial brief from @{sender}",
+    expandFullText: "Show more",
+    collapseText: "Collapse",
+    wakeByPosts: "{senders} {action} ({range})",
+    wakeSystem: "Woken by host",
+    wakeKindResult: "delivered result",
+    wakeKindReview: "requested review",
+    wakeKindQuestion: "asked a question",
+    wakeKindBlocker: "reported a blocker",
+    wakeKindTask: "sent a directive",
+    wakeKindNote: "posted a note",
+    wakeKindStatus: "updated status",
+    wakeKindAck: "acknowledged",
+    wakeSenderUser: "User",
+    wakeSenderSystem: "System",
+    wakeSenderSep: ", ",
+    conversationSleepingTitle: "Hibernated swarm for this chat",
+    conversationSleepingHint: "Swarms paused manually or after 30 min idle stay here; restore the work graph and board in one click.",
+    bgProcessesTitle: "Background processes ({count})",
+    bgHibernatePaused: "Auto-hibernate paused",
+    bgRefresh: "Refresh",
+    bgPidLabel: "PID {pid}",
+    bgRoleCoordinator: "Coordinator",
+    workbenchSplitter: "Resize the columns",
+    workbenchSplitterTitle: "Drag to resize the columns; double-click to reset",
+    externalSwarmTag: "External · {client}"
   };
 
   // packages/dsh-plugin-agent-mesh/ui/src/i18n/en/index.ts
@@ -1258,6 +1347,15 @@
     collapseCommand: "收起命令",
     showFullContent: "查看完整内容",
     submitApproval: "提交审批",
+    questionAwaiting: "等待你的回答",
+    questionPlaceholder: "输入回答…",
+    questionOther: "其他回答…",
+    questionSubmit: "提交回答",
+    questionSubmitting: "正在提交…",
+    questionIncomplete: "请先回答所有问题",
+    questionUnavailable: "暂时无法提交，请稍候",
+    questionSkip: "跳过",
+    questionSkipped: "已跳过",
     phaseReady: "会话就绪",
     phaseRunning: "执行中",
     phaseAwaitingApproval: "等待审批",
@@ -1566,7 +1664,29 @@
   var host2 = {
     nav: "Agent Mesh",
     panel: "Agent 协同",
-    newSession: "新建会话"
+    newSession: "新建会话",
+    standaloneBadge: "本机常驻进程",
+    standaloneLanguage: "English",
+    standaloneLanguageHint: "切换界面语言",
+    standaloneEmpty: "面板尚未就绪，请刷新页面。",
+    standaloneViewWorkbench: "工作台",
+    standaloneViewLaunch: "发起与历史",
+    standaloneViewConversations: "对话",
+    launchStartTitle: "发起协同",
+    convFilterExternal: "外部发起",
+    convFilterAll: "全部",
+    convLive: "进行中",
+    convHistory: "历史",
+    convEmpty: "还没有符合条件的协同。",
+    convPick: "在左侧选择一个协同查看对话。",
+    convBoardTab: "协调对话",
+    convBoardPlaceholder: "发到看板，协调者会收到…",
+    convOlderPosts: "更早消息",
+    convBroadcast: "全体",
+    convLoading: "加载中…",
+    convReadOnly: "这个协同已结束，只能查看。",
+    convSend: "发送",
+    convNoPosts: "看板上还没有消息。"
   };
 
   // packages/dsh-plugin-agent-mesh/ui/src/i18n/zh/quota.ts
@@ -1760,7 +1880,36 @@
     prewarmResponsiveOption: "响应优先 · 最多 4 个",
     defaultWorkDirDesc: "留空则自动跟随当前会话所在项目目录",
     followProjectPlaceholder: "自动跟随当前项目",
-    saveSettings: "保存更改"
+    saveSettings: "保存更改",
+    tabHost: "主机",
+    hostTitle: "运行方式",
+    hostNone: "（无）",
+    hostLoadFailed: "读取主机信息失败",
+    hostEmbedded: "在 DSH 内运行",
+    hostEmbeddedDesc: "Agent Mesh 由 DSH 插件直接承载，随 dsh web 启停。想让外部 CLI 在 DSH 关闭时也能用，请改用独立常驻进程 agent-mesh-host。",
+    hostStandalone: "独立常驻进程",
+    hostStandaloneDesc: "Agent Mesh 由 agent-mesh-host 承载，DSH 打开时以客户端方式连接它。",
+    hostStartedAt: "启动时间",
+    hostPanel: "面板地址",
+    hostPanelDesc: "端口固定，可以加入书签；浏览器登录一次后会保持登录。",
+    hostPortFallback: "默认端口 {requested} 被占用，这次用了临时端口，书签需要等端口空出后重启才可用。",
+    hostExternalEntry: "外部入口",
+    hostExternalEntryDesc: "agent-mesh-mcp 桥通过这个文件找到本机的 Agent Mesh。",
+    hostExternalOff: '已关闭（外部调用权限为"关闭"）',
+    hostRegister: "在 Claude Code 中注册",
+    hostRegisterDesc: "在终端运行一次即可，之后所有项目的新会话都能使用；Codex、Antigravity 等用同样的命令行配置自己的 MCP。",
+    hostStateDir: "状态目录",
+    hostLog: "日志文件",
+    hostToken: "登录凭据文件",
+    hostTokenDesc: "删除这个文件并重启常驻进程即可让所有已登录的浏览器失效。",
+    hostStop: "启动与关闭",
+    hostStopDesc: '用"Agent Mesh 启动 / 关闭"快捷方式，或运行 agent-mesh-host start / stop。关闭会先结束所有子 agent 并释放锁。',
+    externalCallersTitle: "外部调用",
+    externalCallerCeiling: "外部 CLI 的最高权限",
+    externalCallerCeilingDesc: 'Claude Code、Codex 等通过 agent-mesh-mcp 派发的子 agent 最多能拿到的权限。"关闭"会立即撤下外部入口；改动对之后新建的外部协同生效。',
+    ceilingOff: "关闭",
+    ceilingReadOnly: "只读",
+    ceilingWorkspaceFull: "可写工作区"
   };
 
   // packages/dsh-plugin-agent-mesh/ui/src/i18n/zh/skills.ts
@@ -1880,7 +2029,6 @@
     interruptedAt: "中断于 {time} · {id} · {file}",
     restoreTitle: "重新挂载成员名册、留言板与仍存在的 Worktree；不会启动任何 ACP 进程或发送模型请求",
     restoring: "恢复中…",
-    coldResumed: "已冷恢复：{count} 个旧会话归档至 sessionHistory，所有非终止成员停驻为 waiting；点「继续」或发送消息才会拉起新会话。",
     subAgentTag: "子",
     readOnlyVersion: "只读 v{version}",
     versionSwitchTitle: "切换会话版本：历史版本只读回看，不触发任何 ACP 调用",
@@ -2186,6 +2334,7 @@
     stepRejectProposal: "驳回提案",
     stepMergePrecheck: "合并预检",
     noActiveSwarm: "当前没有进行中的 Swarm 协同。在左侧聊天框点击「协同」或输入 /swarm 任务目标 即可一键启动。",
+    noActiveSwarmStandalone: "当前没有进行中的协同。到顶部「发起与历史」发起一个，或在 Claude Code 等外部工具里通过 agent-mesh 派发子 agent。",
     runningSessions: "运行中的 Agent 会话 ({count})",
     backgroundSession: "独立后台会话",
     jumpToLinkedTitle: "点击跳转到关联对话",
@@ -2215,8 +2364,6 @@
     hibernate: "休眠",
     closeSwarmTitle: "结束协同；历史只读，不能继续。若还要继续，请改用休眠。",
     closeSwarm: "关闭协同",
-    restoreDefaultsTitle: "关闭协同后自动恢复原默认模型/推理强度",
-    restoreOnClose: "关闭时将自动恢复 {count} 项 CLI 持久化偏好",
     collapseStartForm: "收起发起表单",
     workbenchHint: "全屏与右侧 Dock 复用同一份可交互工作图：卡片上可直接暂停/继续、+ 子节点、Diff & 合并。",
     topoWorking: "工作中",
@@ -2248,6 +2395,9 @@
     foldedLabel: "待命中 · {count} 名未发帖成员",
     expandCount: "展开 ({count})",
     foldMembers: "折叠 {count} 名未发帖待命成员",
+    killedFoldedTitle: "已折叠 {count} 个已终止任务：{names}",
+    expandKilledMembers: "展开 {count} 个已终止任务",
+    foldKilledMembers: "折叠 {count} 个已终止任务",
     focusModel: "模型 {model}",
     focusEffort: "推理 {effort}",
     focusWsInherit: "工作区 当前目录",
@@ -2324,9 +2474,36 @@
     stillShowingLast: "，仍显示上次结果。",
     workGraph: "工作图",
     boardTab: "看板 ({count})",
+    boardTruncatedNotice: "仅显示最近 {shown} 条，共 {total} 条",
     swarmBarMeta: "{count} 成员{subAgents} · 预算 {used}/{limit}",
     subAgentsSuffix: "（含 {count} 子 Agent）",
-    purposeSwarmLabel: "协同"
+    purposeSwarmLabel: "协同",
+    memberBriefFrom: "来自 @{sender} 的初始指令",
+    expandFullText: "展开全文",
+    collapseText: "收起",
+    wakeByPosts: "{senders} {action} ({range})",
+    wakeSystem: "系统唤醒",
+    wakeKindResult: "交付成果",
+    wakeKindReview: "请求评审",
+    wakeKindQuestion: "提出问题",
+    wakeKindBlocker: "报告阻塞",
+    wakeKindTask: "派发指令",
+    wakeKindNote: "发送消息",
+    wakeKindStatus: "更新状态",
+    wakeKindAck: "确认回复",
+    wakeSenderUser: "用户",
+    wakeSenderSystem: "系统",
+    wakeSenderSep: "、",
+    conversationSleepingTitle: "本对话有已休眠的协同",
+    conversationSleepingHint: "空闲超过 30 分钟或手动休眠的协同保留在此，点一下即可恢复工作图与看板。",
+    bgProcessesTitle: "后台进程 ({count})",
+    bgHibernatePaused: "自动休眠已暂停",
+    bgRefresh: "刷新",
+    bgPidLabel: "PID {pid}",
+    bgRoleCoordinator: "协调者",
+    workbenchSplitter: "调整左右栏宽度",
+    workbenchSplitterTitle: "拖动调整左右栏宽度，双击恢复默认",
+    externalSwarmTag: "外部 · {client}"
   };
 
   // packages/dsh-plugin-agent-mesh/ui/src/i18n/zh/index.ts
@@ -2448,19 +2625,51 @@
     }
   };
   async function apiJson(url, options = {}) {
-    const res = await fetch(url, {
-      ...options,
-      headers: {
-        "content-type": "application/json",
-        ...options.headers || {}
+    const { timeoutMs, headers, signal, ...rest } = options;
+    let effectiveSignal = signal;
+    let timer = null;
+    let timedOut = false;
+    let onOuterAbort = null;
+    if (typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      const controller = new AbortController();
+      timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeoutMs);
+      if (signal) {
+        if (signal.aborted) {
+          controller.abort(signal.reason);
+        } else {
+          onOuterAbort = /* @__PURE__ */ __name(() => controller.abort(signal.reason), "onOuterAbort");
+          signal.addEventListener("abort", onOuterAbort, { once: true });
+        }
       }
-    });
-    if (res.type === "opaqueredirect") throw new ApiError(302, "Redirect");
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new ApiError(res.status, data.error || `HTTP ${res.status}`);
+      effectiveSignal = controller.signal;
     }
-    return data;
+    try {
+      const res = await fetch(url, {
+        ...rest,
+        ...effectiveSignal ? { signal: effectiveSignal } : {},
+        headers: {
+          "content-type": "application/json",
+          ...headers || {}
+        }
+      });
+      if (res.type === "opaqueredirect") throw new ApiError(302, "Redirect");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new ApiError(res.status, data.error || `HTTP ${res.status}`);
+      }
+      return data;
+    } catch (error) {
+      if (timedOut) {
+        throw new ApiError(408, "HTTP 408");
+      }
+      throw error;
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+      if (signal && onOuterAbort) signal.removeEventListener("abort", onOuterAbort);
+    }
   }
   __name(apiJson, "apiJson");
   function serverErrorHints() {
@@ -4183,9 +4392,33 @@ ${data.diffText || tr("common.noCodeChanges")}`;
           }
         } else if (versioned && !target.sessions.some((view) => view.session.id === target.boundSessionByPair.get(pair) && view.session.status === "running")) {
           const local = new Map(live.map((row2) => [row2.id, row2]));
-          target.messagesByPair.set(pair, messages.map((row2) => {
-            const prior = local.get(row2.id);
-            return prior?.role === row2.role ? { ...prior, ...row2, streaming: false } : { ...row2 };
+          const claimed = /* @__PURE__ */ new Set();
+          const contentKey = /* @__PURE__ */ __name((row2) => `${row2.role ?? ""}\0${row2.text ?? ""}`, "contentKey");
+          const unclaimedByContent = /* @__PURE__ */ new Map();
+          for (const row2 of live) {
+            const key = contentKey(row2);
+            const queue = unclaimedByContent.get(key);
+            if (queue) queue.push(row2.id);
+            else unclaimedByContent.set(key, [row2.id]);
+          }
+          const adopt = /* @__PURE__ */ __name((prior, row2) => prior.role === row2.role ? { ...prior, ...row2, id: prior.id, streaming: false } : { ...row2 }, "adopt");
+          target.messagesByPair.set(pair, messages.map((row2, index) => {
+            const direct = local.get(row2.id);
+            if (direct && !claimed.has(direct.id)) {
+              claimed.add(direct.id);
+              return adopt(direct, row2);
+            }
+            const sameContent = (unclaimedByContent.get(contentKey(row2)) ?? []).find((id) => !claimed.has(id));
+            const positional = live[index];
+            const reuse = sameContent ?? (positional && !claimed.has(positional.id) && positional.role === row2.role ? positional.id : void 0);
+            if (reuse !== void 0) {
+              const prior = local.get(reuse);
+              if (prior) {
+                claimed.add(prior.id);
+                return adopt(prior, row2);
+              }
+            }
+            return { ...row2 };
           }));
           restored = true;
         } else if (!live.some((m) => m.role === "user")) {
@@ -4439,13 +4672,9 @@ ${data.diffText || tr("common.noCodeChanges")}`;
       const pushItem = /* @__PURE__ */ __name((item) => {
         const last = list[list.length - 1];
         if (last && (item.role === "assistant" || item.role === "thought") && last.role === item.role && last.streaming) {
-          const grew = { ...last, text: last.text + item.text };
-          const updated = [...list.slice(0, -1), grew];
-          this.sessionFeedBySessionId.set(sessionId, updated);
-          if (item.role === "assistant") {
-            pushStreamText(`feed:${sessionId}\0${grew.id}`, grew.text);
-            return;
-          }
+          last.text += item.text;
+          pushStreamText(`feed:${sessionId}\0${last.id}`, last.text);
+          return;
         } else {
           const created = {
             id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -4462,6 +4691,8 @@ ${data.diffText || tr("common.noCodeChanges")}`;
                 next[index] = { ...record, streaming: false };
               }
             }
+            pushStreamText(`feed:${sessionId}\0${created.id}`, created.text);
+          } else if (created.role === "thought" && created.streaming) {
             pushStreamText(`feed:${sessionId}\0${created.id}`, created.text);
           }
           if (next.length > 120) {
@@ -4567,13 +4798,9 @@ ${data.diffText || tr("common.noCodeChanges")}`;
       const wasEmpty = list.length === 0;
       const last = list[list.length - 1];
       if (last && (item.role === "assistant" || item.role === "thought") && last.role === item.role && last.streaming) {
-        const grew = { ...last, text: last.text + item.text };
-        const updated = [...list.slice(0, -1), grew];
-        this.messagesByPair.set(pair, updated);
-        if (item.role === "assistant") {
-          pushStreamText(`chat:${pair}\0${grew.id}`, grew.text);
-          return;
-        }
+        last.text += item.text;
+        pushStreamText(`chat:${pair}\0${last.id}`, last.text);
+        return;
       } else {
         const created = {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -4591,6 +4818,8 @@ ${data.diffText || tr("common.noCodeChanges")}`;
             }
           }
           pushStreamText(`chat:${pair}\0${created.id}`, created.text);
+        } else if (created.role === "thought" && created.streaming) {
+          pushStreamText(`chat:${pair}\0${created.id}`, created.text);
         }
         const capped = next.length > 150 ? trimTranscriptMessages(next, 150) : next;
         this.messagesByPair.set(pair, capped);
@@ -4606,12 +4835,18 @@ ${data.diffText || tr("common.noCodeChanges")}`;
       const prev = this.activityBySession.get(sessionId) || {};
       let next = null;
       if (te.type === "tool_call" || te.type === "tool_update") {
+        const nextId = te.toolCallId;
+        const nextTitle = te.title || prev.lastTool?.title || "";
+        const nextStatus = te.status || prev.lastTool?.status || "";
+        if (prev.lastTool && prev.lastTool.id === nextId && prev.lastTool.title === nextTitle && prev.lastTool.status === nextStatus) {
+          return;
+        }
         next = {
           ...prev,
           lastTool: {
-            id: te.toolCallId,
-            title: te.title || prev.lastTool?.title || "",
-            status: te.status || prev.lastTool?.status || ""
+            id: nextId,
+            title: nextTitle,
+            status: nextStatus
           }
         };
       } else if (te.type === "plan") {
@@ -5217,6 +5452,89 @@ ${data.diffText || tr("common.noCodeChanges")}`;
     return rows.map((row2) => row2.streaming ? { ...row2, streaming: false } : row2);
   }
   __name(finishStream, "finishStream");
+  function wakeActionLabel(kind) {
+    switch (kind) {
+      case "result":
+        return tr("swarm.wakeKindResult");
+      case "review_request":
+        return tr("swarm.wakeKindReview");
+      case "question":
+        return tr("swarm.wakeKindQuestion");
+      case "blocker":
+        return tr("swarm.wakeKindBlocker");
+      case "brief":
+      case "directive":
+      case "handoff":
+      case "task":
+        return tr("swarm.wakeKindTask");
+      case "status_update":
+      case "status":
+        return tr("swarm.wakeKindStatus");
+      case "ack":
+        return tr("swarm.wakeKindAck");
+      default:
+        return tr("swarm.wakeKindNote");
+    }
+  }
+  __name(wakeActionLabel, "wakeActionLabel");
+  function wakeSenderLabel(sender) {
+    if (sender === "user") return tr("swarm.wakeSenderUser");
+    if (sender === "system") return tr("swarm.wakeSenderSystem");
+    return `@${sender}`;
+  }
+  __name(wakeSenderLabel, "wakeSenderLabel");
+  function formatWakeLabel(posts) {
+    if (posts.length === 0) return tr("swarm.wakeSystem");
+    const senders = [];
+    for (const post of posts) {
+      const label = wakeSenderLabel(post.sender);
+      if (!senders.includes(label)) senders.push(label);
+    }
+    const priorityOrder = ["blocker", "question", "review_request", "result", "task", "note", "status", "ack"];
+    const primary = posts.reduce((best, post) => {
+      const bi = priorityOrder.indexOf(best.kind);
+      const pi = priorityOrder.indexOf(post.kind);
+      return pi >= 0 && (bi < 0 || pi < bi) ? post : best;
+    }, posts[0]);
+    const firstSeq = posts[0].seq;
+    const lastSeq = posts[posts.length - 1].seq;
+    const range = firstSeq === lastSeq ? `#${firstSeq}` : `#${firstSeq}–#${lastSeq}`;
+    return tr("swarm.wakeByPosts", {
+      senders: senders.slice(0, 3).join(tr("swarm.wakeSenderSep")) + (senders.length > 3 ? ` +${senders.length - 3}` : ""),
+      action: wakeActionLabel(primary.kind),
+      range
+    });
+  }
+  __name(formatWakeLabel, "formatWakeLabel");
+  function buildWakePosts(entry, ev) {
+    const adapterByMember = /* @__PURE__ */ new Map();
+    for (const m of entry.members) {
+      if (m.name && m.adapterId) adapterByMember.set(m.name, m.adapterId);
+    }
+    const raw = Array.isArray(ev.triggerPosts) && ev.triggerPosts.length > 0 ? ev.triggerPosts : ev.fromSeq !== void 0 && ev.toSeq !== void 0 ? entry.board.filter(
+      (p) => p.seq >= ev.fromSeq && p.seq <= ev.toSeq && p.sender !== ev.memberName && p.body.trim().length > 0
+    ) : [];
+    return raw.map((p) => {
+      const sender = p.sender ?? "system";
+      return {
+        seq: p.seq,
+        sender,
+        kind: p.kind,
+        body: p.body,
+        adapterId: adapterByMember.get(sender)
+      };
+    });
+  }
+  __name(buildWakePosts, "buildWakePosts");
+  function appendWakeDivider(list, wakeMsg) {
+    const settled = finishStream(list);
+    const last = settled[settled.length - 1];
+    if (last && last.kind === "swarm_wake" && last.id === wakeMsg.id) return settled;
+    const next = [...settled, wakeMsg];
+    return next.length > 150 ? next.slice(next.length - 150) : next;
+  }
+  __name(appendWakeDivider, "appendWakeDivider");
+  var SWARM_SEND_TIMEOUT_MS = 2e4;
   var swarmSlice = {
     /** One request for every swarm; the detail is inlined, so there is no per-swarm follow-up. */
     async refreshSwarms() {
@@ -5277,7 +5595,8 @@ ${data.diffText || tr("common.noCodeChanges")}`;
     async swarmAction(swarmId, suffix, payload) {
       return apiJson(`/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}${suffix}`, {
         method: "POST",
-        body: JSON.stringify(payload ?? {})
+        body: JSON.stringify(payload ?? {}),
+        ...suffix === "/send" ? { timeoutMs: SWARM_SEND_TIMEOUT_MS } : {}
       });
     },
     async spawnSwarmMember(swarmId, payload) {
@@ -5401,7 +5720,44 @@ ${data.diffText || tr("common.noCodeChanges")}`;
         return true;
       }
       if (!entry) return false;
-      if (ev.type === "swarm_turn" && ev.phase !== "started") {
+      if (ev.type === "swarm_turn" && ev.phase === "started") {
+        const member = entry.members.find((m) => m.name === ev.memberName);
+        const sessionId = ev.sessionId ?? member?.sessionId;
+        if (sessionId) {
+          const posts = buildWakePosts(entry, ev);
+          const wakeId = `wake-${swarmId}-${ev.memberName}-${ev.fromSeq ?? 0}-${ev.toSeq ?? 0}`;
+          const wakeMsg = {
+            id: wakeId,
+            role: "tool",
+            kind: "swarm_wake",
+            text: formatWakeLabel(posts),
+            wake: {
+              posts,
+              memberName: ev.memberName,
+              memberRole: member?.role === "coordinator" ? "coordinator" : "worker"
+            }
+          };
+          const existingFeed = this.sessionFeedBySessionId.get(sessionId) || [];
+          const isDuplicateInitialBrief = existingFeed.length === 0 && member?.role !== "coordinator" && Boolean(member?.brief?.trim()) && posts.length === 1 && posts[0].body.trim() === member.brief.trim();
+          if (posts.length > 0 && !isDuplicateInitialBrief) {
+            this.sessionFeedBySessionId.set(sessionId, appendWakeDivider(existingFeed, wakeMsg));
+          } else if (existingFeed.length > 0) {
+            this.sessionFeedBySessionId.set(sessionId, finishStream(existingFeed));
+          }
+          const pair = this.findPairByBoundSession(sessionId);
+          if (pair) {
+            const messages = this.messagesByPair.get(pair) || [];
+            const settled = finishStream(messages);
+            const lastNonNotice = [...settled].reverse().find((m) => m.role !== "tool" || m.kind === "swarm_wake");
+            const userJustPrompted = lastNonNotice?.role === "user" && posts.length > 0 && posts.every((p) => p.sender === "user");
+            if (!userJustPrompted && (settled.length > 0 || posts.some((p) => p.sender !== "user"))) {
+              this.messagesByPair.set(pair, appendWakeDivider(settled, wakeMsg));
+            } else if (settled !== messages) {
+              this.messagesByPair.set(pair, settled);
+            }
+          }
+        }
+      } else if (ev.type === "swarm_turn" && ev.phase !== "started") {
         const sessionId = ev.sessionId ?? entry.members.find((m) => m.name === ev.memberName)?.sessionId;
         if (sessionId) {
           const feed = this.sessionFeedBySessionId.get(sessionId);
@@ -5475,6 +5831,33 @@ ${data.diffText || tr("common.noCodeChanges")}`;
     }
   }
   __name(diagnoseLink, "diagnoseLink");
+  var lifecycleBound = /* @__PURE__ */ new WeakSet();
+  function bindSseLifecycle(store2) {
+    if (lifecycleBound.has(store2)) return;
+    lifecycleBound.add(store2);
+    const closeCurrent = /* @__PURE__ */ __name(() => {
+      if (!store2.es) return;
+      store2.es.close();
+      store2.es = null;
+    }, "closeCurrent");
+    const reconnectIfActive = /* @__PURE__ */ __name(() => {
+      if (store2.refCount > 0 && !store2.es) store2.connectSse();
+    }, "reconnectIfActive");
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("pagehide", closeCurrent);
+      window.addEventListener("pageshow", reconnectIfActive);
+    }
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") {
+          closeCurrent();
+        } else if (document.visibilityState === "visible") {
+          reconnectIfActive();
+        }
+      });
+    }
+  }
+  __name(bindSseLifecycle, "bindSseLifecycle");
   var sseSlice = {
     /** Drop the current link (live, retrying or closed) and open a fresh one now. */
     reconnectSse() {
@@ -5485,6 +5868,7 @@ ${data.diffText || tr("common.noCodeChanges")}`;
     },
     connectSse() {
       if (typeof EventSource === "undefined" || this.es) return;
+      bindSseLifecycle(this);
       const es = new EventSource("/agent-mesh/api/events?lite=1");
       this.es = es;
       this.sseState = "connecting";
@@ -6162,6 +6546,12 @@ ${data.diffText || tr("common.noCodeChanges")}`;
   };
   bindSkillCatalogNotifier(() => store.notify());
   bindQuotaStore(store);
+  function isPlainObject(value) {
+    if (!value || typeof value !== "object") return false;
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+  }
+  __name(isPlainObject, "isPlainObject");
   function shallowEqual(a, b) {
     if (Object.is(a, b)) return true;
     if (Array.isArray(a) && Array.isArray(b)) {
@@ -6171,9 +6561,26 @@ ${data.diffText || tr("common.noCodeChanges")}`;
       }
       return true;
     }
+    if (isPlainObject(a) && isPlainObject(b)) {
+      const keysA = Object.keys(a);
+      const keysB = Object.keys(b);
+      if (keysA.length !== keysB.length) return false;
+      for (let i = 0; i < keysA.length; i += 1) {
+        const key = keysA[i];
+        if (!Object.prototype.hasOwnProperty.call(b, key) || !Object.is(a[key], b[key])) return false;
+      }
+      return true;
+    }
     return false;
   }
   __name(shallowEqual, "shallowEqual");
+  function useStoreRetention() {
+    React.useEffect(() => {
+      store.retain();
+      return () => store.release();
+    }, []);
+  }
+  __name(useStoreRetention, "useStoreRetention");
   function useMeshStore(selector) {
     const [, setTick] = React.useState(0);
     const selRef = React.useRef(null);
@@ -6675,6 +7082,30 @@ body[data-ds-dark-theme]{
 .am-approval-toggle:hover{text-decoration:underline}
 .am-approval-detail{margin:0;padding:8px 10px;border-radius:var(--am-radius-sm);border:0.5px solid color-mix(in srgb,var(--am-warn) 35%,transparent);background:var(--dsw-alias-bg-base,#fff);font-family:var(--am-font-code);font-size:var(--am-text-code-block);line-height:1.45;max-height:160px;overflow:auto;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-primary,#111827)}
 .am-approval-actions{justify-content:flex-end}
+.am-question-card{border:0.5px solid color-mix(in srgb,var(--am-accent) 45%,transparent);border-radius:var(--am-radius-md);padding:var(--am-space-3) var(--am-space-4);background:var(--am-accent-tint);display:flex;flex-direction:column;gap:var(--am-space-3);font-size:var(--am-text-sm);min-width:0}
+.am-question-item{display:flex;flex-direction:column;gap:6px;min-width:0}
+.am-question-head{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
+.am-question-eyebrow{font-size:var(--am-text-xs);font-weight:600;color:var(--am-accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.am-question-skip{border:0;background:transparent;padding:0 2px;color:var(--dsw-alias-label-tertiary,#6b7280);font-family:inherit;font-size:var(--am-text-xs);font-weight:600;cursor:pointer;white-space:nowrap;flex:none}
+.am-question-skip:hover:not(:disabled){text-decoration:underline}
+.am-question-skip:disabled{opacity:.45;cursor:not-allowed}
+.am-question-skipped{font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280);white-space:nowrap;flex:none}
+.am-question-title{font-weight:600;line-height:1.45;color:var(--dsw-alias-label-primary,#111827);white-space:pre-wrap;word-break:break-word}
+.am-question-detail{padding:8px 10px;border-radius:var(--am-radius-sm);border:0.5px solid color-mix(in srgb,var(--am-accent) 30%,transparent);background:var(--dsw-alias-bg-base,#fff);font-size:var(--am-text-sm);line-height:1.45;max-height:160px;overflow:auto;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-primary,#111827)}
+.am-question-options{display:flex;flex-direction:column;gap:6px;min-width:0}
+.am-question-option{display:flex;align-items:flex-start;gap:8px;width:100%;min-width:0;padding:6px 10px;border-radius:var(--am-radius-sm);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#111827);font-family:inherit;font-size:var(--am-text-sm);line-height:1.45;text-align:left;cursor:pointer;transition:border-color .12s,background .12s}
+.am-question-option:hover:not(:disabled){border-color:var(--am-accent)}
+.am-question-option:disabled{opacity:.55;cursor:not-allowed}
+.am-question-option[data-selected="true"]{border-color:var(--am-accent);background:var(--am-accent-tint)}
+.am-question-mark{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex:none;margin-top:2px;border-radius:50%;border:0.5px solid color-mix(in srgb,var(--am-accent) 55%,transparent);font-size:10px;font-weight:700;color:var(--am-accent)}
+.am-question-option[role="checkbox"] .am-question-mark{border-radius:var(--am-radius-xs)}
+.am-question-option-copy{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 auto}
+.am-question-option-label{font-weight:500;word-break:break-word}
+.am-question-option-desc{font-size:var(--am-text-xs);color:var(--dsw-alias-label-tertiary,#6b7280);word-break:break-word}
+.am-question-custom{width:100%;min-width:0;box-sizing:border-box;padding:6px 10px;border-radius:var(--am-radius-sm);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#111827);font-family:inherit;font-size:var(--am-text-sm);line-height:1.45}
+.am-question-custom:focus{outline:none;border-color:var(--am-accent)}
+.am-question-actions{justify-content:flex-end;align-items:center}
+.am-question-error{flex:1 1 auto;min-width:0;font-size:var(--am-text-xs);color:var(--am-danger)}
 .am-diff-box{margin:0;padding:var(--am-space-4) var(--am-space-5);border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));background:var(--am-fill-subtle);font-family:var(--am-font-code);font-size:var(--am-text-code-block);line-height:1.45;max-height:220px;overflow:auto;white-space:pre-wrap}
 
 /* board / settings */
@@ -6865,6 +7296,41 @@ body[data-ds-dark-theme]{
 .am-exec-log-body .am-tool{padding:1px 0}
 /* transcript turns: spacing carries the hierarchy, one prompt plus its records is one turn */
 .am-turn{display:flex;flex-direction:column;gap:var(--am-space-3);min-width:0;animation:am-rise .22s ease-out both}
+.am-turn[data-state="done"]{content-visibility:auto;contain-intrinsic-size:auto 120px}
+.am-brief-card{flex:none;display:flex;flex-direction:column;gap:6px;padding:9px 12px;border-radius:var(--am-radius-md);border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.2));background:var(--dsw-alias-bg-layer,rgba(128,128,128,.05));font-size:12.5px;line-height:1.5;min-width:0}
+.am-brief-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.am-brief-sender{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;color:var(--dsw-alias-label-secondary,rgba(128,128,128,.85));min-width:0}
+.am-brief-toggle{border:none;background:transparent;padding:1px 6px;border-radius:6px;font-size:11.5px;color:var(--dsw-alias-accent-primary,#3b82f6);cursor:pointer;flex:none}
+.am-brief-toggle:hover{background:rgba(128,128,128,.12)}
+.am-brief-body{color:var(--dsw-alias-label-primary,inherit);white-space:pre-wrap;word-break:break-word;min-width:0}
+.am-brief-body[data-clamped="true"]{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+.am-wake-divider{display:flex;flex-direction:column;gap:6px;margin:2px 0;min-width:0}
+.am-wake-line{display:flex;align-items:center;gap:10px;min-width:0}
+.am-wake-line::before,.am-wake-line::after{content:"";flex:1;height:1px;background:var(--dsw-alias-border-l1,rgba(128,128,128,.22))}
+.am-wake-pill{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:2px 10px;border-radius:999px;border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.22));background:var(--dsw-alias-bg-layer,rgba(128,128,128,.06));color:var(--dsw-alias-label-secondary,rgba(128,128,128,.88));font-size:11.5px;line-height:1.4;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.am-wake-pill:hover{border-color:var(--dsw-alias-border-l2,rgba(128,128,128,.38));color:var(--dsw-alias-label-primary,inherit)}
+.am-wake-pill.static{cursor:default}
+.am-wake-bolt{font-size:11px;opacity:.85;flex:none}
+.am-wake-label{overflow:hidden;text-overflow:ellipsis}
+.am-wake-caret{font-size:10px;opacity:.7;flex:none}
+.am-wake-body{display:flex;flex-direction:column;gap:8px;padding:8px 12px;border-radius:var(--am-radius-md);border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.2));background:var(--dsw-alias-bg-layer,rgba(128,128,128,.04));font-size:12.5px;line-height:1.5;min-width:0}
+.am-wake-post{display:flex;flex-direction:column;gap:3px;min-width:0}
+.am-wake-post+.am-wake-post{padding-top:8px;border-top:1px dashed var(--dsw-alias-border-l1,rgba(128,128,128,.2))}
+.am-wake-post-head{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--dsw-alias-label-secondary,rgba(128,128,128,.85))}
+.am-wake-post-sender{font-weight:600}
+.am-wake-post-seq{opacity:.7;font-variant-numeric:tabular-nums}
+.am-wake-post-text{color:var(--dsw-alias-label-primary,inherit);white-space:pre-wrap;word-break:break-word}
+.am-bg-procs{flex:none;display:flex;flex-direction:column;gap:6px;padding:7px 10px;border-radius:var(--am-radius-md);border:1px solid rgba(245,158,11,.35);background:rgba(245,158,11,.07);font-size:12px;min-width:0}
+.am-bg-procs-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.am-bg-procs-toggle{display:inline-flex;align-items:center;gap:6px;border:none;background:transparent;padding:0;color:var(--dsw-alias-label-primary,inherit);font-size:12px;font-weight:600;cursor:pointer;min-width:0}
+.am-bg-procs-dot{width:7px;height:7px;border-radius:999px;background:#f59e0b;flex:none}
+.am-bg-procs-badge{padding:1px 6px;border-radius:999px;font-size:10.5px;font-weight:500;background:rgba(245,158,11,.16);color:#b45309}
+.am-bg-procs-list{display:flex;flex-direction:column;gap:4px;max-height:140px;overflow-y:auto;min-width:0}
+.am-bg-proc-row{display:flex;align-items:center;gap:6px;font-size:11.5px;line-height:1.4;min-width:0}
+.am-bg-proc-owner{display:inline-flex;align-items:center;gap:4px;font-weight:600;flex:none}
+.am-bg-proc-name{font-family:var(--dsw-font-family-mono,monospace);font-weight:600;flex:none}
+.am-bg-proc-pid,.am-bg-proc-age{color:var(--dsw-alias-label-secondary,rgba(128,128,128,.85));font-variant-numeric:tabular-nums;flex:none}
+.am-bg-proc-cmd{color:var(--dsw-alias-label-secondary,rgba(128,128,128,.85));font-family:var(--dsw-font-family-mono,monospace);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
 .am-msg-face{flex:none;display:inline-flex}
 .am-typing-label{color:var(--dsw-alias-label-secondary,#4b5563);font-weight:500}
 .am-typing-dots{display:inline-flex;align-items:center;gap:3px}
@@ -6972,7 +7438,7 @@ body[data-ds-dark-theme]{
 .am-topo-edge.paused{stroke:var(--am-danger-dot);stroke-dasharray:4 3}
 .am-topo-edge.latest{stroke:var(--am-accent,#2563eb);stroke-dasharray:none;opacity:1}
 .am-topo-node.am-topo-fold{border:1px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.48));background:var(--am-fill-subtle)}
-.am-topo-fold-bar{display:flex;justify-content:center;padding:6px 0 2px}
+.am-topo-fold-bar{display:flex;justify-content:center;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 0 2px}
 .am-replay-banner{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border-radius:var(--am-radius-sm);border:0.5px solid color-mix(in srgb,var(--am-accent) 45%,transparent);background:var(--am-accent-tint);color:var(--am-accent);font-size:var(--am-text-xs);font-weight:500}
 .am-topo-spawn{fill:none;stroke:rgba(128,128,128,.36);stroke-width:1.5;stroke-linecap:round;stroke-dasharray:4 3}
 .am-topo-spawn.proposed{stroke:rgba(156,163,175,.65);stroke-dasharray:5 4}
@@ -7081,7 +7547,6 @@ button.am-board-pill:hover{filter:brightness(.96)}
 .am-post-time{font-size:var(--am-text-2xs);color:var(--dsw-alias-label-tertiary,#9ca3af);font-variant-numeric:tabular-nums;white-space:nowrap}
 .am-post-hit{outline:2px solid var(--am-accent);outline-offset:1px}
 .am-toolbar-count{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:var(--am-radius-pill);background:var(--am-fill-subtle);color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-2xs);font-weight:500;font-variant-numeric:tabular-nums;line-height:1}
-.am-restores{padding:8px 10px;border-radius:var(--am-radius-md);border:0.5px solid color-mix(in srgb,var(--am-warn) 50%,transparent);background:var(--am-warn-tint);font-size:var(--am-text-sm);color:var(--am-warn);display:flex;flex-direction:column;gap:2px}
 
 /* swarm composer bar, @Agent slot capsules & popover */
 .am-swarm-strip{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--am-space-3);padding:7px 11px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.05));font-size:var(--am-text-sm);flex:none}
@@ -7196,9 +7661,16 @@ button.am-board-pill:hover{filter:brightness(.96)}
 .am-workbench-full{height:auto;min-height:560px;max-height:calc(100vh - 180px)}
 .am-workbench-full .am-dock-body{max-height:calc(100vh - 280px)}
 .am-workbench-full-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(320px,1fr);gap:14px;flex:1;min-height:0;align-items:stretch}
-.am-workbench-graph-col{display:flex;flex-direction:column;min-width:0;min-height:0}
+.am-workbench-graph-col{display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0}
+.am-workbench-split{grid-template-columns:minmax(0,var(--am-split,57%)) 12px minmax(320px,1fr);column-gap:0}
+.am-workbench-split .am-workbench-side-col{border-left:0;padding-left:2px}
+.am-workbench-split .am-workbench-side-col>.am-dock-body>:last-child{margin-top:auto;position:sticky;bottom:0;z-index:1;padding-top:6px;background:var(--dsw-alias-bg-base,#fff)}
+.am-workbench-splitter{position:relative;cursor:col-resize;touch-action:none;outline:none}
+.am-workbench-splitter::after{content:'';position:absolute;top:0;bottom:0;left:50%;width:1px;transform:translateX(-50%);background:var(--dsw-alias-border-l2,rgba(128,128,128,.24));transition:background .12s,width .12s}
+.am-workbench-splitter:hover::after,.am-workbench-splitter:focus-visible::after,.am-workbench-split[data-dragging="true"] .am-workbench-splitter::after{width:3px;background:var(--am-accent)}
+.am-workbench-split[data-dragging="true"]{user-select:none;cursor:col-resize}
 .am-workbench-side-col{display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0;padding-left:14px;border-left:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24))}
-@media (max-width:920px){.am-workbench-full-grid{grid-template-columns:minmax(0,1fr)}.am-workbench-side-col{padding-left:0;padding-top:10px;border-left:0;border-top:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24))}}
+@media (max-width:920px){.am-workbench-full-grid,.am-workbench-split{grid-template-columns:minmax(0,1fr)}.am-workbench-splitter{display:none}.am-workbench-side-col{padding-left:0;padding-top:10px;border-left:0;border-top:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24))}}
 .am-scroll-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
 .am-scroll-bottom{position:absolute;left:50%;bottom:10px;z-index:10;transform:translateX(-50%);display:inline-flex;align-items:center;height:28px;padding:0 12px;border-radius:var(--am-radius-pill);border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-xs);font-weight:500;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.08);transition:transform .15s ease,background .15s ease}
 .am-scroll-bottom:hover{transform:translateX(-50%) translateY(-1px);background:var(--am-fill-subtle)}
@@ -8127,10 +8599,16 @@ button.am-board-pill:hover{filter:brightness(.96)}
   }
   __name(BoardAgentCapsule, "BoardAgentCapsule");
   function SwarmStartForm() {
-    const s = useMeshStore();
-    const sessions = s.sessions.filter((view) => view.session?.status !== "closed");
+    const s = store;
     const current = appCtx?.get?.("sessions")?.list?.getSnapshot?.()?.current;
-    const preferred = s.coordinatorDefault(current);
+    const snap = useMeshStore((st) => ({
+      sessions: st.sessions,
+      adapters: st.adapters,
+      preferred: st.coordinatorDefault(current),
+      lastPrompt: st.lastUserPrompt(current)
+    }));
+    const sessions = snap.sessions.filter((view) => view.session?.status !== "closed");
+    const preferred = snap.preferred;
     const [picked, setPicked] = React.useState("");
     const [excluded, setExcluded] = React.useState([]);
     const [draftGoal, setDraftGoal] = React.useState(null);
@@ -8144,11 +8622,11 @@ button.am-board-pill:hover{filter:brightness(.96)}
       }
     }, "pickAutonomy");
     const [pending, setPending] = React.useState(false);
-    const adapters = s.adapters.filter((adapter) => adapter.found && adapter.enabled);
+    const adapters = snap.adapters.filter((adapter) => adapter.found && adapter.enabled);
     const defaultAdapterOption = adapters[0] ? `adapter:${adapters[0].id}` : "";
     const coordinatorChoice = picked || preferred || sessions[0]?.session?.id || defaultAdapterOption;
     const allowed = adapters.map((adapter) => adapter.id).filter((id) => !excluded.includes(id));
-    const goal = draftGoal ?? s.lastUserPrompt(current);
+    const goal = draftGoal ?? snap.lastPrompt;
     const submit = /* @__PURE__ */ __name(async () => {
       if (!coordinatorChoice || !goal.trim() || allowed.length === 0 || pending) return;
       setPending(true);
@@ -9110,6 +9588,233 @@ button.am-board-pill:hover{filter:brightness(.96)}
   }
   __name(ApprovalQueueRows, "ApprovalQueueRows");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/components/question-card.ts
+  function isRecord(value) {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+  __name(isRecord, "isRecord");
+  function isQuestionItem(value) {
+    if (!isRecord(value)) return false;
+    if (typeof value.id !== "string" || !value.id || typeof value.question !== "string") return false;
+    if (value.intent !== void 0) return false;
+    if (value.options === void 0) return true;
+    if (!Array.isArray(value.options)) return false;
+    return value.options.every((option) => isRecord(option) && typeof option.label === "string" && option.label.length > 0);
+  }
+  __name(isQuestionItem, "isQuestionItem");
+  function pendingQuestionOf(value) {
+    if (!isRecord(value)) return null;
+    if (value.kind !== void 0 && value.kind !== "question") return null;
+    if (value.review !== void 0) return null;
+    if (typeof value.answer !== "function" || typeof value.dismiss !== "function") return null;
+    const questions = value.questions;
+    if (!Array.isArray(questions) || questions.length === 0 || !questions.every(isQuestionItem)) return null;
+    const answer = value.answer;
+    const dismiss = value.dismiss;
+    const snapshot2 = typeof value.snapshot === "function" ? value.snapshot : void 0;
+    const subscribe = typeof value.subscribe === "function" ? value.subscribe : void 0;
+    return {
+      ...typeof value.key === "string" ? { key: value.key } : {},
+      questions,
+      answer: /* @__PURE__ */ __name((payload) => answer.call(value, payload), "answer"),
+      dismiss: /* @__PURE__ */ __name(() => dismiss.call(value), "dismiss"),
+      ...snapshot2 ? { snapshot: /* @__PURE__ */ __name(() => snapshot2.call(value), "snapshot") } : {},
+      ...subscribe ? { subscribe: /* @__PURE__ */ __name((listener) => subscribe.call(value, listener), "subscribe") } : {}
+    };
+  }
+  __name(pendingQuestionOf, "pendingQuestionOf");
+  function emptyDrafts(questions) {
+    return questions.map(() => ({ selected: [], custom: "", skipped: false }));
+  }
+  __name(emptyDrafts, "emptyDrafts");
+  function PendingQuestionCard(props) {
+    const question = props.question;
+    const items = question.questions;
+    const [drafts, setDrafts] = React.useState(() => emptyDrafts(items));
+    const [busy, setBusy] = React.useState("");
+    const [error, setError] = React.useState("");
+    const [, setRevision] = React.useState(0);
+    React.useEffect(() => {
+      setDrafts(emptyDrafts(question.questions));
+      setBusy("");
+      setError("");
+    }, [question]);
+    React.useEffect(() => {
+      if (typeof question.subscribe !== "function") return void 0;
+      return question.subscribe(() => setRevision((value) => value + 1));
+    }, [question]);
+    const snapshot2 = typeof question.snapshot === "function" ? question.snapshot() : void 0;
+    const closed = snapshot2?.closed === true;
+    const canSubmit = snapshot2?.channel !== "none";
+    const locked = busy !== "" || closed;
+    const currentDrafts = items.map((_, index) => drafts[index] || { selected: [], custom: "", skipped: false });
+    const choose = /* @__PURE__ */ __name((questionIndex, item, label) => {
+      setDrafts((prev) => {
+        const base = emptyDrafts(items);
+        const next = items.map((_, index) => prev[index] || base[index]);
+        const draft = next[questionIndex];
+        if (item.multiSelect === true) {
+          const selected = draft.selected.includes(label) ? draft.selected.filter((value) => value !== label) : [...draft.selected, label];
+          next[questionIndex] = { ...draft, selected, skipped: false };
+        } else {
+          next[questionIndex] = { ...draft, selected: [label], custom: "", skipped: false };
+        }
+        return next;
+      });
+      setError("");
+    }, "choose");
+    const setCustom = /* @__PURE__ */ __name((questionIndex, item, custom) => {
+      setDrafts((prev) => {
+        const base = emptyDrafts(items);
+        const next = items.map((_, index) => prev[index] || base[index]);
+        const draft = next[questionIndex];
+        next[questionIndex] = {
+          ...draft,
+          custom,
+          skipped: false,
+          selected: item.multiSelect === true || custom.trim() === "" ? draft.selected : []
+        };
+        return next;
+      });
+      setError("");
+    }, "setCustom");
+    const skipQuestion = /* @__PURE__ */ __name((questionIndex) => {
+      setDrafts((prev) => {
+        const base = emptyDrafts(items);
+        const next = items.map((_, index) => prev[index] || base[index]);
+        next[questionIndex] = { selected: [], custom: "", skipped: true };
+        return next;
+      });
+      setError("");
+    }, "skipQuestion");
+    const submit = /* @__PURE__ */ __name(() => {
+      if (currentDrafts.some((draft) => !draft.skipped && draft.selected.length === 0 && draft.custom.trim() === "")) {
+        setError(tr("chat.questionIncomplete"));
+        return;
+      }
+      const answers = items.map((item, index) => {
+        const draft = currentDrafts[index];
+        if (draft.skipped) return { id: item.id, selected: [] };
+        const custom = draft.custom.trim();
+        return {
+          id: item.id,
+          selected: custom === "" || item.multiSelect === true ? draft.selected : [],
+          ...custom === "" ? {} : { custom }
+        };
+      });
+      if (!canSubmit) {
+        setError(tr("chat.questionUnavailable"));
+        return;
+      }
+      setBusy("answer");
+      setError("");
+      void Promise.resolve(question.answer({ answers })).catch((cause) => {
+        setBusy("");
+        setError(cause instanceof Error ? cause.message : String(cause));
+      });
+    }, "submit");
+    const cancel = /* @__PURE__ */ __name(() => {
+      setBusy("cancel");
+      setError("");
+      void Promise.resolve(question.dismiss()).catch((cause) => {
+        setBusy("");
+        setError(cause instanceof Error ? cause.message : String(cause));
+      });
+    }, "cancel");
+    return h(
+      "div",
+      { className: "am-question-card", role: "group", "aria-label": tr("chat.questionAwaiting"), "data-question-key": question.key || "" },
+      ...items.map((item, questionIndex) => {
+        const draft = currentDrafts[questionIndex];
+        const options = item.options || [];
+        return h(
+          "div",
+          { key: item.id || String(questionIndex), className: "am-question-item" },
+          h(
+            "div",
+            { className: "am-question-head" },
+            h("span", { className: "am-question-eyebrow" }, item.header || tr("chat.questionAwaiting")),
+            draft.skipped ? h("span", { className: "am-question-skipped" }, tr("chat.questionSkipped")) : h(
+              "button",
+              {
+                type: "button",
+                className: "am-question-skip",
+                disabled: locked,
+                onClick: /* @__PURE__ */ __name(() => skipQuestion(questionIndex), "onClick")
+              },
+              tr("chat.questionSkip")
+            )
+          ),
+          h("div", { className: "am-question-title" }, item.question),
+          item.detail ? h("div", { className: "am-question-detail" }, item.detail) : null,
+          options.length > 0 ? h(
+            "div",
+            { className: "am-question-options", role: item.multiSelect === true ? "group" : "radiogroup" },
+            ...options.map((option, optionIndex) => {
+              const selected = draft.selected.includes(option.label);
+              return h(
+                "button",
+                {
+                  key: `${option.label}-${String(optionIndex)}`,
+                  type: "button",
+                  className: "am-question-option",
+                  "data-selected": String(selected),
+                  role: item.multiSelect === true ? "checkbox" : "radio",
+                  "aria-checked": selected,
+                  "aria-label": option.label,
+                  disabled: locked,
+                  onClick: /* @__PURE__ */ __name(() => choose(questionIndex, item, option.label), "onClick")
+                },
+                h("span", { className: "am-question-mark", "aria-hidden": true }, selected ? "✓" : ""),
+                h(
+                  "span",
+                  { className: "am-question-option-copy" },
+                  h("span", { className: "am-question-option-label" }, option.label),
+                  option.description ? h("span", { className: "am-question-option-desc" }, option.description) : null
+                )
+              );
+            })
+          ) : null,
+          h("input", {
+            type: "text",
+            className: "am-question-custom",
+            value: draft.custom,
+            disabled: locked,
+            placeholder: options.length > 0 ? tr("chat.questionOther") : tr("chat.questionPlaceholder"),
+            "aria-label": item.question,
+            onChange: /* @__PURE__ */ __name((event) => setCustom(questionIndex, item, event.target.value), "onChange")
+          })
+        );
+      }),
+      h(
+        "div",
+        { className: "am-question-actions am-ctrl-group" },
+        error ? h("span", { className: "am-question-error", role: "alert" }, error) : null,
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            disabled: locked,
+            onClick: cancel
+          },
+          tr("common.cancel")
+        ),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny primary",
+            disabled: locked || !canSubmit,
+            onClick: submit
+          },
+          busy === "answer" ? tr("chat.questionSubmitting") : tr("chat.questionSubmit")
+        )
+      )
+    );
+  }
+  __name(PendingQuestionCard, "PendingQuestionCard");
+
   // packages/dsh-plugin-agent-mesh/ui/src/components/tool-result.ts
   var TOOL_TEXT_PREVIEW_MAX = 2e4;
   function asDiff(item) {
@@ -9583,6 +10288,19 @@ button.am-board-pill:hover{filter:brightness(.96)}
   __name(getMarkdown, "getMarkdown");
   var ThoughtBlockInner = /* @__PURE__ */ __name(function ThoughtBlock(props) {
     const [open, setOpen] = React.useState(Boolean(props.defaultOpen));
+    const [, setTick] = React.useState(0);
+    const liveKey = open && props.streaming && props.streamKey ? props.streamKey : "";
+    React.useEffect(() => {
+      if (!liveKey) return void 0;
+      const unsubscribe = subscribeStream(liveKey, () => setTick((n) => n + 1));
+      return () => unsubscribe();
+    }, [liveKey]);
+    let displayText = props.text;
+    if (open && props.streamKey) {
+      seedStreamText(props.streamKey, props.text);
+      const live = readStreamText(props.streamKey);
+      if (live.length >= props.text.length) displayText = live;
+    }
     const DisclosureRow = hostUiComponent("DisclosureRow");
     if (DisclosureRow) {
       return hostEl(DisclosureRow, {
@@ -9594,7 +10312,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         expandOnRowClick: true,
         running: Boolean(props.streaming),
         onToggle: /* @__PURE__ */ __name(() => setOpen((v) => !v), "onToggle")
-      }, open ? h("div", { className: "am-think-body" }, props.text) : null);
+      }, open ? h("div", { className: "am-think-body" }, displayText) : null);
     }
     const label = props.streaming ? open ? tr("chat.thinkingOpen") : tr("chat.thinkingClosed") : open ? tr("chat.thinkingCollapse") : tr("chat.thinkingDone");
     return h(
@@ -9605,7 +10323,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
         { type: "button", className: "am-think-toggle", onClick: /* @__PURE__ */ __name(() => setOpen((v) => !v), "onClick") },
         label
       ),
-      open ? h("div", { className: "am-think-body" }, props.text) : null
+      open ? h("div", { className: "am-think-body" }, displayText) : null
     );
   }, "ThoughtBlock");
   var thoughtMemo = null;
@@ -9901,8 +10619,259 @@ ${newText.slice(0, 4e3)}`);
   }
   __name(renderSystemAwareText, "renderSystemAwareText");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-context-cards.ts
+  var BRIEF_CLAMP_LINES = 4;
+  var BRIEF_CLAMP_CHARS = 240;
+  function isLongBrief(text) {
+    if (text.length > BRIEF_CLAMP_CHARS) return true;
+    let lines = 1;
+    for (let i = 0; i < text.length; i += 1) {
+      if (text.charCodeAt(i) === 10) {
+        lines += 1;
+        if (lines > BRIEF_CLAMP_LINES) return true;
+      }
+    }
+    return false;
+  }
+  __name(isLongBrief, "isLongBrief");
+  function MemberBriefCard(props) {
+    const brief = props.member.brief?.trim() || "";
+    if (props.member.role === "coordinator" || !brief) return null;
+    const long = isLongBrief(brief);
+    const [expanded, setExpanded] = React.useState(false);
+    const sender = props.member.spawnedBy || "coordinator";
+    const senderMember = props.members?.find((m) => m.name === sender);
+    const clamped = long && !expanded;
+    return h(
+      "div",
+      { className: "am-brief-card", "data-role": "member-brief-card", "data-clamped": String(clamped) },
+      h(
+        "div",
+        { className: "am-brief-head" },
+        h(
+          "span",
+          { className: "am-brief-sender" },
+          senderMember ? h(AgentFace, { adapterId: senderMember.adapterId, size: 15 }) : null,
+          h("span", null, tr("swarm.memberBriefFrom", { sender }))
+        ),
+        long ? h(
+          "button",
+          {
+            type: "button",
+            className: "am-brief-toggle",
+            "aria-expanded": String(expanded),
+            onClick: /* @__PURE__ */ __name(() => setExpanded((v) => !v), "onClick")
+          },
+          expanded ? tr("swarm.collapseText") : tr("swarm.expandFullText")
+        ) : null
+      ),
+      h(
+        "div",
+        { className: "am-brief-body", "data-clamped": String(clamped) },
+        ...renderSystemAwareText(brief)
+      )
+    );
+  }
+  __name(MemberBriefCard, "MemberBriefCard");
+  function wakePostSender(sender) {
+    if (sender === "user") return tr("swarm.wakeSenderUser");
+    if (sender === "system") return tr("swarm.wakeSenderSystem");
+    return `@${sender}`;
+  }
+  __name(wakePostSender, "wakePostSender");
+  function SwarmWakeDivider(props) {
+    const posts = props.message.wake?.posts ?? [];
+    const expandable = posts.length > 0;
+    const [open, setOpen] = React.useState(false);
+    return h(
+      "div",
+      {
+        className: "am-wake-divider",
+        role: "separator",
+        "data-role": "swarm-wake-divider",
+        "data-open": String(open)
+      },
+      h(
+        "div",
+        { className: "am-wake-line" },
+        expandable ? h(
+          "button",
+          {
+            type: "button",
+            className: "am-wake-pill",
+            "aria-expanded": String(open),
+            onClick: /* @__PURE__ */ __name(() => setOpen((v) => !v), "onClick")
+          },
+          h("span", { className: "am-wake-bolt", "aria-hidden": "true" }, "⚡"),
+          h("span", { className: "am-wake-label" }, props.message.text),
+          h("span", { className: "am-wake-caret", "aria-hidden": "true" }, open ? "▾" : "▸")
+        ) : h(
+          "span",
+          { className: "am-wake-pill static" },
+          h("span", { className: "am-wake-bolt", "aria-hidden": "true" }, "⚡"),
+          h("span", { className: "am-wake-label" }, props.message.text)
+        )
+      ),
+      open && expandable ? h(
+        "div",
+        { className: "am-wake-body", "data-role": "swarm-wake-body" },
+        ...posts.map(
+          (post) => h(
+            "div",
+            { key: `${post.seq}-${post.sender}`, className: "am-wake-post" },
+            h(
+              "div",
+              { className: "am-wake-post-head" },
+              post.adapterId ? h(AgentFace, { adapterId: post.adapterId, size: 14 }) : null,
+              h("span", { className: "am-wake-post-sender" }, wakePostSender(post.sender)),
+              h("span", { className: "am-wake-post-seq" }, `#${post.seq}`)
+            ),
+            h("div", { className: "am-wake-post-text" }, ...renderSystemAwareText(post.body))
+          )
+        )
+      ) : null
+    );
+  }
+  __name(SwarmWakeDivider, "SwarmWakeDivider");
+  function useSwarmBackgroundProcesses(swarmId) {
+    const [groups, setGroups] = React.useState([]);
+    const [refreshing, setRefreshing] = React.useState(false);
+    const fetchOnce = /* @__PURE__ */ __name((force, signal) => {
+      if (!swarmId) return;
+      if (force) setRefreshing(true);
+      void apiJson(
+        `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/processes${force ? "?refresh=1" : ""}`,
+        signal ? { signal } : void 0
+      ).then((res) => {
+        if (signal?.aborted) return;
+        setGroups(Array.isArray(res?.members) ? res.members : []);
+      }).catch(() => {
+      }).finally(() => {
+        if (force && !signal?.aborted) setRefreshing(false);
+      });
+    }, "fetchOnce");
+    React.useEffect(() => {
+      if (!swarmId) {
+        setGroups((prev) => prev.length ? [] : prev);
+        return void 0;
+      }
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      fetchOnce(false, controller?.signal);
+      const timer = globalThis.setInterval(() => {
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+        fetchOnce(false, controller?.signal);
+      }, 8e3);
+      return () => {
+        globalThis.clearInterval(timer);
+        controller?.abort();
+      };
+    }, [swarmId]);
+    return { groups, refreshing, refresh: /* @__PURE__ */ __name(() => fetchOnce(true), "refresh") };
+  }
+  __name(useSwarmBackgroundProcesses, "useSwarmBackgroundProcesses");
+  function useSessionBackgroundProcesses(sessionId) {
+    const [processes, setProcesses] = React.useState([]);
+    const [refreshing, setRefreshing] = React.useState(false);
+    const fetchOnce = /* @__PURE__ */ __name((force, signal) => {
+      if (!sessionId) return;
+      if (force) setRefreshing(true);
+      void apiJson(
+        `/agent-mesh/api/sessions/${encodeURIComponent(sessionId)}/processes${force ? "?refresh=1" : ""}`,
+        signal ? { signal } : void 0
+      ).then((res) => {
+        if (signal?.aborted) return;
+        setProcesses(Array.isArray(res?.processes) ? res.processes : []);
+      }).catch(() => {
+      }).finally(() => {
+        if (force && !signal?.aborted) setRefreshing(false);
+      });
+    }, "fetchOnce");
+    React.useEffect(() => {
+      if (!sessionId) {
+        setProcesses((prev) => prev.length ? [] : prev);
+        return void 0;
+      }
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      fetchOnce(false, controller?.signal);
+      const timer = globalThis.setInterval(() => {
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+        fetchOnce(false, controller?.signal);
+      }, 1e4);
+      return () => {
+        globalThis.clearInterval(timer);
+        controller?.abort();
+      };
+    }, [sessionId]);
+    return { processes, refreshing, refresh: /* @__PURE__ */ __name(() => fetchOnce(true), "refresh") };
+  }
+  __name(useSessionBackgroundProcesses, "useSessionBackgroundProcesses");
+  function BackgroundProcessesStrip(props) {
+    const activeGroups = props.groups.filter((g) => g.processes.length > 0);
+    const total = activeGroups.reduce((sum, g) => sum + g.processes.length, 0);
+    const [open, setOpen] = React.useState(true);
+    if (total === 0) return null;
+    return h(
+      "div",
+      { className: "am-bg-procs", "data-role": "background-processes-strip", "data-open": String(open) },
+      h(
+        "div",
+        { className: "am-bg-procs-head" },
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-bg-procs-toggle",
+            "aria-expanded": String(open),
+            onClick: /* @__PURE__ */ __name(() => setOpen((v) => !v), "onClick")
+          },
+          h("span", { className: "am-bg-procs-dot", "aria-hidden": "true" }),
+          h("span", { className: "am-bg-procs-title" }, tr("swarm.bgProcessesTitle", { count: total })),
+          props.showHibernateHint ? h("span", { className: "am-bg-procs-badge" }, tr("swarm.bgHibernatePaused")) : null,
+          h("span", { className: "am-wake-caret", "aria-hidden": "true" }, open ? "▾" : "▸")
+        ),
+        props.onRefresh ? h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            disabled: Boolean(props.refreshing),
+            onClick: props.onRefresh
+          },
+          tr("swarm.bgRefresh")
+        ) : null
+      ),
+      open ? h(
+        "div",
+        { className: "am-bg-procs-list" },
+        ...activeGroups.flatMap(
+          (group) => group.processes.map(
+            (proc) => h(
+              "div",
+              { key: `${group.memberName || "session"}-${proc.pid}`, className: "am-bg-proc-row", title: proc.commandLine },
+              group.memberName ? h(
+                "span",
+                { className: "am-bg-proc-owner" },
+                group.adapterId ? h(AgentFace, { adapterId: group.adapterId, size: 14 }) : null,
+                h(
+                  "span",
+                  null,
+                  group.role === "coordinator" ? `@${group.memberName} (${tr("swarm.bgRoleCoordinator")})` : `@${group.memberName}`
+                )
+              ) : null,
+              h("span", { className: "am-bg-proc-name" }, proc.name || "process"),
+              h("span", { className: "am-bg-proc-pid" }, tr("swarm.bgPidLabel", { pid: proc.pid })),
+              proc.startedAt ? h("span", { className: "am-bg-proc-age" }, formatAgo(proc.startedAt)) : null,
+              h("span", { className: "am-bg-proc-cmd" }, proc.commandLine)
+            )
+          )
+        )
+      ) : null
+    );
+  }
+  __name(BackgroundProcessesStrip, "BackgroundProcessesStrip");
+
   // packages/dsh-plugin-agent-mesh/ui/src/projection/transcript.ts
-  var PANEL_NOTICE_KINDS = /* @__PURE__ */ new Set(["swarm_receipt", "panel_notice", "handoff_receipt", "agent_switch"]);
+  var PANEL_NOTICE_KINDS = /* @__PURE__ */ new Set(["swarm_receipt", "panel_notice", "handoff_receipt", "agent_switch", "swarm_wake"]);
   var LEGACY_PANEL_NOTICE_PATTERN = /^(?:已向 |已发送至 |已启动 Swarm |预检通过|预检未通过|已合并到 |合并失败)/;
   function isPanelNotice(message) {
     if (message.role !== "tool" || message.toolCallId) return false;
@@ -9981,12 +10950,12 @@ ${newText.slice(0, 4e3)}`);
     return items;
   }
   __name(groupTranscriptItems, "groupTranscriptItems");
-  var AGENT_SWITCH_KINDS = /* @__PURE__ */ new Set(["agent_switch", "handoff_receipt"]);
+  var AGENT_SWITCH_KINDS = /* @__PURE__ */ new Set(["agent_switch", "handoff_receipt", "swarm_wake"]);
   function groupTranscriptTurns(items) {
     const turns = [];
     for (const item of items) {
       const user = item.kind === "message" && item.message.role === "user" ? item.message : null;
-      const divider = item.kind === "message" && item.message.kind === "agent_switch";
+      const divider = item.kind === "message" && (item.message.kind === "agent_switch" || item.message.kind === "swarm_wake");
       let turn = turns[turns.length - 1];
       if (!turn || user || divider) {
         turn = { key: `turn:${item.key}`, items: [] };
@@ -10201,77 +11170,31 @@ ${newText.slice(0, 4e3)}`);
     );
   }
   __name(TurnRunning, "TurnRunning");
-  function TranscriptView(props) {
-    const bodyRef = React.useRef(null);
-    const stickyRef = React.useRef(null);
-    if (stickyRef.current === null) stickyRef.current = true;
-    const pairRef = React.useRef(null);
-    if (pairRef.current === null) pairRef.current = props.pair ?? "";
-    const scrollQueuedRef = React.useRef(false);
-    const [showJump, setShowJump] = React.useState(false);
-    const nextPair = props.pair ?? "";
-    const pairChanged = pairRef.current !== nextPair;
-    if (pairChanged) {
-      pairRef.current = nextPair;
-      stickyRef.current = true;
-      scrollQueuedRef.current = false;
+  function sameTurnItem(a, b) {
+    if (a === b) return true;
+    if (a.kind !== b.kind || a.key !== b.key) return false;
+    if (a.kind === "message" && b.kind === "message") return a.message === b.message;
+    if (a.kind === "log" && b.kind === "log") {
+      if (a.failed !== b.failed || a.entries.length !== b.entries.length) return false;
+      for (let i = 0; i < a.entries.length; i += 1) {
+        if (a.entries[i] !== b.entries[i]) return false;
+      }
+      return true;
     }
-    const handleScroll = /* @__PURE__ */ __name(() => {
-      const el = bodyRef.current;
-      if (!el) return;
-      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
-      stickyRef.current = nearBottom;
-      setShowJump((prev) => prev === !nearBottom ? prev : !nearBottom);
-    }, "handleScroll");
-    const stickToBottom = /* @__PURE__ */ __name(() => {
-      const el = bodyRef.current;
-      if (!el) return;
-      el.scrollTop = el.scrollHeight;
-    }, "stickToBottom");
-    const requestStickToBottom = /* @__PURE__ */ __name(() => {
-      if (!stickyRef.current || scrollQueuedRef.current) return;
-      scrollQueuedRef.current = true;
-      const paint = /* @__PURE__ */ __name(() => {
-        scrollQueuedRef.current = false;
-        if (stickyRef.current) stickToBottom();
-      }, "paint");
-      if (typeof requestAnimationFrame === "function") {
-        requestAnimationFrame(paint);
-      } else {
-        paint();
-      }
-    }, "requestStickToBottom");
-    const lastMessage = props.messages[props.messages.length - 1];
-    React.useEffect(() => {
-      setShowJump((prev) => prev ? false : prev);
-    }, [props.pair]);
-    (React.useLayoutEffect ?? React.useEffect)(() => {
-      const el = bodyRef.current;
-      if (!el || !stickyRef.current) return;
-      el.scrollTop = el.scrollHeight;
-    }, [props.pair, props.messages.length]);
-    React.useEffect(() => {
-      requestStickToBottom();
-    }, [props.pair, props.messages.length, lastMessage?.text, props.busy]);
-    React.useEffect(() => {
-      const el = bodyRef.current;
-      if (!el || typeof ResizeObserver === "undefined") return void 0;
-      const observer = new ResizeObserver(() => {
-        if (stickyRef.current) requestStickToBottom();
-      });
-      observer.observe(el);
-      for (const child of Array.from(el.children ?? [])) {
-        observer.observe(child);
-      }
-      return () => observer.disconnect();
-    }, [props.pair, props.messages.length]);
-    const group = /* @__PURE__ */ __name(() => {
-      const items2 = groupTranscriptItems(props.messages);
-      return { items: items2, turns: groupTranscriptTurns(items2) };
-    }, "group");
-    const { items, turns } = React.useMemo ? React.useMemo(group, [props.messages]) : group();
-    const answers = React.useRef(null);
-    const completed = answers.current ??= /* @__PURE__ */ new WeakMap();
+    return false;
+  }
+  __name(sameTurnItem, "sameTurnItem");
+  function sameTurn(a, b) {
+    if (a === b) return true;
+    if (a.key !== b.key || a.user !== b.user || a.items.length !== b.items.length) return false;
+    for (let i = 0; i < a.items.length; i += 1) {
+      if (!sameTurnItem(a.items[i], b.items[i])) return false;
+    }
+    return true;
+  }
+  __name(sameTurn, "sameTurn");
+  var TurnBlockInner = /* @__PURE__ */ __name(function TurnBlock(props) {
+    const { turn, adapterId, streamScope, completed, isLast, isActive, busy, runningKey, lastItemKey } = props;
     const answerBody = /* @__PURE__ */ __name((message) => {
       const cached = completed.get(message);
       if (cached) return cached;
@@ -10279,24 +11202,6 @@ ${newText.slice(0, 4e3)}`);
       completed.set(message, nodes);
       return nodes;
     }, "answerBody");
-    const lastItem = items[items.length - 1];
-    const runningKey = props.busy && lastItem?.kind === "log" ? lastItem.key : "";
-    const activeTurn = turns[turns.length - 1];
-    const timerScope = props.pair || props.adapterId;
-    const activeTurnKey = activeTurn ? turnTimerKey(activeTurn) : "";
-    const observedBusyRef = React.useRef(null);
-    if (pairChanged) {
-      observedBusyRef.current = null;
-    }
-    if (props.busy && activeTurn) {
-      noteTurnActive(timerScope, activeTurnKey);
-    } else if (observedBusyRef.current === true && activeTurn) {
-      noteTurnFinished(timerScope, activeTurnKey);
-    }
-    observedBusyRef.current = Boolean(props.busy);
-    const startedAt = props.busy && activeTurn ? turnStartedAt(timerScope, activeTurnKey) : void 0;
-    const lastTurnDuration = activeTurn ? measuredTurnDuration(timerScope, activeTurnKey) ?? (props.busy ? void 0 : props.lastTurnMs) : void 0;
-    const streamScope = props.streamScope || `chat:${props.pair || props.adapterId}`;
     const renderItem = /* @__PURE__ */ __name((item) => {
       if (item.kind === "log") {
         return h(ExecutionLog, {
@@ -10304,7 +11209,8 @@ ${newText.slice(0, 4e3)}`);
           activity: item,
           entries: item.entries,
           failed: item.failed,
-          running: item.key === runningKey
+          running: item.key === runningKey,
+          streamScope
         });
       }
       const m = item.message;
@@ -10342,7 +11248,7 @@ ${newText.slice(0, 4e3)}`);
               )
             )
           ) : null,
-          !props.busy && m.cursorId && props.onRewind ? h(
+          props.showRewind && m.cursorId ? h(
             "div",
             { className: "am-msg-actions" },
             h(
@@ -10351,7 +11257,7 @@ ${newText.slice(0, 4e3)}`);
                 type: "button",
                 className: "am-msg-action-btn",
                 title: tr("chat.rewindTitle"),
-                onClick: /* @__PURE__ */ __name(() => props.onRewind?.(m), "onClick")
+                onClick: /* @__PURE__ */ __name(() => props.onRewind(m), "onClick")
               },
               tr("chat.rewindHere")
             )
@@ -10362,9 +11268,12 @@ ${newText.slice(0, 4e3)}`);
         return h(
           "div",
           { key: item.key, className: "am-agent-switch", role: "separator", "data-adapter": m.adapterId || "" },
-          h(AgentFace, { adapterId: m.adapterId || props.adapterId, size: 22 }),
+          h(AgentFace, { adapterId: m.adapterId || adapterId, size: 22 }),
           h("span", null, m.text)
         );
+      }
+      if (m.role === "tool" && m.kind === "swarm_wake") {
+        return h(SwarmWakeDivider, { key: item.key, message: m });
       }
       if (m.role === "tool") {
         return h(getToolRow(), { key: item.key, message: m });
@@ -10380,9 +11289,9 @@ ${newText.slice(0, 4e3)}`);
           "data-streaming": m.streaming ? "true" : "false"
         },
         h("span", { className: "am-msg-face" }, h(AgentFace, {
-          adapterId: m.boardSource?.adapterId ?? m.adapterId ?? props.adapterId,
+          adapterId: m.boardSource?.adapterId ?? m.adapterId ?? adapterId,
           size: 32,
-          scene: item === lastItem && !m.boardSource ? props.waitingApproval ? "waiting" : props.busy ? runningScene(m) : "done" : void 0
+          scene: item.key === lastItemKey && !m.boardSource ? props.waitingApproval ? "waiting" : busy ? runningScene(m) : "done" : void 0
         })),
         h(
           "div",
@@ -10393,61 +11302,214 @@ ${newText.slice(0, 4e3)}`);
               scope: streamScope,
               message: m,
               active: Boolean(m.streaming),
-              onGrow: requestStickToBottom
+              onGrow: props.onGrow
             })
           ] : answerBody(m)
         )
       );
     }, "renderItem");
+    const children = turn.items.map(renderItem);
+    if (isActive) {
+      children.push(
+        h(TurnRunning, {
+          key: "running",
+          turn,
+          adapterId,
+          startedAt: props.startedAt,
+          phase: props.phase,
+          waitingApproval: props.waitingApproval
+        })
+      );
+    } else if (isLast && props.idleLabel) {
+      children.push(
+        h(
+          "div",
+          { key: "idle", className: "am-turn-status", role: "status" },
+          h("span", { className: "am-turn-status-phase" }, props.idleLabel),
+          props.lastTurnDuration ? h("span", { className: "am-turn-status-time" }, formatDuration(props.lastTurnDuration)) : null
+        )
+      );
+    } else if (isLast && turnHasOutcome(turn)) {
+      children.push(
+        h(TurnCompletion, {
+          key: "done",
+          summary: summarizeTurn(turn),
+          durationMs: props.lastTurnDuration
+        })
+      );
+    }
+    return h(
+      "div",
+      {
+        className: "am-turn",
+        "data-state": isActive ? "running" : "done"
+      },
+      ...children
+    );
+  }, "TurnBlock");
+  var turnBlockMemo = null;
+  function getTurnBlock() {
+    return turnBlockMemo ??= memoComponent(TurnBlockInner);
+  }
+  __name(getTurnBlock, "getTurnBlock");
+  var NOOP_MESSAGES_SELECTOR = /* @__PURE__ */ __name(() => null, "NOOP_MESSAGES_SELECTOR");
+  function TranscriptView(props) {
+    const bodyRef = React.useRef(null);
+    const stickyRef = React.useRef(null);
+    if (stickyRef.current === null) stickyRef.current = true;
+    const pairRef = React.useRef(null);
+    if (pairRef.current === null) pairRef.current = props.pair ?? "";
+    const scrollQueuedRef = React.useRef(false);
+    const [showJump, setShowJump] = React.useState(false);
+    const contentRef = React.useRef(null);
+    const subscribedHistory = useMeshStore(
+      props.storePair ? (st) => st.messagesByPair.get(props.storePair) || null : NOOP_MESSAGES_SELECTOR
+    );
+    const rawMessages = (props.storePair ? subscribedHistory : null) ?? props.messages ?? [];
+    const messages = props.storePair && props.storeSwarm ? withBoardResults(rawMessages, props.storeSwarm) : rawMessages;
+    const nextPair = props.pair ?? "";
+    const pairChanged = pairRef.current !== nextPair;
+    if (pairChanged) {
+      pairRef.current = nextPair;
+      stickyRef.current = true;
+      scrollQueuedRef.current = false;
+    }
+    const handleScroll = /* @__PURE__ */ __name(() => {
+      const el = bodyRef.current;
+      if (!el) return;
+      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+      stickyRef.current = nearBottom;
+      setShowJump((prev) => prev === !nearBottom ? prev : !nearBottom);
+    }, "handleScroll");
+    const stickToBottom = /* @__PURE__ */ __name(() => {
+      const el = bodyRef.current;
+      if (!el) return;
+      el.scrollTop = el.scrollHeight;
+    }, "stickToBottom");
+    const requestStickToBottom = /* @__PURE__ */ __name(() => {
+      if (!stickyRef.current || scrollQueuedRef.current) return;
+      scrollQueuedRef.current = true;
+      const paint = /* @__PURE__ */ __name(() => {
+        scrollQueuedRef.current = false;
+        if (stickyRef.current) stickToBottom();
+      }, "paint");
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(paint);
+      } else {
+        paint();
+      }
+    }, "requestStickToBottom");
+    const lastMessage = messages[messages.length - 1];
+    React.useEffect(() => {
+      setShowJump((prev) => prev ? false : prev);
+    }, [props.pair]);
+    (React.useLayoutEffect ?? React.useEffect)(() => {
+      const el = bodyRef.current;
+      if (!el || !stickyRef.current) return;
+      el.scrollTop = el.scrollHeight;
+    }, [props.pair, messages.length]);
+    React.useEffect(() => {
+      requestStickToBottom();
+    }, [props.pair, messages.length, lastMessage?.text, props.busy]);
+    React.useEffect(() => {
+      const el = bodyRef.current;
+      if (!el || typeof ResizeObserver === "undefined") return void 0;
+      const observer = new ResizeObserver(() => {
+        if (stickyRef.current) requestStickToBottom();
+      });
+      observer.observe(el);
+      if (contentRef.current) observer.observe(contentRef.current);
+      return () => observer.disconnect();
+    }, [props.pair]);
+    const prevTurnsRef = React.useRef(null);
+    const group = /* @__PURE__ */ __name(() => {
+      const items2 = groupTranscriptItems(messages);
+      const rawTurns = groupTranscriptTurns(items2);
+      const prevMap = prevTurnsRef.current;
+      const nextMap = /* @__PURE__ */ new Map();
+      const stableTurns = rawTurns.map((turn) => {
+        const prev = prevMap?.get(turn.key);
+        if (prev && sameTurn(prev, turn)) {
+          nextMap.set(turn.key, prev);
+          return prev;
+        }
+        nextMap.set(turn.key, turn);
+        return turn;
+      });
+      prevTurnsRef.current = nextMap;
+      return { items: items2, turns: stableTurns };
+    }, "group");
+    const { items, turns } = React.useMemo ? React.useMemo(group, [messages]) : group();
+    const answers = React.useRef(null);
+    const completed = answers.current ??= /* @__PURE__ */ new WeakMap();
+    const onRewindRef = React.useRef(void 0);
+    onRewindRef.current = props.onRewind;
+    const stableRewindRef = React.useRef(null);
+    if (!stableRewindRef.current) {
+      stableRewindRef.current = (message) => onRewindRef.current?.(message);
+    }
+    const hasRewind = Boolean(props.onRewind);
+    const growRef = React.useRef(null);
+    growRef.current = requestStickToBottom;
+    const stableGrowRef = React.useRef(null);
+    if (!stableGrowRef.current) {
+      stableGrowRef.current = () => growRef.current?.();
+    }
+    const lastItem = items[items.length - 1];
+    const runningKey = props.busy && lastItem?.kind === "log" ? lastItem.key : "";
+    const activeTurn = turns[turns.length - 1];
+    const timerScope = props.pair || props.adapterId;
+    const activeTurnKey = activeTurn ? turnTimerKey(activeTurn) : "";
+    const observedBusyRef = React.useRef(null);
+    if (pairChanged) {
+      observedBusyRef.current = null;
+    }
+    if (props.busy && activeTurn) {
+      noteTurnActive(timerScope, activeTurnKey);
+    } else if (observedBusyRef.current === true && activeTurn) {
+      noteTurnFinished(timerScope, activeTurnKey);
+    }
+    observedBusyRef.current = Boolean(props.busy);
+    const startedAt = props.busy && activeTurn ? turnStartedAt(timerScope, activeTurnKey) : void 0;
+    const lastTurnDuration = activeTurn ? measuredTurnDuration(timerScope, activeTurnKey) ?? (props.busy ? void 0 : props.lastTurnMs) : void 0;
+    const streamScope = props.streamScope || `chat:${props.pair || props.adapterId}`;
+    const useMemoTurn = typeof React.memo === "function";
+    const TurnBlock2 = useMemoTurn ? getTurnBlock() : TurnBlockInner;
     return h(
       "div",
       { className: "am-scroll-wrap" },
       h(
         "div",
         { ref: bodyRef, className: props.className || "am-mesh-body", onScroll: handleScroll },
-        ...turns.map((turn, index) => {
-          const isLast = index === turns.length - 1;
-          const isActive = Boolean(props.busy) && isLast;
-          const children = turn.items.map(renderItem);
-          if (isActive) {
-            children.push(
-              h(TurnRunning, {
-                key: "running",
-                turn,
-                adapterId: props.adapterId,
-                startedAt,
-                phase: props.phase,
-                waitingApproval: props.waitingApproval
-              })
-            );
-          } else if (isLast && props.idleLabel) {
-            children.push(
-              h(
-                "div",
-                { key: "idle", className: "am-turn-status", role: "status" },
-                h("span", { className: "am-turn-status-phase" }, props.idleLabel),
-                lastTurnDuration ? h("span", { className: "am-turn-status-time" }, formatDuration(lastTurnDuration)) : null
-              )
-            );
-          } else if (isLast && turnHasOutcome(turn)) {
-            children.push(
-              h(TurnCompletion, {
-                key: "done",
-                summary: summarizeTurn(turn),
-                durationMs: lastTurnDuration
-              })
-            );
-          }
-          return h(
-            "div",
-            {
-              key: turn.key,
-              className: "am-turn",
-              "data-state": isActive ? "running" : "done"
-            },
-            ...children
-          );
-        })
+        h(
+          "div",
+          { ref: contentRef, className: "am-mesh-turns", style: { display: "flex", flexDirection: "column", gap: "inherit", minWidth: 0 } },
+          ...turns.map((turn, index) => {
+            const isLast = index === turns.length - 1;
+            const isActive = Boolean(props.busy) && isLast;
+            const turnProps = {
+              turn,
+              adapterId: props.adapterId,
+              streamScope,
+              completed,
+              isLast,
+              isActive,
+              busy: isLast ? Boolean(props.busy) : false,
+              runningKey: isLast ? runningKey : "",
+              lastItemKey: isLast && lastItem ? lastItem.key : "",
+              startedAt: isActive ? startedAt : void 0,
+              phase: isActive ? props.phase : void 0,
+              waitingApproval: isLast ? Boolean(props.waitingApproval) : false,
+              idleLabel: isLast ? props.idleLabel : void 0,
+              lastTurnDuration: isLast ? lastTurnDuration : void 0,
+              hasRewind,
+              showRewind: hasRewind && !props.busy && Boolean(turn.user?.cursorId),
+              onRewind: stableRewindRef.current,
+              onGrow: stableGrowRef.current
+            };
+            return useMemoTurn ? h(TurnBlock2, { key: turn.key, ...turnProps }) : TurnBlockInner(turnProps);
+          })
+        )
       ),
       showJump ? h(
         "button",
@@ -10556,6 +11618,7 @@ ${newText.slice(0, 4e3)}`);
     const total = tr("chat.execLogCount", { count: count2 });
     const lastEntry = props.entries[count2 - 1];
     const bodyRef = React.useRef(null);
+    const contentRef = React.useRef(null);
     const stickyRef = React.useRef(null);
     if (stickyRef.current === null) stickyRef.current = true;
     const handleBodyScroll = /* @__PURE__ */ __name(() => {
@@ -10581,7 +11644,7 @@ ${newText.slice(0, 4e3)}`);
       "div",
       { ref: bodyRef, className: "am-exec-log-body", onScroll: handleBodyScroll },
       ...props.entries.map(
-        (entry, index) => renderLogRecord(entry, index, running && index === count2 - 1)
+        (entry, index) => renderLogRecord(entry, index, running && index === count2 - 1, props.streamScope)
       )
     ) : null;
     const rootProps = { className: "am-exec-log", "data-open": String(open), "data-failed": String(failed > 0) };
@@ -10630,14 +11693,15 @@ ${newText.slice(0, 4e3)}`);
     );
   }
   __name(ExecutionLog, "ExecutionLog");
-  function renderLogRecord(entry, index, liveTail) {
+  function renderLogRecord(entry, index, liveTail, streamScope) {
     const key = entry.id || `record-${index}`;
     if (entry.role === "thought") {
       return h(getThoughtBlock(), {
         key,
         text: entry.text,
         defaultOpen: true,
-        streaming: liveTail && Boolean(entry.streaming)
+        streaming: liveTail && Boolean(entry.streaming),
+        streamKey: streamScope && entry.id ? `${streamScope}\0${entry.id}` : void 0
       });
     }
     return h(getToolRow(), { key, message: entry, detailed: true });
@@ -10860,13 +11924,15 @@ ${newText.slice(0, 4e3)}`);
 
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-composer.ts
   function AgentSlotPopover(props) {
-    const s = useMeshStore();
     const { slot, slotLabel, suggestedName, onUpdate, onRemove, onClose } = props;
-    const adapter = s.adapters.find((a) => a.id === slot.adapterId);
+    const { adapter, isProbing, defaultWorkspaceMode } = useMeshStore((st) => ({
+      adapter: st.adapters.find((a) => a.id === slot.adapterId),
+      isProbing: st.probingIds.has(slot.adapterId),
+      defaultWorkspaceMode: st.settings?.defaultWorkspaceMode
+    }));
     const caps = extractCaps(adapter, null);
-    const isProbing = s.probingIds.has(slot.adapterId);
     const headerLabel = slotLabel || slot.name || displayAdapterName(slot.adapterId, adapter?.title);
-    const globalWorkspaceMode = adapter?.workspaceMode || s.settings?.defaultWorkspaceMode || "inherit";
+    const globalWorkspaceMode = adapter?.workspaceMode || defaultWorkspaceMode || "inherit";
     const workspaceModeLabel = globalWorkspaceMode === "worktree" ? tr("chat.wsIsolatedTitle") : tr("chat.wsInheritTitle");
     const globalEffortId = adapter?.defaultReasoningEffort || caps.efforts?.currentId || "";
     const globalEffortOption = (caps.efforts?.options || []).find((o) => o.id === globalEffortId);
@@ -10875,7 +11941,7 @@ ${newText.slice(0, 4e3)}`);
     const rawModelLabel = (caps.models?.options || []).find((m) => m.id === globalModelId)?.label || globalModelId;
     const globalModelLabel = rawModelLabel.startsWith("[") || rawModelLabel.startsWith("{") ? "" : rawModelLabel;
     React.useEffect(() => {
-      s.ensureProbed(slot.adapterId);
+      store.ensureProbed(slot.adapterId);
     }, [slot.adapterId]);
     return h(
       "div",
@@ -11037,13 +12103,14 @@ ${newText.slice(0, 4e3)}`);
   }
   __name(AgentSlotPopover, "AgentSlotPopover");
   function SwarmComposerBar(props) {
-    const s = useMeshStore();
+    const adapters = useMeshStore((st) => st.adapters);
+    const s = store;
     const { sessionId, activeSwarm, draftState, editingSlotId, onEditSlot, onOpenDock, onAddAgent } = props;
     const [pickerOpen, setPickerOpen] = React.useState(false);
     const [pickerIndex, setPickerIndex] = React.useState(0);
     const pickerWrapRef = React.useRef(null);
     useDismissPopover(pickerOpen, setPickerOpen, pickerWrapRef);
-    const readyAdapters = s.adapters.filter((a) => a.found && a.enabled);
+    const readyAdapters = adapters.filter((a) => a.found && a.enabled);
     const slots = draftState.slots || [];
     const { labelById } = resolveSwarmSlots(slots);
     React.useEffect(() => {
@@ -11234,9 +12301,19 @@ ${newText.slice(0, 4e3)}`);
 
   // packages/dsh-plugin-agent-mesh/ui/src/components/composer.ts
   function MeshComposer(props) {
-    const s = useMeshStore();
+    const adapters = useMeshStore((st) => st.adapters);
+    const s = store;
     const { sessionId, adapterId, busy, cwd } = props;
-    const [draft, setDraft] = React.useState("");
+    const draftRef = React.useRef("");
+    const [draftState, setDraftState] = React.useState(0);
+    const setDraft = /* @__PURE__ */ __name((next) => {
+      const value = typeof next === "function" ? next(draftRef.current) : next;
+      draftRef.current = value;
+      const el = editorRef.current;
+      store.composerDrafts.set(sessionId, el ? el.textContent || "" : value);
+      const nextState = !value ? 0 : value.trim() ? 2 : 1;
+      setDraftState((prev) => prev === nextState ? prev : nextState);
+    }, "setDraft");
     const [attachments, setAttachments] = React.useState([]);
     const [menu, setMenu] = React.useState(null);
     const [editingSlotId, setEditingSlotId] = React.useState(null);
@@ -11246,8 +12323,8 @@ ${newText.slice(0, 4e3)}`);
     const editorRef = React.useRef(null);
     const popRef = React.useRef(null);
     const fileInputRef = React.useRef(null);
-    const currentInput = React.useRef({ sessionId, adapterId, attachments, cwd, draft });
-    currentInput.current = { sessionId, adapterId, attachments, cwd, draft };
+    const currentInput = React.useRef({ sessionId, adapterId, attachments, cwd, draft: draftRef.current });
+    currentInput.current = { sessionId, adapterId, attachments, cwd, draft: draftRef.current };
     useDismissPopover(
       Boolean(menu),
       (next) => {
@@ -11283,7 +12360,7 @@ ${newText.slice(0, 4e3)}`);
     const { saveCurrentSelection, insertNodeIntoEditor, replaceTrigger } = editorSelection(editorRef, lastRangeRef);
     const syncFromEditor = /* @__PURE__ */ __name((options = {}) => {
       const el = editorRef.current;
-      if (!el) return { text: draft, segments: [], activeSlotIds: /* @__PURE__ */ new Set() };
+      if (!el) return { text: draftRef.current, segments: [], activeSlotIds: /* @__PURE__ */ new Set() };
       const serialized = serializeEditorNode(el, swarmDraft.slots || [], s.adapters);
       const hasPills = serialized.activeSlotIds.size > 0 || Boolean(el.querySelector?.(".am-mention-pill"));
       if (!serialized.text.trim() && !hasPills && el.childNodes.length > 0) {
@@ -11334,8 +12411,8 @@ ${newText.slice(0, 4e3)}`);
     }, [sessionId]);
     React.useEffect(() => {
       const el = editorRef.current;
-      store.composerDrafts.set(sessionId, el ? el.textContent || "" : draft);
-    }, [draft, sessionId]);
+      store.composerDrafts.set(sessionId, el ? el.textContent || "" : draftRef.current);
+    }, [sessionId]);
     React.useEffect(() => {
       const el = editorRef.current;
       if (!el) return;
@@ -11573,7 +12650,8 @@ ${newText.slice(0, 4e3)}`);
     const dispatch = /* @__PURE__ */ __name((interject) => {
       const editor = editorRef.current;
       const previous = editor?.textContent;
-      const serialized = editor ? serializeEditorNode(editor, swarmDraft.slots || [], s.adapters) : { text: draft, segments: [] };
+      const draftSnapshot = draftRef.current;
+      const serialized = editor ? serializeEditorNode(editor, swarmDraft.slots || [], s.adapters) : { text: draftSnapshot, segments: [] };
       return submitDraft(props, s, {
         ...serialized,
         attachments,
@@ -11583,7 +12661,7 @@ ${newText.slice(0, 4e3)}`);
         report: setError,
         isCurrent() {
           const current = currentInput.current;
-          return current.sessionId === sessionId && current.adapterId === adapterId && current.attachments === attachments && current.cwd === cwd && current.draft === draft && editorRef.current === editor && editor?.textContent === previous;
+          return current.sessionId === sessionId && current.adapterId === adapterId && current.attachments === attachments && current.cwd === cwd && draftRef.current === draftSnapshot && editorRef.current === editor && editor?.textContent === previous;
         },
         consume(target) {
           clearEditorDom();
@@ -11846,7 +12924,7 @@ ${newText.slice(0, 4e3)}`);
           "aria-multiline": "true",
           "aria-label": placeholderText,
           "data-placeholder": placeholderText,
-          "data-empty": String(!draft),
+          "data-empty": String(typeof draftState === "string" ? !draftState : draftState === 0),
           onInput: handleEditorInput,
           onKeyDown,
           onKeyUp,
@@ -11892,7 +12970,7 @@ ${newText.slice(0, 4e3)}`);
             props.controls || null
           ),
           (() => {
-            const hasDraft = Boolean(draft.trim() || attachments.length > 0);
+            const hasDraft = Boolean((typeof draftState === "string" ? draftState.trim() : draftState === 2) || attachments.length > 0);
             const isSending = Boolean(props.sending);
             const isStopping = Boolean(props.stopping);
             return h(
@@ -12239,7 +13317,7 @@ ${newText.slice(0, 4e3)}`);
   }
   __name(usePage, "usePage");
   function SwarmArchive(props) {
-    const [projectId, setProject] = React.useState(props.projectId);
+    const [projectId, setProject] = React.useState("");
     const [draft, setDraft] = React.useState("");
     const [query, setQuery] = React.useState("");
     const [offset, setOffset] = React.useState(0);
@@ -12262,7 +13340,7 @@ ${newText.slice(0, 4e3)}`);
         "div",
         { className: "am-dock-head" },
         h("strong", null, tr("swarm.swarmHistory")),
-        button(tr("swarm.backToWorkbench"), props.onBack)
+        props.onBack ? button(tr("swarm.backToWorkbench"), props.onBack) : null
       ),
       h(
         "form",
@@ -12294,14 +13372,24 @@ ${newText.slice(0, 4e3)}`);
           tr("swarm.pageInfo", { page: 1 + offset / PAGE_SIZE, total: data.total }),
           button(tr("swarm.nextPage"), () => setOffset(offset + PAGE_SIZE), offset + PAGE_SIZE >= data.total)
         ),
-        !data.items.length ? h("div", { className: "am-dim" }, tr("swarm.noMatchingHistory")) : null,
+        !data.items.length ? h(
+          "div",
+          { className: "am-ctrl-group" },
+          h("span", { className: "am-dim" }, tr("swarm.noMatchingHistory")),
+          projectId ? button(tr("swarm.allProjects"), () => switchProject("")) : null
+        ) : null,
         ...data.items.map((item) => h(
           "div",
           { key: item.swarmId, className: "am-row" },
           h(
             "div",
             { className: "am-row-text", title: item.swarmId },
-            h("div", { className: "am-row-title" }, shorten(item.title || item.goal || item.swarmId, 60)),
+            h(
+              "div",
+              { className: "am-row-title" },
+              shorten(item.title || item.goal || item.swarmId, 60),
+              item.coordinatorAdapterId === "external" ? h("span", { className: "am-tag", "data-role": "external-swarm" }, tr("swarm.externalSwarmTag", { client: item.coordinatorModel || "MCP" })) : null
+            ),
             h("div", { className: "am-dim", title: timestamp(item.updatedAt) }, tr("swarm.archiveRowMeta", { status: STATUS[item.displayStatus], members: item.memberCount, seq: item.boardHeadSeq, time: formatAgo(item.updatedAt) })),
             !projectId ? h("button", {
               type: "button",
@@ -12311,7 +13399,18 @@ ${newText.slice(0, 4e3)}`);
               onClick: /* @__PURE__ */ __name(() => switchProject(item.projectId), "onClick")
             }, tr("swarm.filterProject", { project: item.projectId })) : null
           ),
-          button(tr("swarm.viewRecord"), () => select(item.swarmId))
+          h(
+            "div",
+            { className: "am-ctrl-group" },
+            item.displayStatus === "sleeping" || item.displayStatus === "interrupted" ? h("button", {
+              type: "button",
+              className: "am-btn tiny primary",
+              "data-action": "resume-history-row",
+              disabled: Boolean(props.pending),
+              onClick: /* @__PURE__ */ __name(() => props.onResume(item.swarmId), "onClick")
+            }, props.pending || tr("swarm.restoreToGraph")) : null,
+            button(tr("swarm.viewRecord"), () => select(item.swarmId))
+          )
         ))
       )
     );
@@ -12327,7 +13426,7 @@ ${newText.slice(0, 4e3)}`);
     const header = h(
       "div",
       { className: "am-dock-head" },
-      button(tr("swarm.backToHistoryList"), props.onBack, Boolean(props.pending)),
+      button(tr("swarm.backToHistoryList"), () => props.onBack?.(), Boolean(props.pending)),
       h("span", { className: "am-dim" }, tr("swarm.archiveReadOnly")),
       data && (data.displayStatus === "sleeping" || data.displayStatus === "interrupted") ? h("button", {
         type: "button",
@@ -12494,6 +13593,185 @@ ${newText.slice(0, 4e3)}`);
   }
   __name(shortCommit, "shortCommit");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/projection/journal.ts
+  var itemKey = /* @__PURE__ */ __name((item) => `${item.timestamp}\0${item.role}\0${item.text}`, "itemKey");
+  function mergeJournalTail(loaded, tail) {
+    if (loaded.length === 0) return { items: tail, contiguous: false };
+    const max = Math.min(loaded.length, tail.length);
+    for (let k = max; k > 0; k -= 1) {
+      let same = true;
+      for (let i = 0; i < k && same; i += 1) {
+        same = itemKey(loaded[loaded.length - k + i]) === itemKey(tail[i]);
+      }
+      if (same) return { items: [...loaded, ...tail.slice(k)], contiguous: true };
+    }
+    return { items: tail, contiguous: false };
+  }
+  __name(mergeJournalTail, "mergeJournalTail");
+
+  // packages/dsh-plugin-agent-mesh/ui/src/components/member-conversation.ts
+  var PAGE_LIMIT = 100;
+  var REFRESH_DELAY_MS = 800;
+  function journalUrl(swarmId, member, version2, before) {
+    const params = new URLSearchParams({ member, version: String(version2), limit: String(PAGE_LIMIT) });
+    if (before) params.set("before", before);
+    return `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/history/transcript?${params}`;
+  }
+  __name(journalUrl, "journalUrl");
+  function journalMessage(item, index) {
+    const id = `journal:${index}:${item.timestamp}`;
+    if (item.role !== "tool") return { id, role: item.role, text: item.text };
+    const [kind, status] = item.text.split(" · ");
+    return { id, role: "tool", text: kind || tr("chat.toolCall"), kind: kind || void 0, status: status || "completed" };
+  }
+  __name(journalMessage, "journalMessage");
+  function boardMessages(member, members, board, since) {
+    const adapterOf = /* @__PURE__ */ __name((name) => members.find((m) => m.name === name)?.adapterId, "adapterOf");
+    const out = [];
+    let wake = null;
+    const flushWake = /* @__PURE__ */ __name(() => {
+      if (!wake) return;
+      out.push({
+        at: wake.at,
+        message: {
+          id: `board-in:${member.name}:${wake.posts[0].seq}`,
+          role: "tool",
+          kind: "swarm_wake",
+          text: wake.posts.map((post) => `@${post.sender}`).join(", "),
+          wake: { posts: wake.posts, memberName: member.name, memberRole: member.role === "coordinator" ? "coordinator" : "worker" }
+        }
+      });
+      wake = null;
+    }, "flushWake");
+    for (const post of board) {
+      if (since && post.createdAt < since) continue;
+      if (!post.body.trim()) continue;
+      const sender = post.sender ?? "system";
+      if (sender === member.name) {
+        flushWake();
+        out.push({
+          at: post.createdAt,
+          message: {
+            id: `board-out:${member.name}:${post.seq}`,
+            role: "assistant",
+            text: post.body,
+            boardSource: { label: tr("swarm.boardResultLabel", { sender, seq: post.seq }), adapterId: member.adapterId }
+          }
+        });
+        continue;
+      }
+      if (sender === "user") continue;
+      const addressed2 = post.mentions.includes(member.name) || member.role === "coordinator" && post.mentions.length === 0;
+      if (!addressed2) continue;
+      const entry = { seq: post.seq, sender, kind: post.kind, body: post.body, adapterId: adapterOf(sender) };
+      if (wake) wake.posts.push(entry);
+      else wake = { at: post.createdAt, posts: [entry] };
+    }
+    flushWake();
+    return out;
+  }
+  __name(boardMessages, "boardMessages");
+  function useMemberConversation(input) {
+    const { swarmId, member, members, board, feed } = input;
+    const version2 = member?.activeVersion ?? 1;
+    const scope = swarmId && member ? `${swarmId}\0${member.name}\0${version2}` : "";
+    const [state, setState] = React.useState(null);
+    const [loadingOlder, setLoadingOlder] = React.useState(false);
+    const feedRef = React.useRef(feed);
+    feedRef.current = feed;
+    const sessionId = member?.sessionId ?? null;
+    const [settledSession, setSettledSession] = React.useState(null);
+    React.useEffect(() => {
+      if (!sessionId || store.hydratedFeedSessions.has(sessionId)) return void 0;
+      let alive = true;
+      void store.loadSessionHistory(sessionId).finally(() => {
+        if (alive) setSettledSession(sessionId);
+      });
+      return () => {
+        alive = false;
+      };
+    }, [sessionId]);
+    const hydrated = !sessionId || store.hydratedFeedSessions.has(sessionId) || settledSession === sessionId;
+    const refreshKey = `${scope}\0${member?.sessionTurnCount ?? 0}\0${member?.state ?? ""}\0${hydrated}`;
+    const firstLoad = state?.scope !== scope;
+    React.useEffect(() => {
+      if (!scope || !swarmId || !member || !hydrated) return void 0;
+      const controller = new AbortController();
+      const timer = setTimeout(() => {
+        void apiJson(journalUrl(swarmId, member.name, version2), { signal: controller.signal }).then(
+          (page) => {
+            if (controller.signal.aborted) return;
+            setState((prev) => {
+              const same = prev?.scope === scope;
+              const merged = same ? mergeJournalTail(prev.items, page.items) : { items: page.items, contiguous: false };
+              return {
+                scope,
+                items: merged.items,
+                olderCursor: same && merged.contiguous ? prev.olderCursor : page.nextBefore,
+                partial: page.partial || Boolean(same && prev.partial && merged.contiguous),
+                error: null,
+                feedMark: feedRef.current.at(-1)?.id ?? null
+              };
+            });
+          },
+          (error) => {
+            if (controller.signal.aborted) return;
+            setState((prev) => ({
+              scope,
+              items: prev?.scope === scope ? prev.items : [],
+              olderCursor: prev?.scope === scope ? prev.olderCursor : null,
+              partial: false,
+              error: describeError(error, tr("swarm.historyLoadFailedShort")),
+              feedMark: prev?.scope === scope ? prev.feedMark : null
+            }));
+          }
+        );
+      }, firstLoad ? 0 : REFRESH_DELAY_MS);
+      return () => {
+        clearTimeout(timer);
+        controller.abort();
+      };
+    }, [refreshKey]);
+    const current = state?.scope === scope ? state : null;
+    const loadOlder = /* @__PURE__ */ __name(() => {
+      if (!current?.olderCursor || !swarmId || !member || loadingOlder) return;
+      setLoadingOlder(true);
+      void apiJson(journalUrl(swarmId, member.name, version2, current.olderCursor)).then(
+        (page) => {
+          setState((prev) => prev?.scope === scope ? { ...prev, items: [...page.items, ...prev.items], olderCursor: page.nextBefore, partial: prev.partial || page.partial } : prev);
+        },
+        (error) => {
+          setState((prev) => prev?.scope === scope ? { ...prev, error: describeError(error, tr("swarm.historyLoadFailedShort")) } : prev);
+        }
+      ).finally(() => setLoadingOlder(false));
+    }, "loadOlder");
+    const messages = (() => {
+      if (!current || !member) return null;
+      const journal = current.items.map((item, index) => ({ at: item.timestamp, message: journalMessage(item, index) }));
+      const since = current.olderCursor ? current.items[0]?.timestamp ?? null : null;
+      const posts = boardMessages(member, members, board, since);
+      const merged = [];
+      let p = 0;
+      for (const entry of journal) {
+        while (p < posts.length && posts[p].at <= entry.at) merged.push(posts[p++]);
+        merged.push(entry);
+      }
+      while (p < posts.length) merged.push(posts[p++]);
+      const markAt = current.feedMark ? feed.findIndex((item) => item.id === current.feedMark) : -1;
+      const tail = (markAt >= 0 ? feed.slice(markAt + 1) : feed).filter((item) => item.kind !== "swarm_wake");
+      return [...merged.map((entry) => entry.message), ...tail];
+    })();
+    return {
+      messages,
+      hasOlder: Boolean(current?.olderCursor),
+      loadingOlder,
+      loadOlder,
+      partial: Boolean(current?.partial),
+      error: current?.error ?? null
+    };
+  }
+  __name(useMemberConversation, "useMemberConversation");
+
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-activity-tab.ts
   function SwarmActivityTab(props) {
     const {
@@ -12518,6 +13796,14 @@ ${newText.slice(0, 4e3)}`);
     const viewedVersion = versions.some((entry) => entry.version === selectedVersion) ? selectedVersion : activeVersion;
     const history = versionView;
     const readOnly = props.replaySeq != null || inspectedMember?.state === "killed" || inspectedMember?.state === "proposed";
+    const conversation = useMemberConversation({
+      swarmId: props.swarmId,
+      member: inspectedMember,
+      members: orderedMembers,
+      board: props.board,
+      feed: inspectedFeed
+    });
+    const liveMessages = conversation.messages ?? inspectedFeed;
     return h(
       "div",
       { className: "am-dock-body" },
@@ -12621,10 +13907,25 @@ ${newText.slice(0, 4e3)}`);
         ) : h(
           React.Fragment,
           null,
+          h(MemberBriefCard, { member: inspectedMember, members: orderedMembers }),
           inspectedPlan.length > 0 ? h(PlanBlock, { entries: inspectedPlan }) : null,
           diffState.member === inspectedMember.name && diffState.text ? h("pre", { className: "am-diff-box" }, diffState.text) : null,
-          inspectedFeed.length > 0 ? h(TranscriptView, {
-            messages: inspectedFeed,
+          conversation.hasOlder ? h(
+            "button",
+            {
+              type: "button",
+              className: "am-btn tiny",
+              "data-role": "load-older-conversation",
+              style: { alignSelf: "center", flex: "none" },
+              disabled: conversation.loadingOlder,
+              onClick: conversation.loadOlder
+            },
+            conversation.loadingOlder ? tr("swarm.loadingHistoryShort") : tr("swarm.olderConversation")
+          ) : null,
+          conversation.partial ? h("div", { className: "am-notice-row", "data-severity": "warning" }, tr("swarm.archiveIncomplete")) : null,
+          conversation.error ? h("div", { className: "am-notice-row", "data-severity": "warning" }, conversation.error) : null,
+          liveMessages.length > 0 ? h(TranscriptView, {
+            messages: liveMessages,
             adapterId: inspectedMember.adapterId,
             pair: inspectedMember.sessionId || inspectedMember.name,
             ...inspectedMember.sessionId ? { streamScope: `feed:${inspectedMember.sessionId}` } : {},
@@ -12920,6 +14221,9 @@ ${newText.slice(0, 4e3)}`);
     const showTimeline = Boolean(setReplaySeq && timelinePosts.length >= 2 && maxSeq > minSeq);
     const scrubbing = replaySeq !== null;
     const timelineVisible = showTimeline && (scrubbing || scrubberOpen);
+    const loadedCount = (detail.board || []).length;
+    const totalBoardCount = Math.max(detail.swarm.boardHeadSeq || 0, loadedCount);
+    const boardTruncated = replaySeq === null && loadedCount > 0 && totalBoardCount > loadedCount;
     const scopedPosts = (detail.board || []).filter((post) => {
       if (boardMember) {
         const hit = post.sender === boardMember || (post.mentions || []).includes(boardMember) || (post.mentions || []).includes("all");
@@ -13065,6 +14369,11 @@ ${newText.slice(0, 4e3)}`);
           },
           tr("swarm.backToLive")
         ) : null
+      ) : null,
+      boardTruncated ? h(
+        "div",
+        { className: "am-notice", "data-role": "board-truncated-notice", role: "status" },
+        tr("swarm.boardTruncatedNotice", { shown: loadedCount, total: totalBoardCount })
       ) : null,
       filteredPosts.length === 0 ? h("div", { className: "am-empty-card" }, tr("swarm.noMatchingPosts")) : h(
         "div",
@@ -13456,6 +14765,23 @@ ${newText.slice(0, 4e3)}`);
   }
   __name(topoStatusOf, "topoStatusOf");
   var IDLE_FOLD_THRESHOLD = 3;
+  function activeAncestorNames(members) {
+    const byName = /* @__PURE__ */ new Map();
+    for (const member of members) byName.set(member.name, member);
+    const ancestors = /* @__PURE__ */ new Set();
+    for (const member of members) {
+      if (member.state === "killed") continue;
+      let parentName = member.spawnedBy;
+      const seen = /* @__PURE__ */ new Set([member.name]);
+      while (parentName && !seen.has(parentName)) {
+        seen.add(parentName);
+        ancestors.add(parentName);
+        parentName = byName.get(parentName)?.spawnedBy;
+      }
+    }
+    return ancestors;
+  }
+  __name(activeAncestorNames, "activeAncestorNames");
   function isFoldableIdleMember(member, detail, postedSenders, edgePeers, selectedName) {
     if (!detail) return false;
     if (member.role === "coordinator") return false;
@@ -13542,8 +14868,15 @@ ${newText.slice(0, 4e3)}`);
       if (edge.from) edgePeers.add(edge.from);
       if (edge.to) edgePeers.add(edge.to);
     }
+    const protectedAncestors = activeAncestorNames(members);
+    const foldableKilled = members.filter(
+      (member) => member.role !== "coordinator" && member.state === "killed" && !protectedAncestors.has(member.name)
+    );
+    const hideKilled = !props.killedFoldExpanded && Boolean(props.onToggleKilledFold) && foldableKilled.length > 0;
+    const hiddenKilledSet = hideKilled ? new Set(foldableKilled.map((m) => m.name)) : null;
     const rows = [];
     for (const member of members) {
+      if (hiddenKilledSet?.has(member.name)) continue;
       const depth = Number(member.depth) || 0;
       if (!rows[depth]) rows[depth] = [];
       rows[depth].push(member);
@@ -13681,6 +15014,43 @@ ${newText.slice(0, 4e3)}`);
         h("div", { className: "am-topo-selection-actions" }, ...selectionActions)
       );
     }, "renderCompactSelection");
+    const foldBarButtons = [];
+    if (props.idleFoldExpanded && totalFoldable >= IDLE_FOLD_THRESHOLD && props.onToggleIdleFold) {
+      foldBarButtons.push(
+        h(
+          "button",
+          {
+            key: "collapse-idle-fold",
+            type: "button",
+            className: "am-btn tiny",
+            "data-action": "collapse-idle-fold",
+            onClick: /* @__PURE__ */ __name(() => props.onToggleIdleFold?.(), "onClick")
+          },
+          tr("swarm.foldMembers", { count: totalFoldable })
+        )
+      );
+    }
+    if (foldableKilled.length > 0 && props.onToggleKilledFold) {
+      const killedNamesPreview = foldableKilled.slice().sort((a, b) => a.name.localeCompare(b.name)).map((m) => `@${m.name}`).join(", ");
+      foldBarButtons.push(
+        h(
+          "button",
+          {
+            key: "toggle-killed-fold",
+            type: "button",
+            className: "am-btn tiny",
+            "data-action": props.killedFoldExpanded ? "collapse-killed-fold" : "expand-killed-fold",
+            title: props.killedFoldExpanded ? void 0 : tr("swarm.killedFoldedTitle", {
+              count: foldableKilled.length,
+              names: killedNamesPreview
+            }),
+            onClick: /* @__PURE__ */ __name(() => props.onToggleKilledFold?.(), "onClick")
+          },
+          h("span", { className: "am-topo-status-dot", style: { background: "#9ca3af" } }),
+          props.killedFoldExpanded ? tr("swarm.foldKilledMembers", { count: foldableKilled.length }) : tr("swarm.expandKilledMembers", { count: foldableKilled.length })
+        )
+      );
+    }
     return h(
       "div",
       {
@@ -14216,20 +15586,7 @@ ${newText.slice(0, 4e3)}`);
         )
       ),
       renderCompactSelection(),
-      props.idleFoldExpanded && totalFoldable >= IDLE_FOLD_THRESHOLD && props.onToggleIdleFold ? h(
-        "div",
-        { className: "am-topo-fold-bar" },
-        h(
-          "button",
-          {
-            type: "button",
-            className: "am-btn tiny",
-            "data-action": "collapse-idle-fold",
-            onClick: /* @__PURE__ */ __name(() => props.onToggleIdleFold?.(), "onClick")
-          },
-          tr("swarm.foldMembers", { count: totalFoldable })
-        )
-      ) : null
+      foldBarButtons.length > 0 ? h("div", { className: "am-topo-fold-bar" }, ...foldBarButtons) : null
     );
   }, "SwarmTopology");
   var swarmTopologyMemo = null;
@@ -14855,15 +16212,6 @@ ${newText.slice(0, 4e3)}`);
     );
   }
   __name(SwarmWorktreeHealthRows, "SwarmWorktreeHealthRows");
-  function SwarmColdResumeNotice(props) {
-    if (!props.coldResume) return null;
-    return h(
-      "div",
-      { className: "am-notice-row", "data-severity": "info", "data-role": "cold-resume" },
-      tr("swarm.coldResumed", { count: props.coldResume.archivedSessions })
-    );
-  }
-  __name(SwarmColdResumeNotice, "SwarmColdResumeNotice");
 
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-graph-tab.ts
   function renderQuickAddDrawer(qa) {
@@ -15036,7 +16384,9 @@ ${newText.slice(0, 4e3)}`);
       replaySeq = null,
       onExitReplay,
       idleFoldExpanded,
-      onToggleIdleFold
+      onToggleIdleFold,
+      killedFoldExpanded,
+      onToggleKilledFold
     } = props;
     const [confirmingPreview, setConfirmingPreview] = React.useState(null);
     const mergeAllowed = canMergePreview(detail, diffState, replaySeq);
@@ -15065,7 +16415,6 @@ ${newText.slice(0, 4e3)}`);
     return h(
       "div",
       { className: "am-dock-body" },
-      h(SwarmColdResumeNotice, { coldResume: detail.coldResume }),
       h(SwarmWorktreeHealthRows, { health: detail.worktreeHealth }),
       replaySeq !== null ? h(
         "div",
@@ -15293,7 +16642,9 @@ ${newText.slice(0, 4e3)}`);
           onDeleteProposal: /* @__PURE__ */ __name((name) => proposals.deleteProposal(name), "onDeleteProposal"),
           onStartParked: /* @__PURE__ */ __name((name) => proposals.startParked(name), "onStartParked"),
           ...idleFoldExpanded !== void 0 ? { idleFoldExpanded } : {},
-          ...onToggleIdleFold ? { onToggleIdleFold } : {}
+          ...onToggleIdleFold ? { onToggleIdleFold } : {},
+          ...killedFoldExpanded !== void 0 ? { killedFoldExpanded } : {},
+          ...onToggleKilledFold ? { onToggleKilledFold } : {}
         }),
         h(
           "div",
@@ -15588,6 +16939,98 @@ ${newText.slice(0, 4e3)}`);
   }
   __name(PairCapSelect, "PairCapSelect");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/components/workbench-split.ts
+  var SPLIT_STORAGE_KEY = "agent-mesh.workbench.split";
+  var DEFAULT_SPLIT = 57;
+  var MIN_SPLIT = 30;
+  var MAX_SPLIT = 80;
+  function clampSplit(value) {
+    return Math.min(MAX_SPLIT, Math.max(MIN_SPLIT, Math.round(value * 10) / 10));
+  }
+  __name(clampSplit, "clampSplit");
+  function readSplit() {
+    try {
+      const saved = Number(globalThis.localStorage?.getItem(SPLIT_STORAGE_KEY));
+      return Number.isFinite(saved) && saved > 0 ? clampSplit(saved) : DEFAULT_SPLIT;
+    } catch (error) {
+      console.debug("[agent-mesh] workbench split preference unavailable:", error);
+      return DEFAULT_SPLIT;
+    }
+  }
+  __name(readSplit, "readSplit");
+  function saveSplit(value) {
+    try {
+      globalThis.localStorage?.setItem(SPLIT_STORAGE_KEY, String(value));
+    } catch (error) {
+      console.debug("[agent-mesh] workbench split preference not saved:", error);
+    }
+  }
+  __name(saveSplit, "saveSplit");
+  function WorkbenchSplit(props) {
+    const [split, setSplit] = React.useState(readSplit);
+    const gridRef = React.useRef(null);
+    const [dragging, setDragging] = React.useState(false);
+    const update = /* @__PURE__ */ __name((next, persist) => {
+      const value = clampSplit(next);
+      setSplit(value);
+      if (persist) saveSplit(value);
+    }, "update");
+    const onPointerDown = /* @__PURE__ */ __name((event) => {
+      const grid = gridRef.current;
+      if (!grid) return;
+      event.preventDefault();
+      const rect = grid.getBoundingClientRect();
+      let latest = split;
+      setDragging(true);
+      const move = /* @__PURE__ */ __name((e) => {
+        latest = clampSplit((e.clientX - rect.left) / rect.width * 100);
+        setSplit(latest);
+      }, "move");
+      const up = /* @__PURE__ */ __name(() => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        setDragging(false);
+        saveSplit(latest);
+      }, "up");
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    }, "onPointerDown");
+    const onKeyDown = /* @__PURE__ */ __name((event) => {
+      if (event.key === "ArrowLeft") update(split - 2, true);
+      else if (event.key === "ArrowRight") update(split + 2, true);
+      else if (event.key === "Home") update(DEFAULT_SPLIT, true);
+      else return;
+      event.preventDefault();
+    }, "onKeyDown");
+    return h(
+      "div",
+      {
+        ref: gridRef,
+        className: "am-workbench-full-grid am-workbench-split",
+        "data-role": "dual-pane-workbench",
+        "data-dragging": String(dragging),
+        style: { "--am-split": `${split}%` }
+      },
+      h("div", { className: "am-workbench-graph-col" }, props.left),
+      h("div", {
+        className: "am-workbench-splitter",
+        role: "separator",
+        "aria-orientation": "vertical",
+        "aria-valuemin": MIN_SPLIT,
+        "aria-valuemax": MAX_SPLIT,
+        "aria-valuenow": split,
+        "aria-label": tr("swarm.workbenchSplitter"),
+        title: tr("swarm.workbenchSplitterTitle"),
+        tabIndex: 0,
+        onPointerDown,
+        onDoubleClick: /* @__PURE__ */ __name(() => update(DEFAULT_SPLIT, true), "onDoubleClick"),
+        onKeyDown
+      }),
+      h("div", { className: "am-workbench-side-col" }, props.right)
+    );
+  }
+  __name(WorkbenchSplit, "WorkbenchSplit");
+
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-workbench.ts
   function isReadOnlySwarmStep(label) {
     return label === tr("swarm.stepReadDiff") || label === tr("swarm.stepSafetyCheck");
@@ -15626,10 +17069,40 @@ ${newText.slice(0, 4e3)}`);
   }
   __name(memberFromResponse, "memberFromResponse");
   function SwarmWorkbench(props) {
-    const s = useMeshStore();
+    const s = store;
     const full = props.variant === "full";
     const hostSessionId = String(getSessionsService()?.list?.getSnapshot?.()?.current || "");
-    const dshSessionId = props.sessionId || hostSessionId || s.splitSessionId || "";
+    const snap = useMeshStore((st) => {
+      const dshSessionId2 = props.sessionId || hostSessionId || st.splitSessionId || "";
+      const detail2 = st.selectedSwarmForSession(dshSessionId2);
+      const focusMemberName2 = dshSessionId2 ? st.focusedMemberName(dshSessionId2) : "";
+      const rightInspectMember = st.rightInspectMember;
+      const members = detail2?.members || [];
+      const inspectedMember2 = detail2 ? members.find((m) => m.name === rightInspectMember) || members.find((m) => m.name === focusMemberName2) || members[0] || null : null;
+      const inspectedSid = inspectedMember2?.sessionId || "";
+      const tab2 = st.rightSwarmTab || "graph";
+      const needsActivityFeed = Boolean(detail2 && (full || tab2 === "activity"));
+      return {
+        dshSessionId: dshSessionId2,
+        detail: detail2,
+        inbox: st.inbox,
+        adapters: st.adapters,
+        recovered: st.recovered,
+        rightSwarmTab: tab2,
+        rightInspectMember,
+        focusMemberName: focusMemberName2,
+        swarmsCount: st.swarms.length,
+        warnings: detail2 ? st.swarmWarnings.get(detail2.swarm.id) : void 0,
+        inspectedFeed: needsActivityFeed && inspectedSid ? st.sessionFeedBySessionId.get(inspectedSid) : void 0,
+        inspectedActivity: needsActivityFeed && inspectedSid ? st.activityBySession.get(inspectedSid) || null : null,
+        inspectedVersion: detail2 && inspectedMember2 ? st.selectedMemberVersion(detail2.swarm.id, inspectedMember2.name) : void 0,
+        inspectedHistory: detail2 && inspectedMember2 ? st.memberHistoryView(detail2.swarm.id, inspectedMember2.name) : null,
+        // Only subscribe to sessions/bindings when empty-state needs the running-sessions list.
+        emptySessions: detail2 ? null : st.sessions,
+        emptyBindings: detail2 ? null : st.bindings
+      };
+    });
+    const dshSessionId = snap.dshSessionId;
     const [boardFilter, setBoardFilter] = React.useState("all");
     const [boardMember, setBoardMember] = React.useState("");
     const [boardQuery, setBoardQuery] = React.useState("");
@@ -15653,11 +17126,35 @@ ${newText.slice(0, 4e3)}`);
     const [proposalFeedback, setProposalFeedback] = React.useState("");
     const [replaySeq, setReplaySeq] = React.useState(null);
     const [idleFoldExpanded, setIdleFoldExpanded] = React.useState(false);
+    const [killedFoldExpanded, setKilledFoldExpanded] = React.useState(false);
+    const [linkedSleeping, setLinkedSleeping] = React.useState([]);
     React.useEffect(() => {
       void s.refreshSwarms();
       void s.refreshInbox();
     }, []);
     const detail = s.selectedSwarmForSession(dshSessionId);
+    const bgProcs = useSwarmBackgroundProcesses(detail?.swarm.id ?? null);
+    const hasDetail = Boolean(detail);
+    React.useEffect(() => {
+      if (hasDetail || !dshSessionId) {
+        setLinkedSleeping((prev) => prev.length ? [] : prev);
+        return void 0;
+      }
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      void apiJson(
+        `/agent-mesh/api/swarms/history?conversationId=${encodeURIComponent(dshSessionId)}&limit=3`,
+        controller ? { signal: controller.signal } : void 0
+      ).then((res) => {
+        if (controller?.signal.aborted) return;
+        const rows = (res?.items || []).filter(
+          (row2) => row2.displayStatus === "sleeping" || row2.displayStatus === "interrupted"
+        );
+        setLinkedSleeping(rows);
+      }).catch(() => {
+        if (!controller?.signal.aborted) setLinkedSleeping([]);
+      });
+      return () => controller?.abort();
+    }, [hasDetail, dshSessionId, snap.swarmsCount]);
     const inbox = scopeInboxForSwarm(s.inbox, detail);
     const updatePane = /* @__PURE__ */ __name((patch) => {
       s.setRightPaneState({
@@ -15669,6 +17166,7 @@ ${newText.slice(0, 4e3)}`);
       setReplaySeq(null);
       setBoardKind("");
       setIdleFoldExpanded(false);
+      setKilledFoldExpanded(false);
       setAddOpen(false);
       setNewBrief("");
       setNewName("");
@@ -15846,7 +17344,7 @@ ${newText.slice(0, 4e3)}`);
         }), "onResume")
       });
     }
-    const historyButton = h("button", {
+    const historyButton = standaloneHost ? null : h("button", {
       type: "button",
       className: "am-btn tiny",
       "data-action": "swarm-history",
@@ -15864,15 +17362,59 @@ ${newText.slice(0, 4e3)}`);
         }
         if (s.sseState !== "open") await s.refreshState();
       }), "closeRunningSession");
+      const recoveredIds = new Set(recovered.map((r) => r.swarmId));
+      const resumableLinked = linkedSleeping.filter((row2) => !recoveredIds.has(row2.swarmId));
+      const resumeLinked = /* @__PURE__ */ __name((id) => void run(tr("swarm.restoreToGraph"), async () => {
+        await s.resumeRecoveredSwarm(id, dshSessionId || void 0);
+        if (!full && dshSessionId) s.focusSwarmMember(dshSessionId, SWARM_COORDINATOR, id);
+      }), "resumeLinked");
       return h(
         "div",
         { className: "am-dock-body" },
         h("div", { className: "am-ctrl-group" }, historyButton),
+        resumableLinked.length > 0 ? h(
+          "div",
+          { className: "am-tree-row", "data-role": "conversation-sleeping-swarms", style: { gap: "8px" } },
+          h("div", { className: "am-row-title" }, tr("swarm.conversationSleepingTitle")),
+          h("div", { className: "am-row-hint", style: { whiteSpace: "normal" } }, tr("swarm.conversationSleepingHint")),
+          ...resumableLinked.map(
+            (row2) => h(
+              "div",
+              { key: row2.swarmId, className: "am-row" },
+              h(
+                "div",
+                { className: "am-row-text", title: row2.swarmId },
+                h("div", { className: "am-row-title" }, shorten(row2.title || row2.goal || row2.swarmId, 60)),
+                h(
+                  "div",
+                  { className: "am-dim" },
+                  tr("swarm.archiveRowMeta", {
+                    status: row2.displayStatus === "sleeping" ? tr("swarm.archiveSleeping") : tr("swarm.interruptedPill"),
+                    members: row2.memberCount,
+                    seq: row2.boardHeadSeq,
+                    time: formatAgo(row2.updatedAt)
+                  })
+                )
+              ),
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: "am-btn tiny primary",
+                  "data-action": "resume-conversation-swarm",
+                  disabled: Boolean(pending),
+                  onClick: /* @__PURE__ */ __name(() => resumeLinked(row2.swarmId), "onClick")
+                },
+                pending || tr("swarm.restoreToGraph")
+              )
+            )
+          )
+        ) : null,
         h(SwarmRecoveredList, { recovered, pending, onResume: resumeRecovered }),
         h(
           "div",
           { className: "am-empty-card" },
-          tr("swarm.noActiveSwarm")
+          tr(standaloneHost ? "swarm.noActiveSwarmStandalone" : "swarm.noActiveSwarm")
         ),
         runningSessions.length > 0 ? h(
           "div",
@@ -15958,7 +17500,6 @@ ${newText.slice(0, 4e3)}`);
     const budget = detail.budget || { used: 0, limit: 0, remaining: 0 };
     const percent = budget.limit > 0 ? Math.min(100, Math.round(budget.used / budget.limit * 100)) : 0;
     const warnings = s.swarmWarnings.get(swarm3.id) || [];
-    const restores = detail.pendingRestores || [];
     const memberByName = new Map(orderedMembers.map((m) => [m.name, m]));
     const proposedMembers = orderedMembers.filter((member) => member.state === "proposed");
     const parkedMembers = orderedMembers.filter(
@@ -16174,12 +17715,15 @@ ${newText.slice(0, 4e3)}`);
       onExitReplay: /* @__PURE__ */ __name(() => setReplaySeq(null), "onExitReplay"),
       idleFoldExpanded,
       onToggleIdleFold: /* @__PURE__ */ __name(() => setIdleFoldExpanded((prev) => !prev), "onToggleIdleFold"),
+      killedFoldExpanded,
+      onToggleKilledFold: /* @__PURE__ */ __name(() => setKilledFoldExpanded((prev) => !prev), "onToggleKilledFold"),
       ...nodeActions
     });
+    const boardCount = Math.max(swarm3.boardHeadSeq || 0, detail.board?.length ?? 0);
     const paneHeader = h(SwarmPaneHeader, {
       swarmId: swarm3.id,
       full,
-      boardCount: detail.board?.length ?? 0,
+      boardCount,
       setTab,
       tab: tab === "board" ? "board" : full ? "activity" : "graph"
     });
@@ -16206,6 +17750,8 @@ ${newText.slice(0, 4e3)}`);
       allBoardPosts
     });
     const inspectorContent = tab === "board" ? boardView : h(SwarmActivityTab, {
+      swarmId: detail?.swarm.id ?? null,
+      board: allBoardPosts,
       orderedMembers,
       inspectedMember,
       inspectedFeed,
@@ -16223,170 +17769,173 @@ ${newText.slice(0, 4e3)}`);
       openMemberDiff,
       diffState
     });
-    return h(
-      React.Fragment,
-      null,
+    const managementView = h(
+      "details",
+      { key: swarm3.id, "data-role": "swarm-management", style: { maxWidth: "100%" } },
+      h("summary", { style: { cursor: "pointer" } }, tr("swarm.management")),
       h(
         "div",
-        { className: "am-dock-head", "data-variant": props.variant },
+        { className: "am-ctrl-group", style: { marginTop: "6px" } },
         h(
-          "div",
-          { className: "am-row-text" },
-          s.swarms.length > 1 ? h(
-            "select",
-            {
-              className: "am-select",
-              value: swarm3.id,
-              style: { maxWidth: "100%" },
-              onChange: /* @__PURE__ */ __name((e) => {
-                if (!full && dshSessionId) s.focusSwarmMember(dshSessionId, SWARM_COORDINATOR, e.target.value);
-                updatePane({ swarmId: e.target.value, memberName: null });
-              }, "onChange")
-            },
-            ...s.swarms.map(
-              (entry) => h(
-                "option",
-                { key: entry.swarm.id, value: entry.swarm.id },
-                shorten(entry.swarm.title || entry.swarm.goal || entry.swarm.id, 30)
-              )
-            )
-          ) : h(
-            "div",
-            { className: "am-row-title" },
-            shorten(swarm3.title || swarm3.goal || swarm3.id, 26),
-            h(StatusPill, {
-              status: swarm3.status,
-              title: swarm3.attentionReason || STATUS_LABELS[swarm3.status] || swarm3.status
-            })
-          )
+          "select",
+          {
+            className: "am-select",
+            "data-role": "autonomy",
+            value: uiAutonomyMode(autonomyMode, "autonomous"),
+            title: tr("swarm.autonomyToggleTitle"),
+            onChange: /* @__PURE__ */ __name((event) => proposals.setAutonomyMode(event.target.value), "onChange")
+          },
+          h("option", { value: "supervised" }, AUTONOMY_LABELS.supervised),
+          h("option", { value: "autonomous" }, AUTONOMY_LABELS.autonomous)
         ),
         h(
-          "div",
-          { className: "am-ctrl-group" },
-          !full ? h(
-            "button",
-            {
-              type: "button",
-              className: "am-btn tiny",
-              "data-role": "expand",
-              title: tr("swarm.openFullscreenTitle"),
-              onClick: /* @__PURE__ */ __name(() => {
-                if (!openBoardPage()) {
-                  s.showError(tr("chat.srcOpenSwarmPage"), tr("swarm.noFullscreenPage"), { level: "warning" });
-                }
-              }, "onClick")
-            },
-            tr("swarm.enlarge")
-          ) : null,
-          historyButton
-        )
-      ),
-      h(
-        "details",
-        { key: swarm3.id, "data-role": "swarm-management", style: { maxWidth: "100%" } },
-        h("summary", { style: { cursor: "pointer" } }, tr("swarm.management")),
+          "span",
+          { className: "am-meter", title: tr("swarm.wakeBudgetTitle", { used: budget.used, limit: budget.limit }) },
+          h("span", { className: "am-meter-bar" }, h("span", { className: "am-meter-fill", style: { width: `${percent}%` } })),
+          h("span", null, `${budget.used}/${budget.limit}`)
+        ),
         h(
-          "div",
-          { className: "am-ctrl-group", style: { marginTop: "6px" } },
-          h(
-            "select",
-            {
-              className: "am-select",
-              "data-role": "autonomy",
-              value: uiAutonomyMode(autonomyMode, "autonomous"),
-              title: tr("swarm.autonomyToggleTitle"),
-              onChange: /* @__PURE__ */ __name((event) => proposals.setAutonomyMode(event.target.value), "onChange")
-            },
-            h("option", { value: "supervised" }, AUTONOMY_LABELS.supervised),
-            h("option", { value: "autonomous" }, AUTONOMY_LABELS.autonomous)
-          ),
-          h(
-            "span",
-            { className: "am-meter", title: tr("swarm.wakeBudgetTitle", { used: budget.used, limit: budget.limit }) },
-            h("span", { className: "am-meter-bar" }, h("span", { className: "am-meter-fill", style: { width: `${percent}%` } })),
-            h("span", null, `${budget.used}/${budget.limit}`)
-          ),
-          h(
-            "button",
-            {
-              type: "button",
-              className: "am-btn tiny",
-              disabled: Boolean(pending),
-              onClick: /* @__PURE__ */ __name(() => void run(tr("swarm.topUpBudget"), async () => {
-                const res = await s.swarmAction(swarm3.id, "/refill", {});
-                if (res.budget) s.patchSwarm(swarm3.id, { budget: res.budget });
-                if (res.swarm) s.patchSwarm(swarm3.id, { swarm: res.swarm });
-                s.notify();
-              }), "onClick")
-            },
-            "+20"
-          ),
-          h(PairCapSelect, {
-            swarm: swarm3,
-            disabled: Boolean(pending),
-            onChange: /* @__PURE__ */ __name((pairHardCap) => void run(tr("swarm.stepSetPairCap"), async () => {
-              const res = await s.swarmAction(swarm3.id, "/loop-policy", { pairHardCap });
-              await applyEdgesReply(swarm3.id, res);
-            }), "onChange")
-          }),
-          h("button", {
+          "button",
+          {
             type: "button",
             className: "am-btn tiny",
-            "data-action": "hibernate-swarm",
-            title: tr("swarm.hibernateTitle"),
             disabled: Boolean(pending),
-            onClick: /* @__PURE__ */ __name(() => void run(tr("swarm.hibernateSwarm"), async () => {
-              await s.swarmAction(swarm3.id, "/hibernate", {});
-              s.swarms = s.swarms.filter((entry) => entry.swarm.id !== swarm3.id);
-              setHistoryProject(swarm3.projectId);
+            onClick: /* @__PURE__ */ __name(() => void run(tr("swarm.topUpBudget"), async () => {
+              const res = await s.swarmAction(swarm3.id, "/refill", {});
+              if (res.budget) s.patchSwarm(swarm3.id, { budget: res.budget });
+              if (res.swarm) s.patchSwarm(swarm3.id, { swarm: res.swarm });
               s.notify();
             }), "onClick")
-          }, pending === tr("swarm.hibernateSwarm") ? tr("swarm.hibernating") : tr("swarm.hibernate")),
-          h(
-            "button",
-            {
-              type: "button",
-              className: "am-btn tiny danger",
-              title: tr("swarm.closeSwarmTitle"),
-              disabled: Boolean(pending),
-              onClick: /* @__PURE__ */ __name(() => void run(tr("swarm.closeSwarm"), async () => {
-                await s.swarmAction(swarm3.id, "/shutdown", {});
-                s.swarms = s.swarms.filter((entry) => entry.swarm.id !== swarm3.id);
-                const coordId = detail.coordinatorSessionId;
-                if (coordId) {
-                  const linkedDshId = s.findDshSessionByAcpSession(coordId);
-                  if (!linkedDshId || !isDshSessionOpenable(linkedDshId)) {
-                    await closeAcpSessionSafe(coordId, { worktree: false });
-                  }
+          },
+          "+20"
+        ),
+        h(PairCapSelect, {
+          swarm: swarm3,
+          disabled: Boolean(pending),
+          onChange: /* @__PURE__ */ __name((pairHardCap) => void run(tr("swarm.stepSetPairCap"), async () => {
+            const res = await s.swarmAction(swarm3.id, "/loop-policy", { pairHardCap });
+            await applyEdgesReply(swarm3.id, res);
+          }), "onChange")
+        }),
+        h("button", {
+          type: "button",
+          className: "am-btn tiny",
+          "data-action": "hibernate-swarm",
+          title: tr("swarm.hibernateTitle"),
+          disabled: Boolean(pending),
+          onClick: /* @__PURE__ */ __name(() => void run(tr("swarm.hibernateSwarm"), async () => {
+            await s.swarmAction(swarm3.id, "/hibernate", {});
+            s.swarms = s.swarms.filter((entry) => entry.swarm.id !== swarm3.id);
+            setHistoryProject(swarm3.projectId);
+            s.notify();
+          }), "onClick")
+        }, pending === tr("swarm.hibernateSwarm") ? tr("swarm.hibernating") : tr("swarm.hibernate")),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny danger",
+            title: tr("swarm.closeSwarmTitle"),
+            disabled: Boolean(pending),
+            onClick: /* @__PURE__ */ __name(() => void run(tr("swarm.closeSwarm"), async () => {
+              await s.swarmAction(swarm3.id, "/shutdown", {});
+              s.swarms = s.swarms.filter((entry) => entry.swarm.id !== swarm3.id);
+              const coordId = detail.coordinatorSessionId;
+              if (coordId) {
+                const linkedDshId = s.findDshSessionByAcpSession(coordId);
+                if (!linkedDshId || !isDshSessionOpenable(linkedDshId)) {
+                  await closeAcpSessionSafe(coordId, { worktree: false });
                 }
-                s.notify();
-              }), "onClick")
-            },
-            tr("common.close")
-          )
+              }
+              s.notify();
+            }), "onClick")
+          },
+          tr("common.close")
         )
-      ),
+      )
+    );
+    const statusStrips = h(
+      React.Fragment,
+      null,
       h(AttentionInbox, { inbox, pending, onAction: runInboxAction }),
+      h(BackgroundProcessesStrip, {
+        groups: bgProcs.groups,
+        showHibernateHint: true,
+        refreshing: bgProcs.refreshing,
+        onRefresh: bgProcs.refresh
+      }),
       h(SwarmRecoveredList, { recovered, pending, onResume: resumeRecovered }),
       ...warnings.map(
         (msg, i) => h("div", { key: i, className: "am-notice-row", "data-severity": "warning" }, msg)
-      ),
-      restores.length > 0 ? h(
+      )
+    );
+    const headView = h(
+      "div",
+      { className: "am-dock-head", "data-variant": props.variant },
+      h(
         "div",
-        { className: "am-restores", title: tr("swarm.restoreDefaultsTitle") },
-        tr("swarm.restoreOnClose", { count: restores.length })
-      ) : null,
-      full ? h(
-        "div",
-        { className: "am-workbench-full-grid", "data-role": "dual-pane-workbench" },
-        h("div", { className: "am-workbench-graph-col" }, graphView),
-        h(
+        { className: "am-row-text" },
+        s.swarms.length > 1 ? h(
+          "select",
+          {
+            className: "am-select",
+            value: swarm3.id,
+            style: { maxWidth: "100%" },
+            onChange: /* @__PURE__ */ __name((e) => {
+              if (!full && dshSessionId) s.focusSwarmMember(dshSessionId, SWARM_COORDINATOR, e.target.value);
+              updatePane({ swarmId: e.target.value, memberName: null });
+            }, "onChange")
+          },
+          ...s.swarms.map(
+            (entry) => h(
+              "option",
+              { key: entry.swarm.id, value: entry.swarm.id },
+              shorten(entry.swarm.title || entry.swarm.goal || entry.swarm.id, 30)
+            )
+          )
+        ) : h(
           "div",
-          { className: "am-workbench-side-col" },
-          paneHeader,
-          inspectorContent
+          { className: "am-row-title" },
+          shorten(swarm3.title || swarm3.goal || swarm3.id, 26),
+          h(StatusPill, {
+            status: swarm3.status,
+            title: swarm3.attentionReason || STATUS_LABELS[swarm3.status] || swarm3.status
+          })
         )
-      ) : h(
+      ),
+      h(
+        "div",
+        { className: "am-ctrl-group" },
+        !full ? h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            "data-role": "expand",
+            title: tr("swarm.openFullscreenTitle"),
+            onClick: /* @__PURE__ */ __name(() => {
+              if (!openBoardPage()) {
+                s.showError(tr("chat.srcOpenSwarmPage"), tr("swarm.noFullscreenPage"), { level: "warning" });
+              }
+            }, "onClick")
+          },
+          tr("swarm.enlarge")
+        ) : null,
+        historyButton
+      )
+    );
+    return h(
+      React.Fragment,
+      null,
+      full ? null : headView,
+      // Full canvas: the head, management, status strips and the graph share the left column, so the right
+      // column is only the inspector (live activity / board) at full height. The dock keeps them on top.
+      full ? null : managementView,
+      full ? null : statusStrips,
+      full ? h(WorkbenchSplit, {
+        left: h(React.Fragment, null, headView, managementView, statusStrips, graphView),
+        right: h(React.Fragment, null, paneHeader, inspectorContent)
+      }) : h(
         React.Fragment,
         null,
         paneHeader,
@@ -16396,16 +17945,17 @@ ${newText.slice(0, 4e3)}`);
   }
   __name(SwarmWorkbench, "SwarmWorkbench");
   function SwarmSection() {
-    const s = useMeshStore();
+    const hasSwarms = useMeshStore((st) => st.swarms.length > 0);
+    const s = store;
     const [formOpen, setFormOpen] = React.useState(false);
     React.useEffect(() => {
       void s.refreshSwarms();
     }, []);
-    const showForm = formOpen || s.swarms.length === 0;
+    const showForm = !standaloneHost && (formOpen || !hasSwarms);
     return h(
       "div",
       { className: "am-swarm" },
-      s.swarms.length > 0 ? h(
+      hasSwarms && !standaloneHost ? h(
         "div",
         { className: "am-footer-bar" },
         h(
@@ -16525,33 +18075,52 @@ ${newText.slice(0, 4e3)}`);
   }
   __name(describeMemberScope, "describeMemberScope");
   function SwarmMemberFocusView(props) {
-    const s = useMeshStore();
+    const s = store;
     const member = props.member;
     const swarmId = props.swarmId || "";
-    const detail = s.swarms.find((item) => item.swarm.id === swarmId);
     const memberSessionId = member.sessionId || "";
+    const versions = member.sessionHistory ?? [];
+    const activeVersion = member.activeVersion ?? 1;
+    const snap = useMeshStore((st) => {
+      const detail2 = st.swarms.find((item) => item.swarm.id === swarmId);
+      return {
+        permissionCeiling: detail2?.swarm.permissionCeiling,
+        swarmStatus: detail2?.swarm.status,
+        scene: memberScene(st, detail2, member),
+        selectedVersion: swarmId ? st.selectedMemberVersion(swarmId, member.name) : activeVersion,
+        history: swarmId ? st.memberHistoryView(swarmId, member.name) : null,
+        feed: memberSessionId ? st.sessionFeedBySessionId.get(memberSessionId) : void 0,
+        activity: memberSessionId ? st.activityBySession.get(memberSessionId) || null : null,
+        liveView: memberSessionId ? st.sessions.find((entry) => entry.session?.id === memberSessionId) || null : null,
+        adapter: st.adapters.find((entry) => entry.id === member.adapterId),
+        isProbing: st.probingIds.has(member.adapterId),
+        pendingApprovals: st.pendingApprovals,
+        defaultCwd: st.settings?.defaultCwd,
+        historyRequested: memberSessionId ? st.hydratedFeedSessions.has(memberSessionId) : false
+      };
+    });
+    const detail = s.swarms.find((item) => item.swarm.id === swarmId);
     const [diffText, setDiffText] = React.useState("");
     const [diffPending, setDiffPending] = React.useState(false);
     const [draft, setDraft] = React.useState("");
     const [feedback, setFeedback] = React.useState("");
     const [sendPending, setSendPending] = React.useState(false);
     const [cancelling, setCancelling] = React.useState(false);
-    const versions = member.sessionHistory ?? [];
-    const activeVersion = member.activeVersion ?? 1;
-    const selectedVersion = swarmId ? s.selectedMemberVersion(swarmId, member.name) : activeVersion;
+    const selectedVersion = snap.selectedVersion;
     const viewedVersion = versions.some((entry) => entry.version === selectedVersion) ? selectedVersion : activeVersion;
-    const history = swarmId ? s.memberHistoryView(swarmId, member.name) : null;
+    const history = snap.history;
     const versionFeed = history ? buildHistoryFeed(history.events, history.sessionId) : [];
-    const feed = memberSessionId ? s.sessionFeedBySessionId.get(memberSessionId) || [] : [];
-    const activity = memberSessionId ? s.activityBySession.get(memberSessionId) || null : null;
+    const feed = snap.feed || [];
+    const activity = snap.activity;
     const plan = activity?.plan || [];
-    const liveView = memberSessionId ? s.sessions.find((entry) => entry.session?.id === memberSessionId) || null : null;
+    const liveView = snap.liveView;
     const liveSession = liveView?.session && liveView.session.status !== "closed" ? liveView.session : null;
     const liveSessionId = liveSession ? liveSession.id : "";
-    const adapter = s.adapters.find((entry) => entry.id === member.adapterId);
+    const bgProcs = useSessionBackgroundProcesses(liveSessionId || null);
+    const adapter = snap.adapter;
     const caps = extractCaps(adapter, liveSession);
-    const isProbing = s.probingIds.has(member.adapterId);
-    const effectiveCeiling = props.permissionCeiling || detail?.swarm.permissionCeiling;
+    const isProbing = snap.isProbing;
+    const effectiveCeiling = props.permissionCeiling || snap.permissionCeiling;
     const controlsDisabled = !liveSessionId || member.state === "killed";
     const disabledPolicies = effectiveCeiling === "read_only" ? ["auto_allow", "ask_user"] : void 0;
     const currentModelId = caps.models?.currentId || member.model || adapter?.defaultModelId || "";
@@ -16568,10 +18137,16 @@ ${newText.slice(0, 4e3)}`);
     React.useEffect(() => {
       if (memberSessionId) void s.loadSessionHistory(memberSessionId);
     }, [memberSessionId]);
+    const focusKey = `${swarmId}:${member.name}`;
+    const activeFocusRef = React.useRef(focusKey);
+    activeFocusRef.current = focusKey;
+    const sendSeqRef = React.useRef(0);
     React.useEffect(() => {
+      sendSeqRef.current += 1;
       setDraft("");
       setFeedback("");
-    }, [member.name]);
+      setSendPending(false);
+    }, [focusKey]);
     const handleModelChange = /* @__PURE__ */ __name(async (nextModel) => {
       if (!liveSessionId) return;
       try {
@@ -16652,19 +18227,28 @@ ${newText.slice(0, 4e3)}`);
         setFeedback(tr("swarm.noSwarmToSend"));
         return;
       }
+      const requestSeq = ++sendSeqRef.current;
+      const requestFocusKey = focusKey;
+      const isCurrent = /* @__PURE__ */ __name(() => activeFocusRef.current === requestFocusKey && sendSeqRef.current === requestSeq, "isCurrent");
       setSendPending(true);
       setFeedback("");
       try {
         await s.swarmAction(swarmId, "/send", { body: text, mentions: routePlan.mentions });
-        setDraft("");
-        setFeedback(routePlan.confirmation);
+        if (isCurrent()) {
+          setDraft("");
+          setFeedback(routePlan.confirmation);
+        }
         s.clearErrors(tr("swarm.stepSendSwarmMessage"));
         if (s.sseState !== "open") await s.refreshSwarms();
       } catch (error) {
         s.reportServerError(tr("swarm.stepSendSwarmMessage"), error);
-        setFeedback(describeError(error, tr("swarm.sendSwarmMessageFailed")));
+        if (isCurrent()) {
+          setFeedback(describeError(error, tr("swarm.sendSwarmMessageFailed")));
+        }
       } finally {
-        setSendPending(false);
+        if (isCurrent()) {
+          setSendPending(false);
+        }
       }
     }, "submit");
     const emptyText = !memberSessionId ? tr("swarm.noMemberSessionTrace") : historyRequested ? tr("swarm.memberNoSavedOutput", { member: member.name }) : tr("swarm.loadingMemberTrace", { member: member.name });
@@ -16787,6 +18371,13 @@ ${newText.slice(0, 4e3)}`);
           )
         )
       ),
+      h(MemberBriefCard, { member, members: props.members }),
+      !history && bgProcs.processes.length > 0 ? h(BackgroundProcessesStrip, {
+        groups: [{ memberName: member.name, role: member.role, adapterId: member.adapterId, processes: bgProcs.processes }],
+        showHibernateHint: true,
+        refreshing: bgProcs.refreshing,
+        onRefresh: bgProcs.refresh
+      }) : null,
       !history && plan.length > 0 ? h(PlanBlock, { entries: plan }) : null,
       !history && diffText ? h("pre", { className: "am-diff-box" }, diffText) : null,
       body,
@@ -17078,51 +18669,102 @@ ${newText.slice(0, 4e3)}`);
   }
   __name(swarmProgress, "swarmProgress");
   function MeshConversation(props) {
-    const s = useMeshStore();
     const sessionId = props.matched?.sessionId || props.sessionId;
-    const active = s.targetFor(sessionId);
+    const s = store;
+    const snap = useMeshStore((st) => {
+      const active2 = st.targetFor(sessionId);
+      const pair2 = `${sessionId}:${active2}`;
+      const adapter2 = st.adapters.find((a) => a.id === active2);
+      const activeSwarm2 = st.findSwarmForSession(sessionId);
+      const boundSessionId2 = st.boundSessionByPair.get(pair2) || activeSwarm2?.coordinatorSessionId || "";
+      const liveView2 = boundSessionId2 ? st.sessions.find((v) => v.session?.id === boundSessionId2) || null : null;
+      const pin = st.memberFocusBySession.get(sessionId) || null;
+      const focusedGraph2 = pin ? st.swarms.find((entry) => entry.swarm.id === pin.swarmId) || null : null;
+      const focusedWorker2 = focusedGraph2 ? st.focusedSwarmMember(sessionId) : null;
+      const rawHistory = st.messagesByPair.get(pair2);
+      const hasHistory = Boolean(rawHistory && rawHistory.length > 0);
+      const hasBoardResult = Boolean(
+        !hasHistory && activeSwarm2 && activeSwarm2.coordinatorSessionId === boundSessionId2 && withBoardResults([], activeSwarm2).length > 0
+      );
+      const hasRewindableCursor2 = Boolean(rawHistory?.some((m) => m.role === "user" && Boolean(m.cursorId)));
+      return {
+        active: active2,
+        pair: pair2,
+        adapter: adapter2,
+        activeSwarm: activeSwarm2,
+        boundSessionId: boundSessionId2,
+        liveView: liveView2,
+        pin,
+        focusedGraph: focusedGraph2,
+        focusedWorker: focusedWorker2,
+        swarmDraftRaw: st.swarmDraftBySession.get(sessionId) || null,
+        pendingHandoff: st.pendingHandoffBySession.get(sessionId) || null,
+        isProbing: st.probingIds.has(active2),
+        wsMode: st.getWorkspaceMode(sessionId),
+        busy: st.busyPairs.has(pair2),
+        diffText: st.diffByPair.get(pair2),
+        hasMessages: hasHistory || hasBoardResult,
+        hasRewindableCursor: hasRewindableCursor2,
+        sessionCommands: boundSessionId2 ? st.commandsBySession.get(boundSessionId2) : void 0,
+        queue: st.queueByPair.get(pair2),
+        plan: st.planByPair.get(pair2),
+        notices: st.noticesByPair.get(pair2),
+        pairStats: st.statsByPair.get(pair2),
+        usage: st.usageByPair.get(pair2),
+        totals: st.tokenTotalsByPair.get(pair2),
+        bindingUpdatedAt: st.bindings[sessionId]?.updatedAt,
+        defaultCwd: st.settings?.defaultCwd,
+        interactiveWarmMode: st.settings?.interactiveWarmMode,
+        defaultPermissionPolicy: st.settings?.defaultPermissionPolicy,
+        selectedModel: st.selectedModelByPair.get(pair2),
+        selectedEffort: st.selectedEffortByPair.get(pair2),
+        selectedMode: st.selectedModeByPair.get(pair2),
+        selectedPermission: st.selectedPermissionByPair.get(pair2),
+        pendingApprovals: st.pendingApprovals
+      };
+    });
+    const pendingQuestion = props.matched?.pendingQuestion || null;
+    const active = snap.active;
     const [diffOpen, setDiffOpen] = React.useState(false);
     const [splitError, setSplitError] = React.useState("");
     const [cancelling, setCancelling] = React.useState(false);
     const [seedDraft, setSeedDraft] = React.useState(null);
-    const pair = `${sessionId}:${active}`;
-    const adapter = s.adapters.find((a) => a.id === active);
-    const activeSwarm = s.findSwarmForSession(sessionId);
-    const boundSessionId = s.boundSessionByPair.get(pair) || activeSwarm?.coordinatorSessionId;
-    const liveView = boundSessionId ? s.sessions.find((v) => v.session?.id === boundSessionId) : null;
+    const pair = snap.pair;
+    const adapter = snap.adapter;
+    const activeSwarm = snap.activeSwarm;
+    const boundSessionId = snap.boundSessionId;
+    const liveView = snap.liveView;
     const liveBoundSessionId = boundSessionId && liveView && liveView.session?.status !== "closed" ? boundSessionId : "";
-    const pin = s.memberFocusBySession.get(sessionId);
-    const focusedGraph = pin && s.swarms.find((entry) => entry.swarm.id === pin.swarmId);
-    const focusedWorker = focusedGraph && s.focusedSwarmMember(sessionId);
-    const swarmDraft = s.getSwarmDraft(sessionId);
+    const bgProcs = useSessionBackgroundProcesses(liveBoundSessionId || null);
+    const focusedGraph = snap.focusedGraph;
+    const focusedWorker = snap.focusedWorker;
+    const swarmDraft = snap.swarmDraftRaw || s.getSwarmDraft(sessionId);
     const swarmMode = Boolean(activeSwarm || swarmDraft.active);
-    const pendingHandoff = s.pendingHandoffBySession.get(sessionId) || null;
+    const pendingHandoff = snap.pendingHandoff;
     const [swarmBusy, setSwarmBusy] = React.useState(false);
     const progress = activeSwarm && activeSwarm.coordinatorSessionId === boundSessionId ? swarmProgress(activeSwarm) : void 0;
     const live = liveBoundSessionId ? liveView : null;
     const caps = extractCaps(adapter, live?.session);
-    const isProbing = s.probingIds.has(active);
-    const wsMode = s.getWorkspaceMode(sessionId);
-    const busy = s.busyPairs.has(pair);
+    const isProbing = snap.isProbing;
+    const wsMode = snap.wsMode;
+    const busy = snap.busy;
     const sessionRunning = liveView?.session?.status === "running";
     const swarmRunning = Boolean(progress?.running);
     const activeRunning = activeSwarm && progress ? swarmRunning : sessionRunning;
     const composerBusy = busy || swarmBusy || activeRunning;
-    const diffText = s.diffByPair.get(pair);
-    const history = s.messagesByPair.get(pair) || [];
-    const messages = activeSwarm && progress ? withBoardResults(history, activeSwarm) : history;
+    const diffText = snap.diffText;
+    const hasMessages = snap.hasMessages;
     const cwd = liveView?.session?.cwd || resolveSessionCwd(appCtx, sessionId);
     const promptCaps = live?.session?.agentCapabilities?.promptCapabilities ?? null;
     const supportsNativeSteering = sessionSupportsNativeSteering(live, adapter);
     const supportsFork = sessionSupportsNativeFork(live, adapter);
-    const rewindableMessages = messages.filter((m) => m.role === "user" && Boolean(m.cursorId));
-    const hasRewindableCursor = rewindableMessages.length > 0;
-    const catalog = useSkillCatalog(active, cwd || s.settings?.defaultCwd || "");
-    const commands = skillComposerCommands(catalog, boundSessionId ? s.commandsBySession.get(boundSessionId) || [] : []);
-    const queue = s.queueByPair.get(pair) || [];
-    const plan = s.planByPair.get(pair) || [];
-    const notices = s.noticesByPair.get(pair) || [];
-    const pairStats = s.statsByPair.get(pair);
+    const hasRewindableCursor = snap.hasRewindableCursor;
+    const catalog = useSkillCatalog(active, cwd || snap.defaultCwd || "");
+    const commands = skillComposerCommands(catalog, snap.sessionCommands || []);
+    const queue = snap.queue || [];
+    const plan = snap.plan || [];
+    const notices = snap.notices || [];
+    const pairStats = snap.pairStats;
     React.useEffect(() => {
       setSplitError("");
     }, [sessionId]);
@@ -17257,7 +18899,7 @@ ${newText.slice(0, 4e3)}`);
       active,
       composerBusy
     );
-    const blankComposer = messages.length === 0 && !liveBoundSessionId && !activeSwarm && !props.inPane;
+    const blankComposer = !hasMessages && !liveBoundSessionId && !activeSwarm && !props.inPane && !pendingQuestion;
     const blankRef = React.useRef(null);
     (React.useLayoutEffect ?? React.useEffect)(() => {
       const wrap = blankRef.current;
@@ -17283,7 +18925,7 @@ ${newText.slice(0, 4e3)}`);
       const observer = new ResizeObserver(place);
       observer.observe(card);
       return () => observer.disconnect();
-    }, [blankComposer, sessionId, messages.length]);
+    }, [blankComposer, sessionId, hasMessages]);
     if (focusedGraph && focusedWorker) {
       return h(SwarmMemberFocusView, {
         key: `${focusedGraph.swarm.id}:${focusedWorker.name}`,
@@ -17476,7 +19118,7 @@ ${newText.slice(0, 4e3)}`);
               exitSwarmMode();
               return;
             }
-            if (!liveBoundSessionId && messages.length > 0 && !pendingHandoff) {
+            if (!liveBoundSessionId && hasMessages && !pendingHandoff) {
               const targetSessionId = sessionId;
               const targetAdapter = active;
               void prepareHandoff({
@@ -17577,7 +19219,9 @@ ${newText.slice(0, 4e3)}`);
           h(
             "button",
             { type: "button", className: "am-btn tiny", onClick: /* @__PURE__ */ __name(() => openSwarmDock("board"), "onClick") },
-            tr("chat.boardCount", { count: (activeSwarm.board || []).length })
+            tr("chat.boardCount", {
+              count: Math.max(activeSwarm.swarm.boardHeadSeq || 0, (activeSwarm.board || []).length)
+            })
           ),
           h(
             "button",
@@ -17598,8 +19242,10 @@ ${newText.slice(0, 4e3)}`);
         )
       ) : null,
       h(NoticeRows, { notices, onDismiss: /* @__PURE__ */ __name((id) => s.dismissNotice(pair, id), "onDismiss") }),
-      messages.length > 0 ? h(TranscriptView, {
-        messages,
+      hasMessages ? h(TranscriptView, {
+        messages: activeSwarm && progress ? withBoardResults(s.messagesByPair.get(pair) || [], activeSwarm) : s.messagesByPair.get(pair) || [],
+        storePair: pair,
+        storeSwarm: activeSwarm && progress ? activeSwarm : null,
         adapterId: active,
         pair,
         streamScope: `chat:${pair}`,
@@ -17622,6 +19268,18 @@ ${newText.slice(0, 4e3)}`);
       ),
       diffOpen && diffText ? h("pre", { className: "am-diff-box" }, diffText) : null,
       relatedApprovals.length > 0 ? h(ApprovalQueueRows, { approvals: relatedApprovals }) : null,
+      pendingQuestion ? h(PendingQuestionCard, { key: pendingQuestion.key || sessionId, question: pendingQuestion }) : null,
+      bgProcs.processes.length > 0 ? h(BackgroundProcessesStrip, {
+        groups: [{
+          memberName: activeSwarm ? "coordinator" : void 0,
+          role: activeSwarm ? "coordinator" : void 0,
+          adapterId: active,
+          processes: bgProcs.processes
+        }],
+        showHibernateHint: Boolean(activeSwarm),
+        refreshing: bgProcs.refreshing,
+        onRefresh: bgProcs.refresh
+      }) : null,
       h(MeshComposer, {
         sessionId,
         adapterId: active,
@@ -17639,7 +19297,7 @@ ${newText.slice(0, 4e3)}`);
         activeSwarm,
         swarmDraft,
         handoff: pendingHandoff,
-        reuseLiveSwarmContext: Boolean(liveBoundSessionId && messages.length > 0 && !activeSwarm),
+        reuseLiveSwarmContext: Boolean(liveBoundSessionId && hasMessages && !activeSwarm),
         supportsNativeSteering,
         supportsFork,
         hasRewindableCursor,
@@ -17675,8 +19333,13 @@ ${newText.slice(0, 4e3)}`);
         }), "onInterject"),
         onFork: /* @__PURE__ */ __name(() => void forkConversation({ sessionKey: sessionId, adapterId: active, cwd }), "onFork"),
         onRewindLatest: /* @__PURE__ */ __name(() => {
-          const latest = rewindableMessages[rewindableMessages.length - 1];
-          if (latest) void handleRewindMessage(latest);
+          const current = s.messagesByPair.get(pair) || [];
+          for (let i = current.length - 1; i >= 0; i -= 1) {
+            if (current[i].role === "user" && current[i].cursorId) {
+              void handleRewindMessage(current[i]);
+              break;
+            }
+          }
         }, "onRewindLatest"),
         onNewSession: openNewConversation,
         onShowDiff: /* @__PURE__ */ __name(() => {
@@ -17693,7 +19356,7 @@ ${newText.slice(0, 4e3)}`);
         onSteer: /* @__PURE__ */ __name((id) => void steerQueuedItem({ sessionKey: sessionId, adapterId: active, cwd, itemId: id }), "onSteer"),
         onCancel: /* @__PURE__ */ __name(() => void cancelTurn(), "onCancel")
       }),
-      messages.length > 0 && !props.inPane ? h(ConversationWidthHandles) : null
+      hasMessages && !props.inPane ? h(ConversationWidthHandles) : null
     );
   }
   __name(MeshConversation, "MeshConversation");
@@ -17896,7 +19559,7 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
   }
   __name(isDshSessionArchived, "isDshSessionArchived");
   function isDshSessionOpenable(dshSessionId, listSnap, archivedIds) {
-    if (!dshSessionId || dshSessionId === "__hero__") return false;
+    if (!dshSessionId || dshSessionId === "__hero__" || standaloneHost) return false;
     const snap = listSnap || getSessionsService()?.list?.getSnapshot?.();
     if (isDshSessionArchived(dshSessionId, snap, archivedIds)) return false;
     if (snap && snap.phase === "ready") {
@@ -18103,21 +19766,32 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
     }
   }
   __name(keepRowsVisible, "keepRowsVisible");
+  var TAKEOVER_ENTRY = { name: "conversation.composer", priority: -1 };
+  function selectTakeover(owner) {
+    if (!owner || !owner.sessionId || !store.isExternal(owner.sessionId)) return null;
+    if (!owner.pendingInteraction) return { sessionId: owner.sessionId };
+    const pendingQuestion = pendingQuestionOf(owner.pendingInteraction);
+    return pendingQuestion ? { sessionId: owner.sessionId, pendingQuestion } : null;
+  }
+  __name(selectTakeover, "selectTakeover");
   function syncTakeover() {
     const ids = store.externalIds();
     const signature = ids.slice().sort().join("|");
     if (signature === takeoverSignature) return;
+    const slots = appCtx?.slots;
+    if (!slots?.register) return;
+    if (!takeoverDispose) {
+      if (ids.length === 0) {
+        takeoverSignature = signature;
+        return;
+      }
+      takeoverDispose = slots.register({ ...TAKEOVER_ENTRY, select: selectTakeover }, MeshConversation);
+      takeoverSignature = signature;
+      return;
+    }
+    const ping = slots.register({ ...TAKEOVER_ENTRY, select: /* @__PURE__ */ __name(() => null, "select") }, MeshConversation);
+    ping?.();
     takeoverSignature = signature;
-    takeoverDispose?.();
-    takeoverDispose = null;
-    if (ids.length === 0 || !appCtx?.slots?.register) return;
-    takeoverDispose = appCtx.slots.register(
-      {
-        name: "conversation.composer",
-        select: /* @__PURE__ */ __name((owner) => owner && !owner.pendingInteraction && owner.sessionId && store.isExternal(owner.sessionId) ? { sessionId: owner.sessionId } : null, "select")
-      },
-      MeshConversation
-    );
   }
   __name(syncTakeover, "syncTakeover");
   async function renameDshSession(sessionId, title) {
@@ -18840,11 +20514,12 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
   }
   __name(AdapterQuotaSummary, "AdapterQuotaSummary");
   function AdapterQuotaDetails(props) {
-    const s = useMeshStore();
     const { adapter } = props;
-    const cfg = s.settings?.adapters?.[adapter.id];
+    const { cfg, refreshing } = useMeshStore((st) => ({
+      cfg: st.settings?.adapters?.[adapter.id],
+      refreshing: isQuotaRefreshing(adapter.id)
+    }));
     const isEnabled = cfg?.enabled !== void 0 ? Boolean(cfg.enabled) : adapter.enabled !== false;
-    const refreshing = isQuotaRefreshing(adapter.id);
     const quota3 = adapter.quota;
     const unsupported = adapter.quotaSupport === "unsupported";
     const canRefresh = adapter.found && isEnabled && !unsupported;
@@ -19305,8 +20980,13 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
   }
   __name(summarizeAdapterDefaults, "summarizeAdapterDefaults");
   function AgentProfileCard(props) {
-    const s = useMeshStore();
+    const s = store;
     const adapter = props.adapter;
+    useMeshStore((st) => ({
+      settings: st.settings,
+      isProbing: st.probingIds.has(adapter.id),
+      adapters: st.adapters
+    }));
     const [localOverride, setLocalOverride] = React.useState({});
     const [commandDraft, setCommandDraft] = React.useState(null);
     const [advancedOpen, setAdvancedOpen] = React.useState(false);
@@ -19659,8 +21339,12 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
   }
   __name(AgentProfileCard, "AgentProfileCard");
   function AgentRoster() {
-    const s = useMeshStore();
-    const adapters = s.adapters;
+    const s = store;
+    const { adapters } = useMeshStore((st) => ({
+      adapters: st.adapters,
+      settings: st.settings,
+      probingSize: st.probingIds.size
+    }));
     const [expandedId, setExpandedId] = React.useState(
       () => adapters[0]?.id || null
     );
@@ -19841,7 +21525,13 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
   }
   __name(AgentRoster, "AgentRoster");
   function ActiveSessionsSection() {
-    const s = useMeshStore();
+    const s = store;
+    useMeshStore((st) => ({
+      sessions: st.sessions,
+      startup: st.startup,
+      bindings: st.bindings,
+      adapters: st.adapters
+    }));
     const [diffText, setDiffText] = React.useState("");
     const activeSessions = s.sessions.filter((v) => v.session?.status !== "closed");
     const listSnap = getSessionsService()?.list?.getSnapshot?.();
@@ -19973,7 +21663,12 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
   }
   __name(isAbnormalSkillState, "isAbnormalSkillState");
   function SkillSyncSection() {
-    const s = useMeshStore();
+    const s = store;
+    useMeshStore((st) => ({
+      skillsReport: st.skillsReport,
+      adapters: st.adapters,
+      settings: st.settings
+    }));
     const [scope, setScope] = React.useState("global");
     const [projectDir, setProjectDir] = React.useState("");
     const [prune, setPrune] = React.useState(false);
@@ -20160,7 +21855,8 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
   }
   __name(SkillSyncSection, "SkillSyncSection");
   function GlobalDefaultsSection() {
-    const s = useMeshStore();
+    const s = store;
+    useMeshStore((st) => st.settings);
     const [draft, setDraft] = React.useState(null);
     const [saveMsg, setSaveMsg] = React.useState("");
     const [limitText, setLimitText] = React.useState(null);
@@ -20439,19 +22135,22 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
   }
   __name(warmSummary, "warmSummary");
   function StartupActivity() {
-    const s = useMeshStore();
-    const stats = s.startup;
+    const { startup: stats, startupReceivedAt, sseState } = useMeshStore((s) => ({
+      startup: s.startup,
+      startupReceivedAt: s.startupReceivedAt,
+      sseState: s.sseState
+    }));
     const [now, setNow] = React.useState(Date.now());
     const live = Boolean(stats?.running?.length || stats?.waiting?.length);
     const ticking = live || Boolean(stats?.interactiveWarm?.idle.length);
-    const connected = s.sseState === "open";
+    const connected = sseState === "open";
     React.useEffect(() => {
       if (!ticking || !connected) return;
       const timer = globalThis.setInterval(() => setNow(Date.now()), 1e3);
       return () => globalThis.clearInterval(timer);
     }, [ticking, connected]);
     if (!stats || !stats.interactiveWarm && !live && !stats.recent?.length) return null;
-    const tick = connected ? Math.max(0, now - (s.startupReceivedAt ?? now)) : 0;
+    const tick = connected ? Math.max(0, now - (startupReceivedAt ?? now)) : 0;
     return h(
       "section",
       { "aria-label": tr("settings.startupAria") },
@@ -21690,9 +23389,141 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
   }
   __name(ProjectSkillCatalogSection, "ProjectSkillCatalogSection");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/components/host-settings.ts
+  var CEILINGS = ["off", "read_only", "workspace_full"];
+  var CEILING_LABELS = {
+    off: "settings.ceilingOff",
+    read_only: "settings.ceilingReadOnly",
+    workspace_full: "settings.ceilingWorkspaceFull"
+  };
+  function Row(props) {
+    return h(
+      "div",
+      { className: "am-row" },
+      h(
+        "div",
+        { className: "am-row-text" },
+        h("div", { className: "am-row-title" }, props.title),
+        props.hint ? h("div", { className: "am-row-hint", style: { whiteSpace: "normal" } }, props.hint) : null
+      ),
+      props.children ?? null
+    );
+  }
+  __name(Row, "Row");
+  function Value(props) {
+    return h(
+      "code",
+      { className: "am-row-hint", style: { userSelect: "all", wordBreak: "break-all" } },
+      props.text === null || props.text === void 0 || props.text === "" ? tr("settings.hostNone") : String(props.text)
+    );
+  }
+  __name(Value, "Value");
+  function ExternalCallersCard() {
+    const settings3 = useMeshStore((s) => s.settings);
+    const [msg, setMsg] = React.useState("");
+    if (!settings3) return null;
+    const current = settings3.externalCallerCeiling ?? "read_only";
+    const change = /* @__PURE__ */ __name(async (value) => {
+      setMsg(tr("swarm.saving"));
+      try {
+        const data = await saveSettings({ externalCallerCeiling: value });
+        if (data?.settings) store.applySnapshot({ settings: data.settings });
+        setMsg(tr("settings.saved"));
+        setTimeout(() => setMsg(""), 2e3);
+      } catch (error) {
+        setMsg(describeError(error, tr("settings.saveFailed")));
+      }
+    }, "change");
+    return h(
+      "div",
+      null,
+      h("p", { className: "am-group-title" }, tr("settings.externalCallersTitle")),
+      h(
+        "div",
+        { className: "am-list" },
+        h(
+          Row,
+          { title: tr("settings.externalCallerCeiling"), hint: tr("settings.externalCallerCeilingDesc") },
+          h("select", {
+            className: "am-select",
+            "aria-label": tr("settings.externalCallerCeiling"),
+            value: current,
+            onChange: /* @__PURE__ */ __name((e) => {
+              const value = CEILINGS.find((c) => c === e.target.value);
+              if (value) void change(value);
+            }, "onChange")
+          }, ...CEILINGS.map((c) => h("option", { key: c, value: c }, tr(CEILING_LABELS[c]))))
+        ),
+        msg ? h("div", { className: "am-notice" }, msg) : null
+      )
+    );
+  }
+  __name(ExternalCallersCard, "ExternalCallersCard");
+  function HostInfoCard() {
+    const [info, setInfo] = React.useState(void 0);
+    const [error, setError] = React.useState("");
+    const settings3 = useMeshStore((s) => s.settings);
+    React.useEffect(() => {
+      let live = true;
+      apiJson("/agent-mesh/api/host").then((data) => {
+        if (live) setInfo(data);
+      }).catch((err) => {
+        if (!live) return;
+        if (err instanceof ApiError && err.status === 404) setInfo(null);
+        else setError(describeError(err, tr("settings.hostLoadFailed")));
+      });
+      return () => {
+        live = false;
+      };
+    }, [settings3?.externalCallerCeiling]);
+    if (error) return h("div", { className: "am-notice" }, error);
+    if (info === void 0) return null;
+    if (info === null) {
+      return h(
+        "div",
+        null,
+        h("p", { className: "am-group-title" }, tr("settings.hostTitle")),
+        h("div", { className: "am-list" }, h(Row, { title: tr("settings.hostEmbedded"), hint: tr("settings.hostEmbeddedDesc") }))
+      );
+    }
+    const portNote = info.requestedPort && info.port !== info.requestedPort ? tr("settings.hostPortFallback", { requested: info.requestedPort }) : void 0;
+    const register = info.bridgeCommand ? `claude mcp add --scope user agent-mesh -- ${info.bridgeCommand}` : null;
+    return h(
+      "div",
+      null,
+      h("p", { className: "am-group-title" }, tr("settings.hostTitle")),
+      h(
+        "div",
+        { className: "am-list", "data-role": "host-info" },
+        h(
+          Row,
+          { title: tr("settings.hostStandalone"), hint: tr("settings.hostStandaloneDesc") },
+          h(Value, { text: `PID ${info.pid}` })
+        ),
+        h(Row, { title: tr("settings.hostStartedAt") }, h(Value, { text: new Date(info.startedAt).toLocaleString() })),
+        h(Row, { title: tr("settings.hostPanel"), hint: portNote ?? tr("settings.hostPanelDesc") }, h(Value, { text: info.panelUrl })),
+        h(
+          Row,
+          { title: tr("settings.hostExternalEntry"), hint: tr("settings.hostExternalEntryDesc") },
+          h(Value, { text: info.externalEntryFile ?? tr("settings.hostExternalOff") })
+        ),
+        register ? h(Row, { title: tr("settings.hostRegister"), hint: tr("settings.hostRegisterDesc") }, h(Value, { text: register })) : null,
+        h(Row, { title: tr("settings.hostStateDir") }, h(Value, { text: info.stateDir })),
+        h(Row, { title: tr("settings.hostLog") }, h(Value, { text: info.logFile })),
+        h(Row, { title: tr("settings.hostToken"), hint: tr("settings.hostTokenDesc") }, h(Value, { text: info.tokenFile })),
+        h(Row, { title: tr("settings.hostStop"), hint: tr("settings.hostStopDesc") })
+      )
+    );
+  }
+  __name(HostInfoCard, "HostInfoCard");
+  function HostSection() {
+    return h(React.Fragment, null, h(HostInfoCard), h(ExternalCallersCard));
+  }
+  __name(HostSection, "HostSection");
+
   // packages/dsh-plugin-agent-mesh/ui/src/pages.ts
   function AgentMeshSettingsPage() {
-    useMeshStore();
+    useStoreRetention();
     const [tab, setTab] = React.useState("config");
     return h(
       "div",
@@ -21721,18 +23552,29 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
           "button",
           { type: "button", className: "am-tab", "data-active": String(tab === "skills"), onClick: /* @__PURE__ */ __name(() => setTab("skills"), "onClick") },
           tr("settings.tabSkills")
+        ),
+        h(
+          "button",
+          { type: "button", className: "am-tab", "data-active": String(tab === "host"), onClick: /* @__PURE__ */ __name(() => setTab("host"), "onClick") },
+          tr("settings.tabHost")
         )
       ),
       tab === "config" ? h(AgentRoster, {}) : null,
       tab === "defaults" ? h(GlobalDefaultsSection) : null,
-      tab === "skills" ? h(React.Fragment, null, h(SkillSyncSection), h(ProjectSkillCatalogSection)) : null
+      tab === "skills" ? h(React.Fragment, null, h(SkillSyncSection), h(ProjectSkillCatalogSection)) : null,
+      tab === "host" ? h(HostSection) : null
     );
   }
   __name(AgentMeshSettingsPage, "AgentMeshSettingsPage");
   function AgentMeshBoardPage() {
-    const s = useMeshStore();
+    const { activeSessionCount, pendingApprovals, swarmsCount, startupActive, startupQueued } = useMeshStore((s) => ({
+      activeSessionCount: s.sessions.reduce((n, v) => n + (v.session?.status !== "closed" ? 1 : 0), 0),
+      pendingApprovals: s.pendingApprovals,
+      swarmsCount: s.swarms.length,
+      startupActive: s.startup?.active || 0,
+      startupQueued: s.startup?.waiting?.length ? s.startup.waiting.length + s.startup.omitted : 0
+    }));
     const [tab, setTab] = React.useState("agents");
-    const activeSessions = s.sessions.filter((v) => v.session?.status !== "closed");
     return h(
       "div",
       { className: "am-board-scroll am-root" },
@@ -21745,7 +23587,7 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
           h("h2", { className: "am-h1" }, tr("host.panel"))
         ),
         h(ToastStack),
-        s.pendingApprovals.length > 0 ? h(ApprovalQueueRows, { approvals: s.pendingApprovals }) : null,
+        pendingApprovals.length > 0 ? h(ApprovalQueueRows, { approvals: pendingApprovals }) : null,
         h(
           "div",
           { className: "am-tabs" },
@@ -21757,14 +23599,14 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
           h(
             "button",
             { type: "button", className: "am-tab", "data-active": String(tab === "sessions"), onClick: /* @__PURE__ */ __name(() => setTab("sessions"), "onClick") },
-            tr("settings.tabActiveSessions", { count: activeSessions.length }),
-            s.startup?.active ? tr("settings.tabStartingSuffix", { count: s.startup.active }) : null,
-            s.startup?.waiting?.length ? tr("settings.tabQueuedSuffix", { count: s.startup.waiting.length + s.startup.omitted }) : null
+            tr("settings.tabActiveSessions", { count: activeSessionCount }),
+            startupActive ? tr("settings.tabStartingSuffix", { count: startupActive }) : null,
+            startupQueued ? tr("settings.tabQueuedSuffix", { count: startupQueued }) : null
           ),
           h(
             "button",
             { type: "button", className: "am-tab", "data-active": String(tab === "swarm"), onClick: /* @__PURE__ */ __name(() => setTab("swarm"), "onClick") },
-            tr("settings.tabSwarm", { suffix: s.swarms.length > 0 ? ` (${s.swarms.length})` : "" })
+            tr("settings.tabSwarm", { suffix: swarmsCount > 0 ? ` (${swarmsCount})` : "" })
           ),
           h(
             "button",
@@ -21775,6 +23617,11 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
             "button",
             { type: "button", className: "am-tab", "data-active": String(tab === "skills"), onClick: /* @__PURE__ */ __name(() => setTab("skills"), "onClick") },
             tr("settings.tabSkills")
+          ),
+          h(
+            "button",
+            { type: "button", className: "am-tab", "data-active": String(tab === "host"), onClick: /* @__PURE__ */ __name(() => setTab("host"), "onClick") },
+            tr("settings.tabHost")
           )
         ),
         tab === "agents" ? h(AgentRoster, {}) : null,
@@ -21782,7 +23629,8 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
         tab === "sessions" ? h(ActiveSessionsSection) : null,
         tab === "swarm" ? h(SwarmSection) : null,
         tab === "defaults" ? h(GlobalDefaultsSection) : null,
-        tab === "skills" ? h(React.Fragment, null, h(SkillSyncSection), h(ProjectSkillCatalogSection)) : null
+        tab === "skills" ? h(React.Fragment, null, h(SkillSyncSection), h(ProjectSkillCatalogSection)) : null,
+        tab === "host" ? h(HostSection) : null
       )
     );
   }
@@ -22083,6 +23931,8 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
       pathLabel,
       formatAgo,
       ApprovalQueueRows,
+      PendingQuestionCard,
+      pendingQuestionOf,
       filterSessionApprovals,
       permissionKindLabel,
       summarizeApprovalTitle,
@@ -22147,6 +23997,9 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
       takeOverNativeInPlace,
       RightPaneSwarm,
       SwarmMemberFocusView,
+      MemberBriefCard,
+      SwarmWakeDivider,
+      BackgroundProcessesStrip,
       CONVERSATION_WIDTH_KEY,
       CONVERSATION_CONTENT_MIN,
       CONVERSATION_EDGE_BUDGET,
@@ -22166,7 +24019,6 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
       SwarmMembersTab,
       SwarmRecoveredList,
       SwarmWorktreeHealthRows,
-      SwarmColdResumeNotice,
       SkillBoardTab,
       ProjectSkillCatalogSection,
       SkillSyncSection,

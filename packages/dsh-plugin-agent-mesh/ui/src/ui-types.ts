@@ -472,7 +472,28 @@ export interface AmSettingsPayload {
   defaultCwd?: string;
   defaultEnableCollabBoard?: boolean;
   maxActiveWorkers?: number;
+  externalCallerCeiling?: AmExternalCallerCeiling;
   adapters?: Record<string, AgentMeshAdapterOverride | AmAdapterOverridePatch>;
+}
+
+export type AmExternalCallerCeiling = AgentMeshSettings['externalCallerCeiling'];
+
+/** `GET /agent-mesh/api/host`: served only by the standalone host (404 inside DSH). */
+export interface AmHostInfo {
+  kind: 'standalone';
+  pid: number;
+  startedAt: string;
+  panelUrl: string;
+  port: number;
+  requestedPort: number;
+  stateDir: string;
+  configFile: string;
+  lockFile: string;
+  tokenFile: string;
+  logFile: string | null;
+  externalCallerCeiling: AmExternalCallerCeiling;
+  externalEntryFile: string | null;
+  bridgeCommand: string | null;
 }
 
 
@@ -830,6 +851,8 @@ export interface AmHttpOptions {
   method?: string;
   headers?: Record<string, string>;
   body?: string;
+  signal?: AbortSignal;
+  timeoutMs?: number;
   [key: string]: unknown;
 }
 

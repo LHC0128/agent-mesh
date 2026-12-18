@@ -20,19 +20,51 @@ export class ApiError extends Error {
 
 /** The single request path: JSON in, JSON out, failures thrown. */
 export async function apiJson<T = unknown>(url: string, options: AmHttpOptions = {}): Promise<T> {
-  const res = await fetch(url, {
-    ...options,
-    headers: {
-      'content-type': 'application/json',
-      ...(options.headers || {}),
-    },
-  });
-  if (res.type === 'opaqueredirect') throw new ApiError(302, 'Redirect');
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new ApiError(res.status, data.error || `HTTP ${res.status}`);
+  const { timeoutMs, headers, signal, ...rest } = options;
+  let effectiveSignal = signal;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let timedOut = false;
+  let onOuterAbort: (() => void) | null = null;
+  if (typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0) {
+    const controller = new AbortController();
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+    if (signal) {
+      if (signal.aborted) {
+        controller.abort(signal.reason);
+      } else {
+        onOuterAbort = () => controller.abort(signal.reason);
+        signal.addEventListener('abort', onOuterAbort, { once: true });
+      }
+    }
+    effectiveSignal = controller.signal;
   }
-  return data;
+  try {
+    const res = await fetch(url, {
+      ...rest,
+      ...(effectiveSignal ? { signal: effectiveSignal } : {}),
+      headers: {
+        'content-type': 'application/json',
+        ...(headers || {}),
+      },
+    });
+    if (res.type === 'opaqueredirect') throw new ApiError(302, 'Redirect');
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new ApiError(res.status, data.error || `HTTP ${res.status}`);
+    }
+    return data;
+  } catch (error) {
+    if (timedOut) {
+      throw new ApiError(408, 'HTTP 408');
+    }
+    throw error;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+    if (signal && onOuterAbort) signal.removeEventListener('abort', onOuterAbort);
+  }
 }
 
 

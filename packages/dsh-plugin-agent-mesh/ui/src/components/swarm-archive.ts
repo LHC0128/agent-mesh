@@ -17,7 +17,10 @@ const STATUS = {
 type ArchiveStatus = keyof typeof STATUS;
 type HistoryRow = Pick<SwarmRecord, 'projectId' | 'goal' | 'title' | 'updatedAt' | 'boardHeadSeq'> & {
   swarmId: string; memberCount: number; displayStatus: ArchiveStatus;
+  /** `external` when an MCP client coordinated the swarm; the model is then the client name. */
+  coordinatorAdapterId?: string | null; coordinatorModel?: string | null;
 };
+export type { HistoryRow as SwarmHistoryRow, HistoryPage as SwarmHistoryPage, BoardPage as SwarmHistoryBoardPage };
 interface HistoryPage { items: HistoryRow[]; total: number }
 interface BoardPage {
   snapshot: SwarmSnapshot; messages: SwarmBoardMessage[]; hasMore: boolean; displayStatus: ArchiveStatus;
@@ -26,9 +29,11 @@ interface TranscriptPage {
   items: { role: string; text: string; timestamp: string }[]; nextBefore: string | null; partial: boolean;
 }
 interface ArchiveProps {
+  /** The caller's project: offered as a filter. The list itself starts with every project. */
   projectId: string;
   pending: string;
-  onBack(): void;
+  /** Absent where the history is a page of its own rather than a detour from the workbench. */
+  onBack?: () => void;
   onResume(id: string): void;
 }
 
@@ -65,7 +70,7 @@ function usePage<T>(url: string) {
 }
 
 export function SwarmArchive(props: ArchiveProps) {
-  const [projectId, setProject] = React.useState(props.projectId);
+  const [projectId, setProject] = React.useState('');
   const [draft, setDraft] = React.useState('');
   const [query, setQuery] = React.useState('');
   const [offset, setOffset] = React.useState(0);
@@ -81,7 +86,7 @@ export function SwarmArchive(props: ArchiveProps) {
   return h(React.Fragment, null,
     h('div', { className: 'am-dock-head' },
       h('strong', null, tr('swarm.swarmHistory')),
-      button(tr('swarm.backToWorkbench'), props.onBack),
+      props.onBack ? button(tr('swarm.backToWorkbench'), props.onBack) : null,
     ),
     h('form', { className: 'am-ctrl-group', onSubmit: (event) => {
       event.preventDefault(); setOffset(0); setQuery(draft.trim());
@@ -99,16 +104,33 @@ export function SwarmArchive(props: ArchiveProps) {
         tr('swarm.pageInfo', { page: 1 + offset / PAGE_SIZE, total: data.total }),
         button(tr('swarm.nextPage'), () => setOffset(offset + PAGE_SIZE), offset + PAGE_SIZE >= data.total),
       ),
-      !data.items.length ? h('div', { className: 'am-dim' }, tr('swarm.noMatchingHistory')) : null,
+      !data.items.length
+        ? h('div', { className: 'am-ctrl-group' },
+            h('span', { className: 'am-dim' }, tr('swarm.noMatchingHistory')),
+            projectId ? button(tr('swarm.allProjects'), () => switchProject('')) : null,
+          )
+        : null,
       ...data.items.map((item) => h('div', { key: item.swarmId, className: 'am-row' },
         h('div', { className: 'am-row-text', title: item.swarmId },
-          h('div', { className: 'am-row-title' }, shorten(item.title || item.goal || item.swarmId, 60)),
+          h('div', { className: 'am-row-title' }, shorten(item.title || item.goal || item.swarmId, 60),
+            item.coordinatorAdapterId === 'external'
+              ? h('span', { className: 'am-tag', 'data-role': 'external-swarm' }, tr('swarm.externalSwarmTag', { client: item.coordinatorModel || 'MCP' }))
+              : null),
           h('div', { className: 'am-dim', title: timestamp(item.updatedAt) }, tr('swarm.archiveRowMeta', { status: STATUS[item.displayStatus], members: item.memberCount, seq: item.boardHeadSeq, time: formatAgo(item.updatedAt) })),
           !projectId ? h('button', { type: 'button', className: 'am-btn tiny', title: item.projectId,
             style: { maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' },
             onClick: () => switchProject(item.projectId) }, tr('swarm.filterProject', { project: item.projectId })) : null,
         ),
-        button(tr('swarm.viewRecord'), () => select(item.swarmId)),
+        h('div', { className: 'am-ctrl-group' },
+          item.displayStatus === 'sleeping' || item.displayStatus === 'interrupted'
+            ? h('button', {
+                type: 'button', className: 'am-btn tiny primary', 'data-action': 'resume-history-row',
+                disabled: Boolean(props.pending),
+                onClick: () => props.onResume(item.swarmId),
+              }, props.pending || tr('swarm.restoreToGraph'))
+            : null,
+          button(tr('swarm.viewRecord'), () => select(item.swarmId)),
+        ),
       )),
     ),
   );
@@ -122,7 +144,7 @@ function ArchiveDetail(props: ArchiveProps & { swarmId: string }) {
   const before = pages.at(-1);
   const { data, notice } = usePage<BoardPage>(`${base}?limit=30${before ? `&beforeSeq=${before}` : ''}`);
   const header = h('div', { className: 'am-dock-head' },
-    button(tr('swarm.backToHistoryList'), props.onBack, Boolean(props.pending)),
+    button(tr('swarm.backToHistoryList'), () => props.onBack?.(), Boolean(props.pending)),
     h('span', { className: 'am-dim' }, tr('swarm.archiveReadOnly')),
     data && (data.displayStatus === 'sleeping' || data.displayStatus === 'interrupted')
       ? h('button', { type: 'button', className: 'am-btn tiny primary', 'data-action': 'resume-history',

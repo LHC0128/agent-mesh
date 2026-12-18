@@ -442,3 +442,41 @@ test('workers receive slim <swarm_charter> on turn 1 only without leaking peer s
     await fs.rm(swarmDir, { recursive: true, force: true }).catch(() => {});
   }
 });
+
+test('swarm protocol forbids ending a turn on background jobs and marks host-managed worktrees', () => {
+  const envelope = {
+    fromSeq: 1,
+    toSeq: 1,
+    foldedCount: 0,
+    messages: [{ seq: 1, sender: 'coordinator', kind: 'brief', mentions: ['w1'], body: 'fix bug' }],
+  };
+  const worktreeWorker = {
+    name: 'w1',
+    role: 'worker',
+    depth: 1,
+    permission: 'workspace_full',
+    workspaceMode: 'worktree',
+    worktreePath: '/tmp/wt/w1',
+  };
+  const inheritWorker = {
+    name: 'w2',
+    role: 'worker',
+    depth: 1,
+    permission: 'read_only',
+    workspaceMode: 'inherit',
+    worktreePath: null,
+  };
+
+  const wtPrompt = buildTurnPrompt(worktreeWorker, envelope);
+  assert.match(wtPrompt, /ACP turns do not auto-wake on background jobs/i);
+  assert.match(wtPrompt, /NEVER end a turn waiting for a background shell\/task/i);
+  assert.match(wtPrompt, /host-managed isolated worktree.*do not run git worktree add/i);
+
+  const inheritPrompt = buildTurnPrompt(inheritWorker, envelope);
+  assert.match(inheritPrompt, /ACP turns do not auto-wake on background jobs/i);
+  assert.doesNotMatch(inheritPrompt, /host-managed isolated worktree/i);
+
+  const followUp = buildTurnPrompt(worktreeWorker, envelope, { includeProtocol: false });
+  assert.doesNotMatch(followUp, /ACP turns do not auto-wake on background jobs/i);
+  assert.doesNotMatch(followUp, /host-managed isolated worktree/i);
+});

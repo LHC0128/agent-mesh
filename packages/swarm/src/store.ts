@@ -270,9 +270,15 @@ export class SwarmStore {
   /** Checkpoint only: indexing never opens a board, archive, or member transcript. */
   static async inspectSummary(options: SwarmStoreOptions) {
     const { swarm, members } = await SwarmStore.readCheckpoint(options);
-    const { id, projectId, title, goal, status, attentionReason, boardHeadSeq, createdAt, updatedAt } = swarm;
-    return { id, projectId, title, goal, status, attentionReason, boardHeadSeq, createdAt, updatedAt,
-      memberCount: members.length };
+    const coordinator = members.find((member) => member.role === 'coordinator');
+    const { id, projectId, conversationId, title, goal, status, attentionReason, boardHeadSeq, createdAt, updatedAt } = swarm;
+    return {
+      id, projectId, title, goal, status, attentionReason, boardHeadSeq, createdAt, updatedAt,
+      coordinatorAdapterId: coordinator?.adapterId ?? null,
+      coordinatorModel: coordinator?.model ?? null,
+      ...(conversationId ? { conversationId } : {}),
+      memberCount: members.length,
+    };
   }
 
   /** Read a single consistent snapshot and the newest messages strictly before the cursor. */
@@ -470,7 +476,8 @@ export class SwarmStore {
           reviewAction: input.reviewAction,
           artifactRef: input.artifactRef,
           reviewGateFailed: input.reviewGateFailed,
-          ...(joinGroup !== undefined ? { joinGroup } : {}),
+          // The batch id is runtime-generated per owner turn: a retry in a later turn must still replay.
+          ...(joinGroup !== undefined ? { batched: true } : {}),
         })
       : '';
     if (intentKey) {

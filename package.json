@@ -17,7 +17,8 @@
     "check:ui": "node tools/check-ui.mjs",
     "web": "node tools/host.mjs --target web",
     "desktop": "node tools/host.mjs --target desktop",
-    "pack:beta": "node tools/pack-beta.mjs"
+    "pack:beta": "node tools/pack-beta.mjs",
+    "mesh-host": "node packages/dsh-plugin-agent-mesh/dist/cli-mesh-host.js"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

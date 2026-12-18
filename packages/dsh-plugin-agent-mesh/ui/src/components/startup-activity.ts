@@ -65,19 +65,22 @@ function warmSummary(warm: StartupSnapshot['interactiveWarm'], tick: number, con
 }
 
 export function StartupActivity() {
-  const s = useMeshStore();
-  const stats = s.startup;
+  const { startup: stats, startupReceivedAt, sseState } = useMeshStore((s) => ({
+    startup: s.startup,
+    startupReceivedAt: s.startupReceivedAt,
+    sseState: s.sseState,
+  }));
   const [now, setNow] = React.useState(Date.now());
   const live = Boolean(stats?.running?.length || stats?.waiting?.length);
   const ticking = live || Boolean(stats?.interactiveWarm?.idle.length);
-  const connected = s.sseState === 'open';
+  const connected = sseState === 'open';
   React.useEffect(() => {
     if (!ticking || !connected) return;
     const timer = globalThis.setInterval(() => setNow(Date.now()), 1000);
     return () => globalThis.clearInterval(timer);
   }, [ticking, connected]);
   if (!stats || (!stats.interactiveWarm && !live && !stats.recent?.length)) return null;
-  const tick = connected ? Math.max(0, now - (s.startupReceivedAt ?? now)) : 0;
+  const tick = connected ? Math.max(0, now - (startupReceivedAt ?? now)) : 0;
   return h('section', { 'aria-label': tr('settings.startupAria') },
     stats.interactiveWarm ? warmSummary(stats.interactiveWarm, tick, connected) : null,
     live ? h('div', { className: 'am-list', style: { maxHeight: '40vh', overflowY: 'auto' } },

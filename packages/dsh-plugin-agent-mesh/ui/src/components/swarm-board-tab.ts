@@ -287,6 +287,10 @@ export function SwarmBoardTab(props: SwarmBoardTabProps) {
   const scrubbing = replaySeq !== null;
   const timelineVisible = showTimeline && (scrubbing || scrubberOpen);
 
+  const loadedCount = (detail.board || []).length;
+  const totalBoardCount = Math.max(detail.swarm.boardHeadSeq || 0, loadedCount);
+  const boardTruncated = replaySeq === null && loadedCount > 0 && totalBoardCount > loadedCount;
+
   const scopedPosts = (detail.board || []).filter((post) => {
     if (boardMember) {
       const hit =
@@ -445,6 +449,13 @@ export function SwarmBoardTab(props: SwarmBoardTabProps) {
                 tr('swarm.backToLive'),
               )
             : null,
+        )
+      : null,
+    boardTruncated
+      ? h(
+          'div',
+          { className: 'am-notice', 'data-role': 'board-truncated-notice', role: 'status' },
+          tr('swarm.boardTruncatedNotice', { shown: loadedCount, total: totalBoardCount }),
         )
       : null,
     filteredPosts.length === 0

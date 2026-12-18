@@ -5,6 +5,7 @@ import type { AcpPermissionPolicy } from '@agent-mesh/acp-core';
 import { requireAcpPermissionPolicy } from './permissions.js';
 import type { AgentMeshService } from './service.js';
 import type { SwarmService } from './swarm-service.js';
+import type { MeshServiceBackend } from './mesh-backend.js';
 import { createNativeQuestionHandler } from './native-question.js';
 
 export interface DshWebPeer {
@@ -207,7 +208,7 @@ function resolveParentCwd(request: DshSubagentStartRequest, ctx: CordisLikeConte
 
 export function registerDshSubagentProviders(
   ctx: CordisLikeContext,
-  service: AgentMeshService,
+  service: MeshServiceBackend,
   options: { permissionPolicy?: AcpPermissionPolicy } = {},
 ): Array<() => void> {
   if (!ctx.subagents) return [];
@@ -235,9 +236,9 @@ export function registerDshSubagentProviders(
         const doDispose = () => {
           if (disposePromise) return disposePromise;
           disposed = true;
-          disposePromise = service
-            .closeSession(view.session.id)
-            .catch((error) => service.reportCleanupFailure('close-subagent-session', error));
+          disposePromise = Promise.resolve()
+            .then(() => service.closeSession(view.session.id))
+            .catch((error: unknown) => service.reportCleanupFailure('close-subagent-session', error));
           return disposePromise;
         };
 
@@ -377,7 +378,7 @@ function optBool(obj: Record<string, unknown>, key: string, fallback: boolean): 
 
 export function registerDshMeshTools(
   ctx: CordisLikeContext,
-  service: AgentMeshService,
+  service: MeshServiceBackend,
 ): Array<() => void> {
   if (!ctx.tools) return [];
 
@@ -396,7 +397,7 @@ export function registerDshMeshTools(
         return {
           adapters: service.listAdapterDetails(),
           settings: service.getSettings(),
-          sessions: service.listSessions(),
+          sessions: await service.listSessions(),
         };
       },
     },
@@ -663,7 +664,7 @@ export function registerDshMeshTools(
 
 export function registerDshSystemPrompt(
   ctx: CordisLikeContext,
-  service: AgentMeshService,
+  service: MeshServiceBackend,
 ): Array<() => void> {
   if (!ctx.systemPrompt) return [];
 

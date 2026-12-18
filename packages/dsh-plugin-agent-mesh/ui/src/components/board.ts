@@ -5,7 +5,7 @@
  */
 import { h, React } from '../runtime.js';
 import { AgentFace, displayAdapterName } from '../marks.js';
-import { useMeshStore } from '../store.js';
+import { store, useMeshStore } from '../store.js';
 import { resolveSessionCwd } from '../actions.js';
 import { AUTONOMY_LABELS, readStoredAutonomyMode, writeStoredAutonomyMode } from '../swarm-shared.js';
 import { appCtx } from '../host.js';
@@ -63,10 +63,16 @@ export function BoardAgentCapsule(props: BoardAgentCapsuleProps) {
 
 
 export function SwarmStartForm() {
-  const s = useMeshStore();
-  const sessions = s.sessions.filter((view) => view.session?.status !== 'closed');
+  const s = store;
   const current = appCtx?.get?.('sessions')?.list?.getSnapshot?.()?.current;
-  const preferred = s.coordinatorDefault(current);
+  const snap = useMeshStore((st) => ({
+    sessions: st.sessions,
+    adapters: st.adapters,
+    preferred: st.coordinatorDefault(current),
+    lastPrompt: st.lastUserPrompt(current),
+  }));
+  const sessions = snap.sessions.filter((view) => view.session?.status !== 'closed');
+  const preferred = snap.preferred;
   const [picked, setPicked] = React.useState('');
   const [excluded, setExcluded] = React.useState<string[]>([]);
   const [draftGoal, setDraftGoal] = React.useState<string | null>(null);
@@ -80,14 +86,14 @@ export function SwarmStartForm() {
     }
   };
   const [pending, setPending] = React.useState(false);
-  const adapters = s.adapters.filter((adapter) => adapter.found && adapter.enabled);
+  const adapters = snap.adapters.filter((adapter) => adapter.found && adapter.enabled);
   const defaultAdapterOption = adapters[0] ? `adapter:${adapters[0].id}` : '';
   const coordinatorChoice =
     picked || preferred || sessions[0]?.session?.id || defaultAdapterOption;
   const allowed = adapters
     .map((adapter) => adapter.id)
     .filter((id) => !excluded.includes(id));
-  const goal = draftGoal ?? s.lastUserPrompt(current);
+  const goal = draftGoal ?? snap.lastPrompt;
 
   const submit = async () => {
     if (!coordinatorChoice || !goal.trim() || allowed.length === 0 || pending) return;

@@ -126,6 +126,8 @@ export interface SwarmGraphTabProps extends SwarmMemberNodeActions {
   onExitReplay?: () => void;
   idleFoldExpanded?: boolean;
   onToggleIdleFold?: () => void;
+  killedFoldExpanded?: boolean;
+  onToggleKilledFold?: () => void;
 }
 
 export interface SwarmBoardTabProps {
@@ -215,6 +217,9 @@ export interface SwarmMembersTabProps extends SwarmMemberNodeActions {
 
 export interface SwarmActivityTabProps {
   replaySeq?: number | null;
+  /** Live swarm id and board: the tab pages the member's journal and merges posts addressed to it. */
+  swarmId: string | null;
+  board: SwarmBoardMessage[];
   orderedMembers: SwarmMemberRecord[];
   inspectedMember: SwarmMemberRecord | null;
   inspectedFeed: AmChatMessage[];

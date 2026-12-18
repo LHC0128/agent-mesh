@@ -2,6 +2,14 @@ import http from 'node:http';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { UPDATE_GOAL_TOOL, parseGoalUpdate, type SwarmMcpUpdateGoalInput } from './update-goal.js';
+import {
+  EXTERNAL_TOOL_DESCRIPTIONS,
+  WAIT_TOOL_DESCRIPTION,
+  WAIT_TOOL_NAME,
+  WAIT_TOOL_SCHEMA,
+  parseWaitInput,
+  type SwarmMcpWaitInput,
+} from './external-tools.js';
 
 export type { SwarmMcpUpdateGoalInput } from './update-goal.js';
 
@@ -15,9 +23,28 @@ export interface SwarmMcpMemberContext {
   memberName: string;
   role: 'coordinator' | 'worker';
   depth: 0 | 1 | 2;
+  /**
+   * `external`: the coordinator is a CLI outside the mesh that reached the gateway through the
+   * stdio bridge. It sees the external tool view (with `swarm_wait`) instead of the ACP one.
+   */
+  host?: 'external';
 }
 
 export type SwarmWakeMode = 'each' | 'all';
+
+/**
+ * The one default for a dispatch that omits `wake`. The runtime, the tool descriptions and the
+ * member prompt all read it from here, so what the model is told is what the runtime does.
+ * Fresh spawns batch (a batch with one target behaves exactly like "each"); posts wake per reply,
+ * because review handoffs and replies to a working member must never be held in a batch.
+ */
+export function defaultSwarmWake(input: { op: 'spawn' | 'post'; standby?: boolean }): SwarmWakeMode {
+  return input.op === 'spawn' && !input.standby ? 'all' : 'each';
+}
+
+/** Model-facing wording of {@link defaultSwarmWake}. */
+export const SWARM_WAKE_DEFAULT_RULE =
+  'Default wake: spawns in the same turn batch ("all": one wake after all settle; one spawn = "each"); posts and standby spawns use "each" (wake per reply), so pass wake="all" on every post of a same-turn fan-out. Urgent, blocker and question posts always wake immediately.';
 
 export interface SwarmMcpPostInput {
   reviewer?: string;
@@ -70,6 +97,8 @@ export interface SwarmMcpBackend {
   spawn(ctx: SwarmMcpMemberContext, input: SwarmMcpSpawnInput): Promise<unknown>;
   retire(ctx: SwarmMcpMemberContext, input: SwarmMcpRetireInput): Promise<unknown>;
   restart(ctx: SwarmMcpMemberContext, input: SwarmMcpRestartInput): Promise<unknown>;
+  /** Only hosts that serve external coordinators implement the long-poll inbox. */
+  wait?(ctx: SwarmMcpMemberContext, input: SwarmMcpWaitInput): Promise<unknown>;
 }
 
 export interface SwarmMcpToolDefinition {
@@ -91,6 +120,9 @@ export interface SwarmMcpLogEntry {
   status: number;
 }
 
+const WAKE_PARAM_DESCRIPTION =
+  `Wake policy for this dispatch. "each": wake me when each target replies. "all": every wake="all" spawn/post in this turn joins one batch, delivered in one wake after all settle. ${SWARM_WAKE_DEFAULT_RULE}`;
+
 const STATUS_TOOL: SwarmMcpToolDefinition = {
   name: 'swarm_status',
   description:
@@ -101,7 +133,7 @@ const STATUS_TOOL: SwarmMcpToolDefinition = {
 const POST_TOOL: SwarmMcpToolDefinition = {
   name: 'swarm_post',
   description:
-    'Append a message to the shared swarm board. Use structured mentions to wake members asynchronously (mentioning yourself is ignored). wake defaults to "each" (wake on each reply); set wake="all" on every dispatch in the same turn to batch them and wake once after all finish (0 intermediate tokens; urgent/blocker/question still wake immediately). After posting a waking mention, end your turn so replies can wake you; never call wait_agent or poll for swarm replies.',
+    `Append a message to the shared swarm board. Use structured mentions to wake members asynchronously (mentioning yourself is ignored). ${SWARM_WAKE_DEFAULT_RULE} After posting a waking mention, end your turn so replies can wake you; never call wait_agent or poll for swarm replies.`,
   inputSchema: {
     type: 'object',
     properties: {
@@ -136,7 +168,7 @@ const POST_TOOL: SwarmMcpToolDefinition = {
         type: 'string',
         enum: ['each', 'all'],
         description:
-          'Wake policy for this dispatch. "each" (default): wake me when each target replies. "all": every wake="all" spawn/post in this turn joins one batch, held until all settle, then delivered in one wake. Urgent, blocker and question posts still wake immediately.',
+          WAKE_PARAM_DESCRIPTION,
       },
     },
     required: ['idempotency_key', 'kind', 'body'],
@@ -164,7 +196,7 @@ const READ_BOARD_TOOL: SwarmMcpToolDefinition = {
 const SPAWN_TOOL: SwarmMcpToolDefinition = {
   name: 'swarm_spawn',
   description:
-    'Spawn a worker member with a brief (non-blocking). The swarm enforces a hard active-worker concurrency quota: check swarm_status for activeWorkerCount/maxActiveWorkers and retire one with swarm_retire before exceeding it (an over-quota spawn is rejected without creating anything). wake defaults to "each" (wake on each reply); set wake="all" on every spawn in the same turn to batch them (0-token wait until all workers settle, then wake once). Urgent, blocker and question posts still wake immediately. End your turn after dispatching; never call wait_agent or poll for swarm replies. Depth is limited to 2; members at depth 2 cannot spawn.',
+    'Spawn a worker member with a brief (non-blocking). The swarm enforces a hard active-worker concurrency quota: check swarm_status for activeWorkerCount/maxActiveWorkers and retire one with swarm_retire before exceeding it (an over-quota spawn is rejected without creating anything). Spawns in the same turn batch by default (0-token wait until all workers settle, then one wake); pass wake="each" to be woken per reply. Urgent, blocker and question posts still wake immediately. End your turn after dispatching; never call wait_agent or poll for swarm replies. Depth is limited to 2; members at depth 2 cannot spawn.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -174,14 +206,19 @@ const SPAWN_TOOL: SwarmMcpToolDefinition = {
       standby: { type: 'boolean', description: 'For a role-only brief, start the session without inference. Dispatch later via a waking post (no wake="all" at spawn). Default false.' },
       adapter_id: { type: 'string', description: 'Adapter to run, e.g. qoder / antigravity / dsh.' },
       permission: { type: 'string', enum: ['read_only', 'workspace_full'] },
-      workspace_mode: { type: 'string', enum: ['inherit', 'worktree'] },
+      workspace_mode: {
+        type: 'string',
+        enum: ['inherit', 'worktree'],
+        description:
+          'Use "worktree" for coding workers needing an isolated Git worktree (host-managed; avoids manual git worktree add); "inherit" for read_only or shared directory.',
+      },
       model: { type: 'string' },
       reasoning_effort: { type: 'string' },
       wake: {
         type: 'string',
         enum: ['each', 'all'],
         description:
-          'Wake policy for this dispatch. "each" (default): wake me when each worker replies. "all": every wake="all" spawn/post in this turn joins one batch, held until all settle, then delivered in one wake. Urgent, blocker and question posts still wake immediately.',
+          WAKE_PARAM_DESCRIPTION,
       },
     },
     required: ['idempotency_key', 'name', 'brief', 'adapter_id', 'permission'],
@@ -241,7 +278,28 @@ export const SWARM_MCP_TOOLS: readonly SwarmMcpToolDefinition[] = deepFreeze([
   RESTART_TOOL,
 ]);
 
+const WAIT_TOOL: SwarmMcpToolDefinition = {
+  name: WAIT_TOOL_NAME,
+  description: WAIT_TOOL_DESCRIPTION,
+  inputSchema: WAIT_TOOL_SCHEMA,
+};
+
+/**
+ * Frozen tool list of an external coordinator: the coordinator tools with wording for a caller
+ * that is never woken, plus `swarm_wait`. Static for the same reason as `SWARM_MCP_TOOLS`.
+ */
+export const EXTERNAL_SWARM_MCP_TOOLS: readonly SwarmMcpToolDefinition[] = deepFreeze([
+  ...SWARM_MCP_TOOLS.map((tool) => {
+    const description = EXTERNAL_TOOL_DESCRIPTIONS[tool.name];
+    return description ? { ...tool, description } : tool;
+  }),
+  WAIT_TOOL,
+]);
+
 export function toolsForMember(ctx: SwarmMcpMemberContext): SwarmMcpToolDefinition[] {
+  if (ctx.host === 'external') {
+    return ctx.role === 'coordinator' && ctx.depth === 0 ? [...EXTERNAL_SWARM_MCP_TOOLS] : [];
+  }
   const coordinator = ctx.role === 'coordinator' && ctx.depth === 0;
   return SWARM_MCP_TOOLS.filter((tool) => {
     if (tool.name === UPDATE_GOAL_TOOL.name) return coordinator;
@@ -403,6 +461,9 @@ export async function callSwarmTool(
       return backend.retire(ctx, parseMemberTarget(args, 'swarm_retire'));
     case 'swarm_restart':
       return backend.restart(ctx, parseMemberTarget(args, 'swarm_restart'));
+    case WAIT_TOOL_NAME:
+      if (!backend.wait) throw new Error('This Agent Mesh host does not serve swarm_wait.');
+      return backend.wait(ctx, parseWaitInput(args));
     default:
       throw new Error(`Unhandled tool "${name}".`);
   }

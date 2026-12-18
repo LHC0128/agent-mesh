@@ -544,6 +544,12 @@ export const store: MeshStore = {
 bindSkillCatalogNotifier(() => store.notify());
 bindQuotaStore(store);
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 function shallowEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (Array.isArray(a) && Array.isArray(b)) {
@@ -553,7 +559,25 @@ function shallowEqual(a: unknown, b: unknown): boolean {
     }
     return true;
   }
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const keysA = Object.keys(a);
+    const keysB = Object.keys(b);
+    if (keysA.length !== keysB.length) return false;
+    for (let i = 0; i < keysA.length; i += 1) {
+      const key = keysA[i];
+      if (!Object.prototype.hasOwnProperty.call(b, key) || !Object.is(a[key], b[key])) return false;
+    }
+    return true;
+  }
   return false;
+}
+
+/** Keeps the shared SSE link retained while a shell component is mounted, without re-rendering on store ticks. */
+export function useStoreRetention(): void {
+  React.useEffect(() => {
+    store.retain();
+    return () => store.release();
+  }, []);
 }
 
 

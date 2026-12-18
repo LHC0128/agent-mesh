@@ -15,6 +15,12 @@ import type {
 } from './ui-types.js';
 
 export let appCtx: AmHostContext | null = null;
+/** True when agent-mesh-host serves the panel itself (no DSH chat, sidebar or sessions). */
+export let standaloneHost = false;
+
+export function setStandaloneHost(value: boolean): void {
+  standaloneHost = value;
+}
 export let injectedSessionsSvc: AmSessionsService | null = null;
 export let injectedWorkspacesSvc: AmWorkspacesService | null = null;
 export let injectedUiWorkspaceSvc: AmUiWorkspaceService | null = null;

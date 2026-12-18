@@ -104,7 +104,7 @@ test('a single @Agent capsule renders a fan-out rule, never a one-worker cap', (
   assert.match(block, /instead of performing the work directly as coordinator/);
   assert.match(block, /repeatedly with the same adapter_id/);
   assert.match(block, /distinct lowercase member names/);
-  assert.match(block, /wake="all" on every spawn in the same turn/);
+  assert.match(block, /same-turn spawns batch by default/);
   assert.match(block, /parallel tool calls/);
   assert.match(block, /cold-starts independently/);
   assert.match(

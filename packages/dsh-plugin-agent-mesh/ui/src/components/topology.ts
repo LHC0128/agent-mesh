@@ -101,6 +101,8 @@ export interface SwarmTopologyProps {
   onStartParked?: (name: string) => void;
   idleFoldExpanded?: boolean;
   onToggleIdleFold?: () => void;
+  killedFoldExpanded?: boolean;
+  onToggleKilledFold?: () => void;
 }
 
 const IDLE_FOLD_THRESHOLD = 3;
@@ -115,6 +117,23 @@ interface AmTopoFoldBox {
 interface TopoSelectionActions {
   member: SwarmMemberRecord;
   actions: unknown[];
+}
+
+function activeAncestorNames(members: readonly SwarmMemberRecord[]): Set<string> {
+  const byName = new Map<string, SwarmMemberRecord>();
+  for (const member of members) byName.set(member.name, member);
+  const ancestors = new Set<string>();
+  for (const member of members) {
+    if (member.state === 'killed') continue;
+    let parentName: string | null | undefined = member.spawnedBy;
+    const seen = new Set<string>([member.name]);
+    while (parentName && !seen.has(parentName)) {
+      seen.add(parentName);
+      ancestors.add(parentName);
+      parentName = byName.get(parentName)?.spawnedBy;
+    }
+  }
+  return ancestors;
 }
 
 function isFoldableIdleMember(
@@ -218,8 +237,20 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
     if (edge.to) edgePeers.add(edge.to);
   }
 
+  const protectedAncestors = activeAncestorNames(members);
+  const foldableKilled = members.filter(
+    (member) =>
+      member.role !== 'coordinator' &&
+      member.state === 'killed' &&
+      !protectedAncestors.has(member.name),
+  );
+  const hideKilled =
+    !props.killedFoldExpanded && Boolean(props.onToggleKilledFold) && foldableKilled.length > 0;
+  const hiddenKilledSet = hideKilled ? new Set(foldableKilled.map((m) => m.name)) : null;
+
   const rows: SwarmMemberRecord[][] = [];
   for (const member of members) {
+    if (hiddenKilledSet?.has(member.name)) continue;
     const depth = Number(member.depth) || 0;
     if (!rows[depth]) rows[depth] = [];
     rows[depth].push(member);
@@ -385,6 +416,52 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
       h('div', { className: 'am-topo-selection-actions' }, ...selectionActions),
     );
   };
+
+  const foldBarButtons: unknown[] = [];
+  if (props.idleFoldExpanded && totalFoldable >= IDLE_FOLD_THRESHOLD && props.onToggleIdleFold) {
+    foldBarButtons.push(
+      h(
+        'button',
+        {
+          key: 'collapse-idle-fold',
+          type: 'button',
+          className: 'am-btn tiny',
+          'data-action': 'collapse-idle-fold',
+          onClick: () => props.onToggleIdleFold?.(),
+        },
+        tr('swarm.foldMembers', { count: totalFoldable }),
+      ),
+    );
+  }
+  if (foldableKilled.length > 0 && props.onToggleKilledFold) {
+    const killedNamesPreview = foldableKilled
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((m) => `@${m.name}`)
+      .join(', ');
+    foldBarButtons.push(
+      h(
+        'button',
+        {
+          key: 'toggle-killed-fold',
+          type: 'button',
+          className: 'am-btn tiny',
+          'data-action': props.killedFoldExpanded ? 'collapse-killed-fold' : 'expand-killed-fold',
+          title: props.killedFoldExpanded
+            ? undefined
+            : tr('swarm.killedFoldedTitle', {
+                count: foldableKilled.length,
+                names: killedNamesPreview,
+              }),
+          onClick: () => props.onToggleKilledFold?.(),
+        },
+        h('span', { className: 'am-topo-status-dot', style: { background: '#9ca3af' } }),
+        props.killedFoldExpanded
+          ? tr('swarm.foldKilledMembers', { count: foldableKilled.length })
+          : tr('swarm.expandKilledMembers', { count: foldableKilled.length }),
+      ),
+    );
+  }
 
   return h(
     'div',
@@ -980,21 +1057,8 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
     ),
     ),
     renderCompactSelection(),
-    props.idleFoldExpanded && totalFoldable >= IDLE_FOLD_THRESHOLD && props.onToggleIdleFold
-      ? h(
-          'div',
-          { className: 'am-topo-fold-bar' },
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'am-btn tiny',
-              'data-action': 'collapse-idle-fold',
-              onClick: () => props.onToggleIdleFold?.(),
-            },
-            tr('swarm.foldMembers', { count: totalFoldable }),
-          ),
-        )
+    foldBarButtons.length > 0
+      ? h('div', { className: 'am-topo-fold-bar' }, ...foldBarButtons)
       : null,
   );
 };

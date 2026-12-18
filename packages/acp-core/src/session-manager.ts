@@ -14,6 +14,7 @@ import { AcpConnection } from './client.js';
 import { reportDiagnostic } from './diagnostics.js';
 import type { AcpTurnEvent } from './events.js';
 import { mcpServersSignature, sameAcpCwd, type AcpPrewarmedSession } from './pool.js';
+import { listDescendantProcesses, type AcpBackgroundProcess } from './process.js';
 import { RingBuffer } from './ring-buffer.js';
 import type {
   AcpAgentId,
@@ -124,6 +125,8 @@ interface SessionEntry {
   info: Omit<ManagedAcpSession, 'recentEvents'>;
   mcpServers: McpServer[];
   events: RingBuffer<AcpTurnEvent>;
+  /** Descendant PIDs already present right after session/new (CLI launcher/runtime chain). */
+  baselinePids?: ReadonlySet<number>;
   unsubTurn: () => void;
   unsubUpdate: () => void;
 }
@@ -138,6 +141,8 @@ export class AcpSessionManager {
   private readonly starting = new Map<AcpConnection, { cancelled: boolean }>();
   private readonly eventListeners = new Set<(event: ManagedSessionEvent) => void>();
   private readonly maxRecentEvents: number;
+  private processScanCache: { at: number; byPid: Map<number, AcpBackgroundProcess[]> } | null = null;
+  private processScanPending: Promise<Map<number, AcpBackgroundProcess[]>> | null = null;
   private readonly maxArchivedSessions: number;
   private readonly onDiagnostic: AcpDiagnosticListener | undefined;
 
@@ -678,6 +683,62 @@ export class AcpSessionManager {
       return conn.close();
     });
     await Promise.all([...ids.map((id) => this.close(id)), ...inFlight, ...startups]);
+  }
+
+  getSessionPid(sessionId: string): number | undefined {
+    const entry = this.sessions.get(sessionId);
+    if (!entry || entry.info.status === 'closed') return undefined;
+    return entry.conn.pid;
+  }
+
+  /**
+   * Lists living background descendant processes spawned by the requested sessions (or all active
+   * sessions when omitted), excluding each session's baseline CLI launcher/runtime PIDs.
+   * Results are cached for 3 seconds unless `force: true` is passed.
+   */
+  async listBackgroundProcesses(
+    sessionIds?: readonly string[],
+    options: { force?: boolean } = {},
+  ): Promise<Record<string, AcpBackgroundProcess[]>> {
+    const targetIds = sessionIds ? [...new Set(sessionIds)] : [...this.sessions.keys()];
+    const activeEntries: Array<{ id: string; pid: number; entry: SessionEntry }> = [];
+    for (const id of targetIds) {
+      const entry = this.sessions.get(id);
+      if (!entry || entry.info.status === 'closed' || !entry.conn.pid) continue;
+      activeEntries.push({ id, pid: entry.conn.pid, entry });
+    }
+    const out: Record<string, AcpBackgroundProcess[]> = {};
+    for (const id of targetIds) out[id] = [];
+    if (activeEntries.length === 0) return out;
+
+    const allRootPids = [...new Set([...this.sessions.values()].map((e) => e.conn.pid).filter((p): p is number => Boolean(p)))];
+    const now = Date.now();
+    let byPid: Map<number, AcpBackgroundProcess[]>;
+    if (!options.force && this.processScanCache && now - this.processScanCache.at < 3000) {
+      byPid = this.processScanCache.byPid;
+    } else if (!options.force && this.processScanPending) {
+      byPid = await this.processScanPending;
+    } else {
+      const scan = listDescendantProcesses(allRootPids, { onDiagnostic: this.onDiagnostic }).then((map) => {
+        this.processScanCache = { at: Date.now(), byPid: map };
+        return map;
+      });
+      this.processScanPending = scan;
+      try {
+        byPid = await scan;
+      } finally {
+        if (this.processScanPending === scan) this.processScanPending = null;
+      }
+    }
+
+    for (const { id, pid, entry } of activeEntries) {
+      const descendants = byPid.get(pid) ?? [];
+      const baseline = entry.baselinePids;
+      out[id] = baseline
+        ? descendants.filter((proc) => !baseline.has(proc.pid))
+        : descendants;
+    }
+    return out;
   }
 
   private archive(entry: SessionEntry): void {

@@ -5,8 +5,7 @@ import type {
   DshCommandDefinition,
   DshCommandResult,
 } from './dsh-bridge.js';
-import type { AgentMeshService } from './service.js';
-import type { SwarmService } from './swarm-service.js';
+import type { MeshServiceBackend, MeshSwarmBackend } from './mesh-backend.js';
 import type { SwarmDetailView } from './swarm-types.js';
 import { errorMessage } from './swarm-util.js';
 
@@ -72,7 +71,7 @@ function formatSwarmStatus(detail: SwarmDetailView): string {
   return lines.join('\n');
 }
 
-function formatHelp(swarms: ReturnType<SwarmService['list']>): string {
+function formatHelp(swarms: Awaited<ReturnType<MeshSwarmBackend['list']>>): string {
   const lines: string[] = [
     '/swarm 用法:',
     '  /swarm <目标>       在当前目录发起多智能体协同',
@@ -93,13 +92,13 @@ function formatHelp(swarms: ReturnType<SwarmService['list']>): string {
   return lines.join('\n');
 }
 
-function resolveTargetSwarm(
-  service: AgentMeshService,
-  swarmService: SwarmService,
+async function resolveTargetSwarm(
+  service: MeshServiceBackend,
+  swarmService: MeshSwarmBackend,
   agentId: string | undefined,
   explicitId: string,
-): { detail?: SwarmDetailView; error?: string } {
-  const details = swarmService.listDetails();
+): Promise<{ detail?: SwarmDetailView; error?: string }> {
+  const details = await swarmService.listDetails();
   if (explicitId) {
     const query = explicitId.trim();
     const matches = details.filter(
@@ -112,7 +111,7 @@ function resolveTargetSwarm(
     return { error: `未找到 Swarm: ${query}` };
   }
   if (agentId) {
-    const binding = service.getBinding(agentId);
+    const binding = await service.getBinding(agentId);
     const bound = details.find(
       (entry) =>
         (binding?.acpSessionId && entry.coordinatorSessionId === binding.acpSessionId) ||
@@ -134,8 +133,8 @@ function resolveTargetSwarm(
  */
 export function registerDshSwarmCommand(
   ctx: CordisLikeContext,
-  service: AgentMeshService,
-  swarmService: SwarmService,
+  service: MeshServiceBackend,
+  swarmService: MeshSwarmBackend,
 ): Array<() => void> {
   if (!ctx.commands) return [];
 
@@ -147,11 +146,11 @@ export function registerDshSwarmCommand(
       const { subcommand, rest } = parseCommand(rawInput);
 
       if (subcommand === 'help') {
-        return { kind: 'success', text: formatHelp(swarmService.list()) };
+        return { kind: 'success', text: formatHelp(await swarmService.list()) };
       }
 
       if (subcommand === 'status') {
-        const resolved = resolveTargetSwarm(service, swarmService, agent?.id, rest);
+        const resolved = await resolveTargetSwarm(service, swarmService, agent?.id, rest);
         if (!resolved.detail) {
           return { kind: resolved.error === '当前没有运行中的 Swarm。' ? 'success' : 'error', text: resolved.error ?? '未找到 Swarm。' };
         }
@@ -159,7 +158,7 @@ export function registerDshSwarmCommand(
       }
 
       if (subcommand === 'stop') {
-        const resolved = resolveTargetSwarm(service, swarmService, agent?.id, rest);
+        const resolved = await resolveTargetSwarm(service, swarmService, agent?.id, rest);
         if (!resolved.detail) {
           return { kind: 'error', text: resolved.error ?? '未找到要关闭的 Swarm。' };
         }
@@ -180,15 +179,13 @@ export function registerDshSwarmCommand(
 
       const goal = rest.trim();
       if (!goal) {
-        return { kind: 'success', text: formatHelp(swarmService.list()) };
+        return { kind: 'success', text: formatHelp(await swarmService.list()) };
       }
 
       const agentId = agent?.id?.trim();
-      const binding = agentId ? service.getBinding(agentId) : undefined;
+      const binding = agentId ? await service.getBinding(agentId) : undefined;
       if (agentId) {
-        const existing = swarmService
-          .listDetails()
-          .find(
+        const existing = (await swarmService.listDetails()).find(
             (entry) =>
               (binding?.acpSessionId && entry.coordinatorSessionId === binding.acpSessionId) ||
               entry.swarm.hostSessionId === agentId,
@@ -209,7 +206,7 @@ export function registerDshSwarmCommand(
       }
 
       const boundSession = binding?.acpSessionId
-        ? service.getSession(binding.acpSessionId, { includeEvents: false })
+        ? await service.getSession(binding.acpSessionId, { includeEvents: false })
         : undefined;
       const useBoundCoordinator = Boolean(
         boundSession && boundSession.session.status !== 'closed',

@@ -5,6 +5,8 @@ import type { SwarmHost } from './swarm-host.js';
 import type { SwarmEvent, SwarmRuntime } from './swarm-types.js';
 
 const IDLE_MS = 30 * 60 * 1000;
+/** Re-check cadence when auto-hibernation is deferred because a member still has live background child processes. */
+const BG_RECHECK_MS = 60 * 1000;
 
 function busy(rt: SwarmRuntime): boolean {
   return Boolean(rt.closing || rt.shutdownPromise || rt.turns.size || rt.members.hasPendingWork());
@@ -85,17 +87,39 @@ export class SwarmIdle {
     return true;
   }
 
+  private sessionIdsOf(rt: SwarmRuntime): string[] {
+    const sessions = new Set(rt.members.sessions.values());
+    if (rt.coordinatorSessionId) sessions.add(rt.coordinatorSessionId);
+    for (const member of rt.store.listMembers()) {
+      if (member.state === 'stopped' || member.state === 'killed' || member.state === 'failed') continue;
+      if (member.sessionId) sessions.add(member.sessionId);
+    }
+    return [...sessions];
+  }
+
+  private async hasBackgroundProcesses(rt: SwarmRuntime): Promise<boolean> {
+    if (typeof this.host.service.listBackgroundProcesses !== 'function') return false;
+    const ids = this.sessionIdsOf(rt);
+    if (ids.length === 0) return false;
+    const bySession = await this.host.service.listBackgroundProcesses(ids, { force: true });
+    return ids.some((id) => (bySession[id]?.length ?? 0) > 0);
+  }
+
+  private schedule(rt: SwarmRuntime, delayMs: number): void {
+    const timer = setTimeout(() => {
+      if (this.timers.get(rt) !== timer) return;
+      this.timers.delete(rt);
+      void this.expire(rt);
+    }, delayMs);
+    timer.unref();
+    this.timers.set(rt, timer);
+  }
+
   private refresh(rt: SwarmRuntime): void {
     this.cancel(rt);
     try {
       if (!this.eligible(rt)) return;
-      const timer = setTimeout(() => {
-        if (this.timers.get(rt) !== timer) return;
-        this.timers.delete(rt);
-        void this.expire(rt);
-      }, IDLE_MS);
-      timer.unref();
-      this.timers.set(rt, timer);
+      this.schedule(rt, IDLE_MS);
     } catch (error) {
       this.host.service.reportCleanupFailure(`swarm-idle-check:${rt.id}`, error);
     }
@@ -103,8 +127,20 @@ export class SwarmIdle {
 
   private async expire(rt: SwarmRuntime): Promise<void> {
     try {
-      // No await between the last check and the lifecycle's synchronous closing guard.
-      if (this.eligible(rt)) await this.hibernate(rt.id);
+      if (!this.eligible(rt)) return;
+      // Never auto-hibernate while the coordinator or any worker still owns a live background
+      // child process (e.g. pytest / dev server / build watcher launched in the background).
+      if (typeof this.host.service.listBackgroundProcesses === 'function') {
+        if (await this.hasBackgroundProcesses(rt)) {
+          if (!this.disposed && !this.timers.has(rt) && this.eligible(rt)) {
+            this.schedule(rt, BG_RECHECK_MS);
+          }
+          return;
+        }
+        // Re-check synchronously after the async OS scan before handing off to hibernate.
+        if (!this.eligible(rt)) return;
+      }
+      await this.hibernate(rt.id);
     } catch (error) {
       this.host.service.reportCleanupFailure(`swarm-idle-hibernate:${rt.id}`, error);
     }

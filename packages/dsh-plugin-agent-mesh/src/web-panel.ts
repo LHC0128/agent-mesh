@@ -845,6 +845,15 @@ export function registerDshWebPanel(
     },
     {
       method: 'GET',
+      path: sessionPath('/processes'),
+      handler: async ({ res, url, params: [sessionId] }) => {
+        const force = url.searchParams.get('refresh') === '1';
+        const bySession = await service.listBackgroundProcesses([sessionId], { force });
+        sendJson(res, 200, { sessionId, processes: bySession[sessionId] ?? [] });
+      },
+    },
+    {
+      method: 'GET',
       path: sessionPath('/diff'),
       handler: async ({ res, url, params: [sessionId] }) => {
         const maxRaw = url.searchParams.get('maxDiffBytes');

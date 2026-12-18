@@ -8,7 +8,7 @@
  */
 import type { AcpPermissionPolicy, SwarmMemberRecord } from '../contracts.js';
 import { h, React } from '../runtime.js';
-import { useMeshStore } from '../store.js';
+import { store, useMeshStore } from '../store.js';
 import { AgentFace, BranchIcon, displayAdapterName, SendIcon, SendSpinnerIcon, StopIcon } from '../marks.js';
 import {
   cancelSession,
@@ -28,6 +28,7 @@ import {
   pickableCaps,
 } from '../config.js';
 import { agentApproval } from '../permission-modes.js';
+import { BackgroundProcessesStrip, MemberBriefCard, useSessionBackgroundProcesses } from './swarm-context-cards.js';
 import { depthLabel } from '../swarm-shared.js';
 import { buildHistoryFeed, shortCommit } from '../swarm-history.js';
 import { planFocusedSend } from '../swarm-focus-routing.js';
@@ -80,11 +81,33 @@ function describeMemberScope(
 
 /** One focused worker: header with version switcher, live/archived transcript, and DSH-native composer. */
 export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
-  const s = useMeshStore();
+  const s = store;
   const member = props.member;
   const swarmId = props.swarmId || '';
-  const detail = s.swarms.find((item) => item.swarm.id === swarmId);
   const memberSessionId = member.sessionId || '';
+  const versions = member.sessionHistory ?? [];
+  const activeVersion = member.activeVersion ?? 1;
+  const snap = useMeshStore((st) => {
+    const detail = st.swarms.find((item) => item.swarm.id === swarmId);
+    return {
+      permissionCeiling: detail?.swarm.permissionCeiling,
+      swarmStatus: detail?.swarm.status,
+      scene: memberScene(st, detail, member),
+      selectedVersion: swarmId ? st.selectedMemberVersion(swarmId, member.name) : activeVersion,
+      history: swarmId ? st.memberHistoryView(swarmId, member.name) : null,
+      feed: memberSessionId ? st.sessionFeedBySessionId.get(memberSessionId) : undefined,
+      activity: memberSessionId ? st.activityBySession.get(memberSessionId) || null : null,
+      liveView: memberSessionId
+        ? st.sessions.find((entry) => entry.session?.id === memberSessionId) || null
+        : null,
+      adapter: st.adapters.find((entry) => entry.id === member.adapterId),
+      isProbing: st.probingIds.has(member.adapterId),
+      pendingApprovals: st.pendingApprovals,
+      defaultCwd: st.settings?.defaultCwd,
+      historyRequested: memberSessionId ? st.hydratedFeedSessions.has(memberSessionId) : false,
+    };
+  });
+  const detail = s.swarms.find((item) => item.swarm.id === swarmId);
   const [diffText, setDiffText] = React.useState('');
   const [diffPending, setDiffPending] = React.useState(false);
   const [draft, setDraft] = React.useState('');
@@ -92,29 +115,26 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
   const [sendPending, setSendPending] = React.useState(false);
   const [cancelling, setCancelling] = React.useState(false);
 
-  const versions = member.sessionHistory ?? [];
-  const activeVersion = member.activeVersion ?? 1;
-  const selectedVersion = swarmId ? s.selectedMemberVersion(swarmId, member.name) : activeVersion;
+  const selectedVersion = snap.selectedVersion;
   const viewedVersion = versions.some((entry) => entry.version === selectedVersion)
     ? selectedVersion
     : activeVersion;
-  const history = swarmId ? s.memberHistoryView(swarmId, member.name) : null;
+  const history = snap.history;
   const versionFeed = history ? buildHistoryFeed(history.events, history.sessionId) : [];
 
-  const feed = memberSessionId ? s.sessionFeedBySessionId.get(memberSessionId) || [] : [];
-  const activity = memberSessionId ? s.activityBySession.get(memberSessionId) || null : null;
+  const feed = snap.feed || [];
+  const activity = snap.activity;
   const plan = activity?.plan || [];
-  const liveView = memberSessionId
-    ? s.sessions.find((entry) => entry.session?.id === memberSessionId) || null
-    : null;
+  const liveView = snap.liveView;
   const liveSession = liveView?.session && liveView.session.status !== 'closed' ? liveView.session : null;
   const liveSessionId = liveSession ? liveSession.id : '';
-  const adapter = s.adapters.find((entry) => entry.id === member.adapterId);
+  const bgProcs = useSessionBackgroundProcesses(liveSessionId || null);
+  const adapter = snap.adapter;
   const caps = extractCaps(adapter, liveSession);
-  const isProbing = s.probingIds.has(member.adapterId);
+  const isProbing = snap.isProbing;
   const effectiveCeiling =
     props.permissionCeiling ||
-    detail?.swarm.permissionCeiling;
+    snap.permissionCeiling;
   const controlsDisabled = !liveSessionId || member.state === 'killed';
   const disabledPolicies: AcpPermissionPolicy[] | undefined =
     effectiveCeiling === 'read_only' ? ['auto_allow', 'ask_user'] : undefined;
@@ -140,11 +160,18 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
     if (memberSessionId) void s.loadSessionHistory(memberSessionId);
   }, [memberSessionId]);
 
+  const focusKey = `${swarmId}:${member.name}`;
+  const activeFocusRef = React.useRef(focusKey);
+  activeFocusRef.current = focusKey;
+  const sendSeqRef = React.useRef(0);
+
   // A draft written for one worker must never be sent to a different worker after a focus switch.
   React.useEffect(() => {
+    sendSeqRef.current += 1;
     setDraft('');
     setFeedback('');
-  }, [member.name]);
+    setSendPending(false);
+  }, [focusKey]);
 
   const handleModelChange = async (nextModel: string): Promise<void> => {
     if (!liveSessionId) return;
@@ -237,19 +264,29 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
       setFeedback(tr('swarm.noSwarmToSend'));
       return;
     }
+    const requestSeq = ++sendSeqRef.current;
+    const requestFocusKey = focusKey;
+    const isCurrent = () =>
+      activeFocusRef.current === requestFocusKey && sendSeqRef.current === requestSeq;
     setSendPending(true);
     setFeedback('');
     try {
       await s.swarmAction(swarmId, '/send', { body: text, mentions: routePlan.mentions });
-      setDraft('');
-      setFeedback(routePlan.confirmation);
+      if (isCurrent()) {
+        setDraft('');
+        setFeedback(routePlan.confirmation);
+      }
       s.clearErrors(tr('swarm.stepSendSwarmMessage'));
       if (s.sseState !== 'open') await s.refreshSwarms();
     } catch (error) {
       s.reportServerError(tr('swarm.stepSendSwarmMessage'), error);
-      setFeedback(describeError(error, tr('swarm.sendSwarmMessageFailed')));
+      if (isCurrent()) {
+        setFeedback(describeError(error, tr('swarm.sendSwarmMessageFailed')));
+      }
     } finally {
-      setSendPending(false);
+      if (isCurrent()) {
+        setSendPending(false);
+      }
     }
   };
 
@@ -406,6 +443,15 @@ export function SwarmMemberFocusView(props: SwarmMemberFocusViewProps) {
         ),
       ),
     ),
+    h(MemberBriefCard, { member, members: props.members }),
+    !history && bgProcs.processes.length > 0
+      ? h(BackgroundProcessesStrip, {
+          groups: [{ memberName: member.name, role: member.role, adapterId: member.adapterId, processes: bgProcs.processes }],
+          showHibernateHint: true,
+          refreshing: bgProcs.refreshing,
+          onRefresh: bgProcs.refresh,
+        })
+      : null,
     !history && plan.length > 0 ? h(PlanBlock, { entries: plan }) : null,
     !history && diffText ? h('pre', { className: 'am-diff-box' }, diffText) : null,
     body,

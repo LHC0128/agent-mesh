@@ -30,6 +30,7 @@ import { RightPaneSwarm, directedEdges, memberSignals } from './components/swarm
 import { SwarmMemberFocusView } from './components/swarm-focus.js';
 import { planFocusedSend } from './swarm-focus-routing.js';
 import { SYSTEM_WRAPPER_LABELS, SystemWrapperCard, splitSystemWrappers, summarizeSystemWrapper } from './components/swarm-wrappers.js';
+import { BackgroundProcessesStrip, MemberBriefCard, SwarmWakeDivider } from './components/swarm-context-cards.js';
 import { SwarmSection, SwarmWorkbench, buildSpawnPayload } from './components/swarm-workbench.js';
 import { AttentionInbox } from './components/attention-inbox.js';
 import { scopeInboxForSwarm } from './swarm-inbox-scope.js';
@@ -39,13 +40,14 @@ import { SwarmObjectiveCard } from './components/swarm-objective-card.js';
 import { SwarmMembersTab } from './components/swarm-members-tab.js';
 import { SwarmMemberCard } from './components/swarm-member-card.js';
 import { SwarmProposalCard } from './components/swarm-proposal-card.js';
-import { SwarmColdResumeNotice, SwarmRecoveredList, SwarmWorktreeHealthRows } from './components/swarm-recovered.js';
+import { SwarmRecoveredList, SwarmWorktreeHealthRows } from './components/swarm-recovered.js';
 import { AgentSwitch, ModelConfigSwitch, PermissionSwitch, WorktreeToggle } from './components/switches.js';
 import { ExecutionLog, PlanBlock, TranscriptView, getToolRow, groupTranscriptItems, groupTranscriptTurns } from './components/transcript.js';
 import { renderMeshMenu } from './components/menu.js';
 import { CheckField, formatAgo, glyph, pathLabel, shimmerText, tagLabel, ToggleSwitch } from './host-ui.js';
 import { turnHasOutcome } from './projection/transcript.js';
 import { ApprovalQueueRows, filterSessionApprovals, permissionKindLabel, summarizeApprovalTitle } from './components/approval-card.js';
+import { PendingQuestionCard, pendingQuestionOf } from './components/question-card.js';
 import { TOPO_OVERVIEW_SCALE, getSwarmTopology, topologyFitScale, topologyUsesOverview, topologyWrapColumns } from './components/topology.js';
 import { extractCaps, pickableCaps, sortEfforts } from './config.js';
 import { agentApproval, approvalClass, approvalConflict } from './permission-modes.js';
@@ -119,6 +121,8 @@ function buildTestables(): Record<string, unknown> {
     pathLabel,
     formatAgo,
     ApprovalQueueRows,
+    PendingQuestionCard,
+    pendingQuestionOf,
     filterSessionApprovals,
     permissionKindLabel,
     summarizeApprovalTitle,
@@ -183,6 +187,9 @@ function buildTestables(): Record<string, unknown> {
     takeOverNativeInPlace,
     RightPaneSwarm,
     SwarmMemberFocusView,
+    MemberBriefCard,
+    SwarmWakeDivider,
+    BackgroundProcessesStrip,
     CONVERSATION_WIDTH_KEY,
     CONVERSATION_CONTENT_MIN,
     CONVERSATION_EDGE_BUDGET,
@@ -202,7 +209,6 @@ function buildTestables(): Record<string, unknown> {
     SwarmMembersTab,
     SwarmRecoveredList,
     SwarmWorktreeHealthRows,
-    SwarmColdResumeNotice,
     SkillBoardTab,
     ProjectSkillCatalogSection,
     SkillSyncSection,

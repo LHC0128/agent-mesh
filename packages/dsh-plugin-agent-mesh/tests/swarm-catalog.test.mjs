@@ -49,6 +49,7 @@ test('history indexes 1,000 checkpoints once on demand without reading boards or
   assert.deepEqual(last.items.map((item) => item.swarmId), [id(1), id(0)]);
   assert.deepEqual(Object.keys(first.items[0]).sort(), [
     'swarmId', 'projectId', 'title', 'goal', 'memberCount', 'boardHeadSeq', 'updatedAt', 'createdAt', 'displayStatus',
+    'coordinatorAdapterId', 'coordinatorModel',
   ].sort());
   first.items[0].title = 'tampered';
   const filtered = await catalog.list({ projectId: 'beta', q: ' MESH Task 999 ' });
@@ -131,4 +132,30 @@ test('bad history files are isolated; malformed cursors, file ids and mismatched
   await assert.rejects(catalog.detail(id(6)), { code: 'NOT_FOUND' });
   await assert.rejects(catalog.detail(id(1), { beforeSeq: -2 }), { code: 'INVALID_REQUEST' });
   await assert.rejects(catalog.list({ offset: 0.5 }), { code: 'INVALID_REQUEST' });
+});
+
+test('catalog filters by conversationId and normalizes projectId paths', async (t) => {
+  const { catalog, create, state } = await fixture(t);
+  await create(1);
+  const raw = JSON.parse(await fs.readFile(state(1), 'utf8'));
+  raw.swarm.projectId = 'D:\\Code\\exp_agent';
+  raw.swarm.status = 'paused';
+  raw.swarm.attentionReason = 'hibernated';
+  raw.swarm.conversationId = 'session-conv-1';
+  await fs.writeFile(state(1), JSON.stringify(raw));
+
+  const byConv = await catalog.list({ conversationId: 'session-conv-1' });
+  assert.equal(byConv.total, 1);
+  assert.equal(byConv.items[0].swarmId, id(1));
+  assert.equal(byConv.items[0].conversationId, 'session-conv-1');
+  assert.equal(byConv.items[0].displayStatus, 'sleeping');
+
+  const byOtherConv = await catalog.list({ conversationId: 'session-other' });
+  assert.equal(byOtherConv.total, 0);
+
+  const byNormalizedProject = await catalog.list({ projectId: 'd:/Code/exp_agent/' });
+  if (process.platform === 'win32') {
+    assert.equal(byNormalizedProject.total, 1);
+    assert.equal(byNormalizedProject.items[0].swarmId, id(1));
+  }
 });

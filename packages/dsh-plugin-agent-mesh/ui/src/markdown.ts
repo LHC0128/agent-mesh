@@ -11,6 +11,7 @@ import type { AmInlineToken, AmMarkdownBlock } from './ui-composer-types.js';
 import type { AmNode } from './ui-types.js';
 import { CODE_TOOLBAR_LABELS } from './host-ui.js';
 import { getHostMarkdownText, h, hostEl, hostUiComponent, memoComponent, React } from './runtime.js';
+import { readStreamText, seedStreamText, subscribeStream } from './stream-reveal.js';
 import { tr } from './i18n/index.js';
 
 /** Small markdown subset with an LRU parse cache and one-click code copy. */
@@ -423,9 +424,23 @@ const ThoughtBlockInner = function ThoughtBlock(props: {
   text: string;
   defaultOpen?: boolean;
   streaming?: boolean;
+  streamKey?: string;
 }) {
   // Expanded inside the execution log (defaultOpen) so one click on the log reveals the whole record.
   const [open, setOpen] = React.useState(Boolean(props.defaultOpen));
+  const [, setTick] = React.useState(0);
+  const liveKey = open && props.streaming && props.streamKey ? props.streamKey : '';
+  React.useEffect(() => {
+    if (!liveKey) return undefined;
+    const unsubscribe = subscribeStream(liveKey, () => setTick((n) => n + 1));
+    return () => unsubscribe();
+  }, [liveKey]);
+  let displayText = props.text;
+  if (open && props.streamKey) {
+    seedStreamText(props.streamKey, props.text);
+    const live = readStreamText(props.streamKey);
+    if (live.length >= props.text.length) displayText = live;
+  }
   const DisclosureRow = hostUiComponent('DisclosureRow');
   if (DisclosureRow) {
     // The native thinking row: chevron and shimmer come from the host, so the label carries no glyph.
@@ -438,7 +453,7 @@ const ThoughtBlockInner = function ThoughtBlock(props: {
       expandOnRowClick: true,
       running: Boolean(props.streaming),
       onToggle: () => setOpen((v) => !v),
-    }, open ? h('div', { className: 'am-think-body' }, props.text) : null);
+    }, open ? h('div', { className: 'am-think-body' }, displayText) : null);
   }
   const label = props.streaming
     ? open
@@ -455,7 +470,7 @@ const ThoughtBlockInner = function ThoughtBlock(props: {
       { type: 'button', className: 'am-think-toggle', onClick: () => setOpen((v) => !v) },
       label,
     ),
-    open ? h('div', { className: 'am-think-body' }, props.text) : null,
+    open ? h('div', { className: 'am-think-body' }, displayText) : null,
   );
 };
 

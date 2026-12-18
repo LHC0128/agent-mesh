@@ -63,6 +63,20 @@ export interface AmDisplayAttachment {
 }
 
 
+export interface AmWakePost {
+  seq: number;
+  sender: string;
+  kind: string;
+  body: string;
+  adapterId?: string;
+}
+
+export interface AmWakeTrigger {
+  posts: AmWakePost[];
+  memberName?: string;
+  memberRole?: 'coordinator' | 'worker';
+}
+
 export interface AmChatMessage {
   id: string;
   boardSource?: { label: string; adapterId?: string };
@@ -76,6 +90,8 @@ export interface AmChatMessage {
   content?: unknown[];
   segments?: AmMessageSegment[];
   attachments?: AmDisplayAttachment[];
+  /** Triggering board posts for a `swarm_wake` timeline divider. */
+  wake?: AmWakeTrigger;
   /** Agent that produced a row carried over an in-place Agent switch; absent = the pair's Agent. */
   adapterId?: string;
 }
@@ -88,6 +104,7 @@ export interface AmFeedInput {
   toolCallId?: string;
   status?: string;
   kind?: string;
+  wake?: AmWakeTrigger;
   content?: unknown[];
 }
 

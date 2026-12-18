@@ -2,7 +2,13 @@ import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import { SwarmMetrics } from './swarm-metrics.js';
-import { SWARM_COORDINATOR_NAME, SwarmError, SwarmStore, assertAutonomyMode } from '@agent-mesh/swarm';
+import {
+  SWARM_COORDINATOR_NAME,
+  SwarmError,
+  SwarmStore,
+  assertAutonomyMode,
+  type SwarmPermission,
+} from '@agent-mesh/swarm';
 import { isGitWorktree } from '@agent-mesh/worktree-manager';
 
 import { toAcpPermission } from './permissions.js';
@@ -14,6 +20,7 @@ import { releaseWarmSlots, restorePreferences, startPrewarm } from './swarm-memb
 import { createSwarmRuntime } from './swarm-runtime.js';
 import { appendSlotBlock, resolveSlotDefaults, toTrackedSlotPreference } from './swarm-slots.js';
 import { afterPost, emitMember, scheduleWakes } from './swarm-turns.js';
+import { attachExternalChannel, type ExternalCoordinatorChannel } from './swarm-external-channel.js';
 import type {
   SwarmDetailView,
   SwarmRuntime,
@@ -228,6 +235,88 @@ export async function start(
   } catch (error) {
     await abandonRuntime(host, rt);
     await cleanupAutoSpawned();
+    throw error;
+  }
+}
+
+/** Coordinator adapter id recorded for a swarm whose coordinator is a CLI outside the mesh. */
+export const EXTERNAL_COORDINATOR_ADAPTER_ID = 'external';
+
+export interface ExternalSwarmStartInput {
+  /** Absolute project directory the external CLI runs in; workers start there. */
+  cwd: string;
+  goal: string;
+  /** MCP clientInfo name of the caller (display only). */
+  client: string;
+  permissionCeiling: SwarmPermission;
+  maxActiveWorkers?: number;
+  channel: ExternalCoordinatorChannel;
+}
+
+/**
+ * Starts a swarm whose coordinator is an external CLI. There is no coordinator ACP session: the
+ * coordinator member exists on the roster (it posts, spawns, retires), and its wakes are delivered
+ * to `channel` instead of a prompt. No prewarm: an external delegation pays only for the workers it
+ * actually spawns.
+ */
+export async function startExternal(host: SwarmHost, input: ExternalSwarmStartInput): Promise<SwarmRuntime> {
+  if (host.isDisposed()) throw new Error('SwarmService has been disposed.');
+  const goal = input.goal.trim();
+  if (!goal) throw new ValidationError('A swarm needs a non-empty goal.');
+  if (!path.isAbsolute(input.cwd)) throw new ValidationError(`Working directory must be absolute: ${input.cwd}`);
+  const stat = await fs.stat(input.cwd).catch((error: unknown) => {
+    throw new ValidationError(`Working directory is not accessible: ${input.cwd} (${errorMessage(error)})`);
+  });
+  if (!stat.isDirectory()) throw new ValidationError(`Working directory is not a directory: ${input.cwd}`);
+
+  const swarmId = `swarm_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+  const filePath = path.join(host.swarmDir, `${swarmId}.json`);
+  await fs.mkdir(host.swarmDir, { recursive: true });
+  const settings = host.service.getSettings();
+  const store = await SwarmStore.create(
+    { filePath, now: host.now },
+    {
+      id: swarmId,
+      projectId: input.cwd,
+      hostSessionId: '',
+      coordinatorAdapterId: EXTERNAL_COORDINATOR_ADAPTER_ID,
+      coordinatorModel: input.client,
+      title: `${input.client} · ${goal.split('\n')[0].slice(0, 60)}`,
+      goal,
+      permissionCeiling: input.permissionCeiling,
+      allowedAdapters: defaultAllowedAdapters(host),
+      autonomyMode: 'autonomous',
+      maxActiveWorkers: input.maxActiveWorkers ?? settings.maxActiveWorkers,
+    },
+  );
+  const rt = createSwarmRuntime({
+    metrics: new SwarmMetrics(),
+    id: swarmId,
+    filePath,
+    store,
+    projectRoot: input.cwd,
+    coordinatorSessionId: '',
+    verifyCommands: [],
+    verifyTimeoutMs: DEFAULT_GATE_TIMEOUT_MS,
+    slotPreferences: [],
+  });
+  attachExternalChannel(rt, input.channel);
+  host.mountRuntime(rt);
+  try {
+    const swarm = rt.store.readSwarmRecord();
+    host.emit({
+      type: 'swarm_started',
+      swarmId,
+      swarm,
+      members: rt.store.listMembers(),
+      budget: rt.store.readBudget(),
+      coordinatorSessionId: '',
+      timestamp: host.timestamp(),
+    });
+    scheduleBoardRefresh(host, rt);
+    return rt;
+  } catch (error) {
+    await abandonRuntime(host, rt);
     throw error;
   }
 }

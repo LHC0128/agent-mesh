@@ -2,7 +2,7 @@
  * settings sections: agent roster, active sessions, defaults and skill sync.
  * Moved verbatim from the former single-file panel client; behaviour is unchanged.
  */
-import { useMeshStore } from '../store.js';
+import { store, useMeshStore } from '../store.js';
 import { h, hostCapabilities, React } from '../runtime.js';
 import { AgentFace, AgentLogo, displayAdapterName } from '../marks.js';
 import { extractCaps, localizeOption, pickableCaps, renderSelectOptions } from '../config.js';
@@ -85,8 +85,13 @@ interface AgentProfileCardProps {
 
 
 export function AgentProfileCard(props: AgentProfileCardProps) {
-  const s = useMeshStore();
+  const s = store;
   const adapter = props.adapter;
+  useMeshStore((st) => ({
+    settings: st.settings,
+    isProbing: st.probingIds.has(adapter.id),
+    adapters: st.adapters,
+  }));
   const [localOverride, setLocalOverride] = React.useState<AmAdapterOverridePatch>({});
   const [commandDraft, setCommandDraft] = React.useState<string | null>(null);
   const [advancedOpen, setAdvancedOpen] = React.useState(false);
@@ -458,8 +463,12 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
 
 
 export function AgentRoster() {
-  const s = useMeshStore();
-  const adapters = s.adapters;
+  const s = store;
+  const { adapters } = useMeshStore((st) => ({
+    adapters: st.adapters,
+    settings: st.settings,
+    probingSize: st.probingIds.size,
+  }));
   const [expandedId, setExpandedId] = React.useState<string | null>(
     () => adapters[0]?.id || null,
   );
@@ -669,7 +678,13 @@ export function AgentRoster() {
 
 
 export function ActiveSessionsSection() {
-  const s = useMeshStore();
+  const s = store;
+  useMeshStore((st) => ({
+    sessions: st.sessions,
+    startup: st.startup,
+    bindings: st.bindings,
+    adapters: st.adapters,
+  }));
   const [diffText, setDiffText] = React.useState('');
   const activeSessions = s.sessions.filter((v) => v.session?.status !== 'closed');
   const listSnap = getSessionsService()?.list?.getSnapshot?.();
@@ -814,7 +829,12 @@ function isAbnormalSkillState(state: string | undefined): boolean {
 }
 
 export function SkillSyncSection() {
-  const s = useMeshStore();
+  const s = store;
+  useMeshStore((st) => ({
+    skillsReport: st.skillsReport,
+    adapters: st.adapters,
+    settings: st.settings,
+  }));
   const [scope, setScope] = React.useState<'global' | 'project'>('global');
   const [projectDir, setProjectDir] = React.useState('');
   const [prune, setPrune] = React.useState(false);
@@ -1028,7 +1048,8 @@ export function SkillSyncSection() {
 
 
 export function GlobalDefaultsSection() {
-  const s = useMeshStore();
+  const s = store;
+  useMeshStore((st) => st.settings);
   const [draft, setDraft] = React.useState<AgentMeshSettings | null>(null);
   const [saveMsg, setSaveMsg] = React.useState('');
   const [limitText, setLimitText] = React.useState<string | null>(null);

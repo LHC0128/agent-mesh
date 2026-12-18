@@ -607,13 +607,23 @@ async function resumeColdMember(
 
 /** Claim before the first await. Concurrent clicks and operator posts share one attempt. */
 export async function resumeRecoveredMember(
-  host: SwarmHost, rt: SwarmRuntime, memberName: string, explicit = false,
+  host: SwarmHost,
+  rt: SwarmRuntime,
+  memberName: string,
+  explicit = false,
+  afterResume?: () => Promise<void>,
 ): Promise<SwarmColdMemberResumeResult> {
   const known = rt.members.peek(memberName);
   if (!rt.coldResumedAt || rt.closing || host.isDisposed() || known?.isPausing) {
     throw new SwarmError('STATE_CONFLICT', `Cannot resume ${memberName} now.`);
   }
-  if (known?.coldStart) return known.coldStart;
+  if (known?.coldStart) {
+    if (!afterResume) return known.coldStart;
+    return known.coldStart.then(async (res) => {
+      await afterResume();
+      return res;
+    });
+  }
   if (known?.phase === 'starting') {
     throw new SwarmError('STATE_CONFLICT', `Member ${memberName} is already starting.`);
   }
@@ -623,7 +633,9 @@ export async function resumeRecoveredMember(
   const attempt = Promise.resolve().then(async () => {
     if (unpause) emitMember(host, rt, await rt.store.resumeMember(memberName));
     try {
-      return await resumeColdMember(host, rt, memberName);
+      const resumed = await resumeColdMember(host, rt, memberName);
+      if (afterResume) await afterResume();
+      return resumed;
     } catch (error) {
       if (unpause && rt.store.getMember(memberName).state !== 'killed') {
         try {
@@ -649,48 +661,56 @@ export async function resumeRecoveredMember(
 }
 
 /**
- * Lazily starts sessions for cold-resumed members that an operator message just woke. Model
- * posts never reach here (only the host `send` channel calls it), so a recovered swarm can never
- * spawn a process because one of its agents mentioned a parked member.
+ * Lazily starts sessions for cold-resumed members that an operator message just woke without
+ * blocking the HTTP `/send` response. Model posts never reach here (only the host `send` channel
+ * calls it), so a recovered swarm can never spawn a process because one of its agents mentioned a
+ * parked member.
+ *
+ * Returns only wakes for members whose session is already live; recovered targets are kicked off
+ * synchronously (marking their runtime as `starting` before returning) and scheduled by
+ * `resumeRecoveredMember`'s completion hook once their session is bound.
  */
-export async function resumeRecoveredTargets(
+export function startRecoveredTargets(
   host: SwarmHost,
   rt: SwarmRuntime,
   wakes: SwarmPlannedWake[],
-): Promise<SwarmPlannedWake[]> {
-  if (!rt.members.anyRecovered()) return wakes;
-  const kept: SwarmPlannedWake[] = [];
+  onCoordinatorReady?: () => Promise<void>,
+): { immediateWakes: SwarmPlannedWake[]; resumingCoordinator: boolean } {
+  if (!rt.members.anyRecovered()) {
+    return { immediateWakes: wakes, resumingCoordinator: false };
+  }
+  const immediateWakes: SwarmPlannedWake[] = [];
   const attempted = new Set<string>();
-  const failed = new Set<string>();
+  let resumingCoordinator = false;
   for (const wake of wakes) {
     const name = wake.memberName;
     if (!rt.members.isRecovered(name)) {
-      kept.push(wake);
+      immediateWakes.push(wake);
       continue;
     }
-    if (failed.has(name)) continue;
     const member = rt.store.readRoster().find((entry) => entry.name === name);
     if (!member || member.sessionId || rt.members.sessionOf(name)) {
-      kept.push(wake);
+      immediateWakes.push(wake);
       continue;
     }
-    if (attempted.has(name)) {
-      kept.push(wake);
-      continue;
-    }
+    if (attempted.has(name)) continue;
     attempted.add(name);
-    try {
-      await resumeRecoveredMember(host, rt, name);
-      kept.push(wake);
-    } catch (error) {
+    const isCoordinator = name === SWARM_COORDINATOR_NAME;
+    if (isCoordinator) resumingCoordinator = true;
+    void resumeRecoveredMember(
+      host,
+      rt,
+      name,
+      false,
+      isCoordinator ? onCoordinatorReady : undefined,
+    ).catch((error) => {
       // The board message stays unread (pendingWakeSeq advanced by the post), so the next
       // explicit resume of this member delivers it; no turn is scheduled without a session.
-      failed.add(name);
       host.emitWarning(
         rt.id,
         `Wake for "${name}" was deferred because its session could not start: ${errorMessage(error)}`,
       );
-    }
+    });
   }
-  return kept;
+  return { immediateWakes, resumingCoordinator };
 }

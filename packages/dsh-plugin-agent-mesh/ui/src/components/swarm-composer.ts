@@ -3,7 +3,7 @@
  * Moved verbatim from the former single-file panel client; behaviour is unchanged.
  */
 import type { AmSwarmDraft, AmSwarmDraftSlot } from '../ui-composer-types.js';
-import { useMeshStore } from '../store.js';
+import { store, useMeshStore } from '../store.js';
 import { extractCaps, localizeOption, pickableCaps, renderSelectOptions } from '../config.js';
 import { AgentFace, AgentLogo, displayAdapterName } from '../marks.js';
 import { EFFORT_LABELS } from '../theme.js';
@@ -28,16 +28,18 @@ interface AgentSlotPopoverProps {
 
 
 export function AgentSlotPopover(props: AgentSlotPopoverProps) {
-  const s = useMeshStore();
   const { slot, slotLabel, suggestedName, onUpdate, onRemove, onClose } = props;
-  const adapter = s.adapters.find((a) => a.id === slot.adapterId);
+  const { adapter, isProbing, defaultWorkspaceMode } = useMeshStore((st) => ({
+    adapter: st.adapters.find((a) => a.id === slot.adapterId),
+    isProbing: st.probingIds.has(slot.adapterId),
+    defaultWorkspaceMode: st.settings?.defaultWorkspaceMode,
+  }));
   const caps = extractCaps(adapter, null);
-  const isProbing = s.probingIds.has(slot.adapterId);
   const headerLabel = slotLabel || slot.name || displayAdapterName(slot.adapterId, adapter?.title);
   // What "跟随全局" actually resolves to: the per-adapter override first, then the
   // workspace-wide setting. Shown inline so an empty field never looks like "unknown".
   const globalWorkspaceMode =
-    adapter?.workspaceMode || s.settings?.defaultWorkspaceMode || 'inherit';
+    adapter?.workspaceMode || defaultWorkspaceMode || 'inherit';
   const workspaceModeLabel = globalWorkspaceMode === 'worktree' ? tr('chat.wsIsolatedTitle') : tr('chat.wsInheritTitle');
   const globalEffortId = adapter?.defaultReasoningEffort || caps.efforts?.currentId || '';
   const globalEffortOption = (caps.efforts?.options || []).find((o) => o.id === globalEffortId);
@@ -52,7 +54,7 @@ export function AgentSlotPopover(props: AgentSlotPopoverProps) {
     rawModelLabel.startsWith('[') || rawModelLabel.startsWith('{') ? '' : rawModelLabel;
 
   React.useEffect(() => {
-    s.ensureProbed(slot.adapterId);
+    store.ensureProbed(slot.adapterId);
   }, [slot.adapterId]);
 
   return h(
@@ -235,13 +237,14 @@ interface SwarmComposerBarProps {
 
 
 export function SwarmComposerBar(props: SwarmComposerBarProps) {
-  const s = useMeshStore();
+  const adapters = useMeshStore((st) => st.adapters);
+  const s = store;
   const { sessionId, activeSwarm, draftState, editingSlotId, onEditSlot, onOpenDock, onAddAgent } = props;
   const [pickerOpen, setPickerOpen] = React.useState(false);
   const [pickerIndex, setPickerIndex] = React.useState(0);
   const pickerWrapRef = React.useRef<HTMLElement | null>(null);
   useDismissPopover(pickerOpen, setPickerOpen, pickerWrapRef);
-  const readyAdapters = s.adapters.filter((a) => a.found && a.enabled);
+  const readyAdapters = adapters.filter((a) => a.found && a.enabled);
   const slots = draftState.slots || [];
   const { labelById } = resolveSwarmSlots(slots);
 

@@ -133,3 +133,30 @@ test('failed hibernation reports a diagnostic and does not retry in a loop', asy
   assert.deepEqual(failures, [['swarm-idle-hibernate:a', 'disk full']]);
   assert.equal(timers.size, 0);
 });
+
+test('auto-hibernation defers while a member has live background child processes and resumes once they exit', async t => {
+  const { policy, host, rt, calls, timers } = setup(t);
+  let bgRunning = true;
+  host.service.listBackgroundProcesses = async (ids) => {
+    const out = {};
+    for (const id of ids) {
+      out[id] = bgRunning && id === rt.coordinatorSessionId
+        ? [{ pid: 99999, parentPid: 1000, name: 'pytest.exe', commandLine: 'pytest -q' }]
+        : [];
+    }
+    return out;
+  };
+  policy.reconcile();
+  assert.equal(timers.size, 1);
+  [...timers][0].fire();
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(calls, [], 'must not hibernate while background child process is alive');
+  assert.equal(timers.size, 1, 'must arm a re-check timer while deferred');
+  assert.equal([...timers][0].ms, 60_000);
+
+  bgRunning = false;
+  [...timers][0].fire();
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(calls, ['a'], 'must hibernate once background processes exit');
+  assert.equal(timers.size, 0);
+});

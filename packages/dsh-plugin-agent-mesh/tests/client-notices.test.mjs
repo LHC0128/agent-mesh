@@ -13,10 +13,13 @@ const uiDir = path.resolve(here, '..', 'ui');
 
 let created = [];
 
-function loadClientModule() {
+function loadClientModule(windowExtras = {}) {
   const source = readFileSync(path.join(uiDir, 'client.js'), 'utf8');
   let loaded;
-  new Function('window', source)({ __ModuleLoader__: { load: (mod) => (loaded = mod) } });
+  new Function('window', source)({
+    __ModuleLoader__: { load: (mod) => (loaded = mod) },
+    ...windowExtras,
+  });
   assert.ok(loaded?.factory, 'client.js must register a module factory');
   const fakeReact = {
     createElement: (type, props, ...children) => {
@@ -278,4 +281,84 @@ test('with no usable agent the roster lists the supported CLIs, re-detects and p
   assert.ok(!empty.some((el) => textOf(el) === 'pnpm probe'));
   assert.ok(!empty.some((el) => el.type === 'ul'));
   assert.ok(empty.some((el) => el.props['data-role'] === 'rediscover-agents'));
+});
+
+test('apiJson aborts stalled requests when timeoutMs elapses and swarmAction /send uses a timeout signal', async () => {
+  const { apiJson, store } = loadClientModule();
+  let aborted = false;
+  const hanging = stubFetch((_url, options) => new Promise((_resolve, reject) => {
+    options.signal?.addEventListener('abort', () => {
+      aborted = true;
+      reject(new DOMException('Aborted', 'AbortError'));
+    }, { once: true });
+  }));
+  try {
+    await assert.rejects(
+      () => apiJson('/agent-mesh/api/swarms/s1/send', { method: 'POST', body: '{}', timeoutMs: 25 }),
+      (error) => error?.status === 408 && error?.message === 'HTTP 408',
+    );
+    assert.equal(aborted, true, 'timeoutMs must abort the underlying fetch signal');
+    assert.equal('timeoutMs' in hanging.calls[0].options, false, 'timeoutMs must not leak into fetch init');
+  } finally {
+    hanging.restore();
+  }
+
+  const okFetch = stubFetch(() => jsonResponse({ seq: 1, plannedWakes: [] }));
+  try {
+    await store.swarmAction('s1', '/send', { body: 'ping', mentions: ['flaky'] });
+    assert.ok(okFetch.calls[0].options.signal instanceof AbortSignal, '/send must attach a timeout AbortSignal');
+  } finally {
+    okFetch.restore();
+  }
+});
+
+test('SSE closes when the tab hides or unloads and reconnects when visible again', () => {
+  const prevES = globalThis.EventSource;
+  const prevDoc = globalThis.document;
+  const instances = [];
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const { store } = loadClientModule({
+    addEventListener(name, fn) { winListeners.set(name, fn); },
+  });
+  globalThis.EventSource = class FakeEventSource {
+    constructor(url) {
+      this.url = url;
+      this.closed = false;
+      this.readyState = 1;
+      instances.push(this);
+    }
+    close() {
+      this.closed = true;
+      this.readyState = 2;
+    }
+  };
+  globalThis.document = {
+    visibilityState: 'visible',
+    addEventListener(name, fn) { docListeners.set(name, fn); },
+  };
+  try {
+    store.retain();
+    assert.equal(instances.length, 1);
+    assert.equal(instances[0].closed, false);
+
+    globalThis.document.visibilityState = 'hidden';
+    docListeners.get('visibilitychange')?.();
+    assert.equal(instances[0].closed, true, 'hiding the tab frees the HTTP/1.1 SSE slot');
+    assert.equal(store.es, null);
+
+    globalThis.document.visibilityState = 'visible';
+    docListeners.get('visibilitychange')?.();
+    assert.equal(instances.length, 2, 'returning to the tab reconnects SSE');
+    assert.equal(instances[1].closed, false);
+
+    winListeners.get('pagehide')?.();
+    assert.equal(instances[1].closed, true, 'pagehide closes the SSE stream');
+    winListeners.get('pageshow')?.();
+    assert.equal(instances.length, 3, 'pageshow restores SSE while subscribed');
+    store.release();
+  } finally {
+    globalThis.EventSource = prevES;
+    globalThis.document = prevDoc;
+  }
 });

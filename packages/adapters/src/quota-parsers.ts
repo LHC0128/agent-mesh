@@ -582,3 +582,324 @@ export function parseClaudeAuthStatusJson(
     ...durationMeta,
   };
 }
+
+function formatClaudeAcpMeterMeta(
+  meterId: string | undefined,
+  windowCode: string | undefined,
+  rawLabel: string | undefined,
+): { window: string; label: string } {
+  const id = meterId?.toLowerCase();
+  const win = windowCode?.toUpperCase();
+  if (id === 'five_hour' || win === 'PT5H') {
+    return { window: '5h', label: '5 小时窗口' };
+  }
+  if (id === 'seven_day' || id === 'seven_day_overage_included' || win === 'P7D') {
+    return { window: 'weekly', label: '周窗口' };
+  }
+  return {
+    window: windowCode ?? meterId ?? 'window',
+    label: rawLabel || meterId || '配额窗口',
+  };
+}
+
+function extractClaudeAcpPlan(authResult: unknown, fallbackPlan?: string): string | undefined {
+  const authObj = isRecord(authResult) ? authResult : undefined;
+  const accounts = authObj && Array.isArray(authObj.accounts) ? authObj.accounts : [];
+  const active =
+    accounts.find((entry) => isRecord(entry) && entry.active === true) ??
+    accounts.find((entry) => isRecord(entry));
+  if (isRecord(active)) {
+    const meta = isRecord(active._meta) ? active._meta : undefined;
+    const claudeCode = meta && isRecord(meta.claudeCode) ? meta.claudeCode : undefined;
+    const planFromMeta = formatClaudePlan(claudeCode?.plan, claudeCode?.kind);
+    if (planFromMeta) return planFromMeta;
+    const label = optString(active.label);
+    // Avoid ever treating an email address as a plan label.
+    if (label && !label.includes('@')) return label;
+  }
+  return optString(fallbackPlan);
+}
+
+/**
+ * Parses `claude-agent-acp` `auth/status` + `quota/status` JSON-RPC results into a normalized,
+ * PII-free quota snapshot (5-hour, weekly, model-specific weekly, and extra usage credits).
+ */
+export function parseClaudeAcpQuotaResult(
+  authResult: unknown,
+  quotaResult: unknown,
+  options: { plan?: string; fetchedAt?: string; durationMs?: number } = {},
+): AdapterQuotaSnapshot {
+  const fetchedAt = options.fetchedAt ?? new Date().toISOString();
+  const source = 'claude-agent-acp quota/status';
+  const durationMeta =
+    typeof options.durationMs === 'number' && Number.isFinite(options.durationMs)
+      ? { durationMs: options.durationMs }
+      : {};
+
+  const authObj = isRecord(authResult) ? authResult : undefined;
+  const authState = optString(authObj?.state)?.toLowerCase();
+  if (
+    authState === 'unauthenticated' ||
+    authState === 'logged_out' ||
+    authState === 'needs_login'
+  ) {
+    return {
+      adapterId: 'claude',
+      support: 'full',
+      status: 'unauthenticated',
+      source,
+      note: 'Claude Code 尚未登录，请先运行 claude auth login。',
+      groups: [],
+      fetchedAt,
+      ...durationMeta,
+    };
+  }
+
+  const plan = extractClaudeAcpPlan(authResult, options.plan);
+  const quotaObj = isRecord(quotaResult) ? quotaResult : undefined;
+  const rawPools = quotaObj && Array.isArray(quotaObj.pools) ? quotaObj.pools : [];
+
+  const groups: AdapterQuotaGroup[] = [];
+  let credits: AdapterQuotaCredits | undefined;
+  let limited = false;
+
+  for (let pi = 0; pi < rawPools.length; pi += 1) {
+    const rawPool = rawPools[pi];
+    if (!isRecord(rawPool)) continue;
+    const poolId = optString(rawPool.poolId) ?? `pool-${pi}`;
+    const poolState = optString(rawPool.state)?.toLowerCase();
+    const rawMeters = Array.isArray(rawPool.meters) ? rawPool.meters : [];
+
+    if (poolId === 'extra_usage') {
+      if (poolState === 'available' || poolState === 'exhausted') {
+        const meter = rawMeters.find((item) => isRecord(item));
+        const used = isRecord(meter) && typeof meter.used === 'number' && Number.isFinite(meter.used) ? meter.used : undefined;
+        const limit = isRecord(meter) && typeof meter.limit === 'number' && Number.isFinite(meter.limit) ? meter.limit : undefined;
+        const unit = isRecord(meter) ? optString(meter.unit) : undefined;
+        const balance =
+          used !== undefined && limit !== undefined
+            ? `${Math.max(0, limit - used).toFixed(2)}${unit ? ` ${unit}` : ''}`
+            : undefined;
+        credits = {
+          hasCredits: poolState === 'available',
+          unlimited: false,
+          ...(balance ? { balance } : {}),
+        };
+      }
+      continue;
+    }
+
+    if (poolState === 'exhausted') {
+      limited = true;
+    }
+
+    const buckets: AdapterQuotaBucket[] = [];
+    for (let mi = 0; mi < rawMeters.length; mi += 1) {
+      const rawMeter = rawMeters[mi];
+      if (!isRecord(rawMeter)) continue;
+      if (typeof rawMeter.usedPercent !== 'number' || !Number.isFinite(rawMeter.usedPercent)) {
+        continue;
+      }
+      const usedPercent = clampPercent(rawMeter.usedPercent);
+      const remainingPercent = 100 - usedPercent;
+      const meterId = optString(rawMeter.meterId);
+      const meta = formatClaudeAcpMeterMeta(meterId, optString(rawMeter.window), optString(rawMeter.label));
+      const resetAt = normalizeIsoTimestamp(rawMeter.resetsAt);
+      const meterStatus = optString(rawMeter.status)?.toLowerCase();
+      if (meterStatus === 'exceeded' || remainingPercent <= 0) {
+        limited = true;
+      }
+      buckets.push({
+        id: `${poolId}-${meterId ?? mi}`,
+        label: meta.label,
+        window: meta.window,
+        remainingPercent,
+        usedPercent,
+        ...(resetAt ? { resetAt } : {}),
+      });
+    }
+
+    if (buckets.length > 0) {
+      const groupName = poolId === 'plan' ? 'Claude' : optString(rawPool.label) ?? poolId;
+      const groupDesc = optString(rawPool.description);
+      groups.push({
+        id: poolId,
+        name: groupName,
+        ...(groupDesc ? { description: groupDesc } : {}),
+        buckets,
+      });
+    }
+  }
+
+  const status =
+    groups.length === 0
+      ? 'account_only'
+      : limited
+        ? 'limited'
+        : 'ok';
+  const note =
+    groups.length === 0
+      ? '当前账号模式未返回周期限额窗口（如 API Key 按量计费）。'
+      : undefined;
+
+  return {
+    adapterId: 'claude',
+    support: 'full',
+    status,
+    ...(plan ? { plan } : {}),
+    source,
+    ...(note ? { note } : {}),
+    groups,
+    ...(credits ? { credits } : {}),
+    fetchedAt,
+    ...durationMeta,
+  };
+}
+
+function parseMinimaxWindowBucket(
+  entry: Record<string, unknown>,
+  kind: 'interval' | 'weekly',
+): AdapterQuotaBucket | undefined {
+  const prefix = kind === 'interval' ? 'current_interval' : 'current_weekly';
+  const statusVal = entry[`${prefix}_status`];
+  // Status 3 indicates unlimited quota on MiniMax's coding_plan/remains endpoint.
+  if (statusVal === 3) return undefined;
+
+  const pctRaw = entry[`${prefix}_remaining_percent`];
+  const totalRaw = entry[`${prefix}_total_count`];
+  const usageRaw = entry[`${prefix}_usage_count`];
+
+  let percent: number | undefined;
+  if (typeof pctRaw === 'number' && Number.isFinite(pctRaw)) {
+    percent = pctRaw;
+  } else if (
+    typeof totalRaw === 'number' &&
+    Number.isFinite(totalRaw) &&
+    totalRaw > 0 &&
+    typeof usageRaw === 'number' &&
+    Number.isFinite(usageRaw)
+  ) {
+    percent = (usageRaw / totalRaw) * 100;
+  }
+
+  if (percent === undefined) return undefined;
+
+  const remainingPercent = clampPercent(percent);
+  const usedPercent = 100 - remainingPercent;
+  const resetAt = normalizeIsoTimestamp(kind === 'interval' ? entry.end_time : entry.weekly_end_time);
+
+  return {
+    id: kind === 'interval' ? 'minimax-5h' : 'minimax-weekly',
+    label: kind === 'interval' ? '5 小时窗口' : '周窗口',
+    window: kind === 'interval' ? '5h' : 'weekly',
+    remainingPercent,
+    usedPercent,
+    ...(resetAt ? { resetAt } : {}),
+  };
+}
+
+/** Parses MiniMax `/v1/api/openplatform/coding_plan/remains` JSON into a normalized quota snapshot. */
+export function parseMinimaxCodingPlanRemainsJson(
+  raw: unknown,
+  options: { plan?: string; fetchedAt?: string; durationMs?: number } = {},
+): AdapterQuotaSnapshot {
+  const fetchedAt = options.fetchedAt ?? new Date().toISOString();
+  const source = 'minimax coding_plan/remains';
+  const plan = optString(options.plan) ?? 'MiniMax Token Plan';
+  const durationMeta =
+    typeof options.durationMs === 'number' && Number.isFinite(options.durationMs)
+      ? { durationMs: options.durationMs }
+      : {};
+
+  const obj = isRecord(raw) ? raw : undefined;
+  if (!obj) {
+    return {
+      adapterId: 'minimax',
+      support: 'full',
+      status: 'error',
+      plan,
+      source,
+      note: '未能解析 MiniMax 额度接口响应。',
+      groups: [],
+      fetchedAt,
+      ...durationMeta,
+    };
+  }
+
+  const baseResp = isRecord(obj.base_resp) ? obj.base_resp : undefined;
+  const statusCode =
+    baseResp && typeof baseResp.status_code === 'number' && Number.isFinite(baseResp.status_code)
+      ? baseResp.status_code
+      : 0;
+  if (statusCode !== 0) {
+    const statusMsg = optString(baseResp?.status_msg);
+    if (statusCode === 1000048 || statusCode === 1004 || (statusMsg && looksUnauthenticated(statusMsg))) {
+      return {
+        adapterId: 'minimax',
+        support: 'full',
+        status: 'unauthenticated',
+        plan,
+        source,
+        note: 'MiniMax Code 登录已过期，请先运行 mcode login。',
+        groups: [],
+        fetchedAt,
+        ...durationMeta,
+      };
+    }
+    return {
+      adapterId: 'minimax',
+      support: 'full',
+      status: 'error',
+      plan,
+      source,
+      note: sanitizeCliMessage(statusMsg, `MiniMax 额度接口返回错误码 ${statusCode}。`),
+      groups: [],
+      fetchedAt,
+      ...durationMeta,
+    };
+  }
+
+  const dataObj = isRecord(obj.data) ? obj.data : obj;
+  const modelRemains = Array.isArray(dataObj.model_remains)
+    ? dataObj.model_remains.filter((item): item is Record<string, unknown> => isRecord(item))
+    : [];
+
+  const primaryEntry =
+    modelRemains.find((item) => optString(item.model_name)?.toLowerCase() === 'general') ??
+    modelRemains.find((item) => !/video/i.test(optString(item.model_name) ?? '')) ??
+    modelRemains[0];
+
+  const buckets: AdapterQuotaBucket[] = [];
+  if (primaryEntry) {
+    const fiveHour = parseMinimaxWindowBucket(primaryEntry, 'interval');
+    if (fiveHour) buckets.push(fiveHour);
+    const weekly = parseMinimaxWindowBucket(primaryEntry, 'weekly');
+    if (weekly) buckets.push(weekly);
+  }
+
+  const groups: AdapterQuotaGroup[] =
+    buckets.length > 0 ? [{ id: 'minimax', name: 'MiniMax', buckets }] : [];
+  const limited = buckets.some((b) => b.remainingPercent <= 0);
+  const status =
+    groups.length === 0
+      ? 'account_only'
+      : limited
+        ? 'limited'
+        : 'ok';
+  const note =
+    groups.length === 0
+      ? '当前 MiniMax 账号未返回 Coding Plan 周期限额窗口。'
+      : undefined;
+
+  return {
+    adapterId: 'minimax',
+    support: 'full',
+    status,
+    plan,
+    source,
+    ...(note ? { note } : {}),
+    groups,
+    fetchedAt,
+    ...durationMeta,
+  };
+}

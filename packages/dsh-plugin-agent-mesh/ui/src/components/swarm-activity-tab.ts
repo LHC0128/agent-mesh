@@ -6,11 +6,13 @@ import { StatusPill } from './common.js';
 import { EFFORT_LABELS } from '../theme.js';
 import { localizeOption } from '../config.js';
 import { PlanBlock, TranscriptView } from './transcript.js';
+import { MemberBriefCard } from './swarm-context-cards.js';
 import { depthLabel } from '../swarm-shared.js';
 import { shortCommit } from '../swarm-history.js';
 import type { SwarmActivityTabProps } from '../swarm-pane-types.js';
 import { tr } from '../i18n/index.js';
 import { tagLabel } from '../host-ui.js';
+import { useMemberConversation } from './member-conversation.js';
 
 export function SwarmActivityTab(props: SwarmActivityTabProps) {
   const {
@@ -37,6 +39,14 @@ export function SwarmActivityTab(props: SwarmActivityTabProps) {
     : activeVersion;
   const history = versionView;
   const readOnly = props.replaySeq != null || inspectedMember?.state === 'killed' || inspectedMember?.state === 'proposed';
+  const conversation = useMemberConversation({
+    swarmId: props.swarmId,
+    member: inspectedMember,
+    members: orderedMembers,
+    board: props.board,
+    feed: inspectedFeed,
+  });
+  const liveMessages = conversation.messages ?? inspectedFeed;
 
   return h(
     'div',
@@ -158,13 +168,34 @@ export function SwarmActivityTab(props: SwarmActivityTabProps) {
             : h(
                 React.Fragment,
                 null,
+                h(MemberBriefCard, { member: inspectedMember, members: orderedMembers }),
                 inspectedPlan.length > 0 ? h(PlanBlock, { entries: inspectedPlan }) : null,
                 diffState.member === inspectedMember.name && diffState.text
                   ? h('pre', { className: 'am-diff-box' }, diffState.text)
                   : null,
-                inspectedFeed.length > 0
+                conversation.hasOlder
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'am-btn tiny',
+                        'data-role': 'load-older-conversation',
+                        style: { alignSelf: 'center', flex: 'none' },
+                        disabled: conversation.loadingOlder,
+                        onClick: conversation.loadOlder,
+                      },
+                      conversation.loadingOlder ? tr('swarm.loadingHistoryShort') : tr('swarm.olderConversation'),
+                    )
+                  : null,
+                conversation.partial
+                  ? h('div', { className: 'am-notice-row', 'data-severity': 'warning' }, tr('swarm.archiveIncomplete'))
+                  : null,
+                conversation.error
+                  ? h('div', { className: 'am-notice-row', 'data-severity': 'warning' }, conversation.error)
+                  : null,
+                liveMessages.length > 0
                   ? h(TranscriptView, {
-                      messages: inspectedFeed,
+                      messages: liveMessages,
                       adapterId: inspectedMember.adapterId,
                       pair: inspectedMember.sessionId || inspectedMember.name,
                       ...(inspectedMember.sessionId

@@ -45,15 +45,11 @@ export const transcriptSlice = {
         last.role === item.role &&
         last.streaming
       ) {
-        const grew = { ...last, text: last.text + item.text };
-        const updated = [...list.slice(0, -1), grew];
-        this.sessionFeedBySessionId.set(sessionId, updated);
-        if (item.role === 'assistant') {
-          // Streaming answers run on their own animation clock; a store notification here would
-          // repaint every panel subscriber for every token.
-          pushStreamText(`feed:${sessionId}\u0000${grew.id}`, grew.text);
-          return;
-        }
+        // Streaming answers and thoughts run on their own reveal clock; mutating the live tail
+        // keeps the array identity stable so unrelated store ticks never re-render this pane.
+        last.text += item.text;
+        pushStreamText(`feed:${sessionId}\u0000${last.id}`, last.text);
+        return;
       } else {
         const created = {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -71,6 +67,8 @@ export const transcriptSlice = {
               next[index] = { ...record, streaming: false };
             }
           }
+          pushStreamText(`feed:${sessionId}\u0000${created.id}`, created.text);
+        } else if (created.role === 'thought' && created.streaming) {
           pushStreamText(`feed:${sessionId}\u0000${created.id}`, created.text);
         }
         if (next.length > 120) {
@@ -199,15 +197,11 @@ export const transcriptSlice = {
       last.role === item.role &&
       last.streaming
     ) {
-      const grew = { ...last, text: last.text + item.text };
-      const updated = [...list.slice(0, -1), grew];
-      this.messagesByPair.set(pair, updated);
-      if (item.role === 'assistant') {
-        // The streaming row subscribes to this clock directly; skipping the store notification is
-        // what keeps one answer frame from re-rendering the whole conversation tree.
-        pushStreamText(`chat:${pair}\u0000${grew.id}`, grew.text);
-        return;
-      }
+      // The streaming row subscribes to this clock directly; keeping the array identity stable
+      // prevents unrelated store ticks from re-rendering this conversation tree.
+      last.text += item.text;
+      pushStreamText(`chat:${pair}\u0000${last.id}`, last.text);
+      return;
     } else {
       const created = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -224,6 +218,8 @@ export const transcriptSlice = {
             next[index] = { ...record, streaming: false };
           }
         }
+        pushStreamText(`chat:${pair}\u0000${created.id}`, created.text);
+      } else if (created.role === 'thought' && created.streaming) {
         pushStreamText(`chat:${pair}\u0000${created.id}`, created.text);
       }
       const capped = next.length > 150 ? trimTranscriptMessages(next, 150) : next;
@@ -243,12 +239,23 @@ export const transcriptSlice = {
     const prev = this.activityBySession.get(sessionId) || {};
     let next: AmSessionActivity | null = null;
     if (te.type === 'tool_call' || te.type === 'tool_update') {
+      const nextId = te.toolCallId;
+      const nextTitle = te.title || prev.lastTool?.title || '';
+      const nextStatus = te.status || prev.lastTool?.status || '';
+      if (
+        prev.lastTool &&
+        prev.lastTool.id === nextId &&
+        prev.lastTool.title === nextTitle &&
+        prev.lastTool.status === nextStatus
+      ) {
+        return;
+      }
       next = {
         ...prev,
         lastTool: {
-          id: te.toolCallId,
-          title: te.title || prev.lastTool?.title || '',
-          status: te.status || prev.lastTool?.status || '',
+          id: nextId,
+          title: nextTitle,
+          status: nextStatus,
         },
       };
     } else if (te.type === 'plan') {

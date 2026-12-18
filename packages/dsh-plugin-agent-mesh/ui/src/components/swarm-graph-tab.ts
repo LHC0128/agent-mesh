@@ -14,7 +14,7 @@ import { directedEdges } from '../swarm-signals.js';
 import { canMergePreview } from '../swarm-safety.js';
 import { SwarmProposalCard } from './swarm-proposal-card.js';
 import { SwarmObjectiveCard } from './swarm-objective-card.js';
-import { SwarmColdResumeNotice, SwarmWorktreeHealthRows } from './swarm-recovered.js';
+import { SwarmWorktreeHealthRows } from './swarm-recovered.js';
 import type { SwarmGraphTabProps, SwarmQuickAddProps } from '../swarm-pane-types.js';
 import { tr } from '../i18n/index.js';
 
@@ -193,6 +193,8 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
     onExitReplay,
     idleFoldExpanded,
     onToggleIdleFold,
+    killedFoldExpanded,
+    onToggleKilledFold,
   } = props;
   const [confirmingPreview, setConfirmingPreview] = React.useState<typeof diffState | null>(null);
   const mergeAllowed = canMergePreview(detail, diffState, replaySeq);
@@ -228,7 +230,6 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
   return h(
     'div',
     { className: 'am-dock-body' },
-    h(SwarmColdResumeNotice, { coldResume: detail.coldResume }),
     h(SwarmWorktreeHealthRows, { health: detail.worktreeHealth }),
     replaySeq !== null
       ? h(
@@ -477,6 +478,8 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
         onStartParked: (name) => proposals.startParked(name),
         ...(idleFoldExpanded !== undefined ? { idleFoldExpanded } : {}),
         ...(onToggleIdleFold ? { onToggleIdleFold } : {}),
+        ...(killedFoldExpanded !== undefined ? { killedFoldExpanded } : {}),
+        ...(onToggleKilledFold ? { onToggleKilledFold } : {}),
       }),
       h(
         'div',

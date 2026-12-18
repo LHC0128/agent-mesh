@@ -7,12 +7,15 @@ import {
   type AcpLaunchSpec,
 } from '@agent-mesh/acp-core';
 import { antigravityAdapter } from './agents/antigravity.js';
+import { claudeAdapter } from './agents/claude.js';
 import { qoderAdapter } from './agents/qoder.js';
 import { discoverAdapter } from './discover.js';
 import { createDiscoveryContext, findInPath, firstExisting } from './helpers.js';
+import { fetchMinimaxQuota } from './quota-minimax.js';
 import {
   createUnsupportedQuotaSnapshot,
   parseAntigravityUsageJson,
+  parseClaudeAcpQuotaResult,
   parseClaudeAuthStatusJson,
   parseCodexRateLimitsResult,
   parseQoderStatusJson,
@@ -369,9 +372,192 @@ function unavailableSnapshot(
   };
 }
 
+interface ClaudeAcpQuotaRpcResult {
+  authResult?: unknown;
+  quotaResult?: unknown;
+  unsupportedQuota?: boolean;
+  error?: string;
+  timedOut?: boolean;
+}
+
+function isClaudeAuthUnauthenticated(authResult: unknown): boolean {
+  if (typeof authResult !== 'object' || authResult === null || Array.isArray(authResult)) {
+    return false;
+  }
+  const state = (authResult as Record<string, unknown>).state;
+  return (
+    typeof state === 'string' &&
+    /^(unauthenticated|logged_out|needs_login)$/i.test(state.trim())
+  );
+}
+
+async function runClaudeAcpQuotaReadOnly(
+  command: string,
+  options: {
+    cwd: string;
+    timeoutMs: number;
+    onDiagnostic?: AcpDiagnosticListener;
+  },
+): Promise<ClaudeAcpQuotaRpcResult> {
+  const proc = spawnAcpProcess(
+    {
+      id: 'claude-quota-acp',
+      title: 'Claude Code ACP (read-only quota)',
+      tier: 'official-acp-adapter',
+      command,
+      args: [],
+    },
+    { cwd: options.cwd, onDiagnostic: options.onDiagnostic },
+  );
+
+  let buf = '';
+  let stage = 0;
+  let settled = false;
+  let authResult: unknown;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const sendLine = (payload: Record<string, unknown>): void => {
+    if (!proc.child.stdin.writableEnded) {
+      proc.child.stdin.write(`${JSON.stringify(payload)}\n`);
+    }
+  };
+
+  try {
+    return await new Promise<ClaudeAcpQuotaRpcResult>((resolve) => {
+      const finish = (value: ClaudeAcpQuotaRpcResult): void => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        resolve(value);
+      };
+
+      timer = setTimeout(() => {
+        finish({ error: 'Claude Code 额度查询超时。', timedOut: true });
+      }, options.timeoutMs);
+      timer.unref();
+
+      proc.child.once('error', (error) => {
+        finish({ error: error instanceof Error ? error.message : String(error) });
+      });
+
+      void proc.exited.then(({ code }) => {
+        if (settled) return;
+        const stderr = proc.stderrTail();
+        finish({
+          error: stderr || `claude-agent-acp 提前退出（退出码 ${code ?? 'null'}）。`,
+        });
+      });
+
+      proc.child.stdout.on('data', (chunk: Buffer) => {
+        if (settled) return;
+        buf += chunk.toString('utf8');
+        if (buf.length > MAX_QUOTA_STDOUT_BYTES) {
+          finish({ error: 'claude-agent-acp 输出超过长度限制。' });
+          return;
+        }
+        let idx: number;
+        while ((idx = buf.indexOf('\n')) !== -1) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          if (!line) continue;
+          let msg: CodexRpcResponse;
+          try {
+            msg = JSON.parse(line) as CodexRpcResponse;
+          } catch {
+            continue;
+          }
+
+          if (msg.id === 1 && stage === 0) {
+            if (msg.error) {
+              finish({
+                error:
+                  typeof msg.error.message === 'string'
+                    ? msg.error.message
+                    : 'claude-agent-acp initialize 失败。',
+              });
+              return;
+            }
+            const initRes =
+              typeof msg.result === 'object' && msg.result !== null
+                ? (msg.result as Record<string, unknown>)
+                : undefined;
+            const caps =
+              initRes && typeof initRes.agentCapabilities === 'object' && initRes.agentCapabilities !== null
+                ? (initRes.agentCapabilities as Record<string, unknown>)
+                : undefined;
+            if (!caps || caps.quota === undefined || caps.quota === null) {
+              finish({ unsupportedQuota: true });
+              return;
+            }
+            stage = 1;
+            sendLine({ jsonrpc: '2.0', id: 2, method: 'auth/status', params: {} });
+          } else if (msg.id === 2 && stage === 1) {
+            if (!msg.error) {
+              authResult = msg.result;
+              if (isClaudeAuthUnauthenticated(authResult)) {
+                finish({ authResult });
+                return;
+              }
+            }
+            stage = 2;
+            sendLine({
+              jsonrpc: '2.0',
+              id: 3,
+              method: 'session/new',
+              params: { cwd: options.cwd, mcpServers: [] },
+            });
+          } else if (msg.id === 3 && stage === 2) {
+            if (msg.error) {
+              finish({
+                error:
+                  typeof msg.error.message === 'string'
+                    ? msg.error.message
+                    : 'claude-agent-acp session/new 失败。',
+              });
+              return;
+            }
+            stage = 3;
+            sendLine({ jsonrpc: '2.0', id: 4, method: 'quota/status', params: {} });
+          } else if (msg.id === 4 && stage === 3) {
+            if (msg.error && !msg.result) {
+              finish({
+                error:
+                  typeof msg.error.message === 'string'
+                    ? msg.error.message
+                    : 'claude-agent-acp quota/status 失败。',
+              });
+              return;
+            }
+            finish({ authResult, quotaResult: msg.result });
+            return;
+          }
+        }
+      });
+
+      try {
+        sendLine({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: 1,
+            clientCapabilities: {},
+            clientInfo: { name: 'agent-mesh', version: '0.1.0' },
+          },
+        });
+      } catch (error) {
+        finish({ error: error instanceof Error ? error.message : String(error) });
+      }
+    });
+  } finally {
+    if (timer) clearTimeout(timer);
+    await proc.terminate(1500);
+  }
+}
+
 /**
- * Queries one adapter's subscription quota strictly via its official read-only CLI command or
- * local protocol. Never reads or forwards OAuth tokens and never triggers model inference.
+ * Queries one adapter's subscription quota strictly via read-only CLI/ACP/API mechanisms.
+ * Never triggers model inference and never persists credentials or PII.
  */
 export async function fetchAdapterQuota(
   adapterId: string,
@@ -386,11 +572,15 @@ export async function fetchAdapterQuota(
       : DEFAULT_QUOTA_TIMEOUT_MS;
 
   if (adapterId === 'minimax') {
-    return createUnsupportedQuotaSnapshot(
-      'minimax',
-      'MiniMax Code CLI 暂未提供独立只读订阅额度命令（ACP /usage 仅显示单会话用量）。',
+    const ctx = createDiscoveryContext(options.contextOverrides);
+    return fetchMinimaxQuota({
+      homeDir: ctx.homeDir,
+      timeoutMs,
+      cachedPlan: options.cachedPlan,
       fetchedAt,
-    );
+      startedAt,
+      fetchImpl: options.fetchImpl,
+    });
   }
   if (adapterId === 'dsh') {
     return createUnsupportedQuotaSnapshot(
@@ -414,6 +604,80 @@ export async function fetchAdapterQuota(
   }
 
   const support = getAdapterQuotaSupport(adapterId);
+
+  if (adapterId === 'claude') {
+    const ctx = createDiscoveryContext(options.contextOverrides);
+    const acpCommand =
+      options.commandOverride?.trim() || discoverAdapter(claudeAdapter, ctx).spec?.command;
+    if (acpCommand) {
+      const acpRes = await runClaudeAcpQuotaReadOnly(acpCommand, {
+        cwd,
+        timeoutMs,
+        onDiagnostic: options.onDiagnostic,
+      });
+      const durationMs = Date.now() - startedAt;
+      if (!acpRes.unsupportedQuota) {
+        if (acpRes.error) {
+          return {
+            adapterId,
+            support,
+            status: 'error',
+            ...(options.cachedPlan ? { plan: options.cachedPlan } : {}),
+            source: 'claude-agent-acp quota/status',
+            note: acpRes.error,
+            groups: [],
+            fetchedAt,
+            durationMs,
+          };
+        }
+        return parseClaudeAcpQuotaResult(acpRes.authResult, acpRes.quotaResult, {
+          plan: options.cachedPlan,
+          fetchedAt,
+          durationMs,
+        });
+      }
+    }
+
+    // Fallback for older claude-agent-acp builds without `quota/status`: native `claude auth status --json`.
+    const nativeClaude = discoverNativeClaudeCli(ctx);
+    if (!nativeClaude) {
+      return unavailableSnapshot(
+        adapterId,
+        support,
+        '未在本机找到 claude-agent-acp 或 Claude Code CLI 可执行文件。',
+        fetchedAt,
+      );
+    }
+    const res = await runReadOnlyCli(
+      {
+        id: 'claude-quota',
+        title: 'Claude Code (auth status)',
+        tier: 'official-acp-adapter',
+        command: nativeClaude,
+        args: ['auth', 'status', '--json'],
+      },
+      { cwd, timeoutMs, onDiagnostic: options.onDiagnostic },
+    );
+    const durationMs = Date.now() - startedAt;
+    if (res.timedOut || res.spawnError) {
+      return {
+        adapterId,
+        support,
+        status: 'error',
+        source: 'claude auth status --json',
+        note: res.timedOut ? 'claude auth status 查询超时。' : res.spawnError,
+        groups: [],
+        fetchedAt,
+        durationMs,
+      };
+    }
+    return parseClaudeAuthStatusJson(res.stdout, {
+      fetchedAt,
+      durationMs,
+      stderr: res.stderr,
+    });
+  }
+
   const command = discoverQuotaCliCommand(adapterId, {
     commandOverride: options.commandOverride,
     contextOverrides: options.contextOverrides,
@@ -488,45 +752,13 @@ export async function fetchAdapterQuota(
     });
   }
 
-  if (adapterId === 'qoder') {
-    const res = await runReadOnlyCli(
-      {
-        id: 'qoder-quota',
-        title: 'Qoder CLI (status)',
-        tier: 'native-acp',
-        command,
-        args: ['status', '-o', 'json'],
-      },
-      { cwd, timeoutMs, onDiagnostic: options.onDiagnostic },
-    );
-    const durationMs = Date.now() - startedAt;
-    if (res.timedOut || res.spawnError) {
-      return {
-        adapterId,
-        support,
-        status: 'error',
-        source: 'qoderclicn status -o json',
-        note: res.timedOut ? 'qoderclicn status 查询超时。' : res.spawnError,
-        groups: [],
-        fetchedAt,
-        durationMs,
-      };
-    }
-    return parseQoderStatusJson(res.stdout, {
-      fetchedAt,
-      durationMs,
-      stderr: res.stderr,
-    });
-  }
-
-  // claude auth status --json exits with code 1 when loggedIn is false while printing valid JSON.
   const res = await runReadOnlyCli(
     {
-      id: 'claude-quota',
-      title: 'Claude Code (auth status)',
-      tier: 'official-acp-adapter',
+      id: 'qoder-quota',
+      title: 'Qoder CLI (status)',
+      tier: 'native-acp',
       command,
-      args: ['auth', 'status', '--json'],
+      args: ['status', '-o', 'json'],
     },
     { cwd, timeoutMs, onDiagnostic: options.onDiagnostic },
   );
@@ -536,14 +768,14 @@ export async function fetchAdapterQuota(
       adapterId,
       support,
       status: 'error',
-      source: 'claude auth status --json',
-      note: res.timedOut ? 'claude auth status 查询超时。' : res.spawnError,
+      source: 'qoderclicn status -o json',
+      note: res.timedOut ? 'qoderclicn status 查询超时。' : res.spawnError,
       groups: [],
       fetchedAt,
       durationMs,
     };
   }
-  return parseClaudeAuthStatusJson(res.stdout, {
+  return parseQoderStatusJson(res.stdout, {
     fetchedAt,
     durationMs,
     stderr: res.stderr,

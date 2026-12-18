@@ -297,6 +297,19 @@ function jsonResponse(body, ok = true) {
 function createFakeCtx(services = {}) {
   const slotRegistrations = [];
   const injected = [];
+  // Mirror DSH's Cordis SlotRegistry.prototype methods, which read `this.ctx` and throw if detached.
+  const slots = {
+    inject(_name, fn) {
+      if (this !== slots) throw new TypeError("Cannot read properties of undefined (reading 'ctx')");
+      fn();
+      return () => {};
+    },
+    register(meta, component) {
+      if (this !== slots) throw new TypeError("Cannot read properties of undefined (reading 'ctx')");
+      slotRegistrations.push({ meta, component });
+      return () => {};
+    },
+  };
   return {
     slotRegistrations,
     injected,
@@ -305,16 +318,7 @@ function createFakeCtx(services = {}) {
       const cleanup = fn();
       return () => cleanup?.();
     },
-    slots: {
-      inject: (_name, fn) => {
-        fn();
-        return () => {};
-      },
-      register: (meta, component) => {
-        slotRegistrations.push({ meta, component });
-        return () => {};
-      },
-    },
+    slots,
     inject: (deps, cb) => {
       injected.push({ deps, cb });
       return () => {};
@@ -4264,6 +4268,115 @@ test('a fresh sidebar reveals started agent chats before selection without fetch
   assert.equal(composer.meta.select({ sessionId: 'native' }), null);
 });
 
+test('an external question stays inside the Mesh conversation and answers through the host carrier', async () => {
+  const client = loadClientModule();
+  const ctx = createFakeCtx();
+  client.apply(ctx);
+  const { store, MeshConversation, PendingQuestionCard, pendingQuestionOf } = client.__testables;
+  seedStore(store);
+  store.messagesByPair.set('dsh-1:qoder', [
+    { id: 'u1', role: 'user', text: '帮我看看' },
+    { id: 'a1', role: 'assistant', text: '在看' },
+  ]);
+  const composer = ctx.slotRegistrations.find(({ meta }) => meta.name === 'conversation.composer');
+  assert.equal(composer.meta.priority, -1, 'the takeover must precede the host question entry in the chain');
+
+  const answered = [];
+  const dismissed = [];
+  const pending = {
+    kind: 'question',
+    key: 'question:dsh-1:c1',
+    questions: [{
+      id: 'q1', question: '选哪个方案？', header: 'Qoder CLI · 方案',
+      options: [{ label: '方案 A' }, { label: '方案 B', description: '推荐' }],
+    }],
+    answer: async (payload) => { answered.push(payload); },
+    dismiss: async () => { dismissed.push(true); },
+    snapshot: () => ({ channel: 'waterfall', closed: false }),
+    subscribe: () => () => {},
+  };
+  assert.equal(pendingQuestionOf(pending).questions[0].question, '选哪个方案？');
+  assert.equal(pendingQuestionOf({ ...pending, kind: 'plan-review' }), null);
+  assert.equal(pendingQuestionOf({ ...pending, review: [] }), null);
+  assert.equal(
+    pendingQuestionOf({ ...pending, questions: [{ id: 'q1', question: 'x', intent: { kind: 'approval' } }] }),
+    null,
+    'specialized host presentations must stay with the host entry',
+  );
+
+  const matched = composer.meta.select({ sessionId: 'dsh-1', pendingInteraction: pending });
+  assert.equal(matched.sessionId, 'dsh-1');
+  assert.equal(matched.pendingQuestion.questions.length, 1);
+  assert.equal(composer.meta.select({ sessionId: 'dsh-1' }).pendingQuestion, undefined);
+  assert.equal(
+    composer.meta.select({ sessionId: 'dsh-1', pendingInteraction: { kind: 'approval' } }),
+    null,
+    'unknown interactions still yield the seat to the host',
+  );
+  assert.equal(composer.meta.select({ sessionId: 'native', pendingInteraction: pending }), null);
+
+  const view = renderTree(MeshConversation, { sessionId: 'dsh-1', matched });
+  assert.ok(view.some((el) => el.props?.className === 'am-turn'), 'the transcript must stay mounted while the answer is pending');
+  assert.ok(view.some((el) => el.props?.className === 'am-question-card'), 'the pending question renders inside the Mesh conversation');
+
+  const props = { question: matched.pendingQuestion };
+  renderComponent(PendingQuestionCard, props);
+  let tree = rerenderComponent(PendingQuestionCard, props);
+  tree.find((el) => el.props?.['aria-label'] === '方案 B').props.onClick();
+  tree = rerenderComponent(PendingQuestionCard, props);
+  assert.equal(tree.find((el) => el.props?.['aria-label'] === '方案 B').props['data-selected'], 'true');
+  tree.find((el) => el.props?.className === 'am-btn tiny primary').props.onClick();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(answered, [{ answers: [{ id: 'q1', selected: ['方案 B'] }] }]);
+  assert.equal(dismissed.length, 0);
+
+  answered.length = 0;
+  renderComponent(PendingQuestionCard, props);
+  rerenderComponent(PendingQuestionCard, props)
+    .find((el) => el.props?.className === 'am-question-skip').props.onClick();
+  assert.equal(
+    rerenderComponent(PendingQuestionCard, props).some((el) => el.props?.className === 'am-question-skipped'),
+    true,
+    'a skipped question must show its skipped state',
+  );
+  rerenderComponent(PendingQuestionCard, props)
+    .find((el) => el.props?.className === 'am-btn tiny primary').props.onClick();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(answered, [{ answers: [{ id: 'q1', selected: [] }] }]);
+
+  answered.length = 0;
+  const cancelProps = { question: pendingQuestionOf({ ...pending, key: 'question:dsh-1:c2' }) };
+  renderComponent(PendingQuestionCard, cancelProps);
+  rerenderComponent(PendingQuestionCard, cancelProps)
+    .find((el) => el.props?.className === 'am-btn tiny').props.onClick();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(dismissed.length, 1);
+  assert.equal(answered.length, 0);
+});
+
+test('binding-set changes re-run composer takeover selection without replacing the durable entry', () => {
+  const client = loadClientModule();
+  const ctx = createFakeCtx();
+  client.apply(ctx);
+  const { store } = client.__testables;
+  const entries = () => ctx.slotRegistrations.filter(({ meta }) => meta.name === 'conversation.composer');
+  store.applySnapshot({ bindings: { 'dsh-1': { adapterId: 'qoder' } } });
+  assert.equal(entries().length, 1);
+  const main = entries()[0];
+  store.applySnapshot({ bindings: { 'dsh-1': { adapterId: 'qoder' }, 'dsh-2': { adapterId: 'codex' } } });
+  const after = entries();
+  const electors = after.filter(({ meta }) => meta.select({ sessionId: 'dsh-1' }) !== null);
+  assert.equal(electors.length, 1, 'exactly one entry elects for a bound session');
+  assert.equal(electors[0], main, 'the elected entry keeps its identity across binding-set changes');
+  assert.deepEqual(main.meta.select({ sessionId: 'dsh-2' }), { sessionId: 'dsh-2' }, 'the selector reads the live binding set');
+  assert.ok(
+    after.length > 1 && after.slice(1).every(({ meta }) => meta.select({ sessionId: 'dsh-2' }) === null),
+    'the transient version-bump entries must decline every session',
+  );
+  store.applySnapshot({ bindings: {} });
+  assert.equal(main.meta.select({ sessionId: 'dsh-1' }), null);
+});
+
 test('store.appendMessage is the single owner of hero-to-active row engagement on the first message', () => {
   const statusCalls = [];
   const sessionsSvc = {
@@ -5911,9 +6024,11 @@ test('the work graph lists interrupted swarms, mounts one only on click and offe
     const healthText = healthRows.children.map((child) => textOf(child)).join(' ');
     assert.ok(healthText.includes('@worker-a'), healthText);
     assert.ok(healthText.includes('缺失'), healthText);
+    // Product decision (2026-12-18): the cold-resume banner was removed; the parked state shows
+    // on each node ("waiting", the continue button) instead of as a standing notice.
     assert.ok(
-      graphElements.some((element) => element.props['data-role'] === 'cold-resume'),
-      'the graph must show the zero-ACP cold-resume notice',
+      !graphElements.some((element) => element.props['data-role'] === 'cold-resume'),
+      'the graph no longer carries a cold-resume banner',
     );
 
     const continueButton = findElement(
@@ -6393,7 +6508,7 @@ test('swarm history remains available without live sessions; explicit hibernate 
   }
 });
 
-test('history pages are project scoped, read only and fetch a version only after member selection', async (t) => {
+test('history pages start on every project, filter by the caller project, stay read only and fetch a version only after member selection', async (t) => {
   let capture = false;
   let lastUrl;
   let cleanup;
@@ -6438,8 +6553,13 @@ test('history pages are project scoped, read only and fetch a version only after
   const param = key => calls.at(-1).request.searchParams.get(key);
   const click = (els, text) => els.find(e => textOf(e) === text).props.onClick();
   let els = await page(list);
-  assert.equal(param('projectId'), projectId);
+  // Product decision (2026-12-18): history opens on every project; the caller's project is a filter.
+  assert.equal(param('projectId'), null);
   assert.equal(calls.length, 1);
+  click(els, '当前项目');
+  els = await page(list, rerenderComponent);
+  assert.equal(param('projectId'), projectId);
+  assert.equal(calls.length, 2);
   click(els, '下一页');
   els = await page(list, rerenderComponent);
   assert.equal(param('offset'), '10');
@@ -6450,7 +6570,7 @@ test('history pages are project scoped, read only and fetch a version only after
   els = await page(board);
   assert.ok(els.some(e => textOf(e) === '旧留言'));
   assert.ok(!els.some(e => e.props['data-action'] === 'resume-history' || e.type === 'textarea'));
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
   click(els, '更早留言');
   els = await page(board, rerenderComponent);
   assert.equal(param('beforeSeq'), '42');
@@ -8000,6 +8120,90 @@ test('SwarmTopology scales edge width by hops, highlights latest pair, and folds
   );
 });
 
+test('SwarmTopology folds terminated leaf tasks by default while preserving active ancestors', () => {
+  const { SwarmTopology, directedEdges } = loadClientModule().__testables;
+  const members = [
+    { name: 'coordinator', role: 'coordinator', depth: 0, adapterId: 'claude-code', state: 'working', sessionId: 's0', sessionTurnCount: 2 },
+    { name: 'active', role: 'worker', depth: 1, spawnedBy: 'coordinator', adapterId: 'qoder', state: 'working', sessionId: 's1', sessionTurnCount: 1 },
+    { name: 'dead_leaf_a', role: 'worker', depth: 1, spawnedBy: 'coordinator', adapterId: 'qoder', state: 'killed', sessionId: 's2', sessionTurnCount: 1 },
+    { name: 'dead_leaf_b', role: 'worker', depth: 1, spawnedBy: 'coordinator', adapterId: 'minimax', state: 'killed', sessionId: 's3', lastError: 'boom' },
+    { name: 'dead_parent', role: 'worker', depth: 1, spawnedBy: 'coordinator', adapterId: 'qoder', state: 'killed', sessionId: 's4' },
+    { name: 'live_child', role: 'worker', depth: 2, spawnedBy: 'dead_parent', adapterId: 'qoder', state: 'working', sessionId: 's5' },
+  ];
+  const detail = {
+    swarm: { id: 'swarm_killed_fold', title: 'Killed fold', autonomyMode: 'autonomous' },
+    members,
+    edges: [
+      { pairKey: 'coordinator|dead_leaf_a', totalHops: 2, paused: false },
+      { pairKey: 'active|coordinator', totalHops: 2, paused: false },
+    ],
+    board: [
+      { seq: 1, sender: 'dead_leaf_a', kind: 'result', priority: 'normal', mentions: ['coordinator'], body: 'done' },
+    ],
+  };
+  const edges = directedEdges(detail);
+
+  let toggled = 0;
+  const foldedEls = renderTree(SwarmTopology, {
+    id: 'swarm_killed_fold',
+    members,
+    edges,
+    detail,
+    killedFoldExpanded: false,
+    onToggleKilledFold: () => { toggled += 1; },
+  });
+
+  const visibleNames = foldedEls
+    .filter((el) => el.props.className === 'am-topo-name')
+    .map((el) => textOf(el));
+  assert.deepEqual(
+    visibleNames,
+    ['@coordinator', '@active', '@dead_parent', '@live_child'],
+    'terminated leaf tasks must fold out of the canvas while terminated ancestors of active children stay visible',
+  );
+  assert.equal(
+    foldedEls.some((el) => el.props['data-pair'] === 'coordinator|dead_leaf_a'),
+    false,
+    'edges attached to folded terminated tasks must be hidden',
+  );
+
+  const expandBtn = foldedEls.find((el) => el.props['data-action'] === 'expand-killed-fold');
+  assert.ok(expandBtn, 'folded topology must render an expand-killed-fold button');
+  assert.match(String(expandBtn.props.title || ''), /@dead_leaf_a.*@dead_leaf_b/);
+  expandBtn.props.onClick();
+  assert.equal(toggled, 1);
+
+  const expandedEls = renderTree(SwarmTopology, {
+    id: 'swarm_killed_fold',
+    members,
+    edges,
+    detail,
+    killedFoldExpanded: true,
+    onToggleKilledFold: () => { toggled += 1; },
+  });
+  assert.equal(
+    expandedEls.filter((el) => el.props.className === 'am-topo-avatar-bg').length,
+    6,
+    'expanding killed fold must render all 6 member cards',
+  );
+  assert.ok(
+    expandedEls.some((el) => el.props['data-action'] === 'collapse-killed-fold'),
+    'expanded topology must expose collapse-killed-fold button',
+  );
+
+  const readOnlyEls = renderTree(SwarmTopology, {
+    id: 'swarm_killed_fold',
+    members,
+    edges,
+    detail,
+  });
+  assert.equal(
+    readOnlyEls.filter((el) => el.props.className === 'am-topo-avatar-bg').length,
+    6,
+    'without onToggleKilledFold, terminated tasks must remain visible so they are not unreachable',
+  );
+});
+
 test('SwarmBoardTab renders delivery failure badges, includes them in attention filter, and drives timeline scrubber', () => {
   const { SwarmBoardTab } = loadClientModule().__testables;
   const members = [
@@ -9110,5 +9314,60 @@ test('SwarmTopology auto-fits, wraps narrow rows, and exposes compact card actio
     byClass(peerWrapped, 'am-topo-edge peer').length,
     1,
     'same-depth peers stay dashed even when wrapping puts them on different visual rows',
+  );
+});
+
+test('board tab count reflects boardHeadSeq and board shows truncation notice when window is sliced', () => {
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const { store, RightPaneSwarm } = moduleExports.__testables;
+  seedStore(store);
+  const detail = swarmDetail();
+  detail.swarm.boardHeadSeq = 86;
+  detail.board = [
+    {
+      seq: 85,
+      sender: 'user',
+      mentions: ['coordinator'],
+      kind: 'directive',
+      priority: 'normal',
+      body: 'check progress',
+      createdAt: '2026-12-17T14:37:00.000Z',
+    },
+    {
+      seq: 86,
+      sender: 'user',
+      mentions: ['worker-a'],
+      kind: 'directive',
+      priority: 'normal',
+      body: 'continue',
+      createdAt: '2026-12-17T14:48:00.000Z',
+    },
+  ];
+  store.swarms = [detail];
+  store.rightSwarmId = detail.swarm.id;
+  store.rightSwarmTab = 'board';
+
+  const els = renderTree(RightPaneSwarm, { sessionId: 'dsh-1' });
+  const tabLabels = els
+    .filter((el) => el.type === 'button' && el.props.className === 'am-tab')
+    .map((el) => textOf(el));
+  assert.equal(tabLabels[1], '看板 (86)', 'board tab shows total boardHeadSeq rather than loaded window length');
+
+  const notice = els.find((el) => el.props?.['data-role'] === 'board-truncated-notice');
+  assert.ok(notice, 'truncated board renders a lightweight window notice');
+  assert.equal(textOf(notice), '仅显示最近 2 条，共 86 条');
+
+  // When all posts are loaded (headSeq === board.length), no truncation notice is rendered.
+  detail.swarm.boardHeadSeq = detail.board.length;
+  const fullEls = renderTree(RightPaneSwarm, { sessionId: 'dsh-1' });
+  const fullTabLabels = fullEls
+    .filter((el) => el.type === 'button' && el.props.className === 'am-tab')
+    .map((el) => textOf(el));
+  assert.equal(fullTabLabels[1], '看板 (2)');
+  assert.equal(
+    fullEls.find((el) => el.props?.['data-role'] === 'board-truncated-notice'),
+    undefined,
+    'full board does not show truncation notice',
   );
 });

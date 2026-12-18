@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
- * Bundles the modular panel client into the single-file DSH artifact.
+ * Bundles the modular panel client into its single-file artifacts.
  *
- *   packages/dsh-plugin-agent-mesh/ui/src/index.ts  ->  packages/dsh-plugin-agent-mesh/ui/client.js
+ *   ui/src/index.ts       ->  ui/client.js      (loaded by DSH, which supplies React)
+ *   ui/src/standalone.ts  ->  ui/standalone.js  (served by agent-mesh-host, bundles its own React)
  *
  * The output is deterministic: same source -> byte-identical bundle (esbuild prints module
  * headers relative to the repository root, so the artifact does not depend on a checkout path).
@@ -31,9 +32,24 @@ export async function buildUi(options = {}) {
     charset: 'utf8',
     logLevel: silent ? 'warning' : 'info',
   });
+  await build({
+    entryPoints: [path.join('packages', 'dsh-plugin-agent-mesh', 'ui', 'src', 'standalone.ts')],
+    outfile: path.join('packages', 'dsh-plugin-agent-mesh', 'ui', 'standalone.js'),
+    absWorkingDir: root,
+    bundle: true,
+    loader: { '.png': 'dataurl' },
+    format: 'iife',
+    target: 'es2022',
+    platform: 'browser',
+    define: { 'process.env.NODE_ENV': '"production"' },
+    minify: true,
+    legalComments: 'eof',
+    charset: 'utf8',
+    logLevel: silent ? 'warning' : 'info',
+  });
   const relativeOut = path.relative(root, path.join(uiDir, 'client.js'));
   if (!silent) {
-    console.log('[build-ui] wrote ' + relativeOut);
+    console.log('[build-ui] wrote ' + relativeOut + ' and ' + path.relative(root, path.join(uiDir, 'standalone.js')));
   }
   return relativeOut;
 }

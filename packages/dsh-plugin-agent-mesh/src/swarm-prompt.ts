@@ -9,6 +9,7 @@ import {
   type SwarmStructureEvent,
   type SwarmTurnEnvelope,
 } from '@agent-mesh/swarm';
+import { SWARM_WAKE_DEFAULT_RULE } from '@agent-mesh/swarm-mcp';
 
 import { SWARM_TOOL_TITLE_RE, type SwarmObjectiveDelivery } from './swarm-types.js';
 import {
@@ -269,13 +270,17 @@ export function buildTurnPrompt(
             options.toolView === 'readonly-coordinator'
               ? 'swarm_spawn: qoder, read_only, inherit; omit model and effort.'
               : 'swarm_spawn within permissions.',
-            'Wake: default "each" wakes per reply; wake="all" on every spawn/post in the same turn batches them—one wake after all finish. Urgent, blocker/question and coordinator directives reach a working member immediately (native steer or interrupt+requeue).',
+            `${SWARM_WAKE_DEFAULT_RULE} Coordinator directives also reach a working member immediately (native steer or interrupt+requeue).`,
           ] : [member.depth >= 2 ? 'Depth limit: no swarm_spawn.' : 'No delegation.']),
-          'Mention requester, e.g. mentions=["coordinator"] (wake="all" batches same-turn dispatches only); formal steps use reply_to_seq instead.',
+          'Mention requester, e.g. mentions=["coordinator"]; formal steps use reply_to_seq instead.',
           'Blocker/question must mention someone (usually coordinator). Plain result: kind=result, mentions=[requester], hashes in body; artifact_ref/review_action only in assigned review steps.',
         ]),
         'After asking/delegating, END YOUR TURN immediately to receive replies.',
         'NEVER call wait_agent, sleep or poll for swarm replies. You MAY spawn your own host-native subagents and wait for those only.',
+        'ACP turns do not auto-wake on background jobs: NEVER end a turn waiting for a background shell/task. Run commands synchronously or wait for them to finish before ending your turn.',
+        ...(member.workspaceMode === 'worktree' || member.worktreePath
+          ? ['Already in a host-managed isolated worktree; work directly in cwd and do not run git worktree add.']
+          : []),
         ...(member.permission === 'read_only' ? ['Read-only: inspect, never edit.'] : []),
         ...(coordinator ? [
           'Only you ask users. No worker wake on final reports.',

@@ -118,7 +118,8 @@ export class SwarmMemberOps {
           permission: input.permission,
           workspaceMode,
           ...(input.standby ? { standby: true } : {}),
-          ...(joinGroup !== undefined ? { joinGroup } : {}),
+          // The batch id is runtime-generated per owner turn: a retry in a later turn must still replay.
+          ...(joinGroup !== undefined ? { batched: true } : {}),
         })
       : '';
     if (intentKey) {
@@ -326,7 +327,8 @@ export class SwarmMemberOps {
           permission: input.permission,
           workspaceMode,
           ...(input.standby ? { standby: true } : {}),
-          ...(joinGroup !== undefined ? { joinGroup } : {}),
+          // The batch id is runtime-generated per owner turn: a retry in a later turn must still replay.
+          ...(joinGroup !== undefined ? { batched: true } : {}),
         })
       : '';
     if (intentKey) {

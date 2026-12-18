@@ -30,6 +30,34 @@ async function diagnoseLink() {
   }
 }
 
+const lifecycleBound = new WeakSet<object>();
+
+function bindSseLifecycle(store: MeshStore): void {
+  if (lifecycleBound.has(store)) return;
+  lifecycleBound.add(store);
+  const closeCurrent = () => {
+    if (!store.es) return;
+    store.es.close();
+    store.es = null;
+  };
+  const reconnectIfActive = () => {
+    if (store.refCount > 0 && !store.es) store.connectSse();
+  };
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('pagehide', closeCurrent);
+    window.addEventListener('pageshow', reconnectIfActive);
+  }
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        closeCurrent();
+      } else if (document.visibilityState === 'visible') {
+        reconnectIfActive();
+      }
+    });
+  }
+}
+
 export const sseSlice = {
   /** Drop the current link (live, retrying or closed) and open a fresh one now. */
   reconnectSse() {
@@ -41,6 +69,7 @@ export const sseSlice = {
 
   connectSse() {
     if (typeof EventSource === 'undefined' || this.es) return;
+    bindSseLifecycle(this);
     const es = new EventSource('/agent-mesh/api/events?lite=1');
     this.es = es;
     this.sseState = 'connecting';

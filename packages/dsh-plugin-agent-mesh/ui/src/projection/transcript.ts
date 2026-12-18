@@ -2,7 +2,7 @@
 import type { AmChatMessage } from '../ui-composer-types.js';
 import type { AmPlanEntry } from '../ui-models.js';
 
-const PANEL_NOTICE_KINDS: ReadonlySet<string> = new Set(['swarm_receipt', 'panel_notice', 'handoff_receipt', 'agent_switch']);
+const PANEL_NOTICE_KINDS: ReadonlySet<string> = new Set(['swarm_receipt', 'panel_notice', 'handoff_receipt', 'agent_switch', 'swarm_wake']);
 const LEGACY_PANEL_NOTICE_PATTERN =
   /^(?:已向 |已发送至 |已启动 Swarm |预检通过|预检未通过|已合并到 |合并失败)/;
 
@@ -117,19 +117,19 @@ export interface AmTurnView {
 }
 
 
-/** Rows the panel writes around an in-place Agent switch; they are boundaries, not agent output. */
-const AGENT_SWITCH_KINDS: ReadonlySet<string> = new Set(['agent_switch', 'handoff_receipt']);
+/** Rows the panel writes around an in-place Agent switch or swarm wake; they are boundaries, not agent output. */
+const AGENT_SWITCH_KINDS: ReadonlySet<string> = new Set(['agent_switch', 'handoff_receipt', 'swarm_wake']);
 
 /**
  * Groups timeline items into turns. A user message always starts a new turn, and so does an
- * in-place Agent switch divider; records that arrive without a preceding prompt (a panel notice,
- * a restored error) form their own leading turn, so no message is ever dropped by the grouping.
+ * in-place Agent switch or swarm wake divider; records that arrive without a preceding prompt
+ * (a panel notice, a restored error) form their own leading turn, so no message is ever dropped.
  */
 export function groupTranscriptTurns(items: AmTranscriptItem[]): AmTurnView[] {
   const turns: AmTurnView[] = [];
   for (const item of items) {
     const user = item.kind === 'message' && item.message.role === 'user' ? item.message : null;
-    const divider = item.kind === 'message' && item.message.kind === 'agent_switch';
+    const divider = item.kind === 'message' && (item.message.kind === 'agent_switch' || item.message.kind === 'swarm_wake');
     let turn = turns[turns.length - 1];
     if (!turn || user || divider) {
       turn = { key: `turn:${item.key}`, items: [] };

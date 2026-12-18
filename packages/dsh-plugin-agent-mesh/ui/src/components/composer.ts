@@ -47,9 +47,19 @@ interface MeshComposerProps extends ComposerActions {
 
 
 export function MeshComposer(props: MeshComposerProps) {
-  const s = useMeshStore();
+  const adapters = useMeshStore((st) => st.adapters);
+  const s = store;
   const { sessionId, adapterId, busy, cwd } = props;
-  const [draft, setDraft] = React.useState('');
+  const draftRef = React.useRef('');
+  const [draftState, setDraftState] = React.useState<0 | 1 | 2 | string>(0);
+  const setDraft = (next: string | ((prev: string) => string)): void => {
+    const value = typeof next === 'function' ? next(draftRef.current) : next;
+    draftRef.current = value;
+    const el = editorRef.current;
+    store.composerDrafts.set(sessionId, el ? el.textContent || '' : value);
+    const nextState: 0 | 1 | 2 = !value ? 0 : value.trim() ? 2 : 1;
+    setDraftState((prev) => (prev === nextState ? prev : nextState));
+  };
   const [attachments, setAttachments] = React.useState<AmAttachment[]>([]);
   const [menu, setMenu] = React.useState<AmComposerMenu | null>(null);
   const [editingSlotId, setEditingSlotId] = React.useState<string | null>(null);
@@ -59,8 +69,8 @@ export function MeshComposer(props: MeshComposerProps) {
   const editorRef = React.useRef<HTMLElement | null>(null);
   const popRef = React.useRef<HTMLElement | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
-  const currentInput = React.useRef({ sessionId, adapterId, attachments, cwd, draft });
-  currentInput.current = { sessionId, adapterId, attachments, cwd, draft };
+  const currentInput = React.useRef({ sessionId, adapterId, attachments, cwd, draft: draftRef.current });
+  currentInput.current = { sessionId, adapterId, attachments, cwd, draft: draftRef.current };
   useDismissPopover(
     Boolean(menu),
     (next) => {
@@ -99,7 +109,7 @@ export function MeshComposer(props: MeshComposerProps) {
 
   const syncFromEditor = (options: { pruneRemovedSlots?: boolean } = {}): AmSerializedEditor => {
     const el = editorRef.current;
-    if (!el) return { text: draft, segments: [], activeSlotIds: new Set<string>() };
+    if (!el) return { text: draftRef.current, segments: [], activeSlotIds: new Set<string>() };
     const serialized = serializeEditorNode(el, swarmDraft.slots || [], s.adapters);
     const hasPills = serialized.activeSlotIds.size > 0 || Boolean(el.querySelector?.('.am-mention-pill'));
     if (!serialized.text.trim() && !hasPills && el.childNodes.length > 0) {
@@ -155,8 +165,8 @@ export function MeshComposer(props: MeshComposerProps) {
   }, [sessionId]);
   React.useEffect(() => {
     const el = editorRef.current;
-    store.composerDrafts.set(sessionId, el ? el.textContent || '' : draft);
-  }, [draft, sessionId]);
+    store.composerDrafts.set(sessionId, el ? el.textContent || '' : draftRef.current);
+  }, [sessionId]);
   React.useEffect(() => {
     const el = editorRef.current;
     if (!el) return;
@@ -417,9 +427,10 @@ export function MeshComposer(props: MeshComposerProps) {
   const dispatch = (interject: boolean) => {
     const editor = editorRef.current;
     const previous = editor?.textContent;
+    const draftSnapshot = draftRef.current;
     const serialized = editor
       ? serializeEditorNode(editor, swarmDraft.slots || [], s.adapters)
-      : { text: draft, segments: [] };
+      : { text: draftSnapshot, segments: [] };
     return submitDraft(props, s, {
       ...serialized, attachments, interject, commands,
       swarm: swarmMode || Boolean(swarmDraft.slots?.length),
@@ -427,7 +438,7 @@ export function MeshComposer(props: MeshComposerProps) {
       isCurrent() {
         const current = currentInput.current;
         return current.sessionId === sessionId && current.adapterId === adapterId &&
-          current.attachments === attachments && current.cwd === cwd && current.draft === draft &&
+          current.attachments === attachments && current.cwd === cwd && draftRef.current === draftSnapshot &&
           editorRef.current === editor && editor?.textContent === previous;
       },
       consume(target) {
@@ -736,7 +747,7 @@ export function MeshComposer(props: MeshComposerProps) {
       'aria-multiline': 'true',
       'aria-label': placeholderText,
       'data-placeholder': placeholderText,
-      'data-empty': String(!draft),
+      'data-empty': String(typeof draftState === 'string' ? !draftState : draftState === 0),
       onInput: handleEditorInput,
       onKeyDown,
       onKeyUp,
@@ -782,7 +793,7 @@ export function MeshComposer(props: MeshComposerProps) {
         props.controls || null,
       ),
       (() => {
-        const hasDraft = Boolean(draft.trim() || attachments.length > 0);
+        const hasDraft = Boolean((typeof draftState === 'string' ? draftState.trim() : draftState === 2) || attachments.length > 0);
         const isSending = Boolean(props.sending);
         const isStopping = Boolean(props.stopping);
         return h(

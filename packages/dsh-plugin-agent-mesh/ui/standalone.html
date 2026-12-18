@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Agent Mesh</title>
+    <style>
+      html, body { margin: 0; height: 100%; }
+      body {
+        font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+        color: #1f2328;
+        background: #f6f7f9;
+      }
+      #agent-mesh-root { height: 100%; }
+      .am-standalone { display: flex; flex-direction: column; height: 100%; }
+      .am-standalone-bar {
+        display: flex; align-items: center; gap: 12px; flex: none;
+        height: 48px; padding: 0 16px; background: #fff; border-bottom: 1px solid #e3e5e8;
+      }
+      .am-standalone-brand { font-size: 15px; }
+      .am-standalone-badge {
+        font-size: 12px; color: #57606a; background: #eef0f3; border-radius: 999px; padding: 1px 8px;
+      }
+      .am-standalone-tabs { display: flex; gap: 4px; margin-left: 8px; flex: 1; min-width: 0; overflow-x: auto; }
+      .am-standalone-tab, .am-standalone-lang {
+        border: 0; background: transparent; color: #57606a; cursor: pointer;
+        font: inherit; padding: 6px 12px; border-radius: 6px;
+      }
+      .am-standalone-tab:hover, .am-standalone-lang:hover { background: #eef0f3; }
+      .am-standalone-tab { white-space: nowrap; }
+      .am-standalone-tab[data-active="true"] { background: #e8eefc; color: #1f4fd1; font-weight: 600; }
+      .am-standalone-launch .am-standalone-section { display: flex; flex-direction: column; gap: 10px; }
+      /* Conversations: swarm list on the left, one chat filling the rest of the window. */
+      .am-standalone-main[data-view="conversations"] { overflow: hidden; }
+      .am-conv { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); height: 100%; min-height: 0; }
+      .am-conv-list { display: flex; flex-direction: column; gap: 6px; padding: 12px; border-right: 1px solid #e3e5e8; overflow-y: auto; min-height: 0; }
+      .am-conv-list .am-btn[data-active="true"] { background: #e8eefc; color: #1f4fd1; }
+      .am-conv-row { display: flex; flex-direction: column; gap: 4px; text-align: left; border: 1px solid transparent; border-radius: 8px; background: transparent; padding: 8px 10px; cursor: pointer; font: inherit; color: inherit; }
+      .am-conv-row:hover { background: #f3f4f6; }
+      .am-conv-row[data-active="true"] { background: #eef3ff; border-color: #c9d7fb; }
+      .am-conv-row-title { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+      .am-conv-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+      .am-conv-pane { display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; min-width: 0; min-height: 0; }
+      .am-conv-pane > .am-member-strip, .am-conv-older, .am-conv-composer, .am-conv-readonly { flex: none; }
+      .am-conv-older { align-self: center; }
+      .am-conv-body { flex: 1; min-height: 0; overflow-y: auto; }
+      .am-conv-composer .am-input { flex: 1; min-width: 100px; }
+      .am-conv-placeholder, .am-conv-empty { padding: 24px; }
+      @media (max-width: 720px) {
+        .am-conv { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+        .am-conv-list { border-right: 0; border-bottom: 1px solid #e3e5e8; max-height: 35vh; }
+      }
+      .am-standalone-main { flex: 1; min-height: 0; overflow: auto; background: #fff; }
+      .am-standalone-empty { padding: 48px; text-align: center; color: #57606a; }
+      /* Embedded in DSH the board is a centered 1080px column; on its own page it uses the window. */
+      .am-standalone .am-board { max-width: none; }
+      @media (max-width: 720px) {
+        .am-standalone-bar { padding: 0 10px; gap: 8px; }
+        .am-standalone .am-board { padding: 16px 12px 32px; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="agent-mesh-root"></div>
+    <script src="/agent-mesh/standalone.js"></script>
+  </body>
+</html>

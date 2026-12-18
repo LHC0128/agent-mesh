@@ -2,9 +2,10 @@
  * the settings page and the full-canvas board page.
  * Moved verbatim from the former single-file panel client; behaviour is unchanged.
  */
-import { useMeshStore } from './store.js';
+import { useMeshStore, useStoreRetention } from './store.js';
 import { h, React } from './runtime.js';
 import { ActiveSessionsSection, AgentRoster, GlobalDefaultsSection, SkillSyncSection } from './components/settings.js';
+import { HostSection } from './components/host-settings.js';
 import { ProjectSkillCatalogSection } from './components/skill-board.js';
 import { SwarmSection } from './components/swarm-workbench.js';
 import { ToastStack } from './components/common.js';
@@ -13,7 +14,7 @@ import { StartupActivity } from './components/startup-activity.js';
 import { tr } from './i18n/index.js';
 
 export function AgentMeshSettingsPage() {
-  useMeshStore();
+  useStoreRetention();
   const [tab, setTab] = React.useState('config');
 
   return h(
@@ -44,18 +45,29 @@ export function AgentMeshSettingsPage() {
         { type: 'button', className: 'am-tab', 'data-active': String(tab === 'skills'), onClick: () => setTab('skills') },
         tr('settings.tabSkills'),
       ),
+      h(
+        'button',
+        { type: 'button', className: 'am-tab', 'data-active': String(tab === 'host'), onClick: () => setTab('host') },
+        tr('settings.tabHost'),
+      ),
     ),
     tab === 'config' ? h(AgentRoster, {}) : null,
     tab === 'defaults' ? h(GlobalDefaultsSection) : null,
     tab === 'skills' ? h(React.Fragment, null, h(SkillSyncSection), h(ProjectSkillCatalogSection)) : null,
+    tab === 'host' ? h(HostSection) : null,
   );
 }
 
 
 export function AgentMeshBoardPage() {
-  const s = useMeshStore();
+  const { activeSessionCount, pendingApprovals, swarmsCount, startupActive, startupQueued } = useMeshStore((s) => ({
+    activeSessionCount: s.sessions.reduce((n, v) => n + (v.session?.status !== 'closed' ? 1 : 0), 0),
+    pendingApprovals: s.pendingApprovals,
+    swarmsCount: s.swarms.length,
+    startupActive: s.startup?.active || 0,
+    startupQueued: s.startup?.waiting?.length ? s.startup.waiting.length + s.startup.omitted : 0,
+  }));
   const [tab, setTab] = React.useState('agents');
-  const activeSessions = s.sessions.filter((v) => v.session?.status !== 'closed');
 
   return h(
     'div',
@@ -69,7 +81,7 @@ export function AgentMeshBoardPage() {
         h('h2', { className: 'am-h1' }, tr('host.panel')),
       ),
       h(ToastStack),
-      s.pendingApprovals.length > 0 ? h(ApprovalQueueRows, { approvals: s.pendingApprovals }) : null,
+      pendingApprovals.length > 0 ? h(ApprovalQueueRows, { approvals: pendingApprovals }) : null,
       h(
         'div',
         { className: 'am-tabs' },
@@ -81,14 +93,14 @@ export function AgentMeshBoardPage() {
         h(
           'button',
           { type: 'button', className: 'am-tab', 'data-active': String(tab === 'sessions'), onClick: () => setTab('sessions') },
-          tr('settings.tabActiveSessions', { count: activeSessions.length }),
-          s.startup?.active ? tr('settings.tabStartingSuffix', { count: s.startup.active }) : null,
-          s.startup?.waiting?.length ? tr('settings.tabQueuedSuffix', { count: s.startup.waiting.length + s.startup.omitted }) : null,
+          tr('settings.tabActiveSessions', { count: activeSessionCount }),
+          startupActive ? tr('settings.tabStartingSuffix', { count: startupActive }) : null,
+          startupQueued ? tr('settings.tabQueuedSuffix', { count: startupQueued }) : null,
         ),
         h(
           'button',
           { type: 'button', className: 'am-tab', 'data-active': String(tab === 'swarm'), onClick: () => setTab('swarm') },
-          tr('settings.tabSwarm', { suffix: s.swarms.length > 0 ? ` (${s.swarms.length})` : '' }),
+          tr('settings.tabSwarm', { suffix: swarmsCount > 0 ? ` (${swarmsCount})` : '' }),
         ),
         h(
           'button',
@@ -100,6 +112,11 @@ export function AgentMeshBoardPage() {
           { type: 'button', className: 'am-tab', 'data-active': String(tab === 'skills'), onClick: () => setTab('skills') },
           tr('settings.tabSkills'),
         ),
+        h(
+          'button',
+          { type: 'button', className: 'am-tab', 'data-active': String(tab === 'host'), onClick: () => setTab('host') },
+          tr('settings.tabHost'),
+        ),
       ),
       tab === 'agents' ? h(AgentRoster, {}) : null,
       tab === 'sessions' ? h(StartupActivity) : null,
@@ -107,6 +124,7 @@ export function AgentMeshBoardPage() {
       tab === 'swarm' ? h(SwarmSection) : null,
       tab === 'defaults' ? h(GlobalDefaultsSection) : null,
       tab === 'skills' ? h(React.Fragment, null, h(SkillSyncSection), h(ProjectSkillCatalogSection)) : null,
+      tab === 'host' ? h(HostSection) : null,
     ),
   );
 }

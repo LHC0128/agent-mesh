@@ -9,7 +9,7 @@ export const minimaxAdapter: AdapterDefinition = {
   shortName: 'MiniMax Code',
   tier: 'native-acp',
   primary: false,
-  quotaSupport: 'unsupported',
+  quotaSupport: 'full',
   skillDirs: {
     global: {
       label: 'MiniMax Code (global)',

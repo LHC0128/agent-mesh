@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, describe, it } from 'node:test';
-import { SWARM_MCP_TOOLS, SwarmMcpHttpServer, callSwarmTool } from '../dist/index.js';
+import {
+  EXTERNAL_TOOL_DESCRIPTIONS,
+  SWARM_MCP_TOOLS,
+  SWARM_WAKE_DEFAULT_RULE,
+  SwarmMcpHttpServer,
+  callSwarmTool,
+  defaultSwarmWake,
+} from '../dist/index.js';
 
 const manifestVersion = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
@@ -353,6 +360,22 @@ describe('swarm mcp tool calls', () => {
     });
     assert.equal(res.body.result.isError, true);
     assert.match(res.body.result.content[0].text, /board exploded/);
+  });
+
+  it('states the one runtime wake default in every tool that takes wake', () => {
+    assert.equal(defaultSwarmWake({ op: 'spawn' }), 'all');
+    assert.equal(defaultSwarmWake({ op: 'spawn', standby: true }), 'each');
+    assert.equal(defaultSwarmWake({ op: 'post' }), 'each');
+    for (const tool of SWARM_MCP_TOOLS.filter((entry) => entry.inputSchema.properties?.wake)) {
+      assert.ok(tool.inputSchema.properties.wake.description.includes(SWARM_WAKE_DEFAULT_RULE), tool.name);
+    }
+    const docs = [
+      ...SWARM_MCP_TOOLS.map((tool) => tool.description),
+      ...Object.values(EXTERNAL_TOOL_DESCRIPTIONS),
+    ].join('\n');
+    assert.doesNotMatch(docs, /wake defaults to "each"/);
+    assert.match(EXTERNAL_TOOL_DESCRIPTIONS.swarm_post, /wake="each" \(default\)/);
+    assert.match(EXTERNAL_TOOL_DESCRIPTIONS.swarm_spawn, /batch into one delivery by default/);
   });
 
   it('forwards optional wake on swarm_spawn and swarm_post, keeping each implicit by default', async () => {

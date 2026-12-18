@@ -4,7 +4,7 @@
  */
 import { h } from '../runtime.js';
 import { shorten, StatusPill } from './common.js';
-import type { RecoveredSwarmView, SwarmColdResumeView, SwarmWorktreeHealth } from '../contracts.js';
+import type { RecoveredSwarmView, SwarmWorktreeHealth } from '../contracts.js';
 import { tr } from '../i18n/index.js';
 
 export interface SwarmRecoveredListProps {
@@ -104,16 +104,3 @@ export function SwarmWorktreeHealthRows(props: SwarmWorktreeHealthRowsProps) {
   );
 }
 
-export interface SwarmColdResumeNoticeProps {
-  coldResume: SwarmColdResumeView | undefined;
-}
-
-/** One-line mount summary so the operator knows the roster was parked, not resumed. */
-export function SwarmColdResumeNotice(props: SwarmColdResumeNoticeProps) {
-  if (!props.coldResume) return null;
-  return h(
-    'div',
-    { className: 'am-notice-row', 'data-severity': 'info', 'data-role': 'cold-resume' },
-    tr('swarm.coldResumed', { count: props.coldResume.archivedSessions }),
-  );
-}

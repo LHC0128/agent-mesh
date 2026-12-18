@@ -134,6 +134,12 @@ export function buildWindowsBatchCommandLine(
  * Spawn an ACP server process in the real workspace `cwd` with the user's real
  * inherited environment (HOME, USERPROFILE, APPDATA, LOCALAPPDATA, auth tokens, etc.).
  */
+/**
+ * Set on every agent process the mesh starts. Mirrors `AGENT_MESH_MEMBER_ENV` of
+ * @agent-mesh/swarm-mcp (no package dependency between the two; a plugin test pins them equal).
+ */
+export const AGENT_MESH_MEMBER_ENV = 'AGENT_MESH_MEMBER';
+
 export function spawnAcpProcess(
   spec: AcpLaunchSpec,
   options: AcpSpawnProcessOptions,
@@ -149,6 +155,9 @@ export function spawnAcpProcess(
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ...(spec.env ?? {}),
+    // Marks the agent (and the MCP servers it launches) as mesh-hosted, so the user's global
+    // `agent-mesh-mcp` external entry refuses to recurse back into the mesh.
+    [AGENT_MESH_MEMBER_ENV]: '1',
   };
 
   const child = isWindowsBatch
@@ -273,4 +282,133 @@ export function spawnAcpProcess(
     stderrTail,
     terminate,
   };
+}
+
+/** One living OS descendant process spawned beneath an ACP agent session. */
+export interface AcpBackgroundProcess {
+  pid: number;
+  parentPid: number;
+  name: string;
+  commandLine: string;
+  startedAt?: string;
+}
+
+const IGNORED_PROCESS_NAMES = new Set(['conhost.exe', 'openconsole.exe']);
+
+interface RawOsProcess {
+  pid: number;
+  parentPid: number;
+  name: string;
+  commandLine: string;
+  startedAt?: string;
+}
+
+async function snapshotOsProcesses(): Promise<RawOsProcess[]> {
+  if (process.platform === 'win32') {
+    const script =
+      "$ErrorActionPreference='SilentlyContinue';" +
+      "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine," +
+      "@{N='CreationDate';E={if($_.CreationDate){$_.CreationDate.ToUniversalTime().ToString('o')}else{''}}} | ConvertTo-Json -Compress";
+    const { stdout } = await execFileAsync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      { windowsHide: true, timeout: 6000, maxBuffer: 12 * 1024 * 1024 },
+    );
+    const trimmed = stdout.trim();
+    if (!trimmed) return [];
+    const parsed = JSON.parse(trimmed) as unknown;
+    const rows = Array.isArray(parsed) ? parsed : [parsed];
+    const out: RawOsProcess[] = [];
+    for (const item of rows) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const pid = Number(rec.ProcessId);
+      const parentPid = Number(rec.ParentProcessId);
+      if (!Number.isSafeInteger(pid) || pid <= 0 || !Number.isSafeInteger(parentPid)) continue;
+      const name = typeof rec.Name === 'string' ? rec.Name : '';
+      const commandLine = typeof rec.CommandLine === 'string' ? rec.CommandLine.trim() : name;
+      const startedAt = typeof rec.CreationDate === 'string' && rec.CreationDate ? rec.CreationDate : undefined;
+      out.push({ pid, parentPid, name, commandLine, ...(startedAt ? { startedAt } : {}) });
+    }
+    return out;
+  }
+
+  const { stdout } = await execFileAsync('ps', ['-eo', 'pid=,ppid=,comm=,args='], {
+    timeout: 5000,
+    maxBuffer: 8 * 1024 * 1024,
+  });
+  const out: RawOsProcess[] = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/.exec(line);
+    if (!match) continue;
+    const pid = Number(match[1]);
+    const parentPid = Number(match[2]);
+    if (!Number.isSafeInteger(pid) || pid <= 0 || !Number.isSafeInteger(parentPid)) continue;
+    const name = match[3];
+    const commandLine = (match[4] || name).trim();
+    out.push({ pid, parentPid, name, commandLine });
+  }
+  return out;
+}
+
+/**
+ * Inspects living descendant processes for one or more root PIDs in a single OS snapshot.
+ * Excludes the root PIDs themselves and pure Windows console hosts (conhost/OpenConsole).
+ */
+export async function listDescendantProcesses(
+  rootPids: readonly number[],
+  options: AcpProcessTeardownOptions = {},
+): Promise<Map<number, AcpBackgroundProcess[]>> {
+  const uniqueRoots = [...new Set(rootPids.filter((pid) => Number.isSafeInteger(pid) && pid > 0))];
+  const result = new Map<number, AcpBackgroundProcess[]>();
+  for (const root of uniqueRoots) result.set(root, []);
+  if (uniqueRoots.length === 0) return result;
+
+  let processes: RawOsProcess[];
+  try {
+    processes = await snapshotOsProcesses();
+  } catch (error) {
+    reportDiagnostic(options.onDiagnostic, 'process.inspect-descendants', error);
+    return result;
+  }
+
+  const byPid = new Map<number, RawOsProcess>();
+  const childrenByParent = new Map<number, RawOsProcess[]>();
+  for (const proc of processes) {
+    byPid.set(proc.pid, proc);
+    const list = childrenByParent.get(proc.parentPid);
+    if (list) list.push(proc);
+    else childrenByParent.set(proc.parentPid, [proc]);
+  }
+
+  for (const root of uniqueRoots) {
+    const rootProc = byPid.get(root);
+    const rootIsCmdShim = Boolean(rootProc && /^cmd(?:\.exe)?$/i.test(rootProc.name));
+    const visited = new Set<number>([root]);
+    const queue = [root];
+    const found: AcpBackgroundProcess[] = [];
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      const children = childrenByParent.get(current);
+      if (!children) continue;
+      for (const child of children) {
+        if (visited.has(child.pid)) continue;
+        visited.add(child.pid);
+        queue.push(child.pid);
+        if (IGNORED_PROCESS_NAMES.has(child.name.toLowerCase())) continue;
+        // On Windows `.cmd` shims, `cmd.exe` spawns the ACP CLI binary itself as its direct child;
+        // that process is the agent runtime, not a background task spawned by the agent.
+        if (rootIsCmdShim && current === root) continue;
+        found.push({
+          pid: child.pid,
+          parentPid: child.parentPid,
+          name: child.name,
+          commandLine: child.commandLine,
+          ...(child.startedAt ? { startedAt: child.startedAt } : {}),
+        });
+      }
+    }
+    result.set(root, found);
+  }
+  return result;
 }

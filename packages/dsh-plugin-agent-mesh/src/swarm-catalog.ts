@@ -8,6 +8,7 @@ type DisplayStatus = 'closed' | 'sleeping' | 'interrupted';
 export interface SwarmCatalogItem {
   swarmId: string;
   projectId: string;
+  conversationId?: string;
   title: string | null;
   goal: string | null;
   memberCount: number;
@@ -15,10 +16,18 @@ export interface SwarmCatalogItem {
   updatedAt: string;
   createdAt: string;
   displayStatus: DisplayStatus;
+  /** `external` for a swarm an MCP client (Claude Code, Codex...) coordinates; its model is the client name. */
+  coordinatorAdapterId: string | null;
+  coordinatorModel: string | null;
 }
 
 const SCAN_CONCURRENCY = 8;
 const STATE_FILE = /^swarm_[0-9a-f]{16}\.json$/;
+
+function normalizeProjectKey(value: string): string {
+  const normalized = path.normalize(value.trim()).replace(/[\\/]+$/, '');
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
 
 function missing(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT';
@@ -68,19 +77,23 @@ export class SwarmCatalog {
     if (this.indexed || this.pending) this.dirty.add(id);
   }
 
-  async list(options: { projectId?: string; offset?: number; limit?: number; q?: string } = {}) {
-    const { projectId, offset = 0, limit = 50 } = options;
+  async list(options: { projectId?: string; conversationId?: string; offset?: number; limit?: number; q?: string } = {}) {
+    const { projectId, conversationId, offset = 0, limit = 50 } = options;
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1) {
       throw new SwarmError('INVALID_REQUEST', 'Invalid swarm history page.');
     }
     const q = options.q?.trim().toLowerCase() ?? '';
+    const projectKey = projectId ? normalizeProjectKey(projectId) : '';
+    const convKey = conversationId?.trim() ?? '';
     // Callers share an in-flight scan. A close or resume during I/O queues only that id again.
     while (!this.indexed || this.pending || this.dirty.size) {
       this.pending ??= this.refresh().finally(() => { this.pending = null; });
       await this.pending;
     }
     const matches = Array.from(this.rows.values()).filter((row) => {
-      if (this.isLive(row.swarmId) || (projectId && row.projectId !== projectId)) return false;
+      if (this.isLive(row.swarmId)) return false;
+      if (projectKey && normalizeProjectKey(row.projectId) !== projectKey) return false;
+      if (convKey && row.conversationId !== convKey) return false;
       return !q || [row.title, row.goal, row.swarmId].some((text) => text?.toLowerCase().includes(q));
     });
     matches.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.swarmId.localeCompare(b.swarmId));
@@ -118,9 +131,13 @@ export class SwarmCatalog {
     try {
       if (!initial) await requireFile(filePath);
       const row = await SwarmStore.inspectSummary({ filePath });
-      const { projectId, title, goal, memberCount, boardHeadSeq, updatedAt, createdAt } = row;
+      const { projectId, conversationId, title, goal, memberCount, boardHeadSeq, updatedAt, createdAt } = row;
       this.rows.set(id, {
-        swarmId: id, projectId, title, goal, memberCount, boardHeadSeq, updatedAt, createdAt,
+        swarmId: id, projectId,
+        ...(conversationId ? { conversationId } : {}),
+        title, goal, memberCount, boardHeadSeq, updatedAt, createdAt,
+        coordinatorAdapterId: row.coordinatorAdapterId,
+        coordinatorModel: row.coordinatorModel,
         displayStatus: displayStatus(id, row),
       });
     } catch (error) {

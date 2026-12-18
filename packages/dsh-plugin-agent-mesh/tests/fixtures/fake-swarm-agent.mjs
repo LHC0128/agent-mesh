@@ -390,6 +390,7 @@ async function handleRequest(id, method, params) {
       sessionId,
       cwd: params.cwd,
       mcpServers: state.mcpServers,
+      memberEnv: process.env.AGENT_MESH_MEMBER ?? null,
     });
     if (sessionNewDelayMs > 0) {
       await new Promise((resolve) => setTimeout(resolve, sessionNewDelayMs));

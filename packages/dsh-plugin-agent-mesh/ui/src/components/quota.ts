@@ -167,11 +167,12 @@ export function AdapterQuotaSummary(props: { adapter: AdapterDetailView }) {
 }
 
 export function AdapterQuotaDetails(props: { adapter: AdapterDetailView }) {
-  const s = useMeshStore();
   const { adapter } = props;
-  const cfg = s.settings?.adapters?.[adapter.id];
+  const { cfg, refreshing } = useMeshStore((st) => ({
+    cfg: st.settings?.adapters?.[adapter.id],
+    refreshing: isQuotaRefreshing(adapter.id),
+  }));
   const isEnabled = cfg?.enabled !== undefined ? Boolean(cfg.enabled) : adapter.enabled !== false;
-  const refreshing = isQuotaRefreshing(adapter.id);
   const quota = adapter.quota;
   const unsupported = adapter.quotaSupport === 'unsupported';
   const canRefresh = adapter.found && isEnabled && !unsupported;

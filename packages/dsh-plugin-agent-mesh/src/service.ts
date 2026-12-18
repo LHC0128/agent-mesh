@@ -783,6 +783,14 @@ export class AgentMeshService {
     return this.sessions.listSessions(options);
   }
 
+  /** Lists living background descendant processes spawned by one or more managed sessions. */
+  async listBackgroundProcesses(
+    sessionIds?: readonly string[],
+    options?: { force?: boolean },
+  ): Promise<Record<string, import('@agent-mesh/acp-core').AcpBackgroundProcess[]>> {
+    return this.sessionManager.listBackgroundProcesses(sessionIds, options);
+  }
+
   async diff(sessionId: string, options?: DiffWorktreeOptions): Promise<WorktreeDiff> {
     this.assertNotDisposed();
     const view = this.getSession(sessionId);

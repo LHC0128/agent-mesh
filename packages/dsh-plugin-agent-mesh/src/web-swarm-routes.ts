@@ -305,9 +305,11 @@ export function buildSwarmRoutes(swarmService: SwarmService | undefined): ApiRou
       handler: async ({ res, url: { searchParams: params } }) => {
         const service = swarm();
         const projectId = params.get('projectId')?.trim();
+        const conversationId = params.get('conversationId')?.trim();
         const q = params.get('q')?.trim();
         sendJson(res, 200, await service.catalog.list({
           ...(projectId ? { projectId } : {}),
+          ...(conversationId ? { conversationId } : {}),
           ...(q ? { q } : {}),
           offset: pageInt(params, 'offset', 0, 0),
           limit: Math.min(100, pageInt(params, 'limit', 30)),
@@ -382,6 +384,14 @@ export function buildSwarmRoutes(swarmService: SwarmService | undefined): ApiRou
       method: 'GET',
       path: swarmPath('/metrics'),
       handler: ({ res, params: [swarmId] }) => sendJson(res, 200, swarm().metrics(swarmId)),
+    },
+    {
+      method: 'GET',
+      path: swarmPath('/processes'),
+      handler: async ({ res, url, params: [swarmId] }) => {
+        const force = url.searchParams.get('refresh') === '1';
+        sendJson(res, 200, await swarm().listBackgroundProcesses(swarmId, { force }));
+      },
     },
     {
       // An unknown id is a 404 (`Unknown swarm: ...`, see the legacy fallback in web-errors.ts).

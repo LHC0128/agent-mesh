@@ -7,7 +7,7 @@
  * and compose the same graph/member/board/activity tabs. There is no second topology or card
  * implementation: selecting a node in either surface selects it in both.
  */
-import { useMeshStore } from '../store.js';
+import { store, useMeshStore } from '../store.js';
 import { h, React } from '../runtime.js';
 import {
   AUTONOMY_LABELS,
@@ -18,8 +18,9 @@ import {
 } from '../swarm-shared.js';
 import { parseMentionedMembers, sortMembersTree } from './editor.js';
 import { extractCaps, pickableCaps } from '../config.js';
-import { decideApproval, describeError, describeMerge, loadSessionDiff, mergeSession } from '../api.js';
-import { appCtx, getSessionsService } from '../host.js';
+import { apiJson, decideApproval, describeError, describeMerge, loadSessionDiff, mergeSession } from '../api.js';
+import { formatAgo } from '../host-ui.js';
+import { appCtx, getSessionsService, standaloneHost } from '../host.js';
 import { SwarmArchive } from './swarm-archive.js';
 import {
   clearBindingAcpSession,
@@ -53,6 +54,8 @@ import { scopeInboxForSwarm } from '../swarm-inbox-scope.js';
 import { PairCapSelect } from './pair-cap-select.js';
 import { SwarmStartForm } from './board.js';
 import { SwarmRecoveredList } from './swarm-recovered.js';
+import { BackgroundProcessesStrip, useSwarmBackgroundProcesses } from './swarm-context-cards.js';
+import { WorkbenchSplit } from './workbench-split.js';
 import { buildHistoryFeed } from '../swarm-history.js';
 import { canMergePreview, isCleanMergeResult, postRecipients } from '../swarm-safety.js';
 import type { RecoveredSwarmView } from '../contracts.js';
@@ -120,15 +123,46 @@ function memberFromResponse(value: unknown): SwarmMemberRecord | null {
 }
 
 export function SwarmWorkbench(props: SwarmWorkbenchProps) {
-  const s = useMeshStore();
+  const s = store;
   const full = props.variant === 'full';
   // The dock carries its DSH session; the full board page falls back to the host's current one.
   const hostSessionId = String(getSessionsService()?.list?.getSnapshot?.()?.current || '');
-  const dshSessionId =
-    props.sessionId ||
-    hostSessionId ||
-    s.splitSessionId ||
-    '';
+  const snap = useMeshStore((st) => {
+    const dshSessionId = props.sessionId || hostSessionId || st.splitSessionId || '';
+    const detail = st.selectedSwarmForSession(dshSessionId);
+    const focusMemberName = dshSessionId ? st.focusedMemberName(dshSessionId) : '';
+    const rightInspectMember = st.rightInspectMember;
+    const members = detail?.members || [];
+    const inspectedMember = detail
+      ? (members.find((m) => m.name === rightInspectMember) ||
+          members.find((m) => m.name === focusMemberName) ||
+          members[0] ||
+          null)
+      : null;
+    const inspectedSid = inspectedMember?.sessionId || '';
+    const tab = st.rightSwarmTab || 'graph';
+    const needsActivityFeed = Boolean(detail && (full || tab === 'activity'));
+    return {
+      dshSessionId,
+      detail,
+      inbox: st.inbox,
+      adapters: st.adapters,
+      recovered: st.recovered,
+      rightSwarmTab: tab,
+      rightInspectMember,
+      focusMemberName,
+      swarmsCount: st.swarms.length,
+      warnings: detail ? st.swarmWarnings.get(detail.swarm.id) : undefined,
+      inspectedFeed: needsActivityFeed && inspectedSid ? st.sessionFeedBySessionId.get(inspectedSid) : undefined,
+      inspectedActivity: needsActivityFeed && inspectedSid ? st.activityBySession.get(inspectedSid) || null : null,
+      inspectedVersion: detail && inspectedMember ? st.selectedMemberVersion(detail.swarm.id, inspectedMember.name) : undefined,
+      inspectedHistory: detail && inspectedMember ? st.memberHistoryView(detail.swarm.id, inspectedMember.name) : null,
+      // Only subscribe to sessions/bindings when empty-state needs the running-sessions list.
+      emptySessions: detail ? null : st.sessions,
+      emptyBindings: detail ? null : st.bindings,
+    };
+  });
+  const dshSessionId = snap.dshSessionId;
   const [boardFilter, setBoardFilter] = React.useState('all');
   const [boardMember, setBoardMember] = React.useState<string | null>('');
   const [boardQuery, setBoardQuery] = React.useState('');
@@ -152,6 +186,16 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   const [proposalFeedback, setProposalFeedback] = React.useState('');
   const [replaySeq, setReplaySeq] = React.useState<number | null>(null);
   const [idleFoldExpanded, setIdleFoldExpanded] = React.useState(false);
+  const [killedFoldExpanded, setKilledFoldExpanded] = React.useState(false);
+  const [linkedSleeping, setLinkedSleeping] = React.useState<Array<{
+    swarmId: string;
+    title: string | null;
+    goal: string | null;
+    memberCount: number;
+    boardHeadSeq: number;
+    updatedAt: string;
+    displayStatus: 'sleeping' | 'interrupted' | 'closed';
+  }>>([]);
 
   React.useEffect(() => {
     void s.refreshSwarms();
@@ -161,6 +205,30 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   // Each kept-mounted dock resolves its own session's swarm on every render. A global selection
   // from the previously visible conversation must never leak into this conversation's board.
   const detail = s.selectedSwarmForSession(dshSessionId);
+  const bgProcs = useSwarmBackgroundProcesses(detail?.swarm.id ?? null);
+  const hasDetail = Boolean(detail);
+  React.useEffect(() => {
+    if (hasDetail || !dshSessionId) {
+      setLinkedSleeping((prev) => (prev.length ? [] : prev));
+      return undefined;
+    }
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    void apiJson<{ items?: typeof linkedSleeping }>(
+      `/agent-mesh/api/swarms/history?conversationId=${encodeURIComponent(dshSessionId)}&limit=3`,
+      controller ? { signal: controller.signal } : undefined,
+    )
+      .then((res) => {
+        if (controller?.signal.aborted) return;
+        const rows = (res?.items || []).filter(
+          (row) => row.displayStatus === 'sleeping' || row.displayStatus === 'interrupted',
+        );
+        setLinkedSleeping(rows);
+      })
+      .catch(() => {
+        if (!controller?.signal.aborted) setLinkedSleeping([]);
+      });
+    return () => controller?.abort();
+  }, [hasDetail, dshSessionId, snap.swarmsCount]);
   // The inbox is pushed globally over SSE; scope it to the swarm selected in this workbench
   // (including a manual dropdown switch) so other swarms' pending items never appear or count.
   const inbox = scopeInboxForSwarm(s.inbox, detail);
@@ -175,6 +243,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     setReplaySeq(null);
     setBoardKind('');
     setIdleFoldExpanded(false);
+    setKilledFoldExpanded(false);
     setAddOpen(false);
     setNewBrief('');
     setNewName('');
@@ -404,7 +473,8 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
       }),
     });
   }
-  const historyButton = h('button', {
+  // The standalone page has its own "start & history" view; the workbench only shows live swarms.
+  const historyButton = standaloneHost ? null : h('button', {
     type: 'button', className: 'am-btn tiny', 'data-action': 'swarm-history', disabled: Boolean(pending),
     onClick: () => setHistoryProject(detail?.swarm.projectId || resolveSessionCwd(appCtx, dshSessionId)),
   }, tr('swarm.swarmHistory'));
@@ -422,15 +492,63 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
         if (s.sseState !== 'open') await s.refreshState();
       });
 
+    const recoveredIds = new Set(recovered.map((r) => r.swarmId));
+    const resumableLinked = linkedSleeping.filter((row) => !recoveredIds.has(row.swarmId));
+    const resumeLinked = (id: string) =>
+      void run(tr('swarm.restoreToGraph'), async () => {
+        await s.resumeRecoveredSwarm(id, dshSessionId || undefined);
+        if (!full && dshSessionId) s.focusSwarmMember(dshSessionId, SWARM_COORDINATOR, id);
+      });
+
     return h(
       'div',
       { className: 'am-dock-body' },
       h('div', { className: 'am-ctrl-group' }, historyButton),
+      resumableLinked.length > 0
+        ? h(
+            'div',
+            { className: 'am-tree-row', 'data-role': 'conversation-sleeping-swarms', style: { gap: '8px' } },
+            h('div', { className: 'am-row-title' }, tr('swarm.conversationSleepingTitle')),
+            h('div', { className: 'am-row-hint', style: { whiteSpace: 'normal' } }, tr('swarm.conversationSleepingHint')),
+            ...resumableLinked.map((row) =>
+              h(
+                'div',
+                { key: row.swarmId, className: 'am-row' },
+                h(
+                  'div',
+                  { className: 'am-row-text', title: row.swarmId },
+                  h('div', { className: 'am-row-title' }, shorten(row.title || row.goal || row.swarmId, 60)),
+                  h(
+                    'div',
+                    { className: 'am-dim' },
+                    tr('swarm.archiveRowMeta', {
+                      status: row.displayStatus === 'sleeping' ? tr('swarm.archiveSleeping') : tr('swarm.interruptedPill'),
+                      members: row.memberCount,
+                      seq: row.boardHeadSeq,
+                      time: formatAgo(row.updatedAt),
+                    }),
+                  ),
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'am-btn tiny primary',
+                    'data-action': 'resume-conversation-swarm',
+                    disabled: Boolean(pending),
+                    onClick: () => resumeLinked(row.swarmId),
+                  },
+                  pending || tr('swarm.restoreToGraph'),
+                ),
+              ),
+            ),
+          )
+        : null,
       h(SwarmRecoveredList, { recovered, pending, onResume: resumeRecovered }),
       h(
         'div',
         { className: 'am-empty-card' },
-        tr('swarm.noActiveSwarm'),
+        tr(standaloneHost ? 'swarm.noActiveSwarmStandalone' : 'swarm.noActiveSwarm'),
       ),
       runningSessions.length > 0
         ? h(
@@ -532,7 +650,6 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   const budget = detail.budget || { used: 0, limit: 0, remaining: 0 };
   const percent = budget.limit > 0 ? Math.min(100, Math.round((budget.used / budget.limit) * 100)) : 0;
   const warnings = s.swarmWarnings.get(swarm.id) || [];
-  const restores = detail.pendingRestores || [];
   const memberByName = new Map(orderedMembers.map((m) => [m.name, m]));
   const proposedMembers = orderedMembers.filter((member) => member.state === 'proposed');
   const parkedMembers = orderedMembers.filter(
@@ -780,11 +897,14 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     onExitReplay: () => setReplaySeq(null),
     idleFoldExpanded,
     onToggleIdleFold: () => setIdleFoldExpanded((prev) => !prev),
+    killedFoldExpanded,
+    onToggleKilledFold: () => setKilledFoldExpanded((prev) => !prev),
     ...nodeActions,
   });
 
+  const boardCount = Math.max(swarm.boardHeadSeq || 0, detail.board?.length ?? 0);
   const paneHeader = h(SwarmPaneHeader, {
-    swarmId: swarm.id, full, boardCount: detail.board?.length ?? 0, setTab,
+    swarmId: swarm.id, full, boardCount, setTab,
     tab: tab === 'board' ? 'board' : full ? 'activity' : 'graph',
   });
 
@@ -815,6 +935,8 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     tab === 'board'
       ? boardView
       : h(SwarmActivityTab, {
+          swarmId: detail?.swarm.id ?? null,
+          board: allBoardPosts,
           orderedMembers,
           inspectedMember,
           inspectedFeed,
@@ -833,174 +955,176 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
           diffState,
         });
 
-  return h(
+
+  const managementView = h('details', { key: swarm.id, 'data-role': 'swarm-management', style: { maxWidth: '100%' } },
+    h('summary', { style: { cursor: 'pointer' } }, tr('swarm.management')),
+    h('div', { className: 'am-ctrl-group', style: { marginTop: '6px' } },
+      h(
+        'select',
+        {
+          className: 'am-select',
+          'data-role': 'autonomy',
+          value: uiAutonomyMode(autonomyMode, 'autonomous'),
+          title: tr('swarm.autonomyToggleTitle'),
+          onChange: (event) => proposals.setAutonomyMode(event.target.value),
+        },
+        h('option', { value: 'supervised' }, AUTONOMY_LABELS.supervised),
+        h('option', { value: 'autonomous' }, AUTONOMY_LABELS.autonomous),
+      ),
+      h(
+        'span',
+        { className: 'am-meter', title: tr('swarm.wakeBudgetTitle', { used: budget.used, limit: budget.limit }) },
+        h('span', { className: 'am-meter-bar' }, h('span', { className: 'am-meter-fill', style: { width: `${percent}%` } })),
+        h('span', null, `${budget.used}/${budget.limit}`),
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'am-btn tiny',
+          disabled: Boolean(pending),
+          onClick: () =>
+            void run(tr('swarm.topUpBudget'), async () => {
+              const res = await s.swarmAction(swarm.id, '/refill', {});
+              if (res.budget) s.patchSwarm(swarm.id, { budget: res.budget });
+              if (res.swarm) s.patchSwarm(swarm.id, { swarm: res.swarm });
+              s.notify();
+            }),
+        },
+        '+20',
+      ),
+      h(PairCapSelect, {
+        swarm,
+        disabled: Boolean(pending),
+        onChange: (pairHardCap) =>
+          void run(tr('swarm.stepSetPairCap'), async () => {
+            const res = await s.swarmAction(swarm.id, '/loop-policy', { pairHardCap });
+            await applyEdgesReply(swarm.id, res);
+          }),
+      }),
+      h('button', {
+        type: 'button', className: 'am-btn tiny', 'data-action': 'hibernate-swarm',
+        title: tr('swarm.hibernateTitle'),
+        disabled: Boolean(pending),
+        onClick: () => void run(tr('swarm.hibernateSwarm'), async () => {
+          await s.swarmAction(swarm.id, '/hibernate', {});
+          s.swarms = s.swarms.filter((entry) => entry.swarm.id !== swarm.id);
+          setHistoryProject(swarm.projectId);
+          s.notify();
+        }),
+      }, pending === tr('swarm.hibernateSwarm') ? tr('swarm.hibernating') : tr('swarm.hibernate')),
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'am-btn tiny danger',
+          title: tr('swarm.closeSwarmTitle'),
+          disabled: Boolean(pending),
+          onClick: () =>
+            void run(tr('swarm.closeSwarm'), async () => {
+              await s.swarmAction(swarm.id, '/shutdown', {});
+              s.swarms = s.swarms.filter((entry) => entry.swarm.id !== swarm.id);
+              const coordId = detail.coordinatorSessionId;
+              if (coordId) {
+                const linkedDshId = s.findDshSessionByAcpSession(coordId);
+                if (!linkedDshId || !isDshSessionOpenable(linkedDshId)) {
+                  await closeAcpSessionSafe(coordId, { worktree: false });
+                }
+              }
+              s.notify();
+            }),
+        },
+        tr('common.close'),
+      ),
+    ),
+  );
+  const statusStrips = h(
     React.Fragment,
     null,
-    h(
-      'div',
-      { className: 'am-dock-head', 'data-variant': props.variant },
-      h(
-        'div',
-        { className: 'am-row-text' },
-        s.swarms.length > 1
-          ? h(
-              'select',
-              {
-                className: 'am-select',
-                value: swarm.id,
-                style: { maxWidth: '100%' },
-                onChange: (e) => {
-                  if (!full && dshSessionId) s.focusSwarmMember(dshSessionId, SWARM_COORDINATOR, e.target.value);
-                  updatePane({ swarmId: e.target.value, memberName: null });
-                },
-              },
-              ...s.swarms.map((entry) =>
-                h(
-                  'option',
-                  { key: entry.swarm.id, value: entry.swarm.id },
-                  shorten(entry.swarm.title || entry.swarm.goal || entry.swarm.id, 30),
-                ),
-              ),
-            )
-          : h(
-              'div',
-              { className: 'am-row-title' },
-              shorten(swarm.title || swarm.goal || swarm.id, 26),
-              h(StatusPill, {
-                status: swarm.status,
-                title: swarm.attentionReason || STATUS_LABELS[swarm.status] || swarm.status,
-              }),
-            ),
-      ),
-      h(
-        'div',
-        { className: 'am-ctrl-group' },
-        !full
-          ? h(
-              'button',
-              {
-                type: 'button',
-                className: 'am-btn tiny',
-                'data-role': 'expand',
-                title: tr('swarm.openFullscreenTitle'),
-                onClick: () => {
-                  if (!openBoardPage()) {
-                    s.showError(tr('chat.srcOpenSwarmPage'), tr('swarm.noFullscreenPage'), { level: 'warning' });
-                  }
-                },
-              },
-              tr('swarm.enlarge'),
-            )
-          : null,
-        historyButton,
-      ),
-    ),
-    h('details', { key: swarm.id, 'data-role': 'swarm-management', style: { maxWidth: '100%' } },
-      h('summary', { style: { cursor: 'pointer' } }, tr('swarm.management')),
-      h('div', { className: 'am-ctrl-group', style: { marginTop: '6px' } },
-        h(
-          'select',
-          {
-            className: 'am-select',
-            'data-role': 'autonomy',
-            value: uiAutonomyMode(autonomyMode, 'autonomous'),
-            title: tr('swarm.autonomyToggleTitle'),
-            onChange: (event) => proposals.setAutonomyMode(event.target.value),
-          },
-          h('option', { value: 'supervised' }, AUTONOMY_LABELS.supervised),
-          h('option', { value: 'autonomous' }, AUTONOMY_LABELS.autonomous),
-        ),
-        h(
-          'span',
-          { className: 'am-meter', title: tr('swarm.wakeBudgetTitle', { used: budget.used, limit: budget.limit }) },
-          h('span', { className: 'am-meter-bar' }, h('span', { className: 'am-meter-fill', style: { width: `${percent}%` } })),
-          h('span', null, `${budget.used}/${budget.limit}`),
-        ),
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'am-btn tiny',
-            disabled: Boolean(pending),
-            onClick: () =>
-              void run(tr('swarm.topUpBudget'), async () => {
-                const res = await s.swarmAction(swarm.id, '/refill', {});
-                if (res.budget) s.patchSwarm(swarm.id, { budget: res.budget });
-                if (res.swarm) s.patchSwarm(swarm.id, { swarm: res.swarm });
-                s.notify();
-              }),
-          },
-          '+20',
-        ),
-        h(PairCapSelect, {
-          swarm,
-          disabled: Boolean(pending),
-          onChange: (pairHardCap) =>
-            void run(tr('swarm.stepSetPairCap'), async () => {
-              const res = await s.swarmAction(swarm.id, '/loop-policy', { pairHardCap });
-              await applyEdgesReply(swarm.id, res);
-            }),
-        }),
-        h('button', {
-          type: 'button', className: 'am-btn tiny', 'data-action': 'hibernate-swarm',
-          title: tr('swarm.hibernateTitle'),
-          disabled: Boolean(pending),
-          onClick: () => void run(tr('swarm.hibernateSwarm'), async () => {
-            await s.swarmAction(swarm.id, '/hibernate', {});
-            s.swarms = s.swarms.filter((entry) => entry.swarm.id !== swarm.id);
-            setHistoryProject(swarm.projectId);
-            s.notify();
-          }),
-        }, pending === tr('swarm.hibernateSwarm') ? tr('swarm.hibernating') : tr('swarm.hibernate')),
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'am-btn tiny danger',
-            title: tr('swarm.closeSwarmTitle'),
-            disabled: Boolean(pending),
-            onClick: () =>
-              void run(tr('swarm.closeSwarm'), async () => {
-                await s.swarmAction(swarm.id, '/shutdown', {});
-                s.swarms = s.swarms.filter((entry) => entry.swarm.id !== swarm.id);
-                const coordId = detail.coordinatorSessionId;
-                if (coordId) {
-                  const linkedDshId = s.findDshSessionByAcpSession(coordId);
-                  if (!linkedDshId || !isDshSessionOpenable(linkedDshId)) {
-                    await closeAcpSessionSafe(coordId, { worktree: false });
-                  }
-                }
-                s.notify();
-              }),
-          },
-          tr('common.close'),
-        ),
-      ),
-    ),
     h(AttentionInbox, { inbox, pending, onAction: runInboxAction }),
+    h(BackgroundProcessesStrip, {
+      groups: bgProcs.groups,
+      showHibernateHint: true,
+      refreshing: bgProcs.refreshing,
+      onRefresh: bgProcs.refresh,
+    }),
     h(SwarmRecoveredList, { recovered, pending, onResume: resumeRecovered }),
     ...warnings.map((msg, i) =>
       h('div', { key: i, className: 'am-notice-row', 'data-severity': 'warning' }, msg),
     ),
-    restores.length > 0
-      ? h(
-          'div',
-          { className: 'am-restores', title: tr('swarm.restoreDefaultsTitle') },
-          tr('swarm.restoreOnClose', { count: restores.length }),
-        )
-      : null,
-    full
-      ? h(
-          'div',
-          { className: 'am-workbench-full-grid', 'data-role': 'dual-pane-workbench' },
-          h('div', { className: 'am-workbench-graph-col' }, graphView),
-          h(
+  );
+  const headView = h(
+    'div',
+    { className: 'am-dock-head', 'data-variant': props.variant },
+    h(
+      'div',
+      { className: 'am-row-text' },
+      s.swarms.length > 1
+        ? h(
+            'select',
+            {
+              className: 'am-select',
+              value: swarm.id,
+              style: { maxWidth: '100%' },
+              onChange: (e) => {
+                if (!full && dshSessionId) s.focusSwarmMember(dshSessionId, SWARM_COORDINATOR, e.target.value);
+                updatePane({ swarmId: e.target.value, memberName: null });
+              },
+            },
+            ...s.swarms.map((entry) =>
+              h(
+                'option',
+                { key: entry.swarm.id, value: entry.swarm.id },
+                shorten(entry.swarm.title || entry.swarm.goal || entry.swarm.id, 30),
+              ),
+            ),
+          )
+        : h(
             'div',
-            { className: 'am-workbench-side-col' },
-            paneHeader,
-            inspectorContent,
+            { className: 'am-row-title' },
+            shorten(swarm.title || swarm.goal || swarm.id, 26),
+            h(StatusPill, {
+              status: swarm.status,
+              title: swarm.attentionReason || STATUS_LABELS[swarm.status] || swarm.status,
+            }),
           ),
-        )
+    ),
+    h(
+      'div',
+      { className: 'am-ctrl-group' },
+      !full
+        ? h(
+            'button',
+            {
+              type: 'button',
+              className: 'am-btn tiny',
+              'data-role': 'expand',
+              title: tr('swarm.openFullscreenTitle'),
+              onClick: () => {
+                if (!openBoardPage()) {
+                  s.showError(tr('chat.srcOpenSwarmPage'), tr('swarm.noFullscreenPage'), { level: 'warning' });
+                }
+              },
+            },
+            tr('swarm.enlarge'),
+          )
+        : null,
+      historyButton,
+    ),
+  );
+  return h(
+    React.Fragment,
+    null,
+    full ? null : headView,
+    // Full canvas: the head, management, status strips and the graph share the left column, so the right
+    // column is only the inspector (live activity / board) at full height. The dock keeps them on top.
+    full ? null : managementView,
+    full ? null : statusStrips,
+    full
+      ? h(WorkbenchSplit, {
+          left: h(React.Fragment, null, headView, managementView, statusStrips, graphView),
+          right: h(React.Fragment, null, paneHeader, inspectorContent),
+        })
       : h(
           React.Fragment,
           null,
@@ -1016,17 +1140,19 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
  * selected swarm/node through the store.
  */
 export function SwarmSection() {
-  const s = useMeshStore();
+  const hasSwarms = useMeshStore((st) => st.swarms.length > 0);
+  const s = store;
   const [formOpen, setFormOpen] = React.useState(false);
   React.useEffect(() => {
     void s.refreshSwarms();
   }, []);
-  const showForm = formOpen || s.swarms.length === 0;
+  // Standalone: starting a swarm and its history live in their own view.
+  const showForm = !standaloneHost && (formOpen || !hasSwarms);
 
   return h(
     'div',
     { className: 'am-swarm' },
-    s.swarms.length > 0
+    hasSwarms && !standaloneHost
       ? h(
           'div',
           { className: 'am-footer-bar' },

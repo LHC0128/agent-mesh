@@ -62,10 +62,10 @@ export class QuotaCache {
         };
       }
 
-      // Only native CLIs share their ACP command path with the quota query command;
-      // official-acp-adapter overrides point to *-acp wrappers, never native `codex`/`claude`.
+      // Forward command overrides for adapters whose quota query runs on their ACP binary
+      // (`antigravity`, `qoder`, `claude`); `codex` queries native `codex app-server`, not `codex-acp`.
       const commandOverride =
-        adapterId === 'antigravity' || adapterId === 'qoder'
+        adapterId === 'antigravity' || adapterId === 'qoder' || adapterId === 'claude'
           ? settings.adapters[adapterId]?.command
           : undefined;
 

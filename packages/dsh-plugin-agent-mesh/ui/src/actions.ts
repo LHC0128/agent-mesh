@@ -2,11 +2,12 @@
  * session binding, queueing, composer takeover and right-pane navigation actions.
  * Moved verbatim from the former single-file panel client; behaviour is unchanged.
  */
-import type { AmBindingExtra, AmHostContext, AmSendOptions, AmSessionListRow, AmSessionsSnapshot, AmStartConversationOptions, AmSteerOptions } from './ui-types.js';
+import type { AmBindingExtra, AmHostContext, AmSendOptions, AmSessionListRow, AmSessionsSnapshot, AmSlotOwner, AmStartConversationOptions, AmSteerOptions } from './ui-types.js';
 import { store } from './store.js';
-import { appCtx, getBetterSidebarService, getLayoutService, getSessionsService, getSidebarRightService, getUiWorkspaceService, getWorkspacesService } from './host.js';
+import { appCtx, getBetterSidebarService, getLayoutService, getSessionsService, getSidebarRightService, getUiWorkspaceService, getWorkspacesService, standaloneHost } from './host.js';
 import { apiJson, cancelAsk, cancelSession, closeAcpSession, deleteBinding, describeError, forkSession, prepareHandoff, rewindSession, steerSession } from './api.js';
 import { MeshConversation } from './components/conversation.js';
+import { pendingQuestionOf } from './components/question-card.js';
 import { formatHandoffReceipt } from './components/handoff-card.js';
 import { displayAdapterName } from './marks.js';
 import type { AmAskResponse, AmPromptContent } from './ui-models.js';
@@ -95,7 +96,7 @@ export function isDshSessionOpenable(
   listSnap?: AmSessionsSnapshot | null,
   archivedIds?: Set<string>,
 ): boolean {
-  if (!dshSessionId || dshSessionId === '__hero__') return false;
+  if (!dshSessionId || dshSessionId === '__hero__' || standaloneHost) return false;
   const snap = listSnap || getSessionsService()?.list?.getSnapshot?.();
   if (isDshSessionArchived(dshSessionId, snap, archivedIds)) return false;
   if (snap && snap.phase === 'ready') {
@@ -335,25 +336,55 @@ export function keepRowsVisible(): void {
 }
 
 
-/** Re-elect the composer takeover whenever the set of externally bound sessions changes. */
+/** What the takeover selector offers the elected MeshConversation. */
+export interface TakeoverMatch {
+  sessionId: string;
+  pendingQuestion?: NonNullable<ReturnType<typeof pendingQuestionOf>>;
+}
+
+const TAKEOVER_ENTRY = { name: 'conversation.composer', priority: -1 };
+
+/**
+ * Routes the composer seat to the Mesh conversation for externally bound sessions. A question
+ * the host bridges from the bound agent is rendered inside the Mesh conversation instead of
+ * yielding the seat: declining would unmount the transcript (and the native view would replace it
+ * with an empty conversation) until the question is answered. Unknown pending interactions still
+ * decline so the host's own surfaces can take the seat.
+ */
+export function selectTakeover(owner: AmSlotOwner | null | undefined): TakeoverMatch | null {
+  if (!owner || !owner.sessionId || !store.isExternal(owner.sessionId)) return null;
+  if (!owner.pendingInteraction) return { sessionId: owner.sessionId };
+  const pendingQuestion = pendingQuestionOf(owner.pendingInteraction);
+  return pendingQuestion ? { sessionId: owner.sessionId, pendingQuestion } : null;
+}
+
+/**
+ * Re-elect the composer takeover whenever the set of externally bound sessions changes.
+ * The entry itself is registered once and kept: replacing it gives the chain a new entry
+ * identity, which remounts every already-elected MeshConversation (replaying turn animations and
+ * dropping scroll, focus and composer state). A transient declining entry still bumps the slot's
+ * ledger version, so mounted composer outlets re-run the selector and only the sessions whose
+ * binding actually changed mount or unmount.
+ */
 export function syncTakeover(): void {
   const ids = store.externalIds();
   const signature = ids.slice().sort().join('|');
   if (signature === takeoverSignature) return;
+  const slots = appCtx?.slots;
+  if (!slots?.register) return;
+  if (!takeoverDispose) {
+    if (ids.length === 0) {
+      takeoverSignature = signature;
+      return;
+    }
+    // Keep `slots` as the receiver: DSH's SlotRegistry.prototype.register reads `this.ctx`.
+    takeoverDispose = slots.register({ ...TAKEOVER_ENTRY, select: selectTakeover }, MeshConversation);
+    takeoverSignature = signature;
+    return;
+  }
+  const ping = slots.register({ ...TAKEOVER_ENTRY, select: () => null }, MeshConversation);
+  ping?.();
   takeoverSignature = signature;
-  takeoverDispose?.();
-  takeoverDispose = null;
-  if (ids.length === 0 || !appCtx?.slots?.register) return;
-  takeoverDispose = appCtx.slots.register(
-    {
-      name: 'conversation.composer',
-      select: (owner) =>
-        owner && !owner.pendingInteraction && owner.sessionId && store.isExternal(owner.sessionId)
-          ? { sessionId: owner.sessionId }
-          : null,
-    },
-    MeshConversation,
-  );
 }
 
 
