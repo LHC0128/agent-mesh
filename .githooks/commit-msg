@@ -1,0 +1,11 @@
+#!/bin/sh
+# Commit-msg gate: a fix must leave a regression guard; debt ratchets only go down.
+# Installed automatically by `pnpm install` / `pnpm check` (tools/install-hooks.mjs).
+set -u
+root=$(git rev-parse --show-toplevel) || exit 1
+cd "$root" || exit 1
+if ! command -v node >/dev/null 2>&1; then
+  echo "[commit-msg] node not found - cannot run tools/guardrails/commit-gate.mjs" >&2
+  exit 1
+fi
+exec node tools/guardrails/commit-gate.mjs --message-file "$1"

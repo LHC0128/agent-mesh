@@ -3,6 +3,7 @@
  * Single verification entry: pnpm check
  *
  * Runs, in order:
+ *   0. hooks                - make sure the commit gates (.githooks) are active in this checkout
  *   1. guardrail self-test  - every rule must reject its own negative fixture
  *   2. build                - tsc per package (types + unused locals/params = dead code)
  *   3. guardrail scan       - package boundaries, red lines, dangerous defaults,
@@ -20,11 +21,18 @@ const pnpm = isWindows ? 'pnpm.cmd' : 'pnpm';
 
 const steps = [
   {
+    id: 'hooks',
+    title: '提交门禁钩子已启用（pre-commit 护栏 + commit-msg 门禁）',
+    cmd: process.execPath,
+    args: ['tools/install-hooks.mjs'],
+    fix: '运行 node tools/install-hooks.mjs；若 core.hooksPath 被设成别的目录，改回 .githooks。',
+  },
+  {
     id: 'rules',
     title: '护栏自证（每条规则必须有负例拦截）',
     cmd: process.execPath,
     args: ['tools/guardrails/selftest.mjs'],
-    fix: '规则本身失效：先修 tools/guardrails/engine.mjs 或其 selftest，不要绕过。',
+    fix: '规则本身失效：先修 tools/guardrails/rules/ 或 selftest/，不要绕过。',
   },
   {
     id: 'build',

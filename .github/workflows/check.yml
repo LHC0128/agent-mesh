@@ -11,6 +11,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The commit gate reads every commit of a pull request, so it needs the history.
+          fetch-depth: 0
       # Keep pnpm on the version that produced pnpm-lock.yaml so --frozen-lockfile is exact.
       - uses: pnpm/action-setup@v4
         with:
@@ -21,3 +24,6 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
+      - name: commit gate (fix needs a regression guard; ratchets only go down)
+        if: github.event_name == 'pull_request'
+        run: node tools/guardrails/commit-gate.mjs --range ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}

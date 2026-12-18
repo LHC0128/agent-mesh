@@ -1,6 +1,6 @@
 # AGENTS.md — Agent Mesh
 
-唯一验证入口：`pnpm check`。规则 why/fix 只在 `tools/guardrails/engine.mjs`：新增错误类别 = 新增规则 + selftest 负例。
+唯一验证入口：`pnpm check`。规则 why/fix 只在 `tools/guardrails/rules/`：新增错误类别 = 新增规则 + selftest 负例。
 
 ## 只能靠人判断的底线
 1. **控制面，不代工**：只做原生 ACP 编排；绝不代理文件读写/命令执行，绝不阉割目标 Agent。守卫被绕过就修守卫，不放宽底线。
@@ -17,15 +17,15 @@
 | 吞错/逃生舱：`catch{}`/`any`/`@ts-ignore` | `hygiene/*`、`ui/no-any-escape-hatch` |
 | 宿槽 `display` 缺 `!important` | `ui/host-slot-display-important` |
 | 越界：深导/自造 spawn/强转/fail-open | `boundary/*`、`process/*`、`api/*` |
-| 回潮：上帝文件/手改 `client.js`/测旧 dist | `structure/*`、`check-ui`、`tests/pretest-build` |
+| 回潮：上帝文件/手改 `client.js`/测旧 dist | `structure/file-size-ratchet`、`check-ui`、`tests/pretest-build` |
+| fix 无回归守卫/抬债务 | `commit-gate.mjs` |
 | 装机慢/误重启/认错宿主（日常是 dsh web） | `pnpm web`（增量）+ tools 测试 |
 
 ## 本机环境事实
-- Windows 进程树必须 `taskkill /PID /T /F` 强杀（约 380–450ms，可靠性优先）；关闭会话要并行。
 - 含空格/中文路径在 PowerShell 中必须双引号；不要经 `cmd.exe` 传参。
 - Antigravity 需 `AGY_CLI_DISABLE_AUTO_UPDATE=true`；Qoder 的 `session/set_config_option` 会改默认模型，探针/无人值守禁用。
 - 冷启动只在进程首次 `session/new` 时贵；预热只做 spawn→initialize→session/new，绝不 prompt/改配置。
 
 ## 结构事实
-- 欠债只在 `tools/guardrails/baseline.json` 逐条登记（文件+规则+指纹+原因），`budget` 锁死总量；新增违规必须修代码，只有维护者能登记，AI 不得加或抬预算。
+- 债务只降不升：`baseline.json`（逐条+原因+budget）、`size-ratchet.json`（`run.mjs --tighten`）；抬高需维护者 `Debt-Approved-By:`，AI 不得自批。
 - 实测边界见 `docs/ADAPTER_MATRIX.md`（预期/Fake/真机）。
