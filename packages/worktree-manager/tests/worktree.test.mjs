@@ -28,7 +28,9 @@ async function git(args, cwd) {
 }
 
 async function createTempGitRepo() {
-  const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-wt-test-'));
+  // realpath: os.tmpdir() may be an 8.3 short path (C:\Users\RUNNER~1 on CI) while git reports the
+  // long form, so expected paths must start from the canonical name the product compares against.
+  const sandbox = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-wt-test-')));
   const repoDir = path.join(sandbox, 'repo');
   await fs.mkdir(repoDir, { recursive: true });
 
