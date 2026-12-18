@@ -38,6 +38,36 @@ export interface AdapterDiscoveryContext {
   homeDir: string;
   localAppData: string;
   env: NodeJS.ProcessEnv;
+  /** Runtime and entry script of the hosting process (`process.execPath` / `process.argv[1]`). */
+  hostExecPath?: string;
+  hostEntry?: string;
+}
+
+/**
+ * The official install route of an agent, shown verbatim to a user whose machine lacks it.
+ * Only commands the vendor documents belong here; never a mirror, fork or guessed package.
+ */
+export interface AdapterInstallGuide {
+  /** Official documentation or package page. */
+  readonly docsUrl: string;
+  /** Official manual install commands per shell family, run by the user in a terminal. */
+  readonly commands: { readonly win32: readonly string[]; readonly posix: readonly string[] };
+  /**
+   * npm packages that together provide the ACP entry point. When set, the panel offers a
+   * one-click `npm install --global` of exactly these names after the user confirms it.
+   */
+  readonly npmPackages?: readonly string[];
+  /** Run once in a terminal after installing, to sign in or pick a model provider. */
+  readonly loginCommand?: string;
+}
+
+/** {@link AdapterInstallGuide} resolved for the current platform. */
+export interface AdapterInstallView {
+  docsUrl: string;
+  commands: string[];
+  /** Exactly what the one-click install runs (npm resolved at run time); absent = manual only. */
+  oneClickCommand?: string;
+  loginCommand?: string;
 }
 
 export interface AdapterDiscoveryResult {
@@ -76,6 +106,8 @@ export interface AdapterDefinition {
   readonly advertisesSkillCommands?: boolean;
   /** Subscription quota data available via official read-only CLI mechanisms. */
   readonly quotaSupport?: AdapterQuotaSupport;
+  /** Official install route shown while the agent is missing. */
+  readonly install?: AdapterInstallGuide;
   discover(ctx: AdapterDiscoveryContext): AdapterDiscoveryResult;
   buildLaunchSpec(command: string, ctx: AdapterDiscoveryContext): AcpLaunchSpec;
 }
@@ -95,4 +127,6 @@ export interface DiscoveredAcpAdapter {
   advertisesSkillCommands?: boolean;
   /** Mirrors {@link AdapterDefinition.quotaSupport}; defaults to 'unsupported'. */
   quotaSupport?: AdapterQuotaSupport;
+  /** {@link AdapterDefinition.install} for this platform. */
+  install?: AdapterInstallView;
 }

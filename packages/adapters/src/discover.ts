@@ -5,11 +5,14 @@ import {
   qoderAdapter,
   resolveDshDesktopPatchFile,
 } from './agents/index.js';
+import { npmGlobalInstallArgs } from './agent-install.js';
 import { createDiscoveryContext, findInPath } from './helpers.js';
 import { listAdapterDefinitions, onAdapterRegistryChange } from './registry.js';
 import type {
   AdapterDefinition,
   AdapterDiscoveryContext,
+  AdapterInstallGuide,
+  AdapterInstallView,
   DiscoveredAcpAdapter,
 } from './types.js';
 
@@ -43,6 +46,22 @@ export function discoverAdapter(
       ? { advertisesSkillCommands: definition.advertisesSkillCommands }
       : {}),
     quotaSupport: definition.quotaSupport ?? 'unsupported',
+    ...(definition.install ? { install: resolveInstallView(definition.install, ctx.platform) } : {}),
+  };
+}
+
+/** The install guide for one platform: Windows shows PowerShell commands, everything else POSIX shell. */
+export function resolveInstallView(
+  guide: AdapterInstallGuide,
+  platform: NodeJS.Platform,
+): AdapterInstallView {
+  return {
+    docsUrl: guide.docsUrl,
+    commands: [...(platform === 'win32' ? guide.commands.win32 : guide.commands.posix)],
+    ...(guide.npmPackages?.length
+      ? { oneClickCommand: `npm ${npmGlobalInstallArgs(guide.npmPackages).join(' ')}` }
+      : {}),
+    ...(guide.loginCommand ? { loginCommand: guide.loginCommand } : {}),
   };
 }
 
@@ -126,6 +145,10 @@ function freezeAdapter(entry: DiscoveredAcpAdapter): DiscoveredAcpAdapter {
   }
   if (entry.quirks) {
     Object.freeze(entry.quirks);
+  }
+  if (entry.install) {
+    Object.freeze(entry.install.commands);
+    Object.freeze(entry.install);
   }
   Object.freeze(entry.searchedPaths);
   return Object.freeze(entry);

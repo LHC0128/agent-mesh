@@ -1,16 +1,18 @@
 import path from 'node:path';
 import type { AcpAdapterTier, AcpAgentId, AcpLaunchSpec } from '@agent-mesh/acp-core';
-import { findInPath, firstExisting } from '../helpers.js';
+import { executableCandidates } from '../bin-dirs.js';
+import { firstExisting } from '../helpers.js';
 import type { AdapterQuotaSupport } from '../quota-types.js';
 import type {
   AdapterDefinition,
   AdapterDiscoveryContext,
+  AdapterInstallGuide,
   AdapterSkillDirs,
   NativeSkillSourceScope,
 } from '../types.js';
 
 /**
- * Declarative spec for an agent found only by bin name on PATH and the global npm/pnpm dirs:
+ * Declarative spec for an agent found only by bin name on PATH and the global bin dirs:
  * either a separate ACP adapter binary (the default tier) or a CLI whose own ACP subcommand
  * needs nothing beyond that lookup (`tier: 'native-acp'`).
  */
@@ -20,7 +22,7 @@ export interface OfficialAcpAdapterSpec {
   readonly tier?: Exclude<AcpAdapterTier, 'shim'>;
   readonly title: string;
   readonly shortName: string;
-  /** Bare executable names (no extension); Windows PATH lookup tries .exe and .cmd for each. */
+  /** Bare executable names (no extension); Windows lookup tries .exe and .cmd for each. */
   readonly binNames: readonly string[];
   /** Extra fixed candidates relative to homeDir, e.g. .cargo/bin/codex-acp.exe. */
   readonly extraHomeCandidates?: {
@@ -35,6 +37,7 @@ export interface OfficialAcpAdapterSpec {
   readonly nativeSkillSourceScopes?: readonly NativeSkillSourceScope[];
   readonly advertisesSkillCommands?: boolean;
   readonly quotaSupport?: AdapterQuotaSupport;
+  readonly install?: AdapterInstallGuide;
 }
 
 function homeCandidates(relativePaths: readonly string[] | undefined, homeDir: string): string[] {
@@ -42,29 +45,9 @@ function homeCandidates(relativePaths: readonly string[] | undefined, homeDir: s
   return relativePaths.map((relativePath) => path.join(homeDir, ...relativePath.split('/')));
 }
 
-function candidatesFor(
-  spec: OfficialAcpAdapterSpec,
-  stem: string,
-  ctx: AdapterDiscoveryContext,
-): string[] {
-  if (ctx.platform === 'win32') {
-    const appData = ctx.env.APPDATA ?? path.join(ctx.homeDir, 'AppData', 'Roaming');
-    const pathNames = spec.binNames.flatMap((name) => [`${name}.exe`, `${name}.cmd`]);
-    return [
-      findInPath(pathNames, ctx.env) ?? '',
-      path.join(appData, 'npm', `${stem}.cmd`),
-      path.join(ctx.localAppData, 'pnpm', `${stem}.cmd`),
-      path.join(ctx.homeDir, '.local', 'bin', `${stem}.exe`),
-      path.join(ctx.homeDir, '.local', 'bin', `${stem}.cmd`),
-      ...homeCandidates(spec.extraHomeCandidates?.win32, ctx.homeDir),
-    ];
-  }
-  return [
-    findInPath([...spec.binNames], ctx.env) ?? '',
-    path.join(ctx.homeDir, '.local', 'bin', stem),
-    ...homeCandidates(spec.extraHomeCandidates?.posix, ctx.homeDir),
-    `/usr/local/bin/${stem}`,
-  ];
+function candidatesFor(spec: OfficialAcpAdapterSpec, ctx: AdapterDiscoveryContext): string[] {
+  const extras = ctx.platform === 'win32' ? spec.extraHomeCandidates?.win32 : spec.extraHomeCandidates?.posix;
+  return executableCandidates(spec.binNames, ctx, homeCandidates(extras, ctx.homeDir));
 }
 
 /**
@@ -72,8 +55,7 @@ function candidatesFor(
  * only in discovery locations, notes and skill dirs stay one table instead of copies.
  */
 export function defineOfficialAcpAdapter(spec: OfficialAcpAdapterSpec): AdapterDefinition {
-  const stem = spec.binNames[0];
-  if (!stem) {
+  if (spec.binNames.length === 0) {
     throw new Error(`Official ACP adapter '${spec.id}' declares no binNames.`);
   }
   const tier = spec.tier ?? 'official-acp-adapter';
@@ -91,8 +73,9 @@ export function defineOfficialAcpAdapter(spec: OfficialAcpAdapterSpec): AdapterD
       ? { advertisesSkillCommands: spec.advertisesSkillCommands }
       : {}),
     ...(spec.quotaSupport !== undefined ? { quotaSupport: spec.quotaSupport } : {}),
+    ...(spec.install ? { install: spec.install } : {}),
     discover(ctx: AdapterDiscoveryContext) {
-      const searchedPaths = [...new Set(candidatesFor(spec, stem, ctx).filter(Boolean))];
+      const searchedPaths = candidatesFor(spec, ctx);
       const command = firstExisting(searchedPaths);
       if (!command) {
         return { found: false, searchedPaths, notes: spec.missingNote };

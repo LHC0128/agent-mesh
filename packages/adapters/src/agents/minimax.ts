@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type { AcpLaunchSpec } from '@agent-mesh/acp-core';
-import { findInPath, firstExisting } from '../helpers.js';
+import { executableCandidates, executableFileNames } from '../bin-dirs.js';
+import { firstExisting } from '../helpers.js';
 import type { AdapterDefinition, AdapterDiscoveryContext } from '../types.js';
 
 export const minimaxAdapter: AdapterDefinition = {
@@ -10,6 +11,15 @@ export const minimaxAdapter: AdapterDefinition = {
   tier: 'native-acp',
   primary: false,
   quotaSupport: 'full',
+  install: {
+    docsUrl: 'https://www.npmjs.com/package/@minimax-ai/code',
+    commands: {
+      win32: ['npm install -g @minimax-ai/code'],
+      posix: ['npm install -g @minimax-ai/code'],
+    },
+    npmPackages: ['@minimax-ai/code'],
+    loginCommand: 'mcode',
+  },
   skillDirs: {
     global: {
       label: 'MiniMax Code (global)',
@@ -26,46 +36,16 @@ export const minimaxAdapter: AdapterDefinition = {
   },
   discover(ctx: AdapterDiscoveryContext) {
     const installDir = ctx.env.MCODE_INSTALL_DIR?.trim();
-    const candidates: string[] = [];
-
-    if (ctx.platform === 'win32') {
-      const appData = ctx.env.APPDATA ?? path.join(ctx.homeDir, 'AppData', 'Roaming');
-      if (installDir) {
-        candidates.push(
-          path.join(installDir, 'mcode.exe'),
-          path.join(installDir, 'mcode.cmd'),
-          path.join(installDir, 'bin', 'mcode.exe'),
-          path.join(installDir, 'bin', 'mcode.cmd'),
-        );
-      }
-      candidates.push(
-        findInPath(['mcode.exe', 'mcode.cmd'], ctx.env) ?? '',
-        path.join(ctx.homeDir, '.minimax-code', 'mcode.exe'),
-        path.join(ctx.homeDir, '.minimax-code', 'mcode.cmd'),
-        path.join(ctx.homeDir, '.minimax-code', 'bin', 'mcode.exe'),
-        path.join(ctx.homeDir, '.minimax-code', 'bin', 'mcode.cmd'),
-        path.join(appData, 'npm', 'mcode.cmd'),
-        path.join(ctx.localAppData, 'pnpm', 'mcode.cmd'),
-        path.join(ctx.homeDir, '.local', 'bin', 'mcode.exe'),
-        path.join(ctx.homeDir, '.local', 'bin', 'mcode.cmd'),
-      );
-    } else {
-      if (installDir) {
-        candidates.push(
-          path.join(installDir, 'mcode'),
-          path.join(installDir, 'bin', 'mcode'),
-        );
-      }
-      candidates.push(
-        findInPath(['mcode'], ctx.env) ?? '',
-        path.join(ctx.homeDir, '.minimax-code', 'mcode'),
-        path.join(ctx.homeDir, '.minimax-code', 'bin', 'mcode'),
-        path.join(ctx.homeDir, '.local', 'bin', 'mcode'),
-        '/usr/local/bin/mcode',
-      );
-    }
-
-    const searchedPaths = [...new Set(candidates.filter(Boolean))];
+    const names = executableFileNames(['mcode'], ctx.platform);
+    // An explicit MCODE_INSTALL_DIR outranks PATH; the installer's ~/.minimax-code outranks globals.
+    const explicit = installDir
+      ? names.flatMap((name) => [path.join(installDir, name), path.join(installDir, 'bin', name)])
+      : [];
+    const native = names.flatMap((name) => [
+      path.join(ctx.homeDir, '.minimax-code', name),
+      path.join(ctx.homeDir, '.minimax-code', 'bin', name),
+    ]);
+    const searchedPaths = [...new Set([...explicit, ...executableCandidates(['mcode'], ctx, native)])];
     const command = firstExisting(searchedPaths);
 
     if (!command) {

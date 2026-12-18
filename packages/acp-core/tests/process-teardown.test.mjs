@@ -8,6 +8,7 @@ import {
   isExpectedTaskkillExitCode,
   spawnAcpProcess,
   terminateProcessTree,
+  withCommandDirOnPath,
 } from '../dist/index.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -143,4 +144,16 @@ test('spawnAcpProcess can start a .cmd shim whose path contains spaces', async (
   } finally {
     await rm(sandbox, { recursive: true, force: true });
   }
+});
+
+test('withCommandDirOnPath appends a GUI-launched agent\'s own bin dir on POSIX only, never reordering PATH', () => {
+  const env = { PATH: '/usr/bin:/bin', OTHER: 'kept' };
+  const appended = withCommandDirOnPath(env, '/Users/me/.nvm/versions/node/v22.3.0/bin/claude-agent-acp', 'darwin');
+  assert.equal(appended.PATH, '/usr/bin:/bin:/Users/me/.nvm/versions/node/v22.3.0/bin');
+  assert.equal(appended.OTHER, 'kept');
+  assert.equal(env.PATH, '/usr/bin:/bin', 'the input env is not mutated');
+  assert.equal(withCommandDirOnPath(env, '/usr/bin/agy', 'linux'), env, 'a dir already on PATH changes nothing');
+  assert.equal(withCommandDirOnPath(env, 'agy', 'linux'), env, 'a bare command is resolved by PATH as is');
+  assert.equal(withCommandDirOnPath(env, 'C:\\npm\\codex-acp.cmd', 'win32'), env, 'Windows resolves shims without it');
+  assert.equal(withCommandDirOnPath({}, '/opt/homebrew/bin/opencode', 'darwin').PATH, '/opt/homebrew/bin');
 });

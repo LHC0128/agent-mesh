@@ -1,5 +1,7 @@
 export * from './types.js';
 export * from './helpers.js';
+export * from './bin-dirs.js';
+export * from './agent-install.js';
 export * from './agents/index.js';
 export * from './registry.js';
 export * from './discover.js';

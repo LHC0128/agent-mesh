@@ -236,7 +236,7 @@ test('SSE probes distinguish access failures, closed streams and transient outag
   } finally { globalThis.EventSource = previous; }
 });
 
-test('with no usable agent the roster lists the supported CLIs, re-detects and points at pnpm probe', async () => {
+test('with no usable agent the roster lists the supported CLIs, re-detects and explains the probe without repo-only commands', async () => {
   const { store, AgentRoster, AgentDiscoveryGuide } = loadClientModule();
   const missing = [
     { id: 'codex', title: 'Codex (codex-acp)', found: false, enabled: true, command: 'codex-acp', notes: '需要安装官方 ACP 适配器 @agentclientprotocol/codex-acp（提供 codex-acp）。' },
@@ -248,7 +248,9 @@ test('with no usable agent the roster lists the supported CLIs, re-detects and p
   assert.ok(guide, 'the roster must show next steps when nothing was found');
   const codes = roster.filter((el) => el.type === 'code').map(textOf);
   assert.ok(codes.includes('codex-acp') && codes.includes('qodercli'), 'each supported agent shows the command discovery looks for');
-  assert.ok(codes.includes('pnpm probe'));
+  // A plugin installed from npm has no repository, so the hint names the in-panel probe instead.
+  assert.ok(!codes.includes('pnpm probe'));
+  assert.ok(roster.some((el) => el.props.className === 'am-notice' && /重新探测/.test(textOf(el))));
   assert.ok(
     roster.some((el) => el.props.className === 'am-discovery-note' && textOf(el) === missing[0].notes),
     'the install hint is the server-reported note, verbatim',
@@ -278,7 +280,7 @@ test('with no usable agent the roster lists the supported CLIs, re-detects and p
   // Before the server answered there is no supported list to show, only the re-detect action.
   const empty = renderTree(AgentDiscoveryGuide, { adapters: [] });
   assert.ok(empty.some((el) => el.type === 'strong' && textOf(el) === '尚未收到 Agent 列表。'));
-  assert.ok(!empty.some((el) => textOf(el) === 'pnpm probe'));
+  assert.ok(!empty.some((el) => el.props.className === 'am-notice' && /重新探测/.test(textOf(el))));
   assert.ok(!empty.some((el) => el.type === 'ul'));
   assert.ok(empty.some((el) => el.props['data-role'] === 'rediscover-agents'));
 });
@@ -360,5 +362,44 @@ test('SSE closes when the tab hides or unloads and reconnects when visible again
   } finally {
     globalThis.EventSource = prevES;
     globalThis.document = prevDoc;
+  }
+});
+
+test('a missing agent shows its official install commands, docs, sign-in step and a confirm-first one-click install', () => {
+  const { AgentDiscoveryGuide } = loadClientModule();
+  const codex = {
+    id: 'codex', title: 'Codex (codex-acp)', found: false, enabled: true, command: 'codex-acp',
+    install: {
+      docsUrl: 'https://www.npmjs.com/package/@agentclientprotocol/codex-acp',
+      commands: ['npm install -g @agentclientprotocol/codex-acp'],
+      oneClickCommand: 'npm install --global --no-fund --no-audit @agentclientprotocol/codex-acp',
+      loginCommand: 'npx @openai/codex login',
+    },
+  };
+  const agy = {
+    id: 'antigravity', title: 'Antigravity CLI (agy)', found: false, enabled: true, command: 'agy',
+    install: { docsUrl: 'https://antigravity.google/docs/getting-started/', commands: ['irm https://antigravity.google/cli/install.ps1 | iex'], loginCommand: 'agy login' },
+  };
+  const bare = { id: 'custom', title: 'Custom', found: false, enabled: true, command: 'custom-acp' };
+  const tree = renderTree(AgentDiscoveryGuide, { adapters: [codex, agy, bare] });
+  const codes = tree.filter((el) => el.type === 'code').map(textOf);
+  for (const command of [...codex.install.commands, ...agy.install.commands, codex.install.loginCommand, agy.install.loginCommand]) {
+    assert.ok(codes.includes(command), 'shown verbatim: ' + command);
+  }
+  const guides = tree.filter((el) => el.props['data-role'] === 'agent-install');
+  assert.equal(guides.length, 2, 'an adapter without an install route gets no invented one');
+  const links = tree.filter((el) => el.type === 'a').map((el) => el.props);
+  assert.deepEqual(links.map((props) => props.href), [codex.install.docsUrl, agy.install.docsUrl]);
+  assert.ok(links.every((props) => props.rel === 'noopener noreferrer' && props.target === '_blank'));
+  const oneClick = tree.filter((el) => el.props['data-role'] === 'agent-install-one-click');
+  assert.equal(oneClick.length, 1, 'only the npm-distributed agent offers one-click install');
+  // Clicking only asks for confirmation; nothing is requested before the user confirms.
+  assert.ok(!tree.some((el) => el.props['data-role'] === 'agent-install-confirm'));
+  const fetcher = stubFetch(() => assert.fail('no request before confirmation'));
+  try {
+    oneClick[0].props.onClick();
+    assert.equal(fetcher.calls.length, 0);
+  } finally {
+    fetcher.restore();
   }
 });

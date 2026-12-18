@@ -37,6 +37,8 @@ export const CHILD_PROCESS_ALLOWLIST = {
   'packages/worktree-manager/src/worktree.ts': 'runs local git plumbing for worktrees',
   'packages/adapters/src/profile-install.ts':
     'verifies profile dependencies with pnpm/tasklist; no Agent process is spawned',
+  'packages/adapters/src/agent-install.ts':
+    'one-click `npm install --global` of the npm packages an adapter definition declares, only on an explicit user click; argv is fixed (no request text), no Agent process is spawned',
   'packages/dsh-plugin-agent-mesh/src/worktree-gate.ts':
     'DEBT: host-side 0-token gate commands + git probes. Kill-tree logic must reuse acp-core/process.ts',
 };

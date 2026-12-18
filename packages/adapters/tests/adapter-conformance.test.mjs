@@ -14,6 +14,7 @@ import {
   discoverAllAdapters,
   findAdapter,
   getAdapterDefinition,
+  globalBinDirs,
   listAdapterDefinitions,
   registerAdapterDefinition,
 } from '../dist/index.js';
@@ -202,27 +203,27 @@ function officialAcpContext(platform) {
   };
 }
 
+/** PATH is empty here, so the order is: the adapter's own extra locations, then every global bin dir. */
 function expectedWindowsPaths(expected) {
   const stem = expected.binNames[0];
   return [
-    path.join(OFFICIAL_ACP_APP_DATA, 'npm', `${stem}.cmd`),
-    path.join(OFFICIAL_ACP_LOCAL_APP_DATA, 'pnpm', `${stem}.cmd`),
-    path.join(OFFICIAL_ACP_HOME, '.local', 'bin', `${stem}.exe`),
-    path.join(OFFICIAL_ACP_HOME, '.local', 'bin', `${stem}.cmd`),
     ...expected.win32Extra.map((relativePath) =>
       path.join(OFFICIAL_ACP_HOME, ...relativePath.split('/')),
     ),
+    ...globalBinDirs(officialAcpContext('win32')).flatMap((dir) => [
+      path.join(dir, `${stem}.exe`),
+      path.join(dir, `${stem}.cmd`),
+    ]),
   ];
 }
 
 function expectedPosixPaths(expected) {
   const stem = expected.binNames[0];
   return [
-    path.join(OFFICIAL_ACP_HOME, '.local', 'bin', stem),
     ...expected.posixExtra.map((relativePath) =>
       path.join(OFFICIAL_ACP_HOME, ...relativePath.split('/')),
     ),
-    `/usr/local/bin/${stem}`,
+    ...globalBinDirs(officialAcpContext('linux')).map((dir) => path.join(dir, stem)),
   ];
 }
 

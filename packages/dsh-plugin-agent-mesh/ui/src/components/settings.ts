@@ -16,7 +16,7 @@ import { getSessionsService } from '../host.js';
 import { clearBindingAcpSession, getArchivedDshSessionIds, isDshSessionOpenable, openDshSession } from '../actions.js';
 import { WorktreeActions } from './conversation.js';
 import { AdapterQuotaDetails, AdapterQuotaSummary } from './quota.js';
-import { AgentDiscoveryGuide, MissingAgentsHint, RediscoverButton } from './agent-discovery.js';
+import { AgentDiscoveryGuide, MissingAgentNextStep, MissingAgentsHint } from './agent-discovery.js';
 import {
   isAnyQuotaRefreshing,
   isQuotaRefreshing,
@@ -208,18 +208,7 @@ export function AgentProfileCard(props: AgentProfileCardProps) {
       ),
     ),
     h(AdapterQuotaDetails, { adapter }),
-    adapter.found
-      ? null
-      : h(
-          'div',
-          { className: 'am-agent-toolbar', 'data-role': 'missing-agent-next-step' },
-          h(
-            'span',
-            { className: 'am-notice' },
-            tr('settings.cliMissingNotice', { notes: adapter.notes || tr('settings.cliNotFoundOnPathDot') }),
-          ),
-          h(RediscoverButton, {}),
-        ),
+    adapter.found ? null : h(MissingAgentNextStep, { adapter }),
     h(
       'div',
       { className: 'am-profile-section' },

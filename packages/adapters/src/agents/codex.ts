@@ -18,6 +18,16 @@ export const CODEX_ACP_SPEC: OfficialAcpAdapterSpec = {
   // source, for both the global and the project scope.
   nativeSkillSourceScopes: ['global', 'project'],
   quotaSupport: 'full',
+  install: {
+    docsUrl: 'https://www.npmjs.com/package/@agentclientprotocol/codex-acp',
+    commands: {
+      win32: ['npm install -g @agentclientprotocol/codex-acp'],
+      posix: ['npm install -g @agentclientprotocol/codex-acp'],
+    },
+    npmPackages: ['@agentclientprotocol/codex-acp'],
+    // codex-acp reads the sign-in of the Codex CLI (~/.codex); OPENAI_API_KEY also works.
+    loginCommand: 'npx @openai/codex login',
+  },
   skillDirs: {
     global: {
       label: 'Codex (global)',

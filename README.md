@@ -132,6 +132,23 @@ flowchart TB
 
 ## 快速开始
 
+### 安装 Agent CLI
+
+Agent Mesh 不自带任何 Agent，只连接本机已安装并登录的官方 CLI。插件的「智能体」页会列出缺失的 Agent、官方安装命令、文档链接和首次登录命令。通过 npm 分发的 Agent 还提供「一键安装」：确认后在本机执行 `npm install --global <官方包>`，完成后自动重新检测。原生安装脚本只展示，不代为执行。
+
+| Agent | 官方安装（Windows PowerShell / macOS·Linux） | 一键安装 | 首次登录 |
+| :--- | :--- | :--- | :--- |
+| `dsh` | `npm install -g @deepseek-ai/dsh`（宿主本身；用 `npx` 启动的 DSH 会被直接复用） | — | DSH 设置页 |
+| `qoder` | `irm https://qoder.com.cn/install.ps1 \| iex` / `curl -fsSL https://qoder.com.cn/install \| bash`，或 `npm install -g @qodercn-ai/qoderclicn` | ✓ | `qoderclicn` 后输入 `/login` |
+| `antigravity` | `irm https://antigravity.google/cli/install.ps1 \| iex` / `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | — | `agy login` |
+| `codex` | `npm install -g @agentclientprotocol/codex-acp` | ✓ | `npx @openai/codex login` 或 `OPENAI_API_KEY` |
+| `claude` | `npm install -g @agentclientprotocol/claude-agent-acp` | ✓ | 在 Claude Code 里 `/login`，或 `ANTHROPIC_API_KEY` |
+| `minimax` | `npm install -g @minimax-ai/code` | ✓ | `mcode` |
+| `opencode` | `npm install -g @opencode/cli`（macOS/Linux 也可 `curl -fsSL https://opencode.ai/v2/install \| bash`） | ✓ | `opencode` 后用 `/connect` |
+| `pi` | `npm install -g @earendil-works/pi-coding-agent pi-acp` | ✓ | `pi` |
+
+检测会查找 PATH，以及 npm/pnpm/Bun/Volta 全局目录、`~/.npmrc` 的 `prefix`、nvm/fnm、Scoop、WinGet、Homebrew 和各家安装脚本的默认目录，所以从开始菜单或 Dock 启动的宿主也能找到 CLI。仍未识别时，在卡片「配置 → 高级设置与启动路径」里指定可执行文件。
+
 ### 安装与一键校验
 
 准备 Git、Node.js 22 或更高版本、pnpm（CI 使用 12.3.4）和 DSH。先安装并登录至少一个支持 ACP 的原生 CLI。以下示例使用 PowerShell，进入仓库后均在根目录执行。

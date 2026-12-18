@@ -1,7 +1,9 @@
+import * as fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AcpLaunchSpec } from '@agent-mesh/acp-core';
-import { existsFile, existsPath, findInPath, firstExisting } from '../helpers.js';
+import { executableCandidates } from '../bin-dirs.js';
+import { existsFile, existsPath, firstExisting } from '../helpers.js';
 import type { AdapterDefinition, AdapterDiscoveryContext } from '../types.js';
 
 export function resolveDshDesktopPatchFile(
@@ -41,6 +43,24 @@ function buildDshElectronSpec(
   };
 }
 
+/**
+ * The DSH CLI running this process, when it is the npm package's own entry (`node .../@deepseek-ai/dsh/lib/bin.js`).
+ * npx starts it through a .bin link, so the entry is compared after resolving links.
+ */
+function runningDshCli(ctx: AdapterDiscoveryContext): { execPath: string; entry: string } | undefined {
+  const { hostExecPath: execPath, hostEntry } = ctx;
+  if (!execPath || !hostEntry || !/^node(?:\.exe)?$/i.test(path.basename(execPath))) return undefined;
+  let entry: string;
+  try {
+    entry = fs.realpathSync(hostEntry);
+  } catch {
+    // The entry script vanished (npx cache cleaned): this fallback simply does not apply.
+    return undefined;
+  }
+  if (!/[\\/]@deepseek-ai[\\/]dsh[\\/]lib[\\/]bin\.js$/i.test(entry)) return undefined;
+  return existsFile(execPath) ? { execPath, entry } : undefined;
+}
+
 export const dshAdapter: AdapterDefinition = {
   id: 'dsh',
   title: 'DeepSeek Harness (ACP)',
@@ -60,6 +80,13 @@ export const dshAdapter: AdapterDefinition = {
   // Measured: a real ACP probe returned 0 announced commands, so DSH cannot advertise native
   // skill commands to the catalog. Other adapters stay silent (unknown => treated as true).
   advertisesSkillCommands: false,
+  install: {
+    docsUrl: 'https://www.npmjs.com/package/@deepseek-ai/dsh',
+    commands: {
+      win32: ['npm install -g @deepseek-ai/dsh'],
+      posix: ['npm install -g @deepseek-ai/dsh'],
+    },
+  },
   skillDirs: {
     global: {
       label: 'DeepSeek Harness (global)',
@@ -77,44 +104,52 @@ export const dshAdapter: AdapterDefinition = {
     },
   },
   discover(ctx: AdapterDiscoveryContext) {
-    const dshAppDir = path.join(ctx.localAppData, 'Programs', 'DeepSeek Harness');
-    const electronExe = path.join(dshAppDir, 'DeepSeek Harness.exe');
-    const appAsar = path.join(dshAppDir, 'resources', 'app.asar');
-    const cmdFallback = path.join(dshAppDir, 'resources', 'runtime', 'cli', 'bin', 'dsh.cmd');
-    const pathFallback = findInPath(
-      ctx.platform === 'win32' ? ['dsh.cmd', 'dsh.exe', 'dsh'] : ['dsh'],
-      ctx.env,
-    );
     const desktopPatch = resolveDshDesktopPatchFile(ctx.env, ctx.homeDir);
-
-    const searchedPaths = [
-      electronExe,
-      appAsar,
-      cmdFallback,
-      ...(pathFallback ? [pathFallback] : []),
-    ];
-
-    if (ctx.platform === 'win32' && existsFile(electronExe) && existsPath(appAsar)) {
-      return {
-        found: true,
-        searchedPaths,
-        spec: buildDshElectronSpec(electronExe, appAsar, desktopPatch),
-      };
+    const programFiles = ctx.env.ProgramFiles?.trim() || ctx.env.PROGRAMFILES?.trim();
+    // Desktop installs: per-user (default) and per-machine. Their Electron runtime is launched
+    // directly so no cmd.exe wrapper sits between the mesh and the agent.
+    const appDirs =
+      ctx.platform === 'win32'
+        ? [
+            path.join(ctx.localAppData, 'Programs', 'DeepSeek Harness'),
+            ...(programFiles ? [path.join(programFiles, 'DeepSeek Harness')] : []),
+          ]
+        : [];
+    const searchedPaths: string[] = [];
+    for (const appDir of appDirs) {
+      const electronExe = path.join(appDir, 'DeepSeek Harness.exe');
+      const appAsar = path.join(appDir, 'resources', 'app.asar');
+      searchedPaths.push(electronExe, appAsar);
+      if (existsFile(electronExe) && existsPath(appAsar)) {
+        return { found: true, searchedPaths, spec: buildDshElectronSpec(electronExe, appAsar, desktopPatch) };
+      }
     }
-
-    const fallback = firstExisting([cmdFallback, pathFallback ?? '']);
+    const bundledCli = appDirs.map((appDir) => path.join(appDir, 'resources', 'runtime', 'cli', 'bin', 'dsh.cmd'));
+    // npm i -g @deepseek-ai/dsh puts `dsh` on PATH or in a global bin dir.
+    const cliCandidates = [...bundledCli, ...executableCandidates(['dsh'], ctx)];
+    searchedPaths.push(...cliCandidates);
+    const fallback = firstExisting(cliCandidates);
     if (fallback) {
+      return { found: true, searchedPaths, spec: this.buildLaunchSpec(fallback, ctx) };
+    }
+    // `npx @deepseek-ai/dsh web` leaves no `dsh` anywhere: reuse the CLI that hosts this plugin.
+    const host = runningDshCli(ctx);
+    if (host) {
+      searchedPaths.push(host.entry);
       return {
         found: true,
         searchedPaths,
-        spec: this.buildLaunchSpec(fallback, ctx),
+        spec: {
+          id: 'dsh',
+          title: 'DeepSeek Harness (ACP)',
+          tier: 'native-acp',
+          command: host.execPath,
+          args: [host.entry, '--profile', 'acp', ...(desktopPatch ? ['--patch', desktopPatch] : [])],
+          notes: 'Runs the DSH CLI that hosts Agent Mesh (no dsh on PATH, e.g. started through npx).',
+        },
       };
     }
-
-    return {
-      found: false,
-      searchedPaths,
-    };
+    return { found: false, searchedPaths };
   },
   buildLaunchSpec(command: string, ctx: AdapterDiscoveryContext): AcpLaunchSpec {
     const desktopPatch = resolveDshDesktopPatchFile(ctx.env, ctx.homeDir);

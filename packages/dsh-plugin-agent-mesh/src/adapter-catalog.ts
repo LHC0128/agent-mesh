@@ -9,6 +9,7 @@ import {
   discoverAllAdapters,
   findAdapter,
   type AdapterQuotaSnapshot,
+  type AdapterInstallView,
   type AdapterQuotaSupport,
   type AdapterQuirks,
   type DiscoveredAcpAdapter,
@@ -48,6 +49,8 @@ export interface AdapterDetailView {
   quota?: AdapterQuotaSnapshot;
   quirks?: AdapterQuirks;
   notes?: string;
+  /** Official install route; the panel shows it while the CLI is missing. */
+  install?: AdapterInstallView;
 }
 
 export function applySpecOverrides(
@@ -270,6 +273,7 @@ export function listAdapterDetails(
         ? { quota: cloneCapabilities ? structuredClone(cachedQuota) : cachedQuota }
         : {}),
       ...(entry.quirks ? { quirks: entry.quirks } : {}),
+      ...(entry.install ? { install: entry.install } : {}),
       notes: guardrailError ?? entry.notes,
     };
   });

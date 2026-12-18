@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type { AcpLaunchSpec } from '@agent-mesh/acp-core';
-import { findInPath, firstExisting } from '../helpers.js';
+import { executableCandidates } from '../bin-dirs.js';
+import { firstExisting } from '../helpers.js';
 import type { AdapterDefinition, AdapterDiscoveryContext } from '../types.js';
 
 export const antigravityAdapter: AdapterDefinition = {
@@ -17,6 +18,14 @@ export const antigravityAdapter: AdapterDefinition = {
     exitOnStdinEof: false,
     notes: 'Requires AGY_CLI_DISABLE_AUTO_UPDATE=true to prevent background auto-update popups.',
   },
+  install: {
+    docsUrl: 'https://antigravity.google/docs/getting-started/',
+    commands: {
+      win32: ['irm https://antigravity.google/cli/install.ps1 | iex'],
+      posix: ['curl -fsSL https://antigravity.google/cli/install.sh | bash'],
+    },
+    loginCommand: 'agy login',
+  },
   skillDirs: {
     global: {
       label: 'Antigravity (global)',
@@ -32,21 +41,16 @@ export const antigravityAdapter: AdapterDefinition = {
     },
   },
   discover(ctx: AdapterDiscoveryContext) {
-    const candidates =
+    // The official installers put agy in %LOCALAPPDATA%/agy/bin (Windows) or ~/.local/bin (POSIX,
+    // covered by the global bin dirs); WinGet links and PATH are covered there as well.
+    const native =
       ctx.platform === 'win32'
         ? [
             path.join(ctx.localAppData, 'agy', 'bin', 'agy.exe'),
             path.join(ctx.localAppData, 'Programs', 'Antigravity', 'bin', 'agy.exe'),
-            'D:\\AntigravityCLI\\bin\\agy.exe',
-            findInPath(['agy.exe', 'agy.cmd'], ctx.env) ?? '',
           ]
-        : [
-            path.join(ctx.homeDir, '.local', 'bin', 'agy'),
-            '/usr/local/bin/agy',
-            findInPath(['agy'], ctx.env) ?? '',
-          ];
-
-    const searchedPaths = candidates.filter(Boolean);
+        : [];
+    const searchedPaths = executableCandidates(['agy'], ctx, native);
     const command = firstExisting(searchedPaths);
 
     if (!command) {

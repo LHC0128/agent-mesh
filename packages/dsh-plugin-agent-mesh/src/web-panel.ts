@@ -41,6 +41,7 @@ import {
 import { createApiHandler, type ApiRequest, type ApiRoute } from './web-router.js';
 import { panelQuestions } from './web-questions.js';
 import { buildSwarmRoutes } from './web-swarm-routes.js';
+import { buildAdapterRoutes } from './web-adapter-routes.js';
 import { errorMessage } from '@agent-mesh/wire';
 
 const SSE_HEARTBEAT_MS = 25_000;
@@ -641,11 +642,6 @@ export function registerDshWebPanel(
     },
     {
       method: 'POST',
-      path: '/agent-mesh/api/adapters/rediscover',
-      handler: ({ res }) => sendJson(res, 200, { adapters: service.rediscoverAdapters() }),
-    },
-    {
-      method: 'POST',
       path: '/agent-mesh/api/adapters/quota/refresh',
       handler: async ({ req, res }) => {
         const body = await readJsonBody(req);
@@ -1000,6 +996,7 @@ export function registerDshWebPanel(
       },
     },
     ...buildSwarmRoutes(swarmService),
+    ...buildAdapterRoutes(service),
   ];
 
   const disposers: Array<() => void> = [

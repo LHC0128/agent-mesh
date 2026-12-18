@@ -58,5 +58,7 @@ export function createDiscoveryContext(
     homeDir,
     localAppData,
     env,
+    hostExecPath: overrides?.hostExecPath ?? process.execPath,
+    hostEntry: overrides?.hostEntry ?? process.argv[1],
   };
 }

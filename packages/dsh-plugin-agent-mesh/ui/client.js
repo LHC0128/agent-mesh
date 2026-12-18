@@ -540,13 +540,29 @@
     redetectTitle: "Rescan this machine for Agent CLIs now (skips the detection cache); no Agent is started",
     sourceRedetect: "Detect agents again",
     detecting: "Detecting…",
-    discoveryCacheHintBefore: 'After installing a CLI, click "Detect again" to rescan right away. You can also run ',
-    discoveryCacheHintAfter: " from the Agent Mesh repository root for a zero-inference connection check (it only handshakes and opens a session; no prompt is sent).",
+    discoveryProbeHint: 'After installing a CLI, click "Detect again" to rescan right away (it only looks for files; no Agent starts). Once an agent is detected, click "Probe again" on its card for a zero-inference connection check (it only handshakes and opens a session; no prompt is sent).',
     discoveryCommandTitle: "Command looked up during detection",
     discoveryAria: "Agent CLI detection guide",
     discoveryNoneUsable: "No usable Agent CLI has been detected on this machine.",
     discoveryNoneFound: "The agent list has not loaded yet.",
-    discoveryInstallHint: 'Install any CLI below (or the official ACP adapter named in its hint), then click "Detect again". If it is installed but not recognized, click "Configure" on its card and set the executable under "Advanced settings & launch path".',
+    discoveryInstallHint: 'Install any agent below with its official command (agents distributed on npm offer "Install"), then click "Detect again". If it is installed but not recognized, click "Configure" on its card and set the executable under "Advanced settings & launch path".',
+    installTitle: "Install",
+    installDocs: "Official docs",
+    installCommandsAria: "Official install commands",
+    installCopy: "Copy",
+    installCopied: "Copied",
+    installLoginHint: "After installing, run this once in a terminal to sign in or pick a model: ",
+    installOneClick: "Install",
+    installConfirmPrompt: "This runs a global install on this machine (needs network, may take a few minutes):",
+    installConfirm: "Confirm install",
+    installRunning: "Installing…",
+    installSucceeded: 'Installed and re-detected. If it is still not recognized, run the sign-in command above once in a terminal, then click "Detect again".',
+    installFailed: "Install failed (exit code {code}). Run the command above in a terminal instead; EACCES/EPERM means this account cannot write to the npm global directory.",
+    installTimedOut: "The install timed out and was stopped. On a slow network, run the command above in a terminal instead.",
+    installBusy: "Another agent is being installed; try again when it finishes.",
+    installUnavailable: "npm was not found on this machine (it ships with Node.js). Install Node.js first, or run the command above in a terminal.",
+    installStartFailed: "Could not start the install; run the command above in a terminal instead.",
+    installStatusLost: 'Could not read the install progress; it may still be running. Click "Detect again" later to see the result.',
     discoveryNoList: "The local service has not returned the supported agent list yet: it may still be starting, or loading failed (see the notice above).",
     supportedAgentsAria: "Supported agents",
     discoveryCardHint: 'After installing, click "Detect again"; if it is installed but not recognized, set the executable under "Configure → Advanced settings & launch path" on the card.',
@@ -1762,13 +1778,29 @@
     redetectTitle: "立即重新扫描本机 Agent CLI（跳过检测缓存），不启动任何 Agent",
     sourceRedetect: "重新检测 Agent",
     detecting: "检测中…",
-    discoveryCacheHintBefore: "刚安装 CLI 后点「重新检测」即可立即重新扫描。也可以在 Agent Mesh 仓库根目录运行 ",
-    discoveryCacheHintAfter: " 做零推理连接检查（只握手并建会话，不发送提示词）。",
+    discoveryProbeHint: "刚安装 CLI 后点「重新检测」即可立即重新扫描（只查找文件，不启动 Agent）。检测到后，可在 Agent 卡片上点「重新探测」做零推理连接检查（只握手并建会话，不发送提示词）。",
     discoveryCommandTitle: "检测时查找的命令",
     discoveryAria: "Agent CLI 检测指引",
     discoveryNoneUsable: "本机尚未检测到可用的 Agent CLI。",
     discoveryNoneFound: "尚未收到 Agent 列表。",
-    discoveryInstallHint: "安装下列任一 CLI（或提示中的官方 ACP 适配器）后点击「重新检测」。已安装却未被识别时，点击下方卡片的「配置」，在「高级设置与启动路径」里指定可执行文件。",
+    discoveryInstallHint: "按下方任一 Agent 的官方命令安装（通过 npm 分发的可以点「一键安装」），装好后点击「重新检测」。已安装却未被识别时，点击卡片的「配置」，在「高级设置与启动路径」里指定可执行文件。",
+    installTitle: "安装",
+    installDocs: "官方说明",
+    installCommandsAria: "官方安装命令",
+    installCopy: "复制",
+    installCopied: "已复制",
+    installLoginHint: "安装后先在终端运行一次，按提示登录或配置模型：",
+    installOneClick: "一键安装",
+    installConfirmPrompt: "将在本机执行全局安装（需要联网，可能要几分钟）：",
+    installConfirm: "确认安装",
+    installRunning: "正在安装…",
+    installSucceeded: "安装完成，已重新检测。如果仍未识别，先在终端运行一次上面的登录命令，再点「重新检测」。",
+    installFailed: "安装失败（退出码 {code}）。可以在终端手动运行上面的命令；提示 EACCES/EPERM 说明当前账户无权写入 npm 全局目录。",
+    installTimedOut: "安装超时，已停止。网络较慢时请在终端手动运行上面的命令。",
+    installBusy: "另一个 Agent 正在安装，请等它结束后再试。",
+    installUnavailable: "本机找不到 npm（它随 Node.js 一起安装）。请先安装 Node.js，或在终端手动运行上面的命令。",
+    installStartFailed: "无法开始安装，请在终端手动运行上面的命令。",
+    installStatusLost: "读取安装进度失败；安装可能仍在后台进行，稍后点「重新检测」查看结果。",
     discoveryNoList: "本地服务还没有返回支持的 Agent 列表：可能仍在启动，或读取失败（见上方提示）。",
     supportedAgentsAria: "支持的 Agent",
     discoveryCardHint: "安装后点击「重新检测」；已安装却未识别时，在卡片「配置 → 高级设置与启动路径」里指定可执行文件。",
@@ -8502,6 +8534,122 @@ button.am-board-pill:hover{filter:brightness(.96)}
   }
   __name(NativeHandoffChip, "NativeHandoffChip");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/components/agent-install.ts
+  var POLL_MS = 1500;
+  var OUTPUT_TAIL_CHARS = 1600;
+  var installUrl = /* @__PURE__ */ __name((adapterId) => `/agent-mesh/api/adapters/${encodeURIComponent(adapterId)}/install`, "installUrl");
+  function CopyableCommand(props) {
+    const [copied, setCopied] = React.useState(false);
+    const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : void 0;
+    return h(
+      "li",
+      { className: "am-discovery-item" },
+      h("code", { className: "am-mono-inline", style: { userSelect: "all" } }, props.command),
+      clipboard ? h(
+        "button",
+        {
+          type: "button",
+          className: "am-btn tiny",
+          onClick: /* @__PURE__ */ __name(() => {
+            void clipboard.writeText(props.command).then(() => setCopied(true), () => setCopied(false));
+          }, "onClick")
+        },
+        copied ? tr("settings.installCopied") : tr("settings.installCopy")
+      ) : null
+    );
+  }
+  __name(CopyableCommand, "CopyableCommand");
+  function startErrorText(error) {
+    const status = error instanceof ApiError ? error.status : void 0;
+    if (status === 409) return tr("settings.installBusy");
+    if (status === 400) return tr("settings.installUnavailable");
+    return tr("settings.installStartFailed");
+  }
+  __name(startErrorText, "startErrorText");
+  function AgentInstallGuide(props) {
+    const { adapter } = props;
+    const install = adapter.install;
+    const [phase, setPhase] = React.useState("idle");
+    const [job, setJob] = React.useState(null);
+    const [notice, setNotice] = React.useState("");
+    React.useEffect(() => {
+      if (phase !== "running") return;
+      const timer = setTimeout(() => {
+        apiJson(installUrl(adapter.id)).then(
+          (data) => {
+            setJob(data.job);
+            if (data.job.state === "running") return;
+            setPhase(data.job.state);
+            if (data.job.state === "succeeded") void store.rediscoverAdapters();
+          },
+          () => {
+            setNotice(tr("settings.installStatusLost"));
+            setPhase("failed");
+          }
+        );
+      }, POLL_MS);
+      return () => clearTimeout(timer);
+    }, [phase, job, adapter.id]);
+    if (!install) return null;
+    const start = /* @__PURE__ */ __name(async () => {
+      setNotice("");
+      try {
+        const data = await apiJson(installUrl(adapter.id), { method: "POST" });
+        setJob(data.job);
+        setPhase("running");
+      } catch (error) {
+        setNotice(startErrorText(error));
+        setPhase("idle");
+      }
+    }, "start");
+    const oneClick = install.oneClickCommand ? phase === "confirming" ? h(
+      "div",
+      { className: "am-agent-toolbar", "data-role": "agent-install-confirm" },
+      h("span", { className: "am-notice" }, tr("settings.installConfirmPrompt")),
+      h("code", { className: "am-mono-inline" }, install.oneClickCommand),
+      h("button", { type: "button", className: "am-btn tiny primary", onClick: /* @__PURE__ */ __name(() => void start(), "onClick") }, tr("settings.installConfirm")),
+      h("button", { type: "button", className: "am-btn tiny", onClick: /* @__PURE__ */ __name(() => setPhase("idle"), "onClick") }, tr("common.cancel"))
+    ) : h(
+      "button",
+      {
+        type: "button",
+        className: "am-btn tiny",
+        "data-role": "agent-install-one-click",
+        disabled: phase === "running",
+        "aria-busy": phase === "running" ? "true" : void 0,
+        onClick: /* @__PURE__ */ __name(() => setPhase("confirming"), "onClick")
+      },
+      phase === "running" ? tr("settings.installRunning") : tr("settings.installOneClick")
+    ) : null;
+    const outputTail = job?.output ? job.output.slice(-OUTPUT_TAIL_CHARS) : "";
+    const result = phase === "succeeded" ? h("p", { className: "am-notice", role: "status" }, tr("settings.installSucceeded")) : phase === "failed" ? h(
+      "p",
+      { className: "am-notice", role: "alert" },
+      notice || (job?.timedOut ? tr("settings.installTimedOut") : tr("settings.installFailed", { code: String(job?.exitCode ?? "?") }))
+    ) : notice ? h("p", { className: "am-notice", role: "alert" }, notice) : null;
+    return h(
+      "div",
+      { className: "am-discovery", "data-role": "agent-install", style: { flexBasis: "100%" } },
+      h(
+        "div",
+        { className: "am-agent-toolbar" },
+        h("strong", null, tr("settings.installTitle")),
+        h("a", { href: install.docsUrl, target: "_blank", rel: "noopener noreferrer" }, tr("settings.installDocs")),
+        oneClick
+      ),
+      h("ul", { className: "am-discovery-list", "aria-label": tr("settings.installCommandsAria") }, ...install.commands.map((command) => h(CopyableCommand, { key: command, command }))),
+      install.loginCommand ? h(
+        "p",
+        { className: "am-notice" },
+        tr("settings.installLoginHint"),
+        h("code", { className: "am-mono-inline" }, install.loginCommand)
+      ) : null,
+      result,
+      (phase === "running" || phase === "failed") && outputTail ? h("pre", { className: "am-mono", style: { maxHeight: "160px", overflow: "auto", whiteSpace: "pre-wrap" } }, outputTail) : null
+    );
+  }
+  __name(AgentInstallGuide, "AgentInstallGuide");
+
   // packages/dsh-plugin-agent-mesh/ui/src/components/agent-discovery.ts
   function RediscoverButton(props) {
     const [pending, setPending] = React.useState(false);
@@ -8529,13 +8677,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
   }
   __name(RediscoverButton, "RediscoverButton");
   function ProbeHint() {
-    return h(
-      "p",
-      { className: "am-notice" },
-      tr("settings.discoveryCacheHintBefore"),
-      h("code", { className: "am-mono-inline" }, "pnpm probe"),
-      tr("settings.discoveryCacheHintAfter")
-    );
+    return h("p", { className: "am-notice" }, tr("settings.discoveryProbeHint"));
   }
   __name(ProbeHint, "ProbeHint");
   function SupportedAgentRow(props) {
@@ -8546,7 +8688,8 @@ button.am-board-pill:hover{filter:brightness(.96)}
       h(AgentLogo, { adapterId: adapter.id, size: 14 }),
       h("span", { className: "am-discovery-name" }, displayAdapterName(adapter.id, adapter.title)),
       adapter.command ? h("code", { className: "am-mono-inline", title: tr("settings.discoveryCommandTitle") }, adapter.command) : null,
-      adapter.notes ? h("span", { className: "am-discovery-note" }, adapter.notes) : null
+      adapter.notes ? h("span", { className: "am-discovery-note" }, adapter.notes) : null,
+      h(AgentInstallGuide, { adapter })
     );
   }
   __name(SupportedAgentRow, "SupportedAgentRow");
@@ -8580,6 +8723,25 @@ button.am-board-pill:hover{filter:brightness(.96)}
     );
   }
   __name(AgentDiscoveryGuide, "AgentDiscoveryGuide");
+  function MissingAgentNextStep(props) {
+    const { adapter } = props;
+    return h(
+      React.Fragment,
+      null,
+      h(
+        "div",
+        { className: "am-agent-toolbar", "data-role": "missing-agent-next-step" },
+        h(
+          "span",
+          { className: "am-notice" },
+          tr("settings.cliMissingNotice", { notes: adapter.notes || tr("settings.cliNotFoundOnPathDot") })
+        ),
+        h(RediscoverButton, {})
+      ),
+      h(AgentInstallGuide, { adapter })
+    );
+  }
+  __name(MissingAgentNextStep, "MissingAgentNextStep");
   function MissingAgentsHint() {
     return h(
       "div",
@@ -21144,16 +21306,7 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
         )
       ),
       h(AdapterQuotaDetails, { adapter }),
-      adapter.found ? null : h(
-        "div",
-        { className: "am-agent-toolbar", "data-role": "missing-agent-next-step" },
-        h(
-          "span",
-          { className: "am-notice" },
-          tr("settings.cliMissingNotice", { notes: adapter.notes || tr("settings.cliNotFoundOnPathDot") })
-        ),
-        h(RediscoverButton, {})
-      ),
+      adapter.found ? null : h(MissingAgentNextStep, { adapter }),
       h(
         "div",
         { className: "am-profile-section" },

@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type { AcpLaunchSpec } from '@agent-mesh/acp-core';
-import { findInPath, firstExisting } from '../helpers.js';
+import { executableCandidates } from '../bin-dirs.js';
+import { firstExisting } from '../helpers.js';
 import type { AdapterDefinition, AdapterDiscoveryContext } from '../types.js';
 
 export const qoderAdapter: AdapterDefinition = {
@@ -19,6 +20,16 @@ export const qoderAdapter: AdapterDefinition = {
     exitOnStdinEof: false,
     notes: 'session/set_model and session/set_config_option mutate Qoder persisted default model.',
   },
+  install: {
+    docsUrl: 'https://docs.qoder.cn',
+    commands: {
+      win32: ['irm https://qoder.com.cn/install.ps1 | iex', 'npm install -g @qodercn-ai/qoderclicn'],
+      posix: ['curl -fsSL https://qoder.com.cn/install | bash', 'npm install -g @qodercn-ai/qoderclicn'],
+    },
+    npmPackages: ['@qodercn-ai/qoderclicn'],
+    // Sign in from the CLI's own prompt with /login.
+    loginCommand: 'qoderclicn',
+  },
   skillDirs: {
     global: {
       label: 'Qoder CLI CN (global)',
@@ -35,19 +46,18 @@ export const qoderAdapter: AdapterDefinition = {
     },
   },
   discover(ctx: AdapterDiscoveryContext) {
-    const candidates =
-      ctx.platform === 'win32'
-        ? [
-            path.join(ctx.homeDir, '.qoder-cn', 'bin', 'qoderclicn', 'qoderclicn.exe'),
-            path.join(ctx.homeDir, '.qoder-cn', 'bin', 'qoderclicn.exe'),
-            findInPath(['qoderclicn.exe', 'qoderclicn.cmd', 'qodercli.exe'], ctx.env) ?? '',
-          ]
-        : [
-            path.join(ctx.homeDir, '.qoder-cn', 'bin', 'qoderclicn', 'qoderclicn'),
-            findInPath(['qoderclicn', 'qodercli'], ctx.env) ?? '',
-          ];
-
-    const searchedPaths = candidates.filter(Boolean);
+    const exe = ctx.platform === 'win32' ? '.exe' : '';
+    // Qoder CN: the official installer's ~/.qoder-cn/bin layout, or npm @qodercn-ai/qoderclicn.
+    const cn = executableCandidates(['qoderclicn'], ctx, [
+      path.join(ctx.homeDir, '.qoder-cn', 'bin', 'qoderclicn', `qoderclicn${exe}`),
+      path.join(ctx.homeDir, '.qoder-cn', 'bin', `qoderclicn${exe}`),
+    ]);
+    // The international Qoder CLI (npm @qoder-ai/qodercli) serves the same `--acp` mode. Its
+    // ~/.qoder/bin location mirrors the CN installer and is not measured on a real install.
+    const international = executableCandidates(['qodercli'], ctx, [
+      path.join(ctx.homeDir, '.qoder', 'bin', 'qodercli', `qodercli${exe}`),
+    ]);
+    const searchedPaths = [...new Set([...cn, ...international])];
     const command = firstExisting(searchedPaths);
 
     if (!command) {
@@ -57,6 +67,9 @@ export const qoderAdapter: AdapterDefinition = {
     return {
       found: true,
       searchedPaths,
+      ...(cn.includes(command)
+        ? {}
+        : { notes: 'International Qoder CLI (qodercli); skill dirs still follow the CN layout.' }),
       spec: this.buildLaunchSpec(command, ctx),
     };
   },

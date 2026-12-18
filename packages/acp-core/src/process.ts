@@ -1,4 +1,5 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { reportDiagnostic } from './diagnostics.js';
 import { findLaunchSpecViolation } from './launch-guard.js';
@@ -140,6 +141,24 @@ export function buildWindowsBatchCommandLine(
  */
 export const AGENT_MESH_MEMBER_ENV = 'AGENT_MESH_MEMBER';
 
+/**
+ * POSIX only: appends the directory of an absolute `command` to PATH when PATH lacks it. A GUI
+ * host (a macOS app) starts without the shell PATH, so an npm-installed `#!/usr/bin/env node`
+ * script found in ~/.nvm/.../bin or /opt/homebrew/bin could not find the `node` installed next to
+ * it. Appending never reorders the user's own PATH; Windows resolves its shims without it.
+ */
+export function withCommandDirOnPath(
+  env: NodeJS.ProcessEnv,
+  command: string,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+  if (platform === 'win32' || !path.posix.isAbsolute(command)) return env;
+  const dir = path.posix.dirname(command);
+  const current = env.PATH ?? '';
+  if (current.split(':').includes(dir)) return env;
+  return { ...env, PATH: current ? `${current}:${dir}` : dir };
+}
+
 export function spawnAcpProcess(
   spec: AcpLaunchSpec,
   options: AcpSpawnProcessOptions,
@@ -152,13 +171,16 @@ export function spawnAcpProcess(
   const isWindowsBatch =
     process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(spec.command.trim());
 
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    ...(spec.env ?? {}),
-    // Marks the agent (and the MCP servers it launches) as mesh-hosted, so the user's global
-    // `agent-mesh-mcp` external entry refuses to recurse back into the mesh.
-    [AGENT_MESH_MEMBER_ENV]: '1',
-  };
+  const env: NodeJS.ProcessEnv = withCommandDirOnPath(
+    {
+      ...process.env,
+      ...(spec.env ?? {}),
+      // Marks the agent (and the MCP servers it launches) as mesh-hosted, so the user's global
+      // `agent-mesh-mcp` external entry refuses to recurse back into the mesh.
+      [AGENT_MESH_MEMBER_ENV]: '1',
+    },
+    spec.command,
+  );
 
   const child = isWindowsBatch
     ? spawn(
