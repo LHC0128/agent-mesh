@@ -18,6 +18,7 @@
     "web": "node tools/host.mjs --target web",
     "desktop": "node tools/host.mjs --target desktop",
     "pack:beta": "node tools/pack-beta.mjs",
+    "pack:npm": "node tools/pack-beta.mjs --npm",
     "mesh-host": "node packages/dsh-plugin-agent-mesh/dist/cli-mesh-host.js",
     "prepare": "node tools/install-hooks.mjs"
   },

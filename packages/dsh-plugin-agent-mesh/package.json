@@ -4,6 +4,21 @@
   "private": true,
   "type": "module",
   "description": "DeepSeek Harness plugin for native ACP multi-agent orchestration.",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek",
+    "harness",
+    "acp",
+    "agent-client-protocol",
+    "multi-agent",
+    "claude-code",
+    "codex",
+    "qoder"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
   "main": "./dist/index.js",
   "bin": {
     "agent-mesh-host": "./dist/cli-mesh-host.js"

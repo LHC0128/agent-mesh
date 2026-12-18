@@ -52,7 +52,7 @@ test('lowering ceilings passes, and a maintainer trailer allows a deliberate rai
   const lowered = { [BASELINE]: unchanged[BASELINE], [SIZE]: sizes({}) };
   assert.deepEqual(rules({ message: 'refactor: split a.ts', files: [SIZE], after: lowered }), []);
   const raised = { [BASELINE]: unchanged[BASELINE], [SIZE]: sizes({ 'a.ts': 950 }) };
-  assert.deepEqual(rules({ message: 'chore: x\n\nDebt-Approved-By: LHC0128', files: [SIZE], after: raised }), []);
+  assert.deepEqual(rules({ message: 'chore: x\n\nDebt-Approved-By: a-maintainer', files: [SIZE], after: raised }), []);
 });
 
 test('a repository without the ratchet files yet is not blocked', () => {

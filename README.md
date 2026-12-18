@@ -154,7 +154,7 @@ Agent Mesh 不自带任何 Agent，只连接本机已安装并登录的官方 CL
 准备 Git、Node.js 22 或更高版本、pnpm（CI 使用 12.3.4）和 DSH。先安装并登录至少一个支持 ACP 的原生 CLI。以下示例使用 PowerShell，进入仓库后均在根目录执行。
 
 ```powershell
-git clone https://github.com/LHC0128/agent-mesh.git
+git clone <本仓库的 Git 地址> agent-mesh
 cd agent-mesh
 pnpm install --frozen-lockfile
 pnpm check
@@ -203,6 +203,21 @@ dsh plugin --profile web add "link:$plugin"
 ```
 
 私有分发用 GitHub 私有仓库即可：把 zip 传到私有仓库的 GitHub Release（加 `--prerelease`），只有拥有仓库读权限的人能查看和下载附件。若不想让内测者看到源码，单独建一个只放 Release 附件的私有仓库并邀请只读协作者（Collaborators → Read）；也可以在仓库 Collaborators 里直接邀请内测者只读访问源码。GitHub Packages 私有 npm 源也能用，但需要给每个内测者配置 `.npmrc` 和 token，不如 zip 直接。
+
+### 发布到 npm（DSH 官方安装方式）
+
+`dsh plugin --profile <name> add <包名>` 会在该 profile 目录执行 `pnpm add`，成功后自动登记到 `dsh.profile.bundles`；插件市场的 npm 来源走同一流程。源码里的包是 `private` 且依赖 `workspace:*`，不能直接发布，要先生成自包含的 tarball：
+
+```powershell
+pnpm pack:npm                     # 默认用 package.json 里的版本
+pnpm pack:npm --version 0.3.1
+```
+
+脚本会去掉 `private`，把 7 个内部包和外部运行依赖以精确版本打进 `bundleDependencies`，再用 pnpm 把 tarball 装进临时目录并加载入口，验证通过后才保留 `dist-beta/agent-mesh-dsh-plugin-agent-mesh-<version>.tgz`。打包前还会扫描包内每个文件，出现本机 git 用户名或邮箱、origin 远程的 GitHub 所有者、家目录或本仓库绝对路径就直接失败；这些词在打包时从本机读取，不写进仓库。用 `AGENT_MESH_PACK_DENY`（逗号分隔）可以再加词，比如私有域名。注意 npm 会公开发布账号的用户名和邮箱，不想暴露身份就用单独的 npm 账号发布。发布后用户执行：
+
+```powershell
+dsh plugin --profile web add @agent-mesh/dsh-plugin-agent-mesh
+```
 
 开发者可执行 `pnpm run hooks:install` 启用提交前护栏。CI 配置见 [check.yml](.github/workflows/check.yml)。
 
