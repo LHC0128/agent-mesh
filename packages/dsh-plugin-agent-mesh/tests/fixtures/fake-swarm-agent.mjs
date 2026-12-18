@@ -234,6 +234,17 @@ async function handlePrompt(params) {
     }
   }
 
+  // WAIT_FILE@member:<path>: block until the test creates <path> (or the turn is cancelled), so a
+  // test can order "this worker reports only after X" by an event instead of a guessed sleep.
+  for (const match of directiveText.matchAll(mine('WAIT_FILE', ':(\\S+)'))) {
+    if (!isMine(match[1])) continue;
+    while (!state.cancelled) {
+      const exists = await fs.access(match[2]).then(() => true, () => false);
+      if (exists) break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+
   for (const match of directiveText.matchAll(mine('SWARM_CALL', ':([a-z_]+):(\\{[^\\n]*\\})'))) {
     const [, owner, toolName, rawArgs] = match;
     if (!isMine(owner)) continue;

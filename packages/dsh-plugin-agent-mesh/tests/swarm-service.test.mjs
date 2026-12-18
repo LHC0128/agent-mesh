@@ -1590,14 +1590,17 @@ test('spawns batch by default, explicit wake="each" wakes per reply, and a batch
       (record) => record.type === 'prompt' && record.sessionId === coordinator.session.acpSessionId,
     );
 
+    // e2 reports only after the test has seen e1's wake: ordering by an event, not by a sleep margin
+    // that a slow machine eats (with wake="each", a reply already on the board joins the same wake).
+    const e2Gate = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'am-gate-')), 'e2-go').replace(/\\/g, '/');
     const individual = [
-      { name: 'e1', sleepMs: 60, result: 'each-one' },
-      { name: 'e2', sleepMs: 1400, result: 'each-two' },
-    ].map(({ name, sleepMs, result }) => ({
+      { name: 'e1', hold: 'SLEEP_MS@e1:60', result: 'each-one' },
+      { name: 'e2', hold: `WAIT_FILE@e2:${e2Gate}`, result: 'each-two' },
+    ].map(({ name, hold, result }) => ({
       wake: 'each',
       idempotency_key: `each-${name}`,
       name,
-      brief: `SLEEP_MS@${name}:${sleepMs}\nSWARM_CALL@${name}:swarm_post:{"idempotency_key":"res-${name}","kind":"result","body":"${result}","mentions":["coordinator"]}`,
+      brief: `${hold}\nSWARM_CALL@${name}:swarm_post:{"idempotency_key":"res-${name}","kind":"result","body":"${result}","mentions":["coordinator"]}`,
       adapter_id: 'worker',
       permission: 'workspace_full',
       workspace_mode: 'inherit',
@@ -1608,14 +1611,13 @@ test('spawns batch by default, explicit wake="each" wakes per reply, and a batch
         .join('\n'),
       mentions: ['coordinator'],
     });
-    await waitFor(async () => (await coordPrompts()).length >= 3, {
-      timeoutMs: 20_000,
-      label: 'first wake="each" worker wake',
-    });
+    await waitFor(async () => (await coordPrompts()).length >= 3, { timeoutMs: 20_000, label: 'first wake="each" worker wake' });
     const afterFirst = await coordPrompts();
     assert.ok(afterFirst[2].text.includes('each-one'));
     assert.equal(afterFirst[2].text.includes('each-two'), false, 'the slower worker has not reported yet');
     assert.equal(harness.swarm.detail(id).joinGroups.length, 0, 'wake="each" creates no wake batch');
+    await fs.writeFile(e2Gate, '');
+    await waitFor(async () => (await coordPrompts()).length >= 4, { timeoutMs: 20_000, label: 'second wake="each" worker wake' });
     await harness.swarm.idle(id);
     const afterEach = await coordPrompts();
     assert.equal(afterEach.length, 4, 'two staggered wake="each" workers wake the coordinator separately');
