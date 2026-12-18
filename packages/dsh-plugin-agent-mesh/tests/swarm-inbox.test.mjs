@@ -8,6 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { AgentMeshService, SwarmService, registerDshWebPanel } from '../dist/index.js';
+import { waitFor } from '../../../tools/test-support/wait.mjs';
 
 const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -35,21 +36,6 @@ async function createTempRepo() {
   await git(repo, ['add', 'README.md']);
   await git(repo, ['commit', '-m', 'init']);
   return { repo, root };
-}
-
-function waitFor(predicate, options = {}) {
-  const timeoutMs = options.timeoutMs ?? 20_000;
-  const intervalMs = options.intervalMs ?? 25;
-  const label = options.label ?? 'condition';
-  const deadline = Date.now() + timeoutMs;
-  return (async () => {
-    for (;;) {
-      const value = await predicate();
-      if (value) return value;
-      if (Date.now() > deadline) throw new Error('Timed out waiting for ' + label);
-      await new Promise((resolve) => setTimeout(resolve, intervalMs));
-    }
-  })();
 }
 
 function openSse(url) {
@@ -306,7 +292,7 @@ test('the attention inbox aggregates permissions, proposals, open blockers and p
     // 5. permission: the coordinator turn blocks on an ACP tool approval; do not idle yet.
     const approvalSeen = waitFor(
       () => harness.events.find((event) => event.type === 'approval_requested'),
-      { label: 'approval_requested' },
+      { timeoutMs: 20_000, label: 'approval_requested' },
     );
     await harness.swarm.send(swarmId, {
       body: 'REQUEST_PERMISSION@coordinator',
@@ -413,7 +399,7 @@ test('the attention inbox aggregates permissions, proposals, open blockers and p
       const frames = inboxFrames(sse.text());
       const last = frames[frames.length - 1];
       return last && last.counts.total === 4;
-    }, { label: 'swarm_inbox with all four categories' });
+    }, { timeoutMs: 20_000, label: 'swarm_inbox with all four categories' });
     const frameCount = inboxFrames(sse.text()).length;
     assert.ok(frameCount >= 1);
     assert.equal(sse.failure(), '');
@@ -431,7 +417,7 @@ test('the attention inbox aggregates permissions, proposals, open blockers and p
       const frames = inboxFrames(sse.text());
       const last = frames[frames.length - 1];
       return last && last.counts.permission === 0 && last.counts.total === 3;
-    }, { label: 'permission item cleared over SSE' });
+    }, { timeoutMs: 20_000, label: 'permission item cleared over SSE' });
     assert.equal(harness.swarm.inbox().counts.permission, 0);
 
     // 9. Parking the proposal clears the proposal category without a real spawn.
@@ -441,13 +427,14 @@ test('the attention inbox aggregates permissions, proposals, open blockers and p
     );
     assert.equal(parked.status, 200);
     await waitFor(() => harness.swarm.inbox().counts.proposal === 0, {
+      timeoutMs: 20_000,
       label: 'proposal cleared after parking',
     });
     await waitFor(() => {
       const frames = inboxFrames(sse.text());
       const last = frames[frames.length - 1];
       return last && last.counts.proposal === 0 && last.counts.blocker === 1 && last.counts.deliverable === 1;
-    }, { label: 'remaining blocker and deliverable survive' });
+    }, { timeoutMs: 20_000, label: 'remaining blocker and deliverable survive' });
   } finally {
     sse?.close();
     releasePendingApprovals(harness);
@@ -550,7 +537,7 @@ test('a user message in one member session clears only that member open blocker 
         last.counts.blocker === 1 &&
         last.items.every((item) => item.id !== 'blocker:' + swarmId + ':' + String(w2Question.seq))
       );
-    }, { label: 'SSE clears the w2 blocker' });
+    }, { timeoutMs: 20_000, label: 'SSE clears the w2 blocker' });
 
     // Repeating the same action is a no-op: the ack is already the answer.
     const again = await panel.post(
@@ -628,7 +615,7 @@ test('a user message in one member session clears only that member open blocker 
       const frames = inboxFrames(sse.text());
       const last = frames[frames.length - 1];
       return last && last.counts.blocker === 0;
-    }, { label: 'SSE clears the last blocker' });
+    }, { timeoutMs: 20_000, label: 'SSE clears the last blocker' });
     assert.equal(sse.failure(), '');
   } finally {
     sse?.close();

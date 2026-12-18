@@ -12,6 +12,7 @@ import {
   invalidateProjectFileCache,
   listProjectFiles,
 } from '../dist/index.js';
+import { waitFor } from '../../../tools/test-support/wait.mjs';
 
 const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -102,16 +103,6 @@ async function readLog(logDir) {
   return records;
 }
 
-async function waitFor(predicate, { timeoutMs = 15_000, intervalMs = 20, label = 'condition' } = {}) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = await predicate();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
-  }
-}
-
 test('interactive prewarm API warms once, auto-adopts on /api/ask, and preserves swarm MCP endpoint', async () => {
   const { repo, root } = await createTempRepo();
   const logDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-perf-log-'));
@@ -149,7 +140,7 @@ test('interactive prewarm API warms once, auto-adopts on /api/ask, and preserves
     assert.equal(w1.status, 202);
     assert.equal(w2.status, 202);
 
-    await waitFor(() => service.warmPoolStats().idle === 1, { label: 'interactive warm entry ready' });
+    await waitFor(() => service.warmPoolStats().idle === 1, { timeoutMs: 15_000, label: 'interactive warm entry ready' });
 
     const warmLogs = await readLog(logDir);
     assert.equal(warmLogs.filter((r) => r.type === 'session_new').length, 1);
@@ -307,6 +298,7 @@ test('static UI assets support ETag/304 and SSE ?lite=1 coalesces deltas with st
     })();
 
     const snap = await waitFor(() => frames.find((f) => f.type === 'snapshot'), {
+      timeoutMs: 15_000,
       label: 'lite SSE snapshot',
     });
     assert.equal('messages' in snap.bindings['dsh-1'], false, 'SSE ?lite=1 must omit binding messages');

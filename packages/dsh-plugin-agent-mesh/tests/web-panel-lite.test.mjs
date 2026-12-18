@@ -8,6 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { apply } from '../dist/index.js';
+import { waitFor } from '../../../tools/test-support/wait.mjs';
 
 const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -79,16 +80,6 @@ function createFakeWebHost() {
   };
 
   return { server, ctx, disposers };
-}
-
-async function waitFor(predicate, { timeoutMs = 20_000, intervalMs = 25, label = 'condition' } = {}) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = await predicate();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
-  }
 }
 
 test('?lite=1 drops recentEvents and binding messages while the default shape is untouched', async () => {
@@ -245,7 +236,7 @@ test('SSE session events carry a view, and GET /api/swarms inlines the swarm det
 
     const statusFrame = await waitFor(
       () => frames.find((frame) => frame.type === 'session_status' && frame.view),
-      { label: 'a session_status frame with a view' },
+      { timeoutMs: 20_000, label: 'a session_status frame with a view' },
     );
     assert.equal(statusFrame.view.session.id, sessionId);
     assert.equal(

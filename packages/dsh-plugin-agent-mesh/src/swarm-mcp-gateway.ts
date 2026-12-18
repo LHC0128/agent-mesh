@@ -1,5 +1,4 @@
 import http from 'node:http';
-import type { SwarmMemberRecord } from '@agent-mesh/swarm';
 
 import type { SwarmHost } from './swarm-host.js';
 import { permitsSwarmCall, qoderToolView, swarmServerName, type SwarmToolView } from './swarm-permissions.js';
@@ -376,13 +375,8 @@ export function routeSwarmToken(
   if (!rt || rt.closing || !record.memberName) {
     return { kind: 'idle', view: record.initialTools };
   }
-  let member: SwarmMemberRecord;
-  try {
-    member = rt.store.getMember(record.memberName);
-  } catch {
-    return { kind: 'idle' };
-  }
-  if (member.state === 'killed') return { kind: 'idle' };
+  const member = rt.store.findMember(record.memberName);
+  if (!member || member.state === 'killed') return { kind: 'idle' };
   const ctx: SwarmMcpMemberContext = {
     swarmId: rt.id,
     memberName: member.name,

@@ -4,6 +4,7 @@ import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { waitFor, tick } from '../../../tools/test-support/wait.mjs';
 
 test('a picked skill inserts the CLI its own sigil, never a doubled or missing one', () => {
   const { commandInsertText, matchCommandItems } = loadClientModule().__testables;
@@ -1148,14 +1149,6 @@ function inboxFixture() {
   };
 }
 
-function flushAsyncWork() {
-  return (async () => {
-    for (let i = 0; i < 6; i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-  })();
-}
-
 test('the attention inbox bar shows the total and every category at both workbench scales', async () => {
   const source = await fs.readFile(path.join(uiDir, 'client.js'), 'utf8');
   const css = extractCssTemplate(source);
@@ -1444,27 +1437,25 @@ test('inbox actions reuse the existing routes and locate the matching work-graph
 
     assert.ok(actionButton('approval', '允许'), 'permission allow is a direct action');
     actionButton('approval', '允许').props.onClick();
-    await flushAsyncWork();
-    const approvalCall = calls.find(
-      (call) => call.method === 'POST' && call.url.endsWith('/agent-mesh/api/approvals/ap1'),
+    const approvalCall = await waitFor(
+      () => calls.find((call) => call.method === 'POST' && call.url.endsWith('/agent-mesh/api/approvals/ap1')),
+      { label: 'approval POST' },
     );
     assert.ok(approvalCall, 'the allow button must reuse the approval route');
     assert.deepEqual(approvalCall.body, { outcome: 'selected', optionId: 'allow' });
 
     actionButton('approve_proposal', '批准并启动').props.onClick();
-    await flushAsyncWork();
-    const approveCall = calls.find(
-      (call) =>
-        call.method === 'POST' && call.url.endsWith('/swarms/swarm_1/proposals/approve'),
+    const approveCall = await waitFor(
+      () => calls.find((call) => call.method === 'POST' && call.url.endsWith('/swarms/swarm_1/proposals/approve')),
+      { label: 'proposal approve POST' },
     );
     assert.ok(approveCall);
     assert.deepEqual(approveCall.body, { names: ['ghost'], mode: 'start' });
 
     actionButton('discard_proposal', '驳回').props.onClick();
-    await flushAsyncWork();
-    const discardCall = calls.find(
-      (call) =>
-        call.method === 'POST' && call.url.endsWith('/swarms/swarm_1/proposals/discard'),
+    const discardCall = await waitFor(
+      () => calls.find((call) => call.method === 'POST' && call.url.endsWith('/swarms/swarm_1/proposals/discard')),
+      { label: 'proposal discard POST' },
     );
     assert.ok(discardCall);
     assert.deepEqual(discardCall.body, { names: ['ghost'] });
@@ -1495,20 +1486,20 @@ test('inbox actions reuse the existing routes and locate the matching work-graph
     assert.equal(store.rightInspectMember, 'ghost');
 
     actionButton('view_diff', '看 Diff').props.onClick();
-    await flushAsyncWork();
-    assert.ok(
-      calls.some(
-        (call) => call.method === 'GET' && call.url.endsWith('/sessions/acp-1/diff'),
-      ),
-      'the diff action reuses the existing session diff endpoint',
+    // The drawer opens once the diff response lands, so wait for both the request and the drawer.
+    await waitFor(
+      () =>
+        calls.some((call) => call.method === 'GET' && call.url.endsWith('/sessions/acp-1/diff')) &&
+        store.rightInspectMember === 'worker-a',
+      { label: 'the diff action to reuse the session diff endpoint and open the worker-a drawer' },
     );
     assert.equal(store.rightSwarmTab, 'graph', 'diff drawer stays on the work graph in dock mode');
     assert.equal(store.rightInspectMember, 'worker-a');
 
     actionButton('merge_dry_run', '合并预检').props.onClick();
-    await flushAsyncWork();
-    const mergeCall = calls.find(
-      (call) => call.method === 'POST' && call.url.endsWith('/sessions/acp-1/merge'),
+    const mergeCall = await waitFor(
+      () => calls.find((call) => call.method === 'POST' && call.url.endsWith('/sessions/acp-1/merge')),
+      { label: 'merge dry-run POST' },
     );
     assert.ok(mergeCall, 'the merge action reuses the existing merge endpoint');
     assert.equal(mergeCall.body.dryRun, true, 'the inbox merge entry must stay a conservative dry-run');
@@ -2278,9 +2269,9 @@ test('MeshConversation starts Swarm under any agent (dsh/qoder/antigravity) with
     );
     try {
       await composer.props.onSwarmSend(`由 ${adapterId} 主持协同`);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      const swarmCall = fetcher.calls.find(
-        (entry) => entry.url === '/agent-mesh/api/swarms' && entry.options.method === 'POST',
+      const swarmCall = await waitFor(
+        () => fetcher.calls.find((entry) => entry.url === '/agent-mesh/api/swarms' && entry.options.method === 'POST'),
+        { label: `Swarm start POST for ${adapterId}` },
       );
       assert.ok(swarmCall, `Swarm start POST must fire for ${adapterId}`);
       const body = JSON.parse(swarmCall.options.body);
@@ -6744,8 +6735,10 @@ test('swarm efficiency panel reports partial usage, preserves last snapshot on e
     capture = true;
     const loading = renderComponent(panel.type, panel.props);
     assert.equal(loading.find(e => e.type === 'button').props.disabled, true);
-    await flushAsyncWork();
-    const shown = rerender();
+    const shown = await waitFor(() => {
+      const els = rerender();
+      return /回合返回 2/.test(labels(els)) && els;
+    }, { label: 'metrics snapshot rendered' });
     const text = labels(shown);
     assert.equal(fetcher.calls.length, 1);
     assert.equal(fetcher.calls[0].url, `/agent-mesh/api/swarms/${encodeURIComponent(props.swarmId)}/metrics`);
@@ -6760,8 +6753,10 @@ test('swarm efficiency panel reports partial usage, preserves last snapshot on e
     }
     shown.find(e => textOf(e) === '刷新').props.onClick();
     rerender();
-    await flushAsyncWork();
-    const failed = rerender();
+    const failed = await waitFor(() => {
+      const els = rerender();
+      return /仍显示上次结果/.test(labels(els)) && els;
+    }, { label: 'refresh failure notice' });
     assert.match(labels(failed), /仍显示上次结果/);
     assert.match(labels(failed), /tester/);
     failed.find(e => textOf(e) === '重试').props.onClick();
@@ -6770,7 +6765,8 @@ test('swarm efficiency panel reports partial usage, preserves last snapshot on e
     cleanup();
     assert.equal(fetcher.calls[2].options.signal.aborted, true);
     delayed.resolve(jsonResponse({ ...data, runtime: { ...data.runtime, members: [] } }));
-    await flushAsyncWork();
+    await delayed.promise;
+    await tick();
     assert.match(labels(rerender()), /tester/, 'a late response cannot overwrite the snapshot');
   } finally {
     cleanup?.();

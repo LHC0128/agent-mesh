@@ -501,13 +501,7 @@ async function performShutdown(
     }
   }
   for (const [memberName, sessionId] of Array.from(rt.members.sessions.entries())) {
-    const member = (() => {
-      try {
-        return rt.store.getMember(memberName);
-      } catch {
-        return null;
-      }
-    })();
+    const member = rt.store.findMember(memberName);
     if (member?.worktreePath) keptWorktrees.push(member.worktreePath);
     // Ordinary shutdown leaves the entry session to its caller. Hibernation releases it too,
     // unless another conversation or swarm still owns the session.

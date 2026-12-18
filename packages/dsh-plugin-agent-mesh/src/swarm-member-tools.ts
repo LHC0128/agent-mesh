@@ -52,12 +52,8 @@ export function resolveMemberToken(
   if (!record?.swarmId || !record.memberName) return null;
   const rt = host.runtimes.get(record.swarmId);
   if (!rt || rt.closing) return null;
-  let member: SwarmMemberRecord;
-  try {
-    member = rt.store.getMember(record.memberName);
-  } catch {
-    return null;
-  }
+  const member = rt.store.findMember(record.memberName);
+  if (!member) return null;
   if (member.state === 'killed') return null;
   return {
     swarmId: rt.id,

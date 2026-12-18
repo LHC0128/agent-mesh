@@ -1,5 +1,8 @@
 /** Guardrail rules: tests/*. Each rule carries { id, title, why, fix, check }. */
 import { violation } from '../lib.mjs';
+import ts from 'typescript';
+import { inLoop, parsedTest, sleepMs } from '../test-sleep.mjs';
+import { TEST_FIXED_SLEEP_MS } from '../config.mjs';
 
 export default [
   {
@@ -32,6 +35,33 @@ export default [
             fix: 'Add "pretest": "pnpm run build" to packages/' + pkg.dirName + '/package.json.',
           }),
         );
+      }
+      return out;
+    },
+  },
+  {
+    id: 'tests/no-hand-rolled-wait',
+    title: '测试里不手写轮询循环、不用固定时长 sleep 等结果',
+    why: '每个测试文件各抄一份 deadline+sleep 循环（曾有 19 个文件约 40 处），AI 会继续照抄；固定 sleep 等结果在机器忙时偶发失败、平时又白白拖慢测试。',
+    fix: "import { waitFor, tick } from '<相对路径>/tools/test-support/wait.mjs'；等条件用 await waitFor(() => 条件, { label })，只需让出一轮事件循环用 await tick()。tests/fixtures/ 里模拟慢 agent 的 sleep 不受限。",
+    check(ctx) {
+      const ruleId = this.id;
+      const out = [];
+      for (const file of ctx.testFiles) {
+        if (file.rel.includes('/tests/fixtures/')) continue;
+        const sf = parsedTest(file);
+        const target = { ...file, sf };
+        (function visit(node) {
+          if (ts.isAwaitExpression(node)) {
+            const ms = sleepMs(node);
+            if (ms !== null && inLoop(node)) {
+              out.push(violation(target, ruleId, node, { detail: 'hand-rolled poll loop: use waitFor()' }));
+            } else if (ms !== null && ms >= TEST_FIXED_SLEEP_MS) {
+              out.push(violation(target, ruleId, node, { detail: 'fixed ' + ms + 'ms sleep waits for an outcome by guessing: use waitFor()' }));
+            }
+          }
+          ts.forEachChild(node, visit);
+        })(sf);
       }
       return out;
     },

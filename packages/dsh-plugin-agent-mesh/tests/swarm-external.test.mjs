@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { AGENT_MESH_MEMBER_ENV as ACP_MEMBER_ENV } from '@agent-mesh/acp-core';
 import { AGENT_MESH_MEMBER_ENV as BRIDGE_MEMBER_ENV } from '@agent-mesh/swarm-mcp';
 import { AgentMeshService, SwarmService } from '../dist/index.js';
+import { waitFor } from '../../../tools/test-support/wait.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fakeSwarmAgent = path.join(here, 'fixtures', 'fake-swarm-agent.mjs');
@@ -246,7 +247,14 @@ test('external spawns batch until swarm_wait: one delivery per batch, and a time
     // split the batch: a spawn made before the next swarm_wait still joins it.
     assert.equal((await client.call('swarm_spawn', sleepyWorker('slow2', 3000))).isError, false);
     assert.equal((await client.call('swarm_spawn', sleepyWorker('asker', 50, 'question'))).isError, false);
-    await new Promise((resolve) => setTimeout(resolve, 1200));
+    // The question is on the board (and so already delivered) before `late` is spawned.
+    await waitFor(
+      () =>
+        harness.swarm
+          .listDetails()
+          .some((detail) => detail.board.some((m) => m.sender === 'asker' && m.kind === 'question')),
+      { label: "asker's question on the board" },
+    );
     assert.equal((await client.call('swarm_spawn', sleepyWorker('late', 50))).isError, false);
     assert.deepEqual(await waitForDelivery(client, 'question'), ['done-asker'], 'the question is not held');
     assert.deepEqual(

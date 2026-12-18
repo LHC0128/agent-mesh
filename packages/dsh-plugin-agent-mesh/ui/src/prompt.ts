@@ -45,10 +45,15 @@ interface DshHostPathsBridge {
   [key: string]: unknown;
 }
 
+declare global {
+  /** Desktop DSH only: maps a picked File to its real path. */
+  var __DSH_HOST_PATHS__: DshHostPathsBridge | undefined;
+}
+
 /** Desktop exposes real paths for picked files; the web host does not. */
 export function hostPathFor(file: File): string {
   try {
-    const bridge = (globalThis as unknown as { __DSH_HOST_PATHS__?: DshHostPathsBridge }).__DSH_HOST_PATHS__;
+    const bridge = globalThis.__DSH_HOST_PATHS__;
     const path = bridge?.pathFor?.(file);
     return typeof path === 'string' && path ? path : '';
   } catch (error) {

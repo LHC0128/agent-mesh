@@ -2968,7 +2968,7 @@ ${data.diffText || tr("common.noCodeChanges")}`;
     return React;
   }
   __name(getReact, "getReact");
-  var h = /* @__PURE__ */ __name(((type, props, ...children) => getReact().createElement(type, props, ...children)), "h");
+  var h = /* @__PURE__ */ __name((type, props, ...children) => getReact().createElement(type, props, ...children), "h");
   function hostEl(type, props, ...children) {
     return getReact().createElement(type, props, ...children);
   }
@@ -5841,6 +5841,10 @@ ${data.diffText || tr("common.noCodeChanges")}`;
     return isRecord(value) && typeof value.type === "string";
   }
   __name(isServerEvent, "isServerEvent");
+  function isSwarmEvent(value) {
+    return isServerEvent(value) && value.type.startsWith("swarm_");
+  }
+  __name(isSwarmEvent, "isSwarmEvent");
 
   // packages/dsh-plugin-agent-mesh/ui/src/store-sse.ts
   async function diagnoseLink() {
@@ -6000,7 +6004,7 @@ ${data.diffText || tr("common.noCodeChanges")}`;
             this.scheduleNotify();
             return;
           }
-          if (typeof ev.type === "string" && ev.type.startsWith("swarm_")) {
+          if (isSwarmEvent(ev)) {
             if (!this.applySwarmEvent(ev)) void this.refreshSwarms();
             return;
           }

@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { AcpConnection, AcpSessionManager, AcpWarmPool, RingBuffer } from '../dist/index.js';
+import { waitFor } from '../../../tools/test-support/wait.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fakeServer = path.join(here, 'fixtures', 'fake-acp-server.mjs');
@@ -17,8 +18,6 @@ const fakeSpec = {
   args: [fakeServer],
 };
 
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
 function isAlive(pid) {
   try {
     process.kill(pid, 0);
@@ -28,13 +27,8 @@ function isAlive(pid) {
   }
 }
 
-async function waitUntilGone(pid, timeoutMs = 8000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (!isAlive(pid)) return true;
-    await delay(50);
-  }
-  return false;
+function waitUntilGone(pid) {
+  return waitFor(() => !isAlive(pid), { timeoutMs: 8000, label: `process ${pid} to exit` });
 }
 
 test('closeAll and drain interrupt hanging handshakes without waiting for the RPC timeout', async () => {
@@ -54,16 +48,14 @@ test('closeAll and drain interrupt hanging handshakes without waiting for the RP
     const warm = pool.warm({ spec: spec('warm'), cwd: here });
     const outcomes = Promise.allSettled([cold, warm]);
     const pids = await Promise.all(['cold', 'warm'].map(async (name) => {
-      const deadline = Date.now() + 8000;
-      while (Date.now() < deadline) {
+      await waitFor(async () => {
         const methods = await fs.readFile(path.join(dir, `${name}.log`), 'utf8').catch((error) => {
           if (error.code === 'ENOENT') return '';
           throw error;
         });
-        if (methods.includes('initialize')) return Number(await fs.readFile(path.join(dir, `${name}.pid`), 'utf8'));
-        await delay(25);
-      }
-      assert.fail(`${name} never started initializing`);
+        return methods.includes('initialize');
+      }, { timeoutMs: 8000, label: `${name} to start initializing` });
+      return Number(await fs.readFile(path.join(dir, `${name}.pid`), 'utf8'));
     }));
     assert.ok(pids.every(isAlive));
     await Promise.all([manager.closeAll(), pool.drain()]);

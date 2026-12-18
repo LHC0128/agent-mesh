@@ -7,6 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { AgentMeshService } from '../dist/index.js';
+import { waitFor } from '../../../tools/test-support/wait.mjs';
 
 const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -145,8 +146,7 @@ test('resource saving retires only idle interactive entries, preserving reserved
   assert.equal(stats().limit, 2);
   const reserved = await service.prewarmSession(request);
   assert.equal(service.prewarmInteractiveSession('worker', repo).status, 'warming');
-  const deadline = Date.now() + 8000;
-  while (!stats().idle.length && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
+  await waitFor(() => stats().idle.length, { label: 'an idle interactive warm entry' });
   assert.equal(stats().idle.length, 1);
   assert.ok(stats().idle[0].retentionMs >= 45000);
   assert.ok(!JSON.stringify(stats()).includes('cwd'));
@@ -203,10 +203,7 @@ test('a destroyed interactive process releases its attachment without another cl
   t.after(dispose);
   const events = observeAttachments(service);
   service.prewarmInteractiveSession('worker', repo);
-  const deadline = Date.now() + 8000;
-  while (!service.warmPoolStats().idle && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
+  await waitFor(() => service.warmPoolStats().idle, { label: 'an idle warm entry' });
   const entry = service.acquireWarmSession({ adapterId: 'worker', cwd: repo, mcpServers: [endpoint] });
   assert.ok(entry);
   await service.destroyWarmSession(entry);
@@ -421,10 +418,9 @@ test('prewarmSession evicts idle interactive entries on maxPerAdapter and maxTot
   const events = observeAttachments(service);
 
   const waitInteractiveIdle = async (expectedCount) => {
-    const deadline = Date.now() + 8000;
-    while (service.startupStats().interactiveWarm.idle.length < expectedCount && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
+    await waitFor(() => service.startupStats().interactiveWarm.idle.length >= expectedCount, {
+      label: `${expectedCount} idle interactive warm entries`,
+    });
     assert.equal(service.startupStats().interactiveWarm.idle.length, expectedCount);
   };
 

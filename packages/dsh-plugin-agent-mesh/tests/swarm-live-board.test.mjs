@@ -12,6 +12,7 @@ import {
   resolveSwarmBoardPath,
   SWARM_BOARD_GITIGNORE,
 } from '../dist/swarm-board-file.js';
+import { waitFor } from '../../../tools/test-support/wait.mjs';
 
 const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -101,23 +102,22 @@ function deltaTailLine(promptText) {
   return lines[lines.length - 1];
 }
 
-async function waitForFile(filePath, predicate, timeoutMs = 5000) {
-  const deadline = Date.now() + timeoutMs;
+async function waitForFile(filePath, predicate) {
   let lastError = null;
-  for (;;) {
-    try {
-      const text = await fs.readFile(filePath, 'utf8');
-      if (predicate(text)) return text;
-    } catch (error) {
-      lastError = error;
-    }
-    if (Date.now() > deadline) {
-      throw new Error(
-        `Timed out waiting for ${filePath} (${lastError ? lastError.message : 'content never matched'})`,
-      );
-    }
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
+  return waitFor(
+    async () => {
+      try {
+        const text = await fs.readFile(filePath, 'utf8');
+        return predicate(text) && text;
+      } catch (error) {
+        lastError = error;
+        return false;
+      }
+    },
+    { label: `${filePath} to match` },
+  ).catch((timeout) => {
+    throw new Error(`${timeout.message} (${lastError ? lastError.message : 'content never matched'})`, { cause: timeout });
+  });
 }
 
 async function createHarness(setup) {

@@ -177,20 +177,15 @@ export function getReact(): ReactModule {
 }
 
 /** React.createElement, deferred so importing a component module never calls into React. */
-type RawCreateElement = (type: unknown, props?: unknown, ...children: AmNode[]) => AmNode;
-
-export const h: AmCreateElement = ((
-  type: unknown,
-  props?: unknown,
-  ...children: AmNode[]
-) => (getReact().createElement as unknown as RawCreateElement)(type, props, ...children)) as AmCreateElement;
+export const h: AmCreateElement = (type: unknown, props?: unknown, ...children: AmNode[]) =>
+  getReact().createElement(type, props, ...children);
 
 /**
  * createElement for host primitives. Their props reuse DOM names with other meanings (a node
  * `title`, `onChange(next: boolean)`), so they are typed by the primitive, not by AmElementProps.
  */
 export function hostEl<P>(type: (props: P) => AmNode, props: P, ...children: AmNode[]): AmNode {
-  return (getReact().createElement as unknown as RawCreateElement)(type, props, ...children);
+  return getReact().createElement(type, props, ...children);
 }
 
 /** React.memo when the host provides it; created lazily by each component's getter. */

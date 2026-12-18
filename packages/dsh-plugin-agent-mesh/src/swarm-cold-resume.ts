@@ -359,15 +359,9 @@ async function publishPendingBrief(
     return;
   }
   const senderName = member.spawnedBy ?? SWARM_COORDINATOR_NAME;
-  const sender = (() => {
-    try {
-      const candidate = rt.store.getMember(senderName);
-      return candidate.state === 'killed' ? null : candidate;
-    } catch {
-      // A parent that no longer exists must not block the brief: post it as the operator.
-      return null;
-    }
-  })();
+  // A parent that no longer exists must not block the brief: post it as the operator.
+  const candidate = rt.store.findMember(senderName);
+  const sender = candidate && candidate.state !== 'killed' ? candidate : null;
   const posted = await rt.store.post({
     caller: sender ? senderName : null,
     kind: 'brief',

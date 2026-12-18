@@ -7,6 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { readCatalogEntry } from '@agent-mesh/skill-sync';
 import { apply } from '../dist/index.js';
+import { waitFor } from '../../../tools/test-support/wait.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fakeAcpServer = path.resolve(here, '..', '..', 'acp-core', 'tests', 'fixtures', 'fake-acp-server.mjs');
@@ -109,15 +110,14 @@ async function destroyFixture(fixture) {
   await fs.rm(fixture.project, { recursive: true, force: true });
 }
 
-async function waitForCatalog(adapterId, cwd, predicate, timeoutMs = 5000) {
-  const deadline = Date.now() + timeoutMs;
-  let entry = null;
-  while (Date.now() < deadline) {
-    entry = await readCatalogEntry(adapterId, cwd);
-    if (entry && predicate(entry)) return entry;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  return entry;
+async function waitForCatalog(adapterId, cwd, predicate) {
+  return waitFor(
+    async () => {
+      const entry = await readCatalogEntry(adapterId, cwd);
+      return entry && predicate(entry) && entry;
+    },
+    { label: `${adapterId} catalog entry to match` },
+  );
 }
 
 test('a probe report writes the announced commands into the catalog as expected evidence', async () => {
@@ -163,8 +163,7 @@ test('a live session announcement upgrades the entry to confirmed and closing ke
       });
       const isConfirmed = (entry) =>
         entry.skills.some((skill) => skill.rawName === 'help' && skill.confidence === 'confirmed');
-      const entry = await waitForCatalog(CATALOG_ADAPTER, fixture.project, isConfirmed);
-      assert.ok(entry && isConfirmed(entry), JSON.stringify(entry));
+      await waitForCatalog(CATALOG_ADAPTER, fixture.project, isConfirmed);
 
       await fixture.service.closeSession(view.session.id);
       const afterClose = await readCatalogEntry(CATALOG_ADAPTER, fixture.project);

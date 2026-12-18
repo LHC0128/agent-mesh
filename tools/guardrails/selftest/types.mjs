@@ -69,3 +69,58 @@ expectClean(
   }),
   'await / return / .catch / .then(ok, err) / handled-then-finally pass, and void is accepted in ui/src',
 );
+
+// tests/no-hand-rolled-wait: copied poll loops and guessed sleeps are rejected; waitFor / tick() / fixtures pass.
+const T = 'packages/demo/tests/';
+expectViolation(
+  'tests/no-hand-rolled-wait',
+  ctxFor({ tests: [{ rel: T + 'poll.test.mjs', text:
+    'async function waitFor(p) {\n  for (;;) {\n    if (await p()) return;\n    await new Promise((r) => setTimeout(r, 20));\n  }\n}\n' }] }),
+  'a hand-rolled deadline+sleep loop must be rejected',
+);
+expectViolation(
+  'tests/no-hand-rolled-wait',
+  ctxFor({ tests: [{ rel: T + 'guess.test.mjs', text: "const delay = (ms) => new Promise((r) => setTimeout(r, ms));\nawait delay(1200);\n" }] }),
+  'a fixed 1200ms sleep waiting for an outcome must be rejected',
+);
+expectClean(
+  'tests/no-hand-rolled-wait',
+  ctxFor({ tests: [
+    { rel: T + 'ok.test.mjs', text: "import { waitFor, tick } from '../../../tools/test-support/wait.mjs';\nawait waitFor(() => true, { label: 'x' });\nawait tick();\nawait new Promise((r) => setTimeout(r, 10));\n" },
+    { rel: T + 'fixtures/slow-agent.mjs', text: 'while (true) { await new Promise((r) => setTimeout(r, 5000)); }\n' },
+  ] }),
+  'waitFor, a single tick, a short yield and fixture agents pass',
+);
+
+// types/no-double-cast
+expectViolation(
+  'types/no-double-cast',
+  ctxFor({ src: [{ rel: PACKAGE + 'cast.ts', text: 'export const n = ("x" as unknown as number) + 1;\n' }] }),
+  'as unknown as T must be rejected',
+);
+expectViolation(
+  'types/no-double-cast',
+  ctxFor({ uiSrc: [{ rel: 'packages/demo/ui/src/win.ts', text: 'export const l = (window as unknown as { L?: 1 }).L;\n' }] }),
+  'a host-global double cast must be rejected in ui/src',
+);
+expectClean(
+  'types/no-double-cast',
+  ctxFor({ src: [{ rel: PACKAGE + 'ok-cast.ts', text: 'export const v = JSON.parse("1") as unknown;\nexport const s = (1 as number) as 1 | 2;\n' }] }),
+  'a single as unknown and a non-unknown double as pass',
+);
+
+// types/exhaustive-switch (type-aware)
+const union = "type Kind = 'a' | 'b' | 'c';\n";
+expectViolation(
+  'types/exhaustive-switch',
+  ctxFor({ src: [{ rel: PACKAGE + 'sw.ts', text: union + "export function f(k: Kind): number { let n = 0; switch (k) { case 'a': n = 1; break; case 'b': n = 2; break; } return n; }\n" }] }),
+  "a switch over a literal union without default that misses 'c' must be rejected",
+);
+expectClean(
+  'types/exhaustive-switch',
+  ctxFor({ src: [{ rel: PACKAGE + 'sw-ok.ts', text: union +
+    "export function f(k: Kind): number { switch (k) { case 'a': return 1; case 'b': return 2; case 'c': return 3; } }\n" +
+    "export function g(k: Kind): number { switch (k) { case 'a': return 1; default: throw new Error(k); } }\n" +
+    "export function h(s: string): number { switch (s) { case 'x': return 1; } return 0; }\n" }] }),
+  'a complete switch, one with default, and a switch over plain string pass',
+);

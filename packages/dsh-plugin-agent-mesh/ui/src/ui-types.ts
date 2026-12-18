@@ -148,7 +148,8 @@ export interface AmRef<T> {
 
 
 export interface ReactModule {
-  createElement: AmCreateElement;
+  /** The host's untyped createElement; components go through the typed `h` / `hostEl` in runtime.ts. */
+  createElement: (type: unknown, props?: unknown, ...children: AmNode[]) => AmNode;
   Fragment: unknown;
   memo: <P>(fn: (props: P) => AmNode) => (props: P) => AmNode;
   useState<T>(initial: T): [T, (next: T | ((prev: T) => T)) => void];

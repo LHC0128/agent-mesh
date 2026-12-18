@@ -13,6 +13,8 @@ export function lineCount(text, fileName) {
   const lines = new Set();
   function visit(node) {
     if (ts.isImportDeclaration(node)) return;
+    // getChildren() includes JSDoc nodes; a doc comment is documentation, not code.
+    if (node.kind >= ts.SyntaxKind.FirstJSDocNode && node.kind <= ts.SyntaxKind.LastJSDocNode) return;
     const children = node.getChildren(sf);
     if (children.length === 0) {
       if (node.kind === ts.SyntaxKind.EndOfFileToken) return;

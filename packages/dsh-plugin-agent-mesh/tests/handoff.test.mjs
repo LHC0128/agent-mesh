@@ -16,6 +16,7 @@ import {
   prepareConversationHandoff,
   renderHandoffPromptBlock,
 } from '../dist/index.js';
+import { waitFor } from '../../../tools/test-support/wait.mjs';
 
 const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -409,17 +410,12 @@ test('web routes: /handoff, /ask with handoffContext (no session reuse), and /sw
     const swarmDetail = await swarmRes.json();
     const swarmId = swarmDetail.swarm.id;
 
-    // Wait for coordinator turn 1 to settle
-    let detail;
-    for (let i = 0; i < 60; i += 1) {
-      const res = await fetch(`${baseUrl}/agent-mesh/api/swarms/${swarmId}`);
-      detail = await res.json();
-      const coord = detail.members.find((m) => m.name === 'coordinator');
-      if (coord && coord.deliveredSeq >= 1 && coord.state === 'waiting') break;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    const coord = detail.members.find((m) => m.name === 'coordinator');
-    assert.ok(coord);
+    const settledCoordinator = (deliveredSeq) => async () => {
+      const detail = await (await fetch(`${baseUrl}/agent-mesh/api/swarms/${swarmId}`)).json();
+      const member = detail.members.find((m) => m.name === 'coordinator');
+      return member && member.deliveredSeq >= deliveredSeq && member.state === 'waiting' && member;
+    };
+    const coord = await waitFor(settledCoordinator(1), { label: 'coordinator turn 1 to settle' });
     const sessionEvents = service.getSession(coord.sessionId, { includeEvents: true }).session.recentEvents;
     const coordReply = sessionEvents.filter((e) => e.type === 'text_delta').map((e) => e.text).join('');
     assert.match(coordReply, /Plan feature X/);
@@ -430,13 +426,7 @@ test('web routes: /handoff, /ask with handoffContext (no session reuse), and /sw
       headers: jsonHeaders,
       body: JSON.stringify({ body: 'second directive', mentions: ['coordinator'] }),
     });
-    for (let i = 0; i < 60; i += 1) {
-      const res = await fetch(`${baseUrl}/agent-mesh/api/swarms/${swarmId}`);
-      detail = await res.json();
-      const updated = detail.members.find((m) => m.name === 'coordinator');
-      if (updated && updated.deliveredSeq >= 2 && updated.state === 'waiting') break;
-      await new Promise((r) => setTimeout(r, 50));
-    }
+    await waitFor(settledCoordinator(2), { label: 'coordinator turn 2 to settle' });
     const allEvents = service.getSession(coord.sessionId, { includeEvents: true }).session.recentEvents;
     const allCoordReply = allEvents.filter((e) => e.type === 'text_delta').map((e) => e.text).join('');
     assert.equal(allCoordReply.match(/<conversation_handoff/g)?.length ?? 0, 1);

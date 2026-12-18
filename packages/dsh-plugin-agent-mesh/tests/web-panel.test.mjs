@@ -8,6 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { apply } from '../dist/index.js';
+import { waitFor } from '../../../tools/test-support/wait.mjs';
 
 const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -300,16 +301,9 @@ test('web-panel serves UI, rejects untrusted Host, streams SSE, resolves ask_use
     });
 
     // Wait for approval_requested event
-    let approvalId;
-    for (let i = 0; i < 40; i++) {
-      const reqEv = sseEvents.find((e) => e.type === 'approval_requested');
-      if (reqEv) {
-        approvalId = reqEv.approval.id;
-        break;
-      }
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    assert.ok(approvalId, 'expected approval_requested over SSE');
+    const approvalId = await waitFor(() => sseEvents.find((e) => e.type === 'approval_requested')?.approval.id, {
+      label: 'approval_requested over SSE',
+    });
 
     const approveRes = await fetch(`${baseUrl}/agent-mesh/api/approvals/${approvalId}`, {
       method: 'POST',
@@ -534,23 +528,22 @@ test('web-panel cancels the first turn of a conversation through its request key
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
-  const runningSessionId = async () => {
-    for (let attempt = 0; attempt < 100; attempt += 1) {
-      const state = await (await fetch(`${baseUrl}/agent-mesh/api/state`)).json();
-      const running = state.sessions.find((view) => view.session.status === 'running');
-      if (running) return running.session.id;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    return '';
-  };
-  const settleToIdle = async () => {
-    for (let attempt = 0; attempt < 80; attempt += 1) {
-      const state = await (await fetch(`${baseUrl}/agent-mesh/api/state`)).json();
-      if (!state.sessions.some((view) => view.session.status === 'running')) return true;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    return false;
-  };
+  const runningSessionId = () =>
+    waitFor(
+      async () => {
+        const state = await (await fetch(`${baseUrl}/agent-mesh/api/state`)).json();
+        return state.sessions.find((view) => view.session.status === 'running')?.session.id;
+      },
+      { label: 'a running session' },
+    );
+  const settleToIdle = () =>
+    waitFor(
+      async () => {
+        const state = await (await fetch(`${baseUrl}/agent-mesh/api/state`)).json();
+        return !state.sessions.some((view) => view.session.status === 'running');
+      },
+      { label: 'every session to stop running' },
+    );
 
   try {
     // A conversation's first turn has no ACP session id in the panel yet, so the request key is
@@ -629,15 +622,14 @@ test('web-panel keeps a long ask alive with heartbeats and reports late failures
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
-  const runningSessionId = async () => {
-    for (let attempt = 0; attempt < 100; attempt += 1) {
-      const state = await (await fetch(`${baseUrl}/agent-mesh/api/state`)).json();
-      const running = state.sessions.find((view) => view.session.status === 'running');
-      if (running) return running.session.id;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    return '';
-  };
+  const runningSessionId = () =>
+    waitFor(
+      async () => {
+        const state = await (await fetch(`${baseUrl}/agent-mesh/api/state`)).json();
+        return state.sessions.find((view) => view.session.status === 'running')?.session.id;
+      },
+      { label: 'a running session' },
+    );
 
   try {
     // A turn with nothing to say for minutes used to leave the response silent for its whole
@@ -781,10 +773,7 @@ test('web-panel emits ask_bound before live turn_event frames on first and reuse
     })();
 
     // Wait for initial snapshot so SSE is subscribed before the first ask.
-    for (let i = 0; i < 40; i++) {
-      if (sseEvents.some((e) => e.type === 'snapshot')) break;
-      await new Promise((r) => setTimeout(r, 25));
-    }
+    await waitFor(() => sseEvents.some((e) => e.type === 'snapshot'), { label: 'the initial SSE snapshot' });
 
     // 1. First unbound ask (SLOW_CANCEL, no sessionId): ask_bound + thought_delta must arrive while /ask is still in flight.
     const firstAskRes = await fetch(`${baseUrl}/agent-mesh/api/ask`, {
@@ -801,11 +790,12 @@ test('web-panel emits ask_bound before live turn_event frames on first and reuse
 
     let firstBoundIdx = -1;
     let firstThoughtIdx = -1;
-    for (let i = 0; i < 80; i++) {
-      firstBoundIdx = sseEvents.findIndex(
-        (e) => e.type === 'ask_bound' && e.requestKey === 'dsh-first:perm-worker',
-      );
-      if (firstBoundIdx >= 0) {
+    await waitFor(
+      () => {
+        firstBoundIdx = sseEvents.findIndex(
+          (e) => e.type === 'ask_bound' && e.requestKey === 'dsh-first:perm-worker',
+        );
+        if (firstBoundIdx < 0) return false;
         const sid = sseEvents[firstBoundIdx].sessionId;
         firstThoughtIdx = sseEvents.findIndex(
           (e, idx) =>
@@ -814,10 +804,10 @@ test('web-panel emits ask_bound before live turn_event frames on first and reuse
             e.sessionId === sid &&
             e.event?.type === 'thought_delta',
         );
-        if (firstThoughtIdx > firstBoundIdx) break;
-      }
-      await new Promise((r) => setTimeout(r, 25));
-    }
+        return firstThoughtIdx > firstBoundIdx;
+      },
+      { label: 'ask_bound then a live thought_delta while SLOW_CANCEL runs' },
+    );
 
     assert.notEqual(firstBoundIdx, -1, 'ask_bound must be emitted before SLOW_CANCEL completes');
     assert.ok(
@@ -854,20 +844,15 @@ test('web-panel emits ask_bound before live turn_event frames on first and reuse
     assert.equal(secondJson.reused, true);
     assert.equal(secondJson.sessionId, firstBound.sessionId);
 
-    for (let i = 0; i < 40; i++) {
-      const tail = sseEvents.slice(mark);
-      if (
-        tail.some(
-          (e) =>
-            e.type === 'turn_event' &&
-            e.sessionId === firstBound.sessionId &&
-            e.event?.type === 'text_delta',
-        )
-      ) {
-        break;
-      }
-      await new Promise((r) => setTimeout(r, 25));
-    }
+    await waitFor(
+      () =>
+        sseEvents
+          .slice(mark)
+          .some(
+            (e) => e.type === 'turn_event' && e.sessionId === firstBound.sessionId && e.event?.type === 'text_delta',
+          ),
+      { label: 'the reused session text_delta over SSE' },
+    );
 
     const tail = sseEvents.slice(mark);
     const secondBoundIdx = tail.findIndex(
@@ -965,17 +950,13 @@ test('worker session model and permission routes sync to swarm member and enforc
     });
     assert.equal(spawnRes.status, 201);
 
-    let workerSessionId = '';
-    for (let i = 0; i < 60; i += 1) {
-      const detail = await (await fetch(`${baseUrl}/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}`)).json();
-      const member = detail.members.find((m) => m.name === 'worker-sync');
-      if (member?.sessionId) {
-        workerSessionId = member.sessionId;
-        break;
-      }
-      await new Promise((r) => setTimeout(r, 30));
-    }
-    assert.ok(workerSessionId, 'worker session should be created');
+    const workerSessionId = await waitFor(
+      async () => {
+        const detail = await (await fetch(`${baseUrl}/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}`)).json();
+        return detail.members.find((m) => m.name === 'worker-sync')?.sessionId;
+      },
+      { label: 'the worker-sync session to be created' },
+    );
 
     const modelRes = await post(`/agent-mesh/api/sessions/${encodeURIComponent(workerSessionId)}/model`, {
       modelId: 'fake-model-pro',
@@ -1017,19 +998,15 @@ test('worker session model and permission routes sync to swarm member and enforc
     });
     assert.equal(roSpawnRes.status, 201);
 
-    let roSessionId = '';
-    for (let i = 0; i < 60; i += 1) {
-      const detail = await (
-        await fetch(`${baseUrl}/agent-mesh/api/swarms/${encodeURIComponent(roSwarm.swarm.id)}`)
-      ).json();
-      const member = detail.members.find((m) => m.name === 'worker-ro');
-      if (member?.sessionId) {
-        roSessionId = member.sessionId;
-        break;
-      }
-      await new Promise((r) => setTimeout(r, 30));
-    }
-    assert.ok(roSessionId, 'read-only worker session should be created');
+    const roSessionId = await waitFor(
+      async () => {
+        const detail = await (
+          await fetch(`${baseUrl}/agent-mesh/api/swarms/${encodeURIComponent(roSwarm.swarm.id)}`)
+        ).json();
+        return detail.members.find((m) => m.name === 'worker-ro')?.sessionId;
+      },
+      { label: 'the read-only worker-ro session to be created' },
+    );
 
     for (const widened of ['auto_allow', 'ask_user']) {
       const deniedRes = await post(

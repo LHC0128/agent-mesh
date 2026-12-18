@@ -8,6 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { apply } from '../dist/index.js';
+import { waitFor } from '../../../tools/test-support/wait.mjs';
 
 const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -16,20 +17,20 @@ const fakeSwarmAgent = path.join(here, 'fixtures', 'fake-swarm-agent.mjs');
 async function git(cwd, args) {
   // Prewarm creates/removes worktrees concurrently; git can report a transient lock race.
   let lastError;
-  for (let attempt = 0; attempt < 5; attempt += 1) {
+  const attempt = async () => {
     try {
-      const { stdout } = await execFileAsync('git', args, {
-        cwd,
-        windowsHide: true,
-        encoding: 'utf8',
-      });
-      return stdout.trim();
+      const { stdout } = await execFileAsync('git', args, { cwd, windowsHide: true, encoding: 'utf8' });
+      return { stdout: stdout.trim() };
     } catch (error) {
       lastError = error;
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      return null;
     }
+  };
+  try {
+    return (await waitFor(attempt, { timeoutMs: 2_000, intervalMs: 50, label: `git ${args.join(' ')}` })).stdout;
+  } catch (timeout) {
+    throw lastError ?? timeout;
   }
-  throw lastError;
 }
 
 async function createTempRepo() {
@@ -93,16 +94,6 @@ async function mcpTool(entry, name, args) {
   };
 }
 
-async function waitFor(predicate, { timeoutMs = 20_000, intervalMs = 25, label = 'condition' } = {}) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = await predicate();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
-  }
-}
-
 function openSse(url) {
   const controller = new AbortController();
   let buffer = '';
@@ -138,25 +129,21 @@ function openSse(url) {
 }
 
 async function stableRepoEvidence(repo, harness) {
-  // Prewarm is fire-and-forget at start: wait until worktrees and session/new stop changing.
+  // Prewarm is fire-and-forget at start: wait until worktrees and session/new stop changing
+  // (the same key on three consecutive reads, 150 ms apart).
   let previousKey = '';
   let settled = 0;
-  let snapshot = { worktrees: '', sessions: 0 };
-  for (let attempt = 0; attempt < 60; attempt += 1) {
-    const worktrees = await git(repo, ['worktree', 'list', '--porcelain']);
-    const sessions = (await harness.logs()).filter((record) => record.type === 'session_new').length;
-    const key = `${worktrees}\u0000${sessions}`;
-    snapshot = { worktrees, sessions };
-    if (key === previousKey) {
-      settled += 1;
-      if (settled >= 2) return snapshot;
-    } else {
-      settled = 0;
-    }
-    previousKey = key;
-    await new Promise((resolve) => setTimeout(resolve, 150));
-  }
-  return snapshot;
+  return waitFor(
+    async () => {
+      const worktrees = await git(repo, ['worktree', 'list', '--porcelain']);
+      const sessions = (await harness.logs()).filter((record) => record.type === 'session_new').length;
+      const key = `${worktrees}\u0000${sessions}`;
+      settled = key === previousKey ? settled + 1 : 0;
+      previousKey = key;
+      return settled >= 2 && { worktrees, sessions };
+    },
+    { timeoutMs: 20_000, intervalMs: 150, label: 'repo worktrees and session/new count to stop changing' },
+  );
 }
 
 async function createHarness(options = {}) {
@@ -283,7 +270,7 @@ async function createHarness(options = {}) {
         );
         return record ? swarmEntry(record) : null;
       },
-      { label: 'coordinator session_new with swarm MCP entry' },
+      { timeoutMs: 20_000, label: 'coordinator session_new with swarm MCP entry' },
     );
   }
 
@@ -394,6 +381,7 @@ test('supervised swarm_spawn only records a proposed ghost member: no session, w
     );
 
     await waitFor(() => sse.text().includes('"state":"proposed"'), {
+      timeoutMs: 20_000,
       label: 'the proposed member_state SSE frame',
     });
     assert.equal(sse.failure(), '');
@@ -1072,7 +1060,7 @@ test('goal edits share one revision across MCP, HTTP and SSE without waking the 
     const updated = await edit({ expectedRevision: 0, goal: 'reduce latency', focus: 'trace', reason: 'clarify' });
     assert.equal(updated.isError, false, updated.text);
     assert.equal(updated.json.revision, 1);
-    await waitFor(() => sse.text().includes('"type":"swarm_goal"'), { label: 'goal SSE' });
+    await waitFor(() => sse.text().includes('"type":"swarm_goal"'), { timeoutMs: 20_000, label: 'goal SSE' });
     assert.equal((await edit({ expectedRevision: 1, locked: false })).isError, true);
     assert.equal((await h.api('POST', path, { expectedRevision: 1, locked: 'false' })).status, 400);
     const pin = await h.api('POST', path, { expectedRevision: 1, locked: true });

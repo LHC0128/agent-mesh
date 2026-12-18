@@ -50,3 +50,14 @@ expectClean(
   ),
   'files within limits and pinned files at their recorded size pass',
 );
+
+// The code-line metric must not count documentation: comments, JSDoc and blank lines are free,
+// so making a file pass by deleting docs never works.
+{
+  const { lineCount } = await import('../rules/structure.mjs');
+  const bare = 'export interface R {\n  x: number;\n}\n';
+  const documented = '/** Doc.\n * More. */\nexport interface R {\n  /** Field doc. */\n  x: number; // trailing\n\n  // line\n}\n';
+  if (lineCount(bare, 'a.ts') !== 3 || lineCount(documented, 'b.ts') !== 3) {
+    throw new Error('[guardrails-selftest] lineCount counts documentation: ' + lineCount(bare, 'a.ts') + ' vs ' + lineCount(documented, 'b.ts'));
+  }
+}

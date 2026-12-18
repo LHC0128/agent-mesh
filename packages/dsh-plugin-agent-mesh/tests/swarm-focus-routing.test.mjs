@@ -12,6 +12,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { apply } from '../dist/index.js';
+import { waitFor } from '../../../tools/test-support/wait.mjs';
 
 const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -20,20 +21,20 @@ const fakeSwarmAgent = path.join(here, 'fixtures', 'fake-swarm-agent.mjs');
 async function git(cwd, args) {
   // Worktree/session prewarm is fire-and-forget; git can report a transient lock race.
   let lastError;
-  for (let attempt = 0; attempt < 5; attempt += 1) {
+  const attempt = async () => {
     try {
-      const { stdout } = await execFileAsync('git', args, {
-        cwd,
-        windowsHide: true,
-        encoding: 'utf8',
-      });
-      return stdout.trim();
+      const { stdout } = await execFileAsync('git', args, { cwd, windowsHide: true, encoding: 'utf8' });
+      return { stdout: stdout.trim() };
     } catch (error) {
       lastError = error;
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      return null;
     }
+  };
+  try {
+    return (await waitFor(attempt, { timeoutMs: 2_000, intervalMs: 50, label: `git ${args.join(' ')}` })).stdout;
+  } catch (timeout) {
+    throw lastError ?? timeout;
   }
-  throw lastError;
 }
 
 async function createTempRepo() {
@@ -66,16 +67,6 @@ async function readLog(logDir) {
   }
   records.sort((a, b) => a.at - b.at);
   return records;
-}
-
-async function waitFor(predicate, { timeoutMs = 20_000, intervalMs = 20, label = 'condition' } = {}) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = await predicate();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
-  }
 }
 
 function openSse(url) {
@@ -290,7 +281,7 @@ test('a focused /send wakes exactly its mention and reaches the Fake ACP member 
         ),
       'the board keeps the operator post as the wake source',
     );
-    await waitFor(() => sse.text().includes(marker), { label: 'swarm_board_posted SSE frame' });
+    await waitFor(() => sse.text().includes(marker), { timeoutMs: 20_000, label: 'swarm_board_posted SSE frame' });
     assert.equal(sse.failure(), '');
   } finally {
     await harness.dispose(sse);
@@ -308,6 +299,7 @@ test('a focused /send while the member works is queued until the turn ends, and 
     });
     assert.equal(first.status, 200, JSON.stringify(first.body));
     await waitFor(() => harness.member('worker')?.state === 'working', {
+      timeoutMs: 20_000,
       label: 'the worker to start its slow turn',
     });
 

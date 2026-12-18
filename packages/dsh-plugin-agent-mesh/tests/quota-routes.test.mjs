@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { apply } from '../dist/index.js';
+import { waitFor } from '../../../tools/test-support/wait.mjs';
 
 function createFakeWebHost() {
   const exact = new Map();
@@ -154,16 +155,10 @@ test('quota routes are strictly manual, persist sanitized quotas.json, deduplica
       75,
     );
 
-    const quotaFrame = await (async () => {
-      const deadline = Date.now() + 5000;
-      while (Date.now() < deadline) {
-        const hit = frames.find((f) => f.type === 'quota_updated' && f.adapterId === 'antigravity');
-        if (hit) return hit;
-        await new Promise((r) => setTimeout(r, 20));
-      }
-      return null;
-    })();
-    assert.ok(quotaFrame, 'SSE must emit quota_updated after manual refresh');
+    const quotaFrame = await waitFor(
+      () => frames.find((f) => f.type === 'quota_updated' && f.adapterId === 'antigravity'),
+      { label: 'SSE quota_updated after manual refresh' },
+    );
     assert.equal(quotaFrame.quota.plan, 'Google AI Pro');
 
     // 4. Concurrent refresh calls for the same adapter deduplicate into one fetch.

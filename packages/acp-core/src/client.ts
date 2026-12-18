@@ -171,8 +171,9 @@ export class AcpConnection {
     const policy = options.permissionPolicy ?? 'deny_all';
     const timeoutMs = options.requestTimeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
 
-    const writable = Writable.toWeb(proc.child.stdin) as unknown as WritableStream<Uint8Array>;
-    const readable = Readable.toWeb(proc.child.stdout) as unknown as ReadableStream<Uint8Array>;
+    const writable: WritableStream<Uint8Array> = Writable.toWeb(proc.child.stdin);
+    // toWeb() is typed ReadableStream<any>; stdout carries bytes because no encoding was set.
+    const readable = Readable.toWeb(proc.child.stdout) as ReadableStream<Uint8Array>;
     const rawStream = ndJsonStream(writable, readable);
 
     let instance: AcpConnection | undefined;

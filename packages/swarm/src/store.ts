@@ -386,6 +386,12 @@ export class SwarmStore {
     return cloneMember(this.getMember(name));
   }
 
+  /** Like readMember, but undefined for an unknown member instead of throwing NOT_FOUND. */
+  tryReadMember(name: string): SwarmMemberRecord | undefined {
+    const member = this.membersByName.get(name);
+    return member ? cloneMember(member) : undefined;
+  }
+
   /** Narrow read: turn-relevant fields of one member. */
   readMemberState(name: string): SwarmMemberStatus {
     const member = this.getMember(name);
@@ -424,6 +430,11 @@ export class SwarmStore {
     for (const member of members) {
       this.membersByName.set(member.name, member);
     }
+  }
+
+  /** Like getMember, but undefined for an unknown member: use it instead of catching NOT_FOUND. */
+  findMember(name: string): SwarmMemberRecord | undefined {
+    return this.membersByName.get(name);
   }
 
   getMember(name: string): SwarmMemberRecord {

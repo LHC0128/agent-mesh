@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { AgentMeshService } from '../dist/index.js';
+import { waitFor } from '../../../tools/test-support/wait.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fakeAcpServer = path.resolve(here, '..', '..', 'acp-core', 'tests', 'fixtures', 'fake-acp-server.mjs');
@@ -26,19 +27,14 @@ function createService(env) {
   });
 }
 
-async function waitForDiagnostic(events, predicate, timeoutMs = 10_000) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const found = events.find((event) => event.type === 'diagnostics' && predicate(event));
-    if (found) return found;
-    if (Date.now() > deadline) {
-      throw new Error(
-        `timed out waiting for a diagnostics event; saw: ${JSON.stringify(
-          events.map((event) => event.type + (event.scope ? ':' + event.scope : '')),
-        )}`,
-      );
-    }
-    await new Promise((resolve) => setTimeout(resolve, 20));
+async function waitForDiagnostic(events, predicate) {
+  try {
+    return await waitFor(() => events.find((event) => event.type === 'diagnostics' && predicate(event)), {
+      label: 'a diagnostics event',
+    });
+  } catch (error) {
+    const seen = events.map((event) => event.type + (event.scope ? ':' + event.scope : ''));
+    throw new Error(`${error.message}; saw: ${JSON.stringify(seen)}`, { cause: error });
   }
 }
 

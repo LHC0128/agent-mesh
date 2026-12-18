@@ -8,11 +8,14 @@ import { createModule } from './module.js';
 import { loadHostPrimitives, setReact } from './runtime.js';
 import type { AgentMeshModuleLoader, ReactModule } from './ui-types.js';
 
-interface LoaderWindow {
-  __ModuleLoader__?: AgentMeshModuleLoader;
+declare global {
+  interface Window {
+    /** Installed by DSH before it loads a plugin panel. */
+    __ModuleLoader__?: AgentMeshModuleLoader;
+  }
 }
 
-const loader = (window as unknown as LoaderWindow).__ModuleLoader__;
+const loader = window.__ModuleLoader__;
 if (!loader) {
   throw new Error('[agent-mesh] window.__ModuleLoader__ is missing; the panel must be loaded by DSH');
 }

@@ -8,6 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { AgentMeshService, SwarmService, apply, registerDshWebPanel } from '../dist/index.js';
+import { waitFor } from '../../../tools/test-support/wait.mjs';
 
 const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -57,16 +58,6 @@ async function readLog(logDir) {
   }
   records.sort((a, b) => a.at - b.at);
   return records;
-}
-
-async function waitFor(predicate, { timeoutMs = 20_000, intervalMs = 25, label = 'condition' } = {}) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = await predicate();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
-  }
 }
 
 function swarmEntry(record) {
@@ -177,7 +168,7 @@ async function createHarness(options = {}) {
 async function coordinatorRecord(harness, sessionId) {
   return waitFor(
     async () => (await harness.logs()).find((r) => r.type === 'session_new' && r.sessionId === sessionId),
-    { label: `session_new for ${sessionId}` },
+    { timeoutMs: 20_000, label: `session_new for ${sessionId}` },
   );
 }
 
@@ -495,7 +486,7 @@ test('a mention that arrives mid-turn requeues the member for an immediate next 
         harness.swarm
           .detail(started.swarm.id)
           .members.find((member) => member.name === 'w1' && member.sessionId),
-      { label: 'the worker session' },
+      { timeoutMs: 20_000, label: 'the worker session' },
     );
     const workerAcpSessionId = harness.service.getSession(worker.sessionId).session.acpSessionId;
 
@@ -506,7 +497,7 @@ test('a mention that arrives mid-turn requeues the member for an immediate next 
         (await harness.logs()).find(
           (record) => record.type === 'prompt' && record.sessionId === workerAcpSessionId,
         ),
-      { label: 'the worker turn to start' },
+      { timeoutMs: 20_000, label: 'the worker turn to start' },
     );
     await harness.swarm.send(started.swarm.id, {
       body: 'also update the README',
@@ -556,7 +547,7 @@ test('native steering reaches a working member mid-turn without cancelling its t
         harness.swarm
           .detail(started.swarm.id)
           .members.find((member) => member.name === 'w1' && member.sessionId),
-      { label: 'the worker session' },
+      { timeoutMs: 20_000, label: 'the worker session' },
     );
     const workerAcpSessionId = harness.service.getSession(worker.sessionId).session.acpSessionId;
     await waitFor(
@@ -564,7 +555,7 @@ test('native steering reaches a working member mid-turn without cancelling its t
         (await harness.logs()).find(
           (record) => record.type === 'prompt' && record.sessionId === workerAcpSessionId,
         ),
-      { label: 'the worker turn to start' },
+      { timeoutMs: 20_000, label: 'the worker turn to start' },
     );
 
     await harness.swarm.send(started.swarm.id, {
@@ -578,7 +569,7 @@ test('native steering reaches a working member mid-turn without cancelling its t
         (await harness.logs()).find(
           (record) => record.type === 'steering' && record.sessionId === workerAcpSessionId,
         ),
-      { label: 'native steering injection' },
+      { timeoutMs: 20_000, label: 'native steering injection' },
     );
     assert.equal(steered.outcome, 'injected');
     assert.match(steered.text, /<swarm_board_notice>/);
@@ -638,7 +629,7 @@ test('an urgent message interrupts and requeues a working member when steering i
         harness.swarm
           .detail(started.swarm.id)
           .members.find((member) => member.name === 'w1' && member.sessionId),
-      { label: 'the worker session' },
+      { timeoutMs: 20_000, label: 'the worker session' },
     );
     const workerAcpSessionId = harness.service.getSession(worker.sessionId).session.acpSessionId;
     await waitFor(
@@ -646,7 +637,7 @@ test('an urgent message interrupts and requeues a working member when steering i
         (await harness.logs()).find(
           (record) => record.type === 'prompt' && record.sessionId === workerAcpSessionId,
         ),
-      { label: 'the worker turn to start' },
+      { timeoutMs: 20_000, label: 'the worker turn to start' },
     );
 
     await harness.swarm.send(started.swarm.id, {
@@ -659,7 +650,7 @@ test('an urgent message interrupts and requeues a working member when steering i
         (await harness.logs()).find(
           (record) => record.type === 'cancel' && record.sessionId === workerAcpSessionId,
         ),
-      { label: 'the worker turn to be cancelled' },
+      { timeoutMs: 20_000, label: 'the worker turn to be cancelled' },
     );
     await harness.swarm.idle(started.swarm.id);
 
@@ -714,7 +705,7 @@ test('a member holding an open coordinator blocker keeps queued wakes pending un
         harness.swarm
           .detail(started.swarm.id)
           .members.find((member) => member.name === 'w1' && member.sessionId),
-      { label: 'the worker session' },
+      { timeoutMs: 20_000, label: 'the worker session' },
     );
     const workerAcpSessionId = harness.service.getSession(worker.sessionId).session.acpSessionId;
     await waitFor(
@@ -722,7 +713,7 @@ test('a member holding an open coordinator blocker keeps queued wakes pending un
         (await harness.logs()).find(
           (record) => record.type === 'prompt' && record.sessionId === workerAcpSessionId,
         ),
-      { label: 'the worker turn to start' },
+      { timeoutMs: 20_000, label: 'the worker turn to start' },
     );
     await harness.swarm.send(started.swarm.id, {
       body: 'queued follow-up while busy',
@@ -1351,7 +1342,7 @@ test('cancels wait_agent immediately if a swarm wake was already queued before w
         harness.swarm
           .detail(started.swarm.id)
           .members.find((m) => m.name === 'coordinator')?.state === 'working',
-      { label: 'coordinator working' },
+      { timeoutMs: 20_000, label: 'coordinator working' },
     );
     // Worker posts result while coordinator is still in SLEEP_MS (before wait_agent begins).
     const posted = await mcpTool(workerEntry, 'swarm_post', {
@@ -1413,7 +1404,7 @@ test('does not cancel host wait_agent when a member legitimately spawned a nativ
         harness.swarm
           .detail(started.swarm.id)
           .members.find((m) => m.name === 'w1')?.state === 'working',
-      { label: 'worker working on native subagent' },
+      { timeoutMs: 20_000, label: 'worker working on native subagent' },
     );
 
     // A concurrent swarm wake arrives while w1 is waiting on its own native subagent.
@@ -1618,6 +1609,7 @@ test('spawns batch by default, explicit wake="each" wakes per reply, and a batch
       mentions: ['coordinator'],
     });
     await waitFor(async () => (await coordPrompts()).length >= 3, {
+      timeoutMs: 20_000,
       label: 'first wake="each" worker wake',
     });
     const afterFirst = await coordPrompts();
@@ -1646,7 +1638,7 @@ test('spawns batch by default, explicit wake="each" wakes per reply, and a batch
       const detail = harness.swarm.detail(id);
       return detail.members.find((member) => member.name === 'a1')?.state === 'working' &&
         detail.members.find((member) => member.name === 'coordinator')?.state === 'waiting';
-    }, { label: 'a1 running while coordinator waits in its default wake="all" batch' });
+    }, { timeoutMs: 20_000, label: 'a1 running while coordinator waits in its default wake="all" batch' });
 
     const fast = {
       idempotency_key: 'round-b-w2',
@@ -1662,6 +1654,7 @@ test('spawns batch by default, explicit wake="each" wakes per reply, and a batch
       mentions: ['coordinator'],
     });
     await waitFor(async () => (await coordPrompts()).some((prompt) => prompt.text.includes('fast-b1')), {
+      timeoutMs: 20_000,
       label: 'b1 batch wake while a1 is still pending',
     });
     const fastPrompt = (await coordPrompts()).find((prompt) => prompt.text.includes('fast-b1'));
@@ -1731,7 +1724,7 @@ test('a wake="all" batch releases coordinator when the last pending worker is re
             d.members.find((m) => m.name === 'coordinator')?.state === 'waiting',
         );
       },
-      { label: 'barrier holding w1 while waiting on w2' },
+      { timeoutMs: 20_000, label: 'barrier holding w1 while waiting on w2' },
     );
 
     // Retiring w2 must immediately release the barrier and wake coordinator with w1's result.
@@ -1799,7 +1792,7 @@ test('silent wake="all" workers wake a caught-up coordinator with completion not
       const state = (name) => detail.members.find((member) => member.name === name)?.state;
       return (await promptsFor()).length >= 2 &&
         state('coordinator') === 'waiting' && state('w1') === 'working' && state('w2') === 'working';
-    }, { label: 'silent workers running after the coordinator spawn turn' });
+    }, { timeoutMs: 20_000, label: 'silent workers running after the coordinator spawn turn' });
 
     // A normal status message runs one coordinator turn while both workers still sleep. That
     // turn consumes the board head, so from here on silent completions advance no board seq.
@@ -1811,7 +1804,7 @@ test('silent wake="all" workers wake a caught-up coordinator with completion not
       return prompts.length >= 3 && coord?.state === 'waiting' &&
         coord.deliveredSeq === detail.swarm.boardHeadSeq &&
         coord.pendingWakeSeq === coord.deliveredSeq;
-    }, { label: 'coordinator caught up to the board head while workers sleep' });
+    }, { timeoutMs: 20_000, label: 'coordinator caught up to the board head while workers sleep' });
     const before = harness.swarm.detail(id);
     const caughtUpPrompts = await promptsFor();
     assert.equal(caughtUpPrompts.length, 3);
@@ -1996,6 +1989,7 @@ test('one @Agent capsule fans out homogeneous workers: warm adoption, parallel c
 
     // Only the requested worker capsule adapter is prewarmed; unmentioned allowed adapters stay cold.
     await waitFor(() => harness.service.warmPoolStats().idle === 1, {
+      timeoutMs: 20_000,
       label: 'prewarmed requested worker slot',
     });
     const warmAfterStart = harness.service.warmPoolStats();
@@ -2365,7 +2359,7 @@ test('pausing a working member cancels its ACP turn, stops it and blocks every l
         harness.swarm
           .detail(started.swarm.id)
           .members.find((member) => member.name === 'w1' && member.sessionId),
-      { label: 'the worker session' },
+      { timeoutMs: 20_000, label: 'the worker session' },
     );
     const workerAcpSessionId = harness.service.getSession(worker.sessionId).session.acpSessionId;
     // The pause must land while the turn is really running, otherwise "cancel first" proves nothing.
@@ -2374,7 +2368,7 @@ test('pausing a working member cancels its ACP turn, stops it and blocks every l
         (await harness.logs()).find(
           (record) => record.type === 'prompt' && record.sessionId === workerAcpSessionId,
         ),
-      { label: 'the worker turn to start' },
+      { timeoutMs: 20_000, label: 'the worker turn to start' },
     );
     assert.equal(harness.swarm.detail(started.swarm.id).members.find((m) => m.name === 'w1').state, 'working');
 
@@ -2390,7 +2384,7 @@ test('pausing a working member cancels its ACP turn, stops it and blocks every l
         (await harness.logs()).find(
           (record) => record.type === 'cancel' && record.sessionId === workerAcpSessionId,
         ),
-      { label: 'the ACP session/cancel of the paused member' },
+      { timeoutMs: 20_000, label: 'the ACP session/cancel of the paused member' },
     );
     assert.ok(
       harness.events.some(

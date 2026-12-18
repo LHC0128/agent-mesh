@@ -7,6 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { OwnerLock, OwnerLockHeldError, apply, readOwnerLock } from '../dist/index.js';
 import { startMeshHost } from '../dist/mesh-host.js';
+import { waitFor } from '../../../tools/test-support/wait.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const hostCli = path.join(here, '..', 'dist', 'cli-mesh-host.js');
@@ -195,13 +196,9 @@ test('the standalone host serves the panel API only to admitted callers and publ
 });
 
 async function waitForFile(file, present) {
-  const deadline = Date.now() + 5000;
-  for (;;) {
-    const exists = await fs.access(file).then(() => true, () => false);
-    if (exists === present) return;
-    assert.ok(Date.now() < deadline, `${file} should ${present ? 'appear' : 'disappear'}`);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
+  await waitFor(async () => (await fs.access(file).then(() => true, () => false)) === present, {
+    label: `${file} to ${present ? 'appear' : 'disappear'}`,
+  });
 }
 
 test('a running agent-mesh-host process keeps DSH out until it dies, then DSH takes over', async () => {
@@ -266,13 +263,13 @@ test('a console-less host logs to a file and stops gracefully through `agent-mes
   const host = spawn(process.execPath, [hostCli, 'start', '--config', configFile, '--log', logFile], { stdio: 'ignore' });
   const exited = new Promise((resolve) => host.once('exit', resolve));
   try {
-    const deadline = Date.now() + 15_000;
-    let log = '';
-    while (!log.includes('Agent Mesh host ready')) {
-      assert.ok(Date.now() < deadline, `host never became ready: ${log}`);
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      log = await fs.readFile(logFile, 'utf8').catch(() => '');
-    }
+    const log = await waitFor(
+      async () => {
+        const text = await fs.readFile(logFile, 'utf8').catch(() => '');
+        return text.includes('Agent Mesh host ready') && text;
+      },
+      { timeoutMs: 15_000, label: 'the host ready line in its log' },
+    );
     assert.match(log, /panel login: +http:\/\/127\.0\.0\.1:\d+\/agent-mesh\/login\?token=/);
 
     const running = await runCli(['status', '--config', configFile]);

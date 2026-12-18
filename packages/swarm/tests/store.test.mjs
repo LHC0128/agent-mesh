@@ -731,3 +731,17 @@ describe('swarm store file versions', () => {
     assert.equal(persistedAck?.skippedWakes, undefined);
   });
 });
+
+describe('member lookup without exceptions', () => {
+  it('findMember / tryReadMember return undefined for an unknown member; getMember still throws', async () => {
+    const { store } = await makeStore();
+    assert.equal(store.findMember('nobody'), undefined);
+    assert.equal(store.tryReadMember('nobody'), undefined);
+    assert.throws(() => store.getMember('nobody'), /Unknown member/);
+    const live = store.findMember(SWARM_COORDINATOR_NAME);
+    assert.equal(live, store.getMember(SWARM_COORDINATOR_NAME), 'findMember returns the live record');
+    const copy = store.tryReadMember(SWARM_COORDINATOR_NAME);
+    assert.deepEqual(copy, live);
+    assert.notEqual(copy, live, 'tryReadMember returns a clone, like readMember');
+  });
+});

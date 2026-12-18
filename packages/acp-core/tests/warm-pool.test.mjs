@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { AcpSessionManager, AcpWarmPool, AcpWarmPoolError } from '../dist/index.js';
+import { waitFor } from '../../../tools/test-support/wait.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fakeServer = path.join(here, 'fixtures', 'fake-acp-server.mjs');
@@ -17,8 +18,6 @@ const fakeSpec = {
   args: [fakeServer],
 };
 
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
 function isAlive(pid) {
   try {
     process.kill(pid, 0);
@@ -28,13 +27,8 @@ function isAlive(pid) {
   }
 }
 
-async function waitUntilGone(pid, timeoutMs = 8000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (!isAlive(pid)) return true;
-    await delay(50);
-  }
-  return false;
+function waitUntilGone(pid) {
+  return waitFor(() => !isAlive(pid), { timeoutMs: 8000, label: `process ${pid} to exit` });
 }
 
 async function tempDir() {
@@ -160,8 +154,8 @@ test('notifications that arrive while warming are handed over to the adopting se
   const manager = new AcpSessionManager();
 
   try {
-    await pool.warm({ spec: fakeSpec, cwd: here });
-    await delay(150);
+    const warmed = await pool.warm({ spec: fakeSpec, cwd: here });
+    await waitFor(() => warmed.bufferedUpdates > 0, { label: 'the available_commands notification to be buffered' });
     const entry = pool.acquire({ spec: fakeSpec, cwd: here });
     const session = await manager.spawn(fakeSpec, { cwd: here, prewarmed: entry });
     assert.equal(session.availableCommands?.length, 2);
@@ -208,8 +202,8 @@ test('idle entries past the timeout are recycled by sweep() and by the backgroun
 
   try {
     const entry = await manual.warm({ spec: fakeSpec, cwd: here });
-    await delay(80);
-    assert.equal(manual.sweep(), 1);
+    // sweep() reads the clock, so poll it: the first call past the 20 ms idle timeout recycles the entry.
+    assert.equal(await waitFor(() => manual.sweep(), { label: 'the idle timeout to elapse' }), 1);
     await manual.drain();
     assert.equal(manual.stats().idle, 0);
     assert.equal(manual.stats().counters.destroyedByReason.idle_timeout, 1);
@@ -217,11 +211,7 @@ test('idle entries past the timeout are recycled by sweep() and by the backgroun
     await entry.connection.exited;
 
     await timed.warm({ spec: fakeSpec, cwd: here });
-    const deadline = Date.now() + 5000;
-    while (timed.stats().idle > 0 && Date.now() < deadline) {
-      await delay(25);
-    }
-    assert.equal(timed.stats().idle, 0);
+    await waitFor(() => timed.stats().idle === 0, { timeoutMs: 5000, label: 'the background sweep to recycle the idle entry' });
     assert.equal(timed.stats().counters.destroyedByReason.idle_timeout, 1);
   } finally {
     await manual.drain();

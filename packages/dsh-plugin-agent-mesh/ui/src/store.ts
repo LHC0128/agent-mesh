@@ -580,12 +580,14 @@ export function useStoreRetention(): void {
 }
 
 
-export function useMeshStore<T = MeshStore>(selector?: (state: MeshStore) => T): T {
+export function useMeshStore(): MeshStore;
+export function useMeshStore<T>(selector: (state: MeshStore) => T): T;
+export function useMeshStore<T>(selector?: (state: MeshStore) => T): T | MeshStore {
   const [, setTick] = React.useState(0);
   const selRef = React.useRef<((state: MeshStore) => T) | null>(null);
   const prevRef = React.useRef<unknown>(null);
   selRef.current = selector || null;
-  const current = typeof selector === 'function' ? selector(store) : (store as unknown as T);
+  const current = typeof selector === 'function' ? selector(store) : store;
   prevRef.current = current;
   React.useEffect(
     () =>

@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { SwarmMcpHttpServer } from '@agent-mesh/swarm-mcp';
 import { AgentMeshService, SwarmService, createSwarmMcpDispatcher } from '../dist/index.js';
+import { waitFor } from '../../../tools/test-support/wait.mjs';
 
 const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -52,16 +53,6 @@ async function readLog(logDir) {
   }
   records.sort((a, b) => a.at - b.at);
   return records;
-}
-
-async function waitFor(predicate, { timeoutMs = 20_000, intervalMs = 25, label = 'condition' } = {}) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = await predicate();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
-  }
 }
 
 /** Posts JSON without touching `fetch`, so a test can count the plugin's own HTTP hops. */
@@ -213,7 +204,7 @@ async function startSwarm(harness, loopPolicy) {
       (await harness.logs()).find(
         (r) => r.type === 'session_new' && r.sessionId === coordinator.session.acpSessionId,
       ),
-    { label: 'the coordinator session record' },
+    { timeoutMs: 20_000, label: 'the coordinator session record' },
   );
   return { coordinator, swarmId: started.swarm.id, entry: swarmEntry(record) };
 }
@@ -261,6 +252,7 @@ test('a worktree member adopts the prewarmed slot: real worktree, rebound slot t
     const { swarmId, entry } = await startSwarm(harness);
     // One slot per allowed adapter; both must be warm before the member takes one.
     await waitFor(() => harness.service.warmPoolStats().idle >= 2, {
+      timeoutMs: 20_000,
       label: 'both prewarmed slots',
     });
     const before = await git(harness.repo, ['worktree', 'list', '--porcelain']);

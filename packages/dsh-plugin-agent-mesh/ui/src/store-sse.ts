@@ -6,13 +6,13 @@
 import type { AmServerEvent, MeshStore } from './ui-types.js';
 import { handleRuntimeEvent } from './runtime-events.js';
 import { mergeObjectiveSnapshot } from './swarm-objective.js';
-import type { AmStateSnapshot, AmSwarmEvent, AmTurnEvent } from './ui-models.js';
+import type { AmStateSnapshot, AmTurnEvent } from './ui-models.js';
 import { handleQuotaSseEvent } from './quota-state.js';
 import type { SwarmDetailView } from './contracts.js';
 import { releaseSession, transcripts } from './store-transcripts.js';
 import { tr } from './i18n/index.js';
 import { apiJson, ApiError } from './api.js';
-import { isServerEvent } from './guards.js';
+import { isServerEvent, isSwarmEvent } from './guards.js';
 
 // EventSource hides HTTP status. Probe the same API guard once per interruption.
 async function diagnoseLink() {
@@ -175,8 +175,8 @@ export const sseSlice = {
           this.scheduleNotify();
           return;
         }
-        if (typeof ev.type === 'string' && ev.type.startsWith('swarm_')) {
-          if (!this.applySwarmEvent(ev as unknown as AmSwarmEvent)) void this.refreshSwarms();
+        if (isSwarmEvent(ev)) {
+          if (!this.applySwarmEvent(ev)) void this.refreshSwarms();
           return;
         }
         if (

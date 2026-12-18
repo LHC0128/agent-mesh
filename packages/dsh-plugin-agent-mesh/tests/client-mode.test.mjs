@@ -7,19 +7,10 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { apply, readOwnerLock } from '../dist/index.js';
 import { startMeshHost } from '../dist/mesh-host.js';
+import { waitFor } from '../../../tools/test-support/wait.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fakeSwarmAgent = path.join(here, 'fixtures', 'fake-swarm-agent.mjs');
-
-async function waitFor(predicate, label, timeoutMs = 10_000) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = await predicate();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
 
 /** A DSH-shaped context whose web routes are served by a real loopback server (DSH admits as owner). */
 async function createDshFront() {
@@ -91,7 +82,7 @@ test('with agent-mesh-host owning the state, DSH runs its panel and integrations
     assert.equal(readOwnerLock(host.lockFile).kind, 'daemon', 'the host keeps the lock');
 
     // Integrations register once the host snapshot arrives.
-    await waitFor(() => front.tools.has('agent_list') && front.commands.has('swarm'), 'DSH integrations');
+    await waitFor(() => front.tools.has('agent_list') && front.commands.has('swarm'), { label: 'DSH integrations' });
     assert.ok(front.providers.some((provider) => provider.name === 'acp:worker'));
     assert.match(front.sections[0].text(), /worker/);
 
@@ -142,7 +133,7 @@ test('when the host is gone, client-mode calls fail fast with a clear message', 
   const front = await createDshFront();
   try {
     apply(front.ctx, { configFile });
-    await waitFor(() => front.tools.has('agent_list'), 'DSH integrations');
+    await waitFor(() => front.tools.has('agent_list'), { label: 'DSH integrations' });
     await host.stop();
     await assert.rejects(front.tools.get('agent_list').execute({}, {}).then(() => front.tools.get('agent_spawn').execute(
       { adapter_id: 'x', cwd: root, workspace_mode: 'inherit' }, {})), /not running/);

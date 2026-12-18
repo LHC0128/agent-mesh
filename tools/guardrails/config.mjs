@@ -136,3 +136,6 @@ export const STRICT_COMPILER_FLAGS = {
   noImplicitReturns: true,
   noFallthroughCasesInSwitch: true,
 };
+
+/** A fixed sleep at or above this many ms in a test body is waiting for an outcome by guessing. */
+export const TEST_FIXED_SLEEP_MS = 100;

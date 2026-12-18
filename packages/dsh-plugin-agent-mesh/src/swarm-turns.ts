@@ -180,12 +180,8 @@ function penetrateWorkingMember(
   if (rt.closing || host.isDisposed()) return;
   const runtime = rt.members.peek(memberName);
   if (!runtime || runtime.phase !== 'working' || runtime.penetrating) return;
-  let member: SwarmMemberRecord;
-  try {
-    member = rt.store.readMember(memberName);
-  } catch {
-    return;
-  }
+  const member = rt.store.tryReadMember(memberName);
+  if (!member) return;
   const targetSeq = member.pendingWakeSeq;
   if (targetSeq <= runtime.penetratedThroughSeq) return;
   const sessionId = rt.members.sessionOf(memberName) ?? member.sessionId;
@@ -204,13 +200,8 @@ function penetrateWorkingMember(
       runtime.penetrating = false;
       host.notifyIdleChanged();
       if (rt.closing || host.isDisposed() || runtime.phase !== 'working') return;
-      let latest: number;
-      try {
-        latest = rt.store.readMember(memberName).pendingWakeSeq;
-      } catch {
-        return;
-      }
-      if (latest > runtime.penetratedThroughSeq) penetrateWorkingMember(host, rt, memberName);
+      const latest = rt.store.findMember(memberName)?.pendingWakeSeq;
+      if (latest !== undefined && latest > runtime.penetratedThroughSeq) penetrateWorkingMember(host, rt, memberName);
     });
 }
 
@@ -388,12 +379,8 @@ export function wakeBlocker(
     if (phase === 'pausing' || phase === 'draining') return 'pausing';
     return phase === 'idle' ? null : phase;
   }
-  let member: SwarmMemberRecord;
-  try {
-    member = rt.store.getMember(memberName);
-  } catch {
-    return 'missing';
-  }
+  const member = rt.store.findMember(memberName);
+  if (!member) return 'missing';
   if (member.state === 'killed' || member.state === 'stopped') return 'terminal';
   if (phase === 'pausing' || phase === 'draining') return 'pausing';
   const unbound = !member.sessionId && !rt.members.sessionOf(memberName);

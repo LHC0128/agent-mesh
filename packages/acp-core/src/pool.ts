@@ -110,6 +110,8 @@ export interface AcpPrewarmedSession {
   readonly state: AcpWarmEntryState;
   /** True once the agent process is gone. */
   readonly dead: boolean;
+  /** Session notifications buffered so far for the adopting session (observable without taking over). */
+  readonly bufferedUpdates: number;
   /**
    * Synchronously transfers lifecycle ownership to the caller and returns everything
    * the pool buffered while warming. Must be called exactly once, on an `acquired`
@@ -334,6 +336,10 @@ class WarmEntry implements AcpPrewarmedSession {
     this.unsubTurn = undefined;
     this.unsubUpdate?.();
     this.unsubUpdate = undefined;
+  }
+
+  get bufferedUpdates(): number {
+    return this.updates.length;
   }
 
   takeOver(): AcpWarmHandoff {
