@@ -1,0 +1,103 @@
+/**
+ * Settings of one project: how the host prepares a worker's new worktree, and what it runs there
+ * before a submission or result wakes anyone. Saved per project directory, so every swarm on that
+ * project uses them.
+ */
+import { store, useMeshStore } from '../store.js';
+import { h, React } from '../runtime.js';
+import { ApiError, describeError, saveSettings } from '../api.js';
+import { tr } from '../i18n/index.js';
+import { collectKnownProjects } from './skill-board.js';
+
+type Field = 'files' | 'commands' | 'verify';
+type Draft = Partial<Record<Field, string>>;
+
+const lines = (text: string): string[] => text.split('\n').map((line) => line.trim()).filter(Boolean);
+
+export function ProjectSettingsSection() {
+  const s = useMeshStore();
+  const [picked, setPicked] = React.useState('');
+  const [draft, setDraft] = React.useState<Draft>({});
+  const [msg, setMsg] = React.useState('');
+  if (!s.settings) return null;
+  const verifyCommands = s.settings.verifyCommands ?? {};
+  const worktreeSetup = s.settings.worktreeSetup ?? {};
+  const projects = collectKnownProjects(s.sessions, s.swarms, s.settings.defaultCwd || '');
+  for (const path of [...Object.keys(verifyCommands), ...Object.keys(worktreeSetup)]) {
+    if (!projects.some((project) => project.path === path)) projects.push({ path, label: path });
+  }
+  const project = picked || projects[0]?.path || '';
+  if (!project) return null;
+  const saved: Record<Field, string> = {
+    files: (worktreeSetup[project]?.files ?? []).join('\n'),
+    commands: (worktreeSetup[project]?.commands ?? []).join('\n'),
+    verify: (verifyCommands[project] ?? []).join('\n'),
+  };
+  const textOf = (field: Field): string => draft[field] ?? saved[field];
+  const save = async (): Promise<void> => {
+    setMsg(tr('swarm.saving'));
+    try {
+      const data = await saveSettings({
+        verifyCommands: { ...verifyCommands, [project]: lines(textOf('verify')) },
+        worktreeSetup: {
+          ...worktreeSetup,
+          [project]: { files: lines(textOf('files')), commands: lines(textOf('commands')) },
+        },
+      });
+      if (data?.settings) store.applySnapshot({ settings: data.settings });
+      setDraft({});
+      setMsg(tr('settings.saved'));
+    } catch (error) {
+      // A 400 names the path or command that cannot be used and how to write it instead.
+      setMsg(error instanceof ApiError && error.status === 400 ? error.message : describeError(error, tr('settings.saveFailed')));
+    }
+  };
+  const area = (field: Field, label: string, placeholder: string) =>
+    h('textarea', {
+      key: field,
+      className: 'am-input',
+      style: { width: '100%', height: 'auto', marginTop: '8px', padding: '6px 9px', resize: 'vertical' },
+      rows: 3,
+      'aria-label': label,
+      placeholder,
+      value: textOf(field),
+      onChange: (e: { target: { value: string } }) => setDraft({ ...draft, [field]: e.target.value }),
+    });
+  const hint = (text: string) => h('p', { className: 'am-row-hint', style: { whiteSpace: 'normal' } }, text);
+  return h(
+    'div',
+    { 'data-role': 'project-settings' },
+    h('p', { className: 'am-group-title' }, tr('settings.projectTitle')),
+    h(
+      'select',
+      {
+        className: 'am-select',
+        'aria-label': tr('settings.projectPick'),
+        value: project,
+        onChange: (e: { target: { value: string } }) => {
+          setPicked(e.target.value);
+          setDraft({});
+          setMsg('');
+        },
+      },
+      ...projects.map((option) => h('option', { key: option.path, value: option.path }, option.label)),
+    ),
+    h('p', { className: 'am-group-title' }, tr('settings.setupTitle')),
+    hint(tr('settings.setupDesc')),
+    area('files', tr('settings.setupFiles'), tr('settings.setupFilesHint')),
+    area('commands', tr('settings.setupCommands'), tr('settings.setupCommandsHint')),
+    h('p', { className: 'am-group-title' }, tr('settings.verifyTitle')),
+    hint(tr('settings.verifyDesc')),
+    area('verify', tr('settings.verifyTitle'), 'pnpm check'),
+    h(
+      'div',
+      { className: 'am-footer-bar', style: { marginTop: '10px' } },
+      msg ? h('span', { className: 'am-notice' }, msg) : null,
+      h(
+        'button',
+        { type: 'button', className: 'am-btn primary', disabled: Object.keys(draft).length === 0, onClick: () => void save() },
+        tr('settings.saveSettings'),
+      ),
+    ),
+  );
+}

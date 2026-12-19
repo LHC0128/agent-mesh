@@ -20,7 +20,7 @@ import type {
 import { SWARM_DEFAULT_MAX_ACTIVE_WORKERS } from '@agent-mesh/swarm';
 import { isAcpPermissionPolicy } from './permissions.js';
 import { parseContextLimit } from './context-limit.js';
-import { normalizeVerifyCommands } from './verify-commands.js';
+import { normalizeProjectSettings, type ProjectSettings } from './project-settings.js';
 import { errorMessage, onSettled } from '@agent-mesh/wire';
 
 export interface AdapterOverrideConfig {
@@ -42,7 +42,7 @@ export interface AdapterOverrideConfig {
   defaultContextLimit?: number;
 }
 
-export interface AgentMeshSettings {
+export interface AgentMeshSettings extends ProjectSettings {
   interactiveWarmMode: 'economy' | 'balanced' | 'responsive';
   defaultPermissionPolicy: AcpPermissionPolicy;
   defaultWorkspaceMode: 'worktree' | 'inherit';
@@ -55,12 +55,6 @@ export interface AgentMeshSettings {
    * permission they may spawn. Conservative default: read-only workers.
    */
   externalCallerCeiling: ExternalCallerCeiling;
-  /**
-   * Project directory -> commands the host runs in a worker's worktree before its review_request or
-   * result wakes anyone. The one source for every swarm (panel, external CLI, cold resume), read
-   * when the gate runs.
-   */
-  verifyCommands: Record<string, string[]>;
   adapters: Record<string, AdapterOverrideConfig>;
 }
 
@@ -114,6 +108,7 @@ export function createDefaultSettings(): AgentMeshSettings {
     maxActiveWorkers: SWARM_DEFAULT_MAX_ACTIVE_WORKERS,
     externalCallerCeiling: 'read_only',
     verifyCommands: {},
+    worktreeSetup: {},
     adapters: {},
   };
 }
@@ -221,9 +216,7 @@ export function normalizeSettings(
       obj.externalCallerCeiling === 'workspace_full'
         ? obj.externalCallerCeiling
         : fallback.externalCallerCeiling ?? base.externalCallerCeiling,
-    verifyCommands: obj.verifyCommands === undefined
-      ? fallback.verifyCommands
-      : normalizeVerifyCommands(obj.verifyCommands),
+    ...normalizeProjectSettings(obj, fallback),
     adapters,
   };
 }

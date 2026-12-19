@@ -88,6 +88,10 @@ export class MemberRuntime {
   coldStart: Promise<SwarmColdMemberResumeResult> | null = null;
   /** Mounted by cold resume: only an explicit operator action may start its ACP session. */
   recovered = false;
+  /** The host prepares the new worktree; the phase stays `starting` until this settles. */
+  preparing: { done: Promise<void>; abort: () => void } | null = null;
+  /** What that preparation did, delivered with the next successful turn. */
+  setupNote: string | null = null;
   /** Cold-resumed from a pending proposal whose brief never reached the board. */
   pendingBrief = false;
   worktreeHealth: SwarmWorktreeHealth | null = null;

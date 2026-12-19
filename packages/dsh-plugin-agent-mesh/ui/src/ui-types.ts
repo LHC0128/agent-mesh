@@ -466,14 +466,13 @@ export interface AmAdapterOverridePatch {
 
 
 /** `POST /config` body: a full settings object or a partial override patch. */
-export interface AmSettingsPayload {
+export interface AmSettingsPayload extends Partial<Pick<AgentMeshSettings, 'verifyCommands' | 'worktreeSetup'>> {
   interactiveWarmMode?: AgentMeshSettings['interactiveWarmMode'];
   defaultPermissionPolicy?: AcpPermissionPolicy;
   defaultWorkspaceMode?: AmWorkspaceMode;
   defaultCwd?: string;
   maxActiveWorkers?: number;
   externalCallerCeiling?: AmExternalCallerCeiling;
-  verifyCommands?: AgentMeshSettings['verifyCommands'];
   adapters?: Record<string, AgentMeshAdapterOverride | AmAdapterOverridePatch>;
 }
 

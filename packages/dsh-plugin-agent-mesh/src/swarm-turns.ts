@@ -368,7 +368,7 @@ async function executeTurn(
     const policy = member.adapterId === 'qoder'
       ? host.service.getSession(sessionId, { includeEvents: false })?.session.metadata?.permissionPolicy
       : undefined;
-    const handoffBlock = runtime.handoff;
+    const handoffBlock = [runtime.handoff, runtime.setupNote].filter(Boolean).join('\n\n') || null;
     const snapshot = rt.store.readSwarmRecord();
     // Keep only the most recent successful delivery per member, never one per retired session.
     const last = runtime.promptCursor;
@@ -423,6 +423,7 @@ async function executeTurn(
     rt.protocolSentSessions.add(sessionId);
     if (handoffBlock !== null) {
       runtime.handoff = null;
+      runtime.setupNote = null;
     }
     await markStructureDeltaSeen(host, rt, memberName, envelope.structureEvents ?? []);
     const afterFp =

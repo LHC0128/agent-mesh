@@ -295,12 +295,14 @@ export async function gitOutput(cwd: string, args: string[]): Promise<string | n
   }
 }
 
-async function runGateCommand(
+/** Runs one host command without a shell; `signal` ends its process tree early. */
+export async function runGateCommand(
   command: string,
   argv: readonly string[],
   cwd: string,
   timeoutMs: number,
   maxOutputTailBytes: number,
+  signal?: AbortSignal,
 ): Promise<WorktreeGateCommandResult> {
   const startedAt = Date.now();
   return new Promise<WorktreeGateCommandResult>((resolve) => {
@@ -344,6 +346,7 @@ async function runGateCommand(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', stop);
       const outputTail = truncateTailUtf8(Buffer.concat(chunks), capBytes).trim();
       resolve({
         command,
@@ -354,8 +357,7 @@ async function runGateCommand(
       });
     };
 
-    const timer = setTimeout(() => {
-      timedOut = true;
+    const stop = (): void => {
       void terminateProcessTree(child.pid, {
         onDiagnostic: (event) => {
           console.warn('[agent-mesh] verify command tree kill failed', event.scope, event.error);
@@ -367,8 +369,13 @@ async function runGateCommand(
         const fallback = setTimeout(() => finish(null), 1000);
         fallback.unref();
       });
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      stop();
     }, Math.max(100, timeoutMs));
     timer.unref();
+    signal?.addEventListener('abort', stop, { once: true });
 
     child.once('error', (error) => {
       pushChunk(Buffer.from(`\n${error.message}`, 'utf8'));

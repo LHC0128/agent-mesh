@@ -353,12 +353,14 @@ export async function retireMember(
   }
 
   const { member, releasedWakes } = await rt.store.killMember(memberName);
+  rt.members.peek(memberName)?.preparing?.abort();
   await host.waitForMemberIdle(rt, memberName);
 
   const closedSessions: string[] = [];
   const runtime = rt.members.peek(memberName);
   if (runtime) {
     runtime.handoff = null;
+    runtime.setupNote = null;
     runtime.clearSubagentTracking();
   }
   const sessionId = rt.members.unbindSession(memberName) ?? member.sessionId;
@@ -428,7 +430,7 @@ async function performShutdown(
 );
   await Promise.allSettled(Array.from(rt.turns));
   await Promise.allSettled(
-    Array.from(rt.members.entries(), ([, member]) => member.coldStart ?? Promise.resolve()),
+    Array.from(rt.members.entries(), ([, member]) => member.coldStart ?? member.preparing?.done ?? Promise.resolve()),
   );
 
   // A crash during teardown is an interruption, not a successful sleep. The first durable

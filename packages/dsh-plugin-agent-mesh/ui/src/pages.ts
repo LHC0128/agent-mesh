@@ -6,7 +6,7 @@ import { useMeshStore, useStoreRetention } from './store.js';
 import { h, React } from './runtime.js';
 import { ActiveSessionsSection, AgentRoster, GlobalDefaultsSection, SkillSyncSection } from './components/settings.js';
 import { HostSection } from './components/host-settings.js';
-import { VerifyCommandsSection } from './components/verify-commands.js';
+import { ProjectSettingsSection } from './components/project-settings.js';
 import { ProjectSkillCatalogSection } from './components/skill-board.js';
 import { SwarmSection } from './components/swarm-section.js';
 import { ToastStack } from './components/common.js';
@@ -54,7 +54,7 @@ export function AgentMeshSettingsPage() {
       ),
     ),
     tab === 'config' ? h(AgentRoster, {}) : null,
-    tab === 'defaults' ? h(React.Fragment, null, h(GlobalDefaultsSection), h(VerifyCommandsSection)) : null,
+    tab === 'defaults' ? h(React.Fragment, null, h(GlobalDefaultsSection), h(ProjectSettingsSection)) : null,
     tab === 'skills' ? h(React.Fragment, null, h(SkillSyncSection), h(ProjectSkillCatalogSection)) : null,
     tab === 'host' ? h(HostSection) : null,
   );
@@ -140,7 +140,7 @@ export function AgentMeshBoardPage(props: BoardPageProps = {}) {
       tab === 'sessions' ? h(ActiveSessionsSection) : null,
       tab === 'agents' ? h(AgentRoster, {}) : null,
       tab === 'skills' ? h(React.Fragment, null, h(SkillSyncSection), h(ProjectSkillCatalogSection)) : null,
-      tab === 'settings' ? h(React.Fragment, null, h(GlobalDefaultsSection), h(VerifyCommandsSection), h(HostSection)) : null,
+      tab === 'settings' ? h(React.Fragment, null, h(GlobalDefaultsSection), h(ProjectSettingsSection), h(HostSection)) : null,
     ),
   );
 }

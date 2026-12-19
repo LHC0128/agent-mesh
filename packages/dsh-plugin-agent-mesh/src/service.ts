@@ -81,7 +81,7 @@ import {
   type SessionBindingRecord,
   type SessionBindingSummary,
 } from './config-store.js';
-import { assertVerifyCommandSettings } from './verify-commands.js';
+import { assertProjectSettings } from './project-settings.js';
 import { allowedProjectRoots, isWithinRoots } from './path-confinement.js';
 import {
   listProjectFiles,
@@ -339,7 +339,7 @@ export class AgentMeshService {
 
   async updateSettings(patch: Partial<AgentMeshSettings>): Promise<AgentMeshSettings> {
     this.assertNotDisposed();
-    assertVerifyCommandSettings(patch.verifyCommands);
+    assertProjectSettings(patch);
     const merged: AgentMeshSettings = normalizeSettings(
       {
         ...this.settings,

@@ -709,8 +709,15 @@
     hostTokenDesc: "Delete this file and restart the host to sign out every browser.",
     hostStop: "Start and stop",
     hostStopDesc: "Use the Agent Mesh start / stop shortcuts or run agent-mesh-host start / stop. Stopping ends all sub-agents first and releases the lock.",
+    projectTitle: "Project settings",
+    projectPick: "Project",
+    setupTitle: "Preparing a new worktree",
+    setupDesc: "When a member gets its own worktree, the host first copies these files, then runs the commands in order; the member starts after that. This uses no model quota. A failure does not stop the member: it is told why, and the panel shows a warning. Applies to worktrees created from now on; leave both empty to turn off.",
+    setupFiles: "Files or folders to copy",
+    setupFilesHint: "One per line, relative to the repository root; only Git-ignored ones are copied, e.g. .env",
+    setupCommands: "Setup commands",
+    setupCommandsHint: "One per line; no pipes or other shell syntax, e.g. pnpm install",
     verifyTitle: "Checks before review",
-    verifyProject: "Project",
     verifyDesc: "One command per line; no pipes or other shell syntax. When a member submits for review or delivers a result, the host runs these in its worktree; a failure goes back to that member and wakes no one else. Applies only to members with their own worktree. Takes effect for every swarm on the project once saved; leave empty to turn off.",
     externalCallersTitle: "External callers",
     externalCallerCeiling: "Highest permission for external CLIs",
@@ -1932,8 +1939,15 @@
     hostTokenDesc: "删除这个文件并重启常驻进程即可让所有已登录的浏览器失效。",
     hostStop: "启动与关闭",
     hostStopDesc: '用"Agent Mesh 启动 / 关闭"快捷方式，或运行 agent-mesh-host start / stop。关闭会先结束所有子 agent 并释放锁。',
+    projectTitle: "项目设置",
+    projectPick: "项目",
+    setupTitle: "新工作树的准备",
+    setupDesc: "成员用独立 worktree 时，由宿主先复制文件、再依次运行命令，完成后成员才开工，不消耗模型额度。失败不会拦住成员：它会收到原因，面板也会提示。只对之后新建的工作树生效，都留空则关闭。",
+    setupFiles: "复制的文件或目录",
+    setupFilesHint: "每行一个，相对仓库根目录，只复制被 Git 忽略的，如 .env",
+    setupCommands: "准备命令",
+    setupCommandsHint: "每行一条，不支持管道等 shell 语法，如 pnpm install",
     verifyTitle: "送审前的验证命令",
-    verifyProject: "项目",
     verifyDesc: "每行一条，不支持管道等 shell 语法。成员送审或交付结果时，由宿主在它的工作树里依次运行；失败就退回给它修，不唤醒别人。只对使用独立 worktree 的成员生效，保存后立即用于该项目的所有协同，留空则关闭。",
     externalCallersTitle: "外部调用",
     externalCallerCeiling: "外部 CLI 的最高权限",
@@ -10163,7 +10177,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       return hit;
     }
     const parsed = [];
-    const lines = key.split("\n");
+    const lines2 = key.split("\n");
     let buffer = [];
     let fence = null;
     let fenceLines = [];
@@ -10231,7 +10245,7 @@ button.am-board-pill:hover{filter:brightness(.96)}
       }
       buffer = [];
     }, "flushParagraph");
-    for (const [lineIndex, line] of lines.entries()) {
+    for (const [lineIndex, line] of lines2.entries()) {
       const fenceMatch = /^\s*```(\w*)\s*$/.exec(line);
       if (fenceMatch) {
         if (fence === null) {
@@ -10716,8 +10730,8 @@ ${newText.slice(0, 4e3)}`);
     const label = systemWrapperLabel(tag);
     const subject = attributeValue(attrs, "name") || attributeValue(attrs, "member") || attributeValue(attrs, "role");
     const range = tag === "swarm_board_delta" ? ` #${attributeValue(attrs, "from_seq")}-#${attributeValue(attrs, "to_seq")}` : "";
-    const lines = body.split("\n").filter((line) => line.trim().length > 0).length;
-    return tr("swarm.wrapperSummary", { label, subject: subject ? ` · ${subject}` : "", range, lines });
+    const lines2 = body.split("\n").filter((line) => line.trim().length > 0).length;
+    return tr("swarm.wrapperSummary", { label, subject: subject ? ` · ${subject}` : "", range, lines: lines2 });
   }
   __name(summarizeSystemWrapper, "summarizeSystemWrapper");
   function SystemWrapperCard(props) {
@@ -10793,11 +10807,11 @@ ${newText.slice(0, 4e3)}`);
   var BRIEF_CLAMP_CHARS = 240;
   function isLongBrief(text) {
     if (text.length > BRIEF_CLAMP_CHARS) return true;
-    let lines = 1;
+    let lines2 = 1;
     for (let i = 0; i < text.length; i += 1) {
       if (text.charCodeAt(i) === 10) {
-        lines += 1;
-        if (lines > BRIEF_CLAMP_LINES) return true;
+        lines2 += 1;
+        if (lines2 > BRIEF_CLAMP_LINES) return true;
       }
     }
     return false;
@@ -15121,8 +15135,8 @@ ${newText.slice(0, 4e3)}`);
     const compact = topologyUsesOverview(scale);
     const markerId = `am-arrow-${props.id || "swarm"}`;
     const latestMarkerId = `${markerId}-latest`;
-    const lines = edges.filter((edge) => boxes.has(edge.from) && boxes.has(edge.to));
-    const existingPairs = new Set(lines.map((edge) => edge.pairKey));
+    const lines2 = edges.filter((edge) => boxes.has(edge.from) && boxes.has(edge.to));
+    const existingPairs = new Set(lines2.map((edge) => edge.pairKey));
     const spawnLinks = members.filter((member) => {
       if (!member.spawnedBy || !boxes.has(member.spawnedBy) || !boxes.has(member.name)) {
         return false;
@@ -15317,7 +15331,7 @@ ${newText.slice(0, 4e3)}`);
                 h("title", null, tr("swarm.dispatchedStandby", { parent: link.parentName, count: link.to.members.length }))
               );
             }),
-            ...lines.map((edge) => {
+            ...lines2.map((edge) => {
               const [from, to] = [boxes.get(edge.from), boxes.get(edge.to)];
               if (!from || !to) return null;
               const { d } = buildConnectorPath(from, to);
@@ -22362,14 +22376,14 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
     const showGreenGate = Boolean(gate?.passed && gate.unmerged && member.worktreePath && member.sessionId);
     const recovering = coldResumeEnabled && recoveryNode(detail, member);
     const canControl = !recovering && pausable(props);
-    const lines = [];
-    if (signals.doing) lines.push(["doing", tr("swarm.signalDoing", { doing: signals.doing })]);
-    if (signals.plan) lines.push(["plan", tr("swarm.signalPlan", { plan: signals.plan })]);
-    if (signals.blocked) lines.push(["blocked", signals.blocked]);
-    if (signals.waitingFor) lines.push(["waiting", tr("swarm.signalWaitingFor", { member: signals.waitingFor })]);
-    if (member.lastError) lines.push(["blocked", tr("swarm.signalError", { error: member.lastError })]);
+    const lines2 = [];
+    if (signals.doing) lines2.push(["doing", tr("swarm.signalDoing", { doing: signals.doing })]);
+    if (signals.plan) lines2.push(["plan", tr("swarm.signalPlan", { plan: signals.plan })]);
+    if (signals.blocked) lines2.push(["blocked", signals.blocked]);
+    if (signals.waitingFor) lines2.push(["waiting", tr("swarm.signalWaitingFor", { member: signals.waitingFor })]);
+    if (member.lastError) lines2.push(["blocked", tr("swarm.signalError", { error: member.lastError })]);
     if (health && health.state !== "ok") {
-      lines.push([
+      lines2.push([
         "worktree",
         tr("swarm.worktreeHealthShort", {
           problem: health.state === "missing" ? tr("swarm.worktreeMissing") : tr("swarm.worktreeInvalid"),
@@ -22378,22 +22392,22 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
       ]);
     }
     if (member.state === "proposed") {
-      lines.push(["plan", tr("swarm.proposalLine", { brief: member.brief || member.scopeSummary || tr("swarm.pendingReview") })]);
+      lines2.push(["plan", tr("swarm.proposalLine", { brief: member.brief || member.scopeSummary || tr("swarm.pendingReview") })]);
     }
     if (paused) {
-      lines.push([
+      lines2.push([
         "paused",
         tr("swarm.pausedLine")
       ]);
     }
     if (gate && !showGreenGate) {
-      lines.push([
+      lines2.push([
         "gate",
         gate.passed ? tr("swarm.gatePassedClean") : tr("swarm.gateFailed", { command: gate.failedCommand || tr("swarm.gateVerifyFailed") })
       ]);
     }
     if (viewed && viewed.version !== activeVersion) {
-      lines.push([
+      lines2.push([
         "history",
         tr("swarm.readOnlyReplay", { version: viewed.version, commit: shortCommit(viewed.worktreeCommit) })
       ]);
@@ -22456,7 +22470,7 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
           ) : null
         )
       ),
-      ...lines.map(
+      ...lines2.map(
         ([kind, text], idx) => h("div", { key: idx, className: "am-line", "data-kind": kind, title: text }, text)
       ),
       h(
@@ -23580,73 +23594,94 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
   }
   __name(HostSection, "HostSection");
 
-  // packages/dsh-plugin-agent-mesh/ui/src/components/verify-commands.ts
-  function VerifyCommandsSection() {
+  // packages/dsh-plugin-agent-mesh/ui/src/components/project-settings.ts
+  var lines = /* @__PURE__ */ __name((text) => text.split("\n").map((line) => line.trim()).filter(Boolean), "lines");
+  function ProjectSettingsSection() {
     const s = useMeshStore();
     const [picked, setPicked] = React.useState("");
-    const [draft, setDraft] = React.useState(null);
+    const [draft, setDraft] = React.useState({});
     const [msg, setMsg] = React.useState("");
     if (!s.settings) return null;
-    const saved = s.settings.verifyCommands ?? {};
+    const verifyCommands = s.settings.verifyCommands ?? {};
+    const worktreeSetup = s.settings.worktreeSetup ?? {};
     const projects = collectKnownProjects(s.sessions, s.swarms, s.settings.defaultCwd || "");
-    for (const path of Object.keys(saved)) {
+    for (const path of [...Object.keys(verifyCommands), ...Object.keys(worktreeSetup)]) {
       if (!projects.some((project2) => project2.path === path)) projects.push({ path, label: path });
     }
     const project = picked || projects[0]?.path || "";
     if (!project) return null;
+    const saved = {
+      files: (worktreeSetup[project]?.files ?? []).join("\n"),
+      commands: (worktreeSetup[project]?.commands ?? []).join("\n"),
+      verify: (verifyCommands[project] ?? []).join("\n")
+    };
+    const textOf = /* @__PURE__ */ __name((field) => draft[field] ?? saved[field], "textOf");
     const save = /* @__PURE__ */ __name(async () => {
-      const commands = (draft ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
       setMsg(tr("swarm.saving"));
       try {
-        const data = await saveSettings({ verifyCommands: { ...saved, [project]: commands } });
+        const data = await saveSettings({
+          verifyCommands: { ...verifyCommands, [project]: lines(textOf("verify")) },
+          worktreeSetup: {
+            ...worktreeSetup,
+            [project]: { files: lines(textOf("files")), commands: lines(textOf("commands")) }
+          }
+        });
         if (data?.settings) store.applySnapshot({ settings: data.settings });
-        setDraft(null);
+        setDraft({});
         setMsg(tr("settings.saved"));
       } catch (error) {
         setMsg(error instanceof ApiError && error.status === 400 ? error.message : describeError(error, tr("settings.saveFailed")));
       }
     }, "save");
+    const area = /* @__PURE__ */ __name((field, label, placeholder) => h("textarea", {
+      key: field,
+      className: "am-input",
+      style: { width: "100%", height: "auto", marginTop: "8px", padding: "6px 9px", resize: "vertical" },
+      rows: 3,
+      "aria-label": label,
+      placeholder,
+      value: textOf(field),
+      onChange: /* @__PURE__ */ __name((e) => setDraft({ ...draft, [field]: e.target.value }), "onChange")
+    }), "area");
+    const hint = /* @__PURE__ */ __name((text) => h("p", { className: "am-row-hint", style: { whiteSpace: "normal" } }, text), "hint");
     return h(
       "div",
-      { "data-role": "verify-commands" },
-      h("p", { className: "am-group-title" }, tr("settings.verifyTitle")),
-      h("p", { className: "am-row-hint", style: { whiteSpace: "normal" } }, tr("settings.verifyDesc")),
+      { "data-role": "project-settings" },
+      h("p", { className: "am-group-title" }, tr("settings.projectTitle")),
       h(
         "select",
         {
           className: "am-select",
-          "aria-label": tr("settings.verifyProject"),
+          "aria-label": tr("settings.projectPick"),
           value: project,
           onChange: /* @__PURE__ */ __name((e) => {
             setPicked(e.target.value);
-            setDraft(null);
+            setDraft({});
             setMsg("");
           }, "onChange")
         },
         ...projects.map((option) => h("option", { key: option.path, value: option.path }, option.label))
       ),
-      h("textarea", {
-        className: "am-input",
-        style: { width: "100%", height: "auto", marginTop: "8px", padding: "6px 9px", resize: "vertical" },
-        rows: 3,
-        "aria-label": tr("settings.verifyTitle"),
-        placeholder: "pnpm check",
-        value: draft ?? (saved[project] ?? []).join("\n"),
-        onChange: /* @__PURE__ */ __name((e) => setDraft(e.target.value), "onChange")
-      }),
+      h("p", { className: "am-group-title" }, tr("settings.setupTitle")),
+      hint(tr("settings.setupDesc")),
+      area("files", tr("settings.setupFiles"), tr("settings.setupFilesHint")),
+      area("commands", tr("settings.setupCommands"), tr("settings.setupCommandsHint")),
+      h("p", { className: "am-group-title" }, tr("settings.verifyTitle")),
+      hint(tr("settings.verifyDesc")),
+      area("verify", tr("settings.verifyTitle"), "pnpm check"),
       h(
         "div",
         { className: "am-footer-bar", style: { marginTop: "10px" } },
         msg ? h("span", { className: "am-notice" }, msg) : null,
         h(
           "button",
-          { type: "button", className: "am-btn primary", disabled: draft === null, onClick: /* @__PURE__ */ __name(() => void save(), "onClick") },
+          { type: "button", className: "am-btn primary", disabled: Object.keys(draft).length === 0, onClick: /* @__PURE__ */ __name(() => void save(), "onClick") },
           tr("settings.saveSettings")
         )
       )
     );
   }
-  __name(VerifyCommandsSection, "VerifyCommandsSection");
+  __name(ProjectSettingsSection, "ProjectSettingsSection");
 
   // packages/dsh-plugin-agent-mesh/ui/src/pages.ts
   function AgentMeshSettingsPage() {
@@ -23687,7 +23722,7 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
         )
       ),
       tab === "config" ? h(AgentRoster, {}) : null,
-      tab === "defaults" ? h(React.Fragment, null, h(GlobalDefaultsSection), h(VerifyCommandsSection)) : null,
+      tab === "defaults" ? h(React.Fragment, null, h(GlobalDefaultsSection), h(ProjectSettingsSection)) : null,
       tab === "skills" ? h(React.Fragment, null, h(SkillSyncSection), h(ProjectSkillCatalogSection)) : null,
       tab === "host" ? h(HostSection) : null
     );
@@ -23749,7 +23784,7 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
         tab === "sessions" ? h(ActiveSessionsSection) : null,
         tab === "agents" ? h(AgentRoster, {}) : null,
         tab === "skills" ? h(React.Fragment, null, h(SkillSyncSection), h(ProjectSkillCatalogSection)) : null,
-        tab === "settings" ? h(React.Fragment, null, h(GlobalDefaultsSection), h(VerifyCommandsSection), h(HostSection)) : null
+        tab === "settings" ? h(React.Fragment, null, h(GlobalDefaultsSection), h(ProjectSettingsSection), h(HostSection)) : null
       )
     );
   }

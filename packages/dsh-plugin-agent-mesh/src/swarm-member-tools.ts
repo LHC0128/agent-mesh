@@ -29,8 +29,9 @@ import { cappedBody, storeReport } from './swarm-reports.js';
 import { afterPost, scheduleWake, scheduleWakes } from './swarm-turns.js';
 import type { SwarmGateIntentCache, SwarmRuntime, SwarmWarmSlot } from './swarm-types.js';
 import { memberContext } from './swarm-util.js';
+import { releaseWhenPrepared } from './swarm-worktree-setup.js';
 import { NotFoundError } from './mesh-errors.js';
-import { verifyCommandsFor } from './verify-commands.js';
+import { verifyCommandsFor } from './project-settings.js';
 import {
   assertSubmittedRevision,
   formatGateEvidenceBlock,
@@ -537,13 +538,14 @@ export async function memberSpawn(
       effortSource: requestedEffort ? 'explicit' : 'default',
     });
     starting = false;
-    runtime.endStart();
-    emitMember(host, rt, member);
-    scheduleWakes(host, rt, spawned.plannedWakes);
-    // Also drain any wake that arrived while the member was still spawning.
-    if (hasPendingSwarmWake(member)) {
-      scheduleWake(host, rt, member.name, 0);
-    }
+    await releaseWhenPrepared(host, rt, member.name, created.view.worktree, () => {
+      runtime.endStart();
+      const current = rt.store.getMember(member.name);
+      emitMember(host, rt, current);
+      scheduleWakes(host, rt, spawned.plannedWakes);
+      // Also drain any wake that arrived while the member was still spawning.
+      if (hasPendingSwarmWake(current)) scheduleWake(host, rt, member.name, 0);
+    });
     emitBudgetIfChanged(host, rt);
     return memberSpawnView(rt, ctx, member, spawned.briefMessage.seq, wake, wakeBatchId);
   } catch (error) {

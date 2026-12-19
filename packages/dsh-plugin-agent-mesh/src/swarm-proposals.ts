@@ -20,6 +20,7 @@ import type {
   SwarmWarmSlot,
 } from './swarm-types.js';
 import { requireRuntime } from './swarm-util.js';
+import { releaseWhenPrepared } from './swarm-worktree-setup.js';
 import { errorMessage } from '@agent-mesh/wire';
 
 function requireOpenRuntime(host: SwarmHost, swarmId: string): SwarmRuntime {
@@ -72,10 +73,16 @@ async function startApprovedMember(
     slot = created.slot;
     const ready = await bindMemberSession(host, rt, member.name, created);
     starting = false;
-    runtime.endStart();
-    emitMember(host, rt, ready);
-    // A directive may have arrived while the standby ACP session was being attached.
-    if (member.standby && hasPendingSwarmWake(ready)) scheduleWake(host, rt, ready.name, 0);
+    let returned = false;
+    await releaseWhenPrepared(host, rt, ready.name, created.view.worktree, () => {
+      runtime.endStart();
+      const current = rt.store.getMember(ready.name);
+      emitMember(host, rt, current);
+      // A directive may have arrived while the standby ACP session was being attached. A release
+      // after the approval returned also owns the brief's wake, which was held back until now.
+      if ((member.standby || returned) && hasPendingSwarmWake(current)) scheduleWake(host, rt, ready.name, 0);
+    });
+    returned = true;
     return { member: ready, name: ready.name, error: '' };
   } catch (error) {
     if (starting) runtime.endStart();
