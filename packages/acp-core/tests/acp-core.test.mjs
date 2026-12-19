@@ -203,6 +203,8 @@ test('AcpConnection promptTurn collects thoughts, text, toolCalls, and permissio
     assert.deepEqual(observed, result.events);
     assert.ok(result.events.some((e) => e.type === 'permission_requested' && e.toolCallId === 'call-write-1'));
     assert.ok(result.events.some((e) => e.type === 'permission_decided' && e.outcome === 'allow_once'));
+    // optionIds are agent-specific; the decided event also names the ACP kind of the chosen option.
+    assert.ok(result.events.some((e) => e.type === 'permission_decided' && e.optionKind === 'allow_once'));
   } finally {
     await conn.close();
   }

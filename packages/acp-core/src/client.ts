@@ -241,15 +241,15 @@ export class AcpConnection {
           throw error;
         }
 
-        const outcome =
-          response.outcome.outcome === 'selected'
-            ? response.outcome.optionId
-            : response.outcome.outcome;
+        const selected = response.outcome.outcome === 'selected' ? response.outcome.optionId : undefined;
+        // optionIds are agent-specific; the option kind says reliably whether the call was refused.
+        const optionKind = params.options?.find((option) => option.optionId === selected)?.kind;
         instance?.emitTurnEvent({
           type: 'permission_decided',
           sessionId: params.sessionId,
           toolCallId,
-          outcome,
+          outcome: selected ?? response.outcome.outcome,
+          ...(optionKind ? { optionKind } : {}),
         });
         return response;
       },

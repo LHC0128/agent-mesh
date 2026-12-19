@@ -60,7 +60,8 @@ export type AcpTurnEvent =
       capabilities?: AcpCursorCapabilities;
       anchor?: unknown;
     }
-  | { type: 'permission_decided'; sessionId: string; toolCallId: string; outcome: string };
+  /** `optionKind` is the ACP kind of the selected option (allow_once, reject_once…), when one was selected. */
+  | { type: 'permission_decided'; sessionId: string; toolCallId: string; outcome: string; optionKind?: string };
 
 function asCursorCapabilities(value: unknown): AcpCursorCapabilities | undefined {
   if (!isRecord(value)) return undefined;
