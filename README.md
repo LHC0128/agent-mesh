@@ -91,6 +91,7 @@ flowchart TB
   - **生命周期**：支持成员退场（`retire`）、重新启用（`restart`）和中断恢复。每个验收者只接一个任务的正式验收，换任务就派新的验收者。关闭协作后请检查 `restoreFailures`，确认临时修改的模型偏好已恢复。
 
 ### 4. 低延迟与高性能设计
+- **外部协调者（`agent-mesh-mcp`）**：Claude Code、Codex 等外部 CLI 可经 MCP 派活。长任务在后台 shell 运行派活结果里的 `waitCommand`，有结果、提问、待批准、休眠或超时才退出并只打印一行，再用 `swarm_wait` 领取；成员交付一段结论，完整报告存在状态目录的 `swarms/<id>.reports/`。断开或闲置的协作组只休眠不关闭，重连后用 `swarm_status` 查到、`swarm_resume` 接回，成员尽量恢复原会话，恢复不了会明确说明。
 - **进程预热池（`AcpWarmPool`）**：利用实测特征（CLI 首次 `session/new` 需 2.5–4.2s，热进程复用仅需 25–129ms），在 Swarm 启动与交互切换时提前并行完成 `spawn → initialize → session/new`（零推理、零配置写入），并以槽位令牌保证 `mcpServers` 签名一致，领用时原地重绑定成员身份。
 - **增量传输与轻量接口**：`/agent-mesh/api/state?lite=1`、内联详情的 `/agent-mesh/api/swarms` 与携带增量 `view` / `members` / `boardHeadSeq` 的 SSE 推送，避免事件风暴引发的全量重拉。
 

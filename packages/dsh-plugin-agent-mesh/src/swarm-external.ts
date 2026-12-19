@@ -4,6 +4,7 @@ import path from 'node:path';
 import { SWARM_COORDINATOR_NAME, SwarmError } from '@agent-mesh/swarm';
 import {
   EXTERNAL_CALLER_CLOSED_METHOD,
+  EXTERNAL_STATUS_TOOL,
   EXTERNAL_SWARM_MCP_TOOLS,
   EXTERNAL_WATCH_METHOD,
   RESUME_TOOL,
@@ -35,7 +36,7 @@ import { startExternal } from './swarm-lifecycle.js';
 import type { SwarmMcpGatewayRoute, SwarmMcpJsonRpcMessage } from './swarm-mcp-gateway.js';
 import type { SwarmRuntime } from './swarm-types.js';
 import { isExternalSwarm } from './swarm-util.js';
-import { adapterChoices, type AdapterChoices } from './adapter-choices.js';
+import { adapterInDetail, adapterTable, externalSwarmStatus } from './swarm-external-status.js';
 import { errorMessage, isRecord, onSettled } from '@agent-mesh/wire';
 
 /** Identity the stdio bridge sends with the external token (decoded header values). */
@@ -82,7 +83,7 @@ function toolText(id: SwarmMcpJsonRpcMessage['id'], value: unknown, isError = fa
     jsonrpc: '2.0',
     id,
     result: {
-      content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }],
+      content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],
       isError,
     },
   };
@@ -290,13 +291,19 @@ export class ExternalCallerHub {
       try {
         rt = await this.runtimeOf(caller);
       } catch (error) {
-        if (name !== 'swarm_status') throw error;
+        if (name !== EXTERNAL_STATUS_TOOL.name) throw error;
         reattachError = errorMessage(error);
       }
       // The caller came back, so it received everything the previous answer carried.
       if (rt) await this.seats.get(rt)?.mailbox.confirm(new Date(this.now()).toISOString());
-      if (!rt && name === 'swarm_status') {
-        return toolText(id, { ...(reattachError ? { reattachError } : {}), ...await this.preflightStatus(caller) });
+      if (name === EXTERNAL_STATUS_TOOL.name) {
+        const { adapter_id: adapterId } = validateToolArgs(EXTERNAL_STATUS_TOOL, args);
+        if (typeof adapterId === 'string') {
+          return toolText(id, adapterInDetail(this.host, adapterId, rt?.store.readSwarmRecord().allowedAdapters));
+        }
+        return toolText(id, rt
+          ? externalSwarmStatus(this.host, rt)
+          : { ...(reattachError ? { reattachError } : {}), ...await this.preflightStatus(caller) });
       }
       if (!rt && name === 'swarm_spawn') {
         // Reject bad arguments before the first spawn creates a live swarm as a side effect.
@@ -309,10 +316,6 @@ export class ExternalCallerHub {
       }
       const backend = { ...this.backend, wait: (ctx: SwarmMcpMemberContext, input: SwarmMcpWaitInput) => this.wait(ctx, input, hungUp) };
       const result = await callSwarmTool(backend, this.contextOf(rt), name, args);
-      if (name === 'swarm_status' && result && typeof result === 'object') {
-        const allowed = rt.store.readSwarmRecord().allowedAdapters;
-        return toolText(id, { ...result, adapterChoices: this.adapterChoices(allowed) });
-      }
       if ((name === 'swarm_spawn' || name === 'swarm_post') && isRecord(result) && inFlight(rt)) {
         return toolText(id, { ...result, ...this.waitCommandOf(rt) });
       }
@@ -442,17 +445,7 @@ export class ExternalCallerHub {
     };
   }
 
-  /** Per-adapter models, reasoning efforts and defaults a coordinator may pass to swarm_spawn. */
-  private adapterChoices(allowed?: readonly string[]): AdapterChoices[] {
-    const settings = this.host.service.getSettings();
-    return this.host.service
-      .listAdapterDetails({ cloneCapabilities: false })
-      .filter((adapter) => adapter.found && adapter.enabled && (!allowed || allowed.includes(adapter.id)))
-      .map((adapter) => adapterChoices(adapter, settings.defaultWorkspaceMode));
-  }
-
   private async preflightStatus(caller: ExternalCaller): Promise<Record<string, unknown>> {
-    const adapters = this.adapterChoices();
     const resumable = await this.directory.list(caller);
     return {
       swarm: null,
@@ -460,11 +453,11 @@ export class ExternalCallerHub {
       permissionCeiling: this.ceiling(),
       maxActiveWorkers: this.host.service.getSettings().maxActiveWorkers,
       ...(resumable.length > 0 ? { resumable } : {}),
-      adapters,
+      ...adapterTable(this.host),
       nextStep:
         (resumable.length > 0 ? 'To continue earlier work, call swarm_resume with a swarmId from resumable. Otherwise call ' : 'Call ') +
         'swarm_spawn with one of these adapter ids and a brief; it creates your swarm in cwd. ' +
-        'model / reasoning_effort must be values listed for that adapter (omit them to use its defaults).',
+        'Omit model and reasoning_effort for the defaults, or look their values up with swarm_status adapter_id.',
     };
   }
 

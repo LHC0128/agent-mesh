@@ -26,9 +26,10 @@ test('an external caller spawns a mesh worker and collects its reply with swarm_
     assert.equal(preflight.json.swarm, null);
     assert.equal(preflight.json.permissionCeiling, 'read_only');
     const workerChoices = preflight.json.adapters.find((adapter) => adapter.id === 'worker');
-    assert.ok(workerChoices);
-    assert.ok(Array.isArray(workerChoices.models), 'each adapter lists the models a spawn may pick');
-    assert.ok('defaultModel' in workerChoices && 'reasoningEfforts' in workerChoices && 'defaultWorkspaceMode' in workerChoices);
+    assert.deepEqual(workerChoices, { id: 'worker', defaultModel: null, availability: 'unprobed' }, 'a short row per adapter');
+    const detail = (await client.call('swarm_status', { adapter_id: 'worker' })).json;
+    assert.ok(Array.isArray(detail.models) && 'reasoningEfforts' in detail && 'defaultWorkspaceMode' in detail, 'one adapter lists what a spawn may pick');
+    assert.match((await client.call('swarm_status', { adapter_id: 'nope' })).text, /Unknown adapter "nope"\. Known: .*worker/);
 
     const early = await client.call('swarm_wait', { timeout_seconds: 1 });
     assert.equal(early.isError, true);
@@ -64,7 +65,9 @@ test('an external caller spawns a mesh worker and collects its reply with swarm_
     assert.ok(!board.some((message) => message.body.startsWith('Host relay')), 'a worker that posted is not relayed');
 
     const status = await client.call('swarm_status');
-    assert.ok(status.json.adapterChoices.some((adapter) => adapter.id === 'worker'), 'a live swarm keeps showing the choices');
+    assert.ok(status.json.adapters.some((adapter) => adapter.id === 'worker'), 'a live swarm keeps showing the choices');
+    assert.equal(status.json.members.length, 1, 'only the workers, not the caller itself');
+    assert.ok(status.text.length < 1_500, `swarm_status has ${status.text.length} characters`);
 
     await harness.swarm.idle(swarmId);
     const settled = await client.call('swarm_wait', { timeout_seconds: 2 });

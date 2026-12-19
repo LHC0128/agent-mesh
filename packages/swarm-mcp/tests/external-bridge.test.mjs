@@ -27,6 +27,21 @@ test('external coordinators get swarm_wait and never-woken wording; ACP members 
   assert.deepEqual(toolsForMember({ ...coordinator, depth: 1, role: 'worker', host: 'external' }), []);
 });
 
+test('the tool definitions an external client pays for in every session stay small', () => {
+  const size = JSON.stringify(EXTERNAL_SWARM_MCP_TOOLS).length;
+  assert.ok(size <= 6_600, `${size} characters (8108 before swarm_resume existed)`);
+  // What the mesh's own members see is not shortened along with it.
+  assert.match(SWARM_MCP_TOOLS.find((tool) => tool.name === 'swarm_spawn').description, /End your turn after dispatching/);
+});
+
+test('only workers of an external coordinator are offered a report field', () => {
+  const postOf = (ctx) => toolsForMember(ctx).find((tool) => tool.name === 'swarm_post').inputSchema.properties;
+  const worker = { ...coordinator, memberName: 'w1', role: 'worker', depth: 1 };
+  assert.ok(postOf({ ...worker, reports: true }).report);
+  assert.equal(postOf(worker).report, undefined);
+  assert.equal(postOf(coordinator).report, undefined);
+});
+
 test('swarm_wait is clamped and only served by hosts that implement it', async () => {
   assert.equal(waitHoldMs({}), 45_000);
   assert.equal(waitHoldMs({ timeout_seconds: 600 }), 50_000);

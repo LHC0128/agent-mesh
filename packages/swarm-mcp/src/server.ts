@@ -3,10 +3,13 @@ import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { UPDATE_GOAL_TOOL, parseGoalUpdate, type SwarmMcpUpdateGoalInput } from './update-goal.js';
 import {
-  EXTERNAL_TOOL_DESCRIPTIONS,
+  EXTERNAL_TOOL_VIEWS,
   RESUME_TOOL_DESCRIPTION,
   RESUME_TOOL_NAME,
   RESUME_TOOL_SCHEMA,
+  STATUS_TOOL_DESCRIPTION,
+  STATUS_TOOL_NAME,
+  STATUS_TOOL_SCHEMA,
   WAIT_TOOL_DESCRIPTION,
   WAIT_TOOL_NAME,
   WAIT_TOOL_SCHEMA,
@@ -321,15 +324,34 @@ export const RESUME_TOOL: SwarmMcpToolDefinition = {
   inputSchema: RESUME_TOOL_SCHEMA,
 };
 
+/** Served by the external entry itself as well: a short table, or one adapter in detail. */
+export const EXTERNAL_STATUS_TOOL: SwarmMcpToolDefinition = {
+  name: STATUS_TOOL_NAME,
+  description: STATUS_TOOL_DESCRIPTION,
+  inputSchema: STATUS_TOOL_SCHEMA,
+};
+
+function externalView(tool: SwarmMcpToolDefinition): SwarmMcpToolDefinition {
+  const view = EXTERNAL_TOOL_VIEWS[tool.name];
+  if (!view) return tool;
+  const properties = Object.fromEntries(
+    Object.entries(tool.inputSchema.properties)
+      .filter(([name]) => !view.omit?.includes(name))
+      .map(([name, schema]) => {
+        const description = view.params?.[name];
+        return [name, description ? { ...schema, description } : schema];
+      }),
+  );
+  return { ...tool, description: view.description ?? tool.description, inputSchema: { ...tool.inputSchema, properties } };
+}
+
 /**
  * Frozen tool list of an external coordinator: the coordinator tools with wording for a caller
  * that is never woken, plus `swarm_resume` and `swarm_wait`. Static for the same reason as `SWARM_MCP_TOOLS`.
  */
 export const EXTERNAL_SWARM_MCP_TOOLS: readonly SwarmMcpToolDefinition[] = deepFreeze([
-  ...SWARM_MCP_TOOLS.map((tool) => {
-    const description = EXTERNAL_TOOL_DESCRIPTIONS[tool.name];
-    return description ? { ...tool, description } : tool;
-  }),
+  EXTERNAL_STATUS_TOOL,
+  ...SWARM_MCP_TOOLS.filter((tool) => tool !== STATUS_TOOL).map(externalView),
   RESUME_TOOL,
   WAIT_TOOL,
 ]);
@@ -410,7 +432,7 @@ function validated<T>(args: Record<string, unknown>): T {
  * Tools whose optional fields always read null as "not set". Everything else is strict: in
  * swarm_update_goal null means "clear", and retire/restart take exactly one name.
  */
-const NULL_AS_OMITTED_TOOLS: ReadonlySet<string> = new Set(['swarm_post', 'swarm_read_board', 'swarm_spawn', WAIT_TOOL_NAME]);
+const NULL_AS_OMITTED_TOOLS: ReadonlySet<string> = new Set([STATUS_TOOL_NAME, 'swarm_post', 'swarm_read_board', 'swarm_spawn', WAIT_TOOL_NAME]);
 
 /** Shared HTTP and gateway dispatch. The transport must resolve ctx from the bearer token. */
 export async function callSwarmTool(

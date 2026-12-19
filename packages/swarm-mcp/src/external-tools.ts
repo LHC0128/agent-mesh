@@ -19,11 +19,9 @@ export const SWARM_WAIT_DEFAULT_SECONDS = 45;
 export const WAIT_TOOL_NAME = 'swarm_wait';
 
 export const WAIT_TOOL_DESCRIPTION =
-  'External coordinators only. Collect replies addressed to you (worker results, questions, blockers, wake="all" batch completions). ' +
-  'Returns at once when something is queued; otherwise holds up to timeout_seconds. status="delivered" carries the messages; ' +
-  'status="timeout" means members are still working (call swarm_wait again, or do other work first); ' +
-  'status="idle" means nothing is in flight, so nothing will arrive until you post or spawn again. ' +
-  'blockedOnApproval lists members waiting for the user to approve a tool call in the Agent Mesh panel: tell the user.';
+  'Collect replies addressed to you (results, questions, blockers, finished batches). Returns at once when something is queued, else holds up to timeout_seconds. ' +
+  'status: "delivered" carries messages; "timeout" = still working; "idle" = nothing is running, so nothing will arrive until you post or spawn. ' +
+  'Long tasks: run waitCommand in a background shell instead of calling this repeatedly. blockedOnApproval: tell the user to approve in the Agent Mesh panel.';
 
 export const WAIT_TOOL_SCHEMA = {
   type: 'object' as const,
@@ -32,32 +30,81 @@ export const WAIT_TOOL_SCHEMA = {
       type: 'integer',
       minimum: 1,
       maximum: SWARM_WAIT_MAX_SECONDS,
-      description: `Seconds to hold when nothing is queued (default ${SWARM_WAIT_DEFAULT_SECONDS}, max ${SWARM_WAIT_MAX_SECONDS}).`,
+      description: `Default ${SWARM_WAIT_DEFAULT_SECONDS}.`,
     },
   },
   additionalProperties: false as const,
 };
 
 /**
- * Descriptions that replace the mesh-coordinator wording for the external view. The mesh wording
- * says "end your turn, you will be woken": an external CLI that ends its turn is simply done.
+ * Texts that replace the mesh-coordinator wording for the external view. The mesh wording says
+ * "end your turn, you will be woken": an external CLI that ends its turn is simply done. It also
+ * pays for these texts in every session, so each rule is stated once. `omit` drops fields that only
+ * a worker can use.
  */
-export const EXTERNAL_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
-  swarm_status:
-    'Show your Agent Mesh swarm: goal, roster with states, board head and remaining wake budget. Before your first swarm_spawn it lists the adapters you can spawn and your permission ceiling.',
-  swarm_post:
-    'Append a message to the shared swarm board. Mention member names to wake them asynchronously. wake="each" (default) queues each reply for you; wake="all" on every dispatch since your last swarm_wait batches them into one delivery once all settle. Collect replies with swarm_wait.',
-  swarm_spawn:
-    'Start a sub-agent (another CLI driven by Agent Mesh over ACP) with a brief. The first call creates your swarm in your working directory. Mention-free: the brief itself dispatches the work. ' +
-    'Respect the active-worker quota shown by swarm_status (retire one with swarm_retire first). permission cannot exceed your ceiling; use workspace_mode="worktree" for coding workers so they edit an isolated Git worktree. ' +
-    'Spawns since your last swarm_wait batch into one delivery by default (wake="each" to get each reply). Then call swarm_wait to collect the result. Depth is limited: your workers may spawn once more.',
+export interface ExternalToolView {
+  description?: string;
+  params?: Readonly<Record<string, string>>;
+  omit?: readonly string[];
+}
+
+export const EXTERNAL_TOOL_VIEWS: Readonly<Record<string, ExternalToolView>> = Object.freeze({
+  swarm_post: {
+    description:
+      'Post to the swarm board. Mention member names to give them work; they run asynchronously and keep their own conversation. Collect replies with swarm_wait.',
+    params: {
+      body: 'Max 16000 characters.',
+      mentions: 'Members to wake; "all" for everyone.',
+      reviewer: 'With kind=directive, mentions=[owner] and criteria in body: a separate read_only worker that must pass the result (a new one per task).',
+      wake: '"each" (default): deliver every reply by itself. "all": one delivery after all "all" dispatches since your last swarm_wait settled. Questions, blockers and urgent posts never wait.',
+    },
+    omit: ['review_action', 'artifact_ref'],
+  },
+  swarm_spawn: {
+    description:
+      'Start a sub-agent (another CLI) with a brief; the brief dispatches the work. The first call creates your swarm in your working directory. ' +
+      'Adapters, your permission ceiling and the worker quota: swarm_status. swarm_retire frees a slot.',
+    params: {
+      name: 'Lowercase, e.g. "frontend".',
+      brief: 'The whole assignment; the agent knows nothing else. Max 16000 characters.',
+      standby: 'Role-only brief: start without running; post the task later.',
+      adapter_id: 'An id from swarm_status.',
+      permission: 'read_only can only read and search: edits and most shell commands (rg, git, tests) are refused and may end its turn. workspace_full when the task needs them.',
+      workspace_mode: '"worktree": an isolated Git worktree, for coding workers. "inherit": your directory.',
+      model: 'Omit for the default; values: swarm_status adapter_id=...',
+      wake: 'As in swarm_post, but "all" is the default.',
+    },
+  },
+  swarm_read_board: {
+    description: 'Read board history by sequence, sender or mention. Long messages are cut in a range; from_seq=to_seq returns one whole.',
+  },
+  swarm_update_goal: {
+    description: 'Record a changed goal (with reason), the current focus or the final result for the panel; null clears focus or result. Revision from swarm_status.',
+  },
+  swarm_retire: { description: 'Stop a worker and free its slot; its worktree stays. swarm_restart brings it back.' },
+  swarm_restart: {
+    description: 'Restart a retired worker in its worktree. The result says whether it kept its conversation. Then give it work with swarm_post.',
+  },
 });
+
+export const STATUS_TOOL_NAME = 'swarm_status';
+
+export const STATUS_TOOL_DESCRIPTION =
+  'Your swarm and its members. Without a swarm: the adapters you can spawn, your permission ceiling and earlier swarms of this project to resume.';
+
+export const STATUS_TOOL_SCHEMA = {
+  type: 'object' as const,
+  properties: {
+    adapter_id: { type: 'string', pattern: '\\S', description: 'Only this adapter: its models, reasoning efforts and defaults.' },
+  },
+  additionalProperties: false as const,
+};
 
 export const RESUME_TOOL_NAME = 'swarm_resume';
 
 export const RESUME_TOOL_DESCRIPTION =
-  'Reconnect to an earlier swarm of this project (ids from swarm_status), e.g. after a restart. Starts no agent: afterwards swarm_post to a member continues its own conversation, and the post result says so explicitly when only a new context was possible. ' +
-  'Uncollected replies are delivered by the next swarm_wait; entries marked maybeSeen may repeat, so compare seq.';
+  'Reconnect to an earlier swarm of this project (ids from swarm_status), e.g. after a restart. Starts no agent; swarm_post then continues a member\'s own conversation, and its result says so if only a new context was possible. ' +
+  'Uncollected replies come with the next swarm_wait; maybeSeen marks possible repeats (compare seq).';
 
 export const RESUME_TOOL_SCHEMA = {
   type: 'object' as const,
