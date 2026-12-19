@@ -718,6 +718,7 @@
     setupCommands: "Setup commands",
     setupCommandsHint: "One per line; no pipes or other shell syntax, e.g. pnpm install",
     verifyTitle: "Checks before review",
+    verifyCommands: "Check commands",
     verifyDesc: "One command per line; no pipes or other shell syntax. When a member submits for review or delivers a result, the host runs these in its worktree; a failure goes back to that member and wakes no one else. Applies only to members with their own worktree. Takes effect for every swarm on the project once saved; leave empty to turn off.",
     externalCallersTitle: "External callers",
     externalCallerCeiling: "Highest permission for external CLIs",
@@ -1947,7 +1948,8 @@
     setupFilesHint: "每行一个，相对仓库根目录，只复制被 Git 忽略的，如 .env",
     setupCommands: "准备命令",
     setupCommandsHint: "每行一条，不支持管道等 shell 语法，如 pnpm install",
-    verifyTitle: "送审前的验证命令",
+    verifyTitle: "送审前的验证",
+    verifyCommands: "验证命令",
     verifyDesc: "每行一条，不支持管道等 shell 语法。成员送审或交付结果时，由宿主在它的工作树里依次运行；失败就退回给它修，不唤醒别人。只对使用独立 worktree 的成员生效，保存后立即用于该项目的所有协同，留空则关闭。",
     externalCallersTitle: "外部调用",
     externalCallerCeiling: "外部 CLI 的最高权限",
@@ -20487,6 +20489,642 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
   }
   __name(openBoardPage, "openBoardPage");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/components/skill-board.ts
+  var CONFIDENCE_RANK2 = { confirmed: 0, expected: 1, "scan-only": 2 };
+  var CARD_STYLE = {
+    display: "flex",
+    flexDirection: "column",
+    gap: "6px",
+    padding: "10px",
+    minWidth: "0",
+    overflow: "hidden",
+    border: "0.5px solid var(--dsw-alias-border-neutral,rgba(128,128,128,.28))",
+    borderRadius: "10px",
+    background: "var(--dsw-alias-bg-elevated,rgba(127,127,127,.04))"
+  };
+  var ROW_STYLE = {
+    display: "flex",
+    alignItems: "center",
+    gap: "6px",
+    padding: "3px 0",
+    minWidth: "0"
+  };
+  var NAME_STYLE = {
+    fontFamily: "var(--am-font-code)",
+    fontSize: "var(--am-text-sm)",
+    flex: "0 1 auto",
+    maxWidth: "46%",
+    minWidth: "0",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap"
+  };
+  var DESC_STYLE = {
+    fontSize: "var(--am-text-xs)",
+    color: "var(--dsw-alias-label-tertiary,#6b7280)",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    flex: "1 1 auto",
+    minWidth: "0"
+  };
+  var CATEGORY_DEFS = [
+    { id: "project", get label() {
+      return tr("skills.groupProject");
+    }, hint: ".agents/skills", get empty() {
+      return tr("skills.groupProjectEmpty");
+    } },
+    { id: "global", get label() {
+      return tr("skills.groupGlobal");
+    }, hint: "~/.agents/skills", get empty() {
+      return tr("skills.groupGlobalEmpty");
+    } },
+    { id: "native", get label() {
+      return tr("skills.groupNative");
+    }, get hint() {
+      return tr("skills.groupNativeHint");
+    }, get empty() {
+      return tr("skills.groupNativeEmpty");
+    } }
+  ];
+  function classifySkillCategory(skill) {
+    if (skill.originScope === "project") return "project";
+    if (skill.originScope === "global") return "global";
+    return "native";
+  }
+  __name(classifySkillCategory, "classifySkillCategory");
+  function groupCatalogSkills(skills3, query = "") {
+    const needle = String(query || "").trim().toLowerCase();
+    const buckets = {
+      project: [],
+      global: [],
+      native: []
+    };
+    for (const skill of skills3) {
+      if (needle) {
+        const hay = `${skill.displayName} ${skill.rawName} ${skill.description || ""}`.toLowerCase();
+        if (!hay.includes(needle)) continue;
+      }
+      buckets[classifySkillCategory(skill)].push(skill);
+    }
+    return CATEGORY_DEFS.map((def) => ({
+      id: def.id,
+      label: def.label,
+      hint: def.hint,
+      skills: sortSkills(buckets[def.id])
+    }));
+  }
+  __name(groupCatalogSkills, "groupCatalogSkills");
+  function renderSkillName(skill) {
+    const text = skill.displayName || skill.rawName;
+    const colonIdx = text.indexOf(":");
+    if (colonIdx <= 0 || colonIdx >= text.length - 1) return text;
+    const ns = text.slice(0, colonIdx);
+    const rest = text.slice(colonIdx + 1);
+    return h(
+      React.Fragment,
+      null,
+      h("span", { className: "am-skill-ns" }, `${ns}:`),
+      rest
+    );
+  }
+  __name(renderSkillName, "renderSkillName");
+  function sortSkills(skills3) {
+    return skills3.slice().sort((a, b) => {
+      const rank = (CONFIDENCE_RANK2[a.confidence] ?? 9) - (CONFIDENCE_RANK2[b.confidence] ?? 9);
+      if (rank !== 0) return rank;
+      const scope = (a.originScope === "project" ? 0 : 1) - (b.originScope === "project" ? 0 : 1);
+      if (scope !== 0) return scope;
+      return a.displayName.localeCompare(b.displayName);
+    });
+  }
+  __name(sortSkills, "sortSkills");
+  function memberCard(member, cwd, onAlign) {
+    const entry = readSkillCatalog(member.adapterId, cwd);
+    const skills3 = sortSkills(Array.isArray(entry?.skills) ? entry.skills : []);
+    const counts = { confirmed: 0, expected: 0, "scan-only": 0 };
+    for (const skill of skills3) counts[skill.confidence] = (counts[skill.confidence] || 0) + 1;
+    const summary = skills3.length === 0 ? tr("skills.noEntries") : tr("skills.confidenceCounts", { confirmed: counts.confirmed, expected: counts.expected, scanOnly: counts["scan-only"] });
+    return h(
+      "div",
+      { key: member.memberId, style: CARD_STYLE },
+      h(
+        "div",
+        { style: { display: "flex", alignItems: "center", gap: "6px" } },
+        h(AgentFace, { adapterId: member.adapterId, size: 16 }),
+        h("strong", { style: { fontSize: "var(--am-text-sm)" } }, `@${member.name}`),
+        h("span", { className: "am-notice", style: { fontSize: "var(--am-text-xs)" } }, displayAdapterName(member.adapterId)),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            style: { marginLeft: "auto" },
+            title: tr("skills.rescanTitle"),
+            onClick: /* @__PURE__ */ __name(() => void refreshSkillCatalog(member.adapterId, cwd), "onClick")
+          },
+          tr("common.refresh")
+        )
+      ),
+      h("div", { className: "am-notice", style: { fontSize: "var(--am-text-xs)" } }, `${summary} · ${shorten(cwd || tr("skills.noWorkDir"), 64)}`),
+      skillCatalogStatusNode(member.adapterId, cwd),
+      skills3.map(
+        (skill) => h(
+          "div",
+          { key: `${member.memberId}:${skill.rawName}`, style: ROW_STYLE },
+          h("span", { style: NAME_STYLE }, skill.displayName),
+          h("span", { style: skillTagStyle(skill.confidence) }, SKILL_CONFIDENCE_LABELS[skill.confidence] || skill.confidence),
+          skill.originScope ? h("span", { style: SKILL_SCOPE_STYLE }, SKILL_SCOPE_LABELS[skill.originScope] || skill.originScope) : null,
+          h("span", { style: DESC_STYLE, title: skill.description || skill.rawName }, skill.description || "—"),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "am-btn tiny",
+              title: tr("skills.alignTitle", { command: skillInvokeText(skill.rawName) }),
+              onClick: /* @__PURE__ */ __name(() => onAlign(member, skill), "onClick")
+            },
+            tr("skills.align")
+          )
+        )
+      )
+    );
+  }
+  __name(memberCard, "memberCard");
+  function SkillBoardTab(props) {
+    const s = useMeshStore();
+    const { members, cwdFor, onAlign } = props;
+    const pairs = members.map((member) => `${member.adapterId}\0${cwdFor(member)}`);
+    const pairKey = pairs.join("");
+    React.useEffect(() => {
+      for (const member of members) {
+        const cwd = cwdFor(member);
+        if (member.adapterId && cwd) void ensureSkillCatalog(member.adapterId, cwd);
+      }
+    }, [pairKey]);
+    return h(
+      "div",
+      { className: "am-dock-body", style: { display: "flex", flexDirection: "column", gap: "8px" } },
+      h(
+        "div",
+        { className: "am-head-row" },
+        h("span", { className: "am-notice" }, tr("skills.boardIntro")),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            onClick: /* @__PURE__ */ __name(() => {
+              for (const member of members) {
+                const cwd = cwdFor(member);
+                if (member.adapterId && cwd) void refreshSkillCatalog(member.adapterId, cwd);
+              }
+            }, "onClick")
+          },
+          tr("skills.refreshAll")
+        )
+      ),
+      members.length === 0 ? h("span", { className: "am-notice" }, tr("skills.noMembers")) : members.map((member) => memberCard(member, cwdFor(member), onAlign))
+    );
+  }
+  __name(SkillBoardTab, "SkillBoardTab");
+  function collectKnownProjects(sessions, swarms, defaultCwd) {
+    const options = [];
+    const seen = /* @__PURE__ */ new Set();
+    const add = /* @__PURE__ */ __name((rawPath, label) => {
+      const clean = typeof rawPath === "string" ? rawPath.trim() : "";
+      if (!clean) return;
+      const key = clean.replace(/[\\/]+$/, "").toLowerCase();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      const base = clean.split(/[\\/]/).filter(Boolean).pop() || clean;
+      const text = typeof label === "string" && label.trim() ? label.trim() : base;
+      options.push({ path: clean, label: `${text} · ${shorten(clean, 52)}` });
+    }, "add");
+    const wsSnap = getWorkspacesService()?.list?.getSnapshot?.();
+    if (Array.isArray(wsSnap?.items)) {
+      for (const item of wsSnap.items) {
+        if (item && typeof item === "object") {
+          const rec = item;
+          add(rec.path ?? rec.cwd, rec.name ?? rec.title);
+        }
+      }
+    }
+    const sessSnap = getSessionsService()?.list?.getSnapshot?.();
+    const byId = sessSnap?.byId;
+    if (byId && typeof byId === "object") {
+      for (const entry of Object.values(byId)) {
+        if (entry && typeof entry === "object") {
+          const rec = entry;
+          add(rec.cwd, rec.displayTitle ?? rec.title);
+        }
+      }
+    }
+    for (const view of sessions) add(view.session?.cwd);
+    for (const entry of swarms) add(entry.swarm?.projectId);
+    add(defaultCwd, tr("skills.defaultWorkDir"));
+    return options;
+  }
+  __name(collectKnownProjects, "collectKnownProjects");
+  function renderSkillRow(adapterId, skill, showConfidence) {
+    return h(
+      "div",
+      { key: `${adapterId}:${skill.rawName}`, className: "am-skill-row" },
+      h(
+        "span",
+        { className: "am-skill-name", title: skillInvokeText(skill.rawName) || skill.displayName },
+        renderSkillName(skill)
+      ),
+      h(
+        "span",
+        { className: "am-skill-desc", title: skill.description || skill.rawName },
+        skill.description || "—"
+      ),
+      skill.inputHint || showConfidence ? h(
+        "span",
+        { className: "am-skill-meta" },
+        skill.inputHint ? tagLabel(skill.inputHint) : null,
+        showConfidence ? h(
+          "span",
+          { style: skillTagStyle(skill.confidence) },
+          SKILL_CONFIDENCE_LABELS[skill.confidence] || skill.confidence
+        ) : null
+      ) : null
+    );
+  }
+  __name(renderSkillRow, "renderSkillRow");
+  function ProjectSkillCatalogSection() {
+    const s = useMeshStore();
+    const readyAdapters = s.adapters.filter((adapter) => adapter.found && adapter.enabled);
+    const projects = collectKnownProjects(s.sessions, s.swarms, s.settings?.defaultCwd || "");
+    const [selectedProject, setSelectedProject] = React.useState("");
+    const [customPath, setCustomPath] = React.useState("");
+    const [selectedAdapterId, setSelectedAdapterId] = React.useState("");
+    const [selectedCategory, setSelectedCategory] = React.useState("all");
+    const [searchQuery, setSearchQuery] = React.useState("");
+    const activeCwd = selectedProject || (projects[0]?.path ?? "") || s.settings?.defaultCwd || "";
+    const activeAdapter = readyAdapters.find((adapter) => adapter.id === selectedAdapterId) || readyAdapters[0] || null;
+    const adapterKey = readyAdapters.map((adapter) => adapter.id).join(",");
+    React.useEffect(() => {
+      if (!activeCwd) return;
+      for (const adapter of readyAdapters) {
+        void ensureSkillCatalog(adapter.id, activeCwd);
+      }
+    }, [activeCwd, adapterKey]);
+    const applyCustomPath = /* @__PURE__ */ __name(() => {
+      const next = customPath.trim();
+      if (!next) return;
+      setSelectedProject(next);
+    }, "applyCustomPath");
+    const refreshActive = /* @__PURE__ */ __name(() => {
+      if (!activeCwd || !activeAdapter) return;
+      void refreshSkillCatalog(activeAdapter.id, activeCwd);
+    }, "refreshActive");
+    const refreshAll = /* @__PURE__ */ __name(() => {
+      if (!activeCwd) return;
+      for (const adapter of readyAdapters) {
+        void refreshSkillCatalog(adapter.id, activeCwd);
+      }
+    }, "refreshAll");
+    const entry = activeAdapter && activeCwd ? readSkillCatalog(activeAdapter.id, activeCwd) : null;
+    const allSkills = sortSkills(Array.isArray(entry?.skills) ? entry.skills : []);
+    const baseGroups = groupCatalogSkills(allSkills, "");
+    const filteredGroups = groupCatalogSkills(allSkills, searchQuery);
+    const countsByCategory = {
+      project: baseGroups[0]?.skills.length ?? 0,
+      global: baseGroups[1]?.skills.length ?? 0,
+      native: baseGroups[2]?.skills.length ?? 0
+    };
+    const confidenceCounts = { confirmed: 0, expected: 0, "scan-only": 0 };
+    for (const skill of allSkills) {
+      confidenceCounts[skill.confidence] = (confidenceCounts[skill.confidence] || 0) + 1;
+    }
+    const presentConfidences = ["confirmed", "expected", "scan-only"].filter(
+      (key) => confidenceCounts[key] > 0
+    );
+    const uniformConfidence = presentConfidences.length === 1 ? presentConfidences[0] : null;
+    const hasMixedConfidence = presentConfidences.length > 1;
+    const trimmedQuery = searchQuery.trim();
+    const visibleGroups = selectedCategory === "all" ? filteredGroups.filter((group) => group.skills.length > 0) : filteredGroups.filter((group) => group.id === selectedCategory);
+    const totalFiltered = visibleGroups.reduce((sum, group) => sum + group.skills.length, 0);
+    const confidenceSummary = allSkills.length === 0 ? tr("skills.noEntries") : uniformConfidence ? tr("skills.totalCount", { count: allSkills.length }) : tr("skills.totalWithConfidence", { count: allSkills.length, confirmed: confidenceCounts.confirmed, expected: confidenceCounts.expected, scanOnly: confidenceCounts["scan-only"] });
+    const categoryTabs = [
+      { id: "all", label: tr("swarm.filterAll"), count: allSkills.length },
+      { id: "project", label: tr("skills.scopeProject"), count: countsByCategory.project },
+      { id: "global", label: tr("skills.filterGlobal"), count: countsByCategory.global },
+      { id: "native", label: tr("skills.groupNative"), count: countsByCategory.native }
+    ];
+    return h(
+      "div",
+      { className: "am-card", "data-role": "project-skill-catalog" },
+      h(
+        "div",
+        { className: "am-head-row" },
+        h(
+          "div",
+          null,
+          h("h3", { className: "am-h2" }, tr("skills.catalogTitle")),
+          h("p", { className: "am-sub" }, tr("skills.catalogIntro"))
+        ),
+        h(
+          "div",
+          { className: "am-row-actions" },
+          h(
+            "button",
+            {
+              type: "button",
+              className: "am-btn tiny",
+              "data-action": "refresh-active-skill-catalog",
+              disabled: !activeCwd || !activeAdapter,
+              onClick: refreshActive
+            },
+            tr("skills.refreshCurrent")
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "am-btn tiny",
+              disabled: !activeCwd || readyAdapters.length === 0,
+              onClick: refreshAll
+            },
+            tr("skills.refreshAll")
+          )
+        )
+      ),
+      h(
+        "div",
+        { className: "am-skill-project-bar" },
+        projects.length > 0 ? h(
+          "select",
+          {
+            className: "am-select",
+            "data-role": "skill-project-select",
+            value: projects.some((p) => p.path === activeCwd) ? activeCwd : "",
+            onChange: /* @__PURE__ */ __name((event) => {
+              if (event.target.value) {
+                setSelectedProject(event.target.value);
+                setCustomPath("");
+              }
+            }, "onChange")
+          },
+          !projects.some((p) => p.path === activeCwd) && activeCwd ? h("option", { value: "" }, tr("skills.customCwd", { path: shorten(activeCwd, 56) })) : null,
+          ...projects.map(
+            (project) => h("option", { key: project.path, value: project.path }, project.label)
+          )
+        ) : null,
+        h("input", {
+          className: "am-input",
+          "data-role": "skill-project-input",
+          value: customPath,
+          placeholder: activeCwd ? tr("skills.otherPathPlaceholder") : tr("skills.pathPlaceholder"),
+          onChange: /* @__PURE__ */ __name((event) => setCustomPath(event.target.value), "onChange"),
+          onKeyDown: /* @__PURE__ */ __name((event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              applyCustomPath();
+            }
+          }, "onKeyDown")
+        }),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn tiny",
+            "data-action": "apply-skill-project",
+            disabled: !customPath.trim(),
+            onClick: applyCustomPath
+          },
+          tr("skills.switchProject")
+        )
+      ),
+      !activeCwd ? h("div", { className: "am-empty-card" }, tr("skills.pickProjectFirst")) : !activeAdapter ? h("div", { className: "am-empty-card" }, tr("skills.noEnabledAgents")) : h(
+        React.Fragment,
+        null,
+        h(
+          "div",
+          { className: "am-skill-agent-tabs", "data-role": "skill-agent-tabs" },
+          ...readyAdapters.map((adapter) => {
+            const tabEntry = readSkillCatalog(adapter.id, activeCwd);
+            const countLabel = !tabEntry || tabEntry.updatedAt === null ? tr("skills.notCollectedShort") : String(Array.isArray(tabEntry.skills) ? tabEntry.skills.length : 0);
+            return h(
+              "button",
+              {
+                key: adapter.id,
+                type: "button",
+                className: "am-skill-agent-tab",
+                "data-role": "skill-agent-tab",
+                "data-adapter": adapter.id,
+                "data-active": String(activeAdapter.id === adapter.id),
+                onClick: /* @__PURE__ */ __name(() => setSelectedAdapterId(adapter.id), "onClick")
+              },
+              h(AgentFace, { adapterId: adapter.id, size: 16 }),
+              h("span", null, displayAdapterName(adapter.id, adapter.title)),
+              h("span", { className: "am-skill-count" }, countLabel)
+            );
+          })
+        ),
+        h(
+          "div",
+          {
+            className: "am-skill-panel",
+            "data-role": "skill-agent-panel",
+            "data-adapter": activeAdapter.id
+          },
+          h(
+            "div",
+            { className: "am-skill-panel-head" },
+            h(
+              "div",
+              { className: "am-skill-panel-id" },
+              h(AgentFace, { adapterId: activeAdapter.id, size: 18 }),
+              h("strong", { style: { fontSize: "var(--am-text-md)" } }, displayAdapterName(activeAdapter.id, activeAdapter.title)),
+              uniformConfidence ? h(
+                "span",
+                { style: skillTagStyle(uniformConfidence) },
+                SKILL_CONFIDENCE_LABELS[uniformConfidence] || uniformConfidence
+              ) : null,
+              h(
+                "span",
+                { className: "am-notice", style: { fontSize: "var(--am-text-sm)" } },
+                `${confidenceSummary} · ${shorten(activeCwd, 56)}`
+              )
+            ),
+            h(
+              "div",
+              { className: "am-skill-search-wrap" },
+              h("input", {
+                className: "am-input am-skill-search",
+                "data-role": "skill-search-input",
+                value: searchQuery,
+                placeholder: tr("skills.searchPlaceholder"),
+                onChange: /* @__PURE__ */ __name((event) => setSearchQuery(event.target.value), "onChange")
+              }),
+              trimmedQuery ? h(
+                "button",
+                {
+                  type: "button",
+                  className: "am-btn tiny",
+                  "data-action": "clear-skill-search",
+                  onClick: /* @__PURE__ */ __name(() => setSearchQuery(""), "onClick")
+                },
+                tr("skills.clear")
+              ) : null
+            )
+          ),
+          h(
+            "div",
+            { className: "am-skill-cat-bar", "data-role": "skill-category-tabs" },
+            ...categoryTabs.map(
+              (cat) => h(
+                "button",
+                {
+                  key: cat.id,
+                  type: "button",
+                  className: "am-skill-cat-pill",
+                  "data-role": "skill-category-tab",
+                  "data-category": cat.id,
+                  "data-active": String(selectedCategory === cat.id),
+                  onClick: /* @__PURE__ */ __name(() => setSelectedCategory(cat.id), "onClick")
+                },
+                `${cat.label} (${cat.count})`
+              )
+            )
+          ),
+          skillCatalogStatusNode(activeAdapter.id, activeCwd),
+          selectedCategory === "all" && !trimmedQuery && countsByCategory.project === 0 && allSkills.length > 0 ? h("div", { className: "am-notice", style: { fontSize: "var(--am-text-sm)" } }, tr("skills.noProjectSkills")) : null,
+          totalFiltered === 0 ? allSkills.length > 0 ? h(
+            "div",
+            { className: "am-empty-card" },
+            trimmedQuery ? tr("skills.noMatch", { query: trimmedQuery }) : CATEGORY_DEFS.find((def) => def.id === selectedCategory)?.empty || tr("skills.noEntriesDot")
+          ) : null : selectedCategory === "all" ? h(
+            "div",
+            { className: "am-skill-groups" },
+            ...visibleGroups.map(
+              (group) => h(
+                "div",
+                { key: group.id, className: "am-skill-group", "data-category": group.id },
+                h(
+                  "div",
+                  { className: "am-skill-group-head" },
+                  h("span", { className: "am-skill-group-title" }, tr("skills.groupCount", { label: group.label, count: group.skills.length })),
+                  h("span", { className: "am-skill-group-hint" }, group.hint)
+                ),
+                h(
+                  "div",
+                  { className: "am-skill-list" },
+                  ...group.skills.map(
+                    (skill) => renderSkillRow(activeAdapter.id, skill, hasMixedConfidence)
+                  )
+                )
+              )
+            )
+          ) : h(
+            "div",
+            { className: "am-skill-list", "data-category": selectedCategory },
+            ...(visibleGroups[0]?.skills || []).map(
+              (skill) => renderSkillRow(activeAdapter.id, skill, hasMixedConfidence)
+            )
+          )
+        )
+      )
+    );
+  }
+  __name(ProjectSkillCatalogSection, "ProjectSkillCatalogSection");
+
+  // packages/dsh-plugin-agent-mesh/ui/src/components/project-settings.ts
+  var isMemberWorktree = /* @__PURE__ */ __name((path) => /[\\/]\.agent-mesh-worktrees[\\/]/.test(path), "isMemberWorktree");
+  var lines = /* @__PURE__ */ __name((text) => text.split("\n").map((line) => line.trim()).filter(Boolean), "lines");
+  function ProjectSettingsSection() {
+    const s = useMeshStore();
+    const [picked, setPicked] = React.useState("");
+    const [draft, setDraft] = React.useState({});
+    const [msg, setMsg] = React.useState("");
+    if (!s.settings) return null;
+    const verifyCommands = s.settings.verifyCommands ?? {};
+    const worktreeSetup = s.settings.worktreeSetup ?? {};
+    const projects = collectKnownProjects(s.sessions, s.swarms, s.settings.defaultCwd || "").filter((project2) => !isMemberWorktree(project2.path));
+    for (const path of [...Object.keys(verifyCommands), ...Object.keys(worktreeSetup)]) {
+      if (!projects.some((project2) => project2.path === path)) projects.push({ path, label: path });
+    }
+    const project = picked || projects[0]?.path || "";
+    if (!project) return null;
+    const saved = {
+      files: (worktreeSetup[project]?.files ?? []).join("\n"),
+      commands: (worktreeSetup[project]?.commands ?? []).join("\n"),
+      verify: (verifyCommands[project] ?? []).join("\n")
+    };
+    const textOf = /* @__PURE__ */ __name((field) => draft[field] ?? saved[field], "textOf");
+    const save = /* @__PURE__ */ __name(async () => {
+      setMsg(tr("swarm.saving"));
+      try {
+        const data = await saveSettings({
+          verifyCommands: { ...verifyCommands, [project]: lines(textOf("verify")) },
+          worktreeSetup: {
+            ...worktreeSetup,
+            [project]: { files: lines(textOf("files")), commands: lines(textOf("commands")) }
+          }
+        });
+        if (data?.settings) store.applySnapshot({ settings: data.settings });
+        setDraft({});
+        setMsg(tr("settings.saved"));
+      } catch (error) {
+        setMsg(error instanceof ApiError && error.status === 400 ? error.message : describeError(error, tr("settings.saveFailed")));
+      }
+    }, "save");
+    const area = /* @__PURE__ */ __name((field, label, placeholder) => h(
+      "label",
+      { style: { display: "block", marginTop: "8px" } },
+      h("span", { className: "am-row-hint" }, label),
+      h("textarea", {
+        className: "am-input",
+        style: { width: "100%", height: "auto", marginTop: "4px", padding: "6px 9px", resize: "vertical" },
+        rows: 3,
+        placeholder,
+        value: textOf(field),
+        onChange: /* @__PURE__ */ __name((e) => setDraft({ ...draft, [field]: e.target.value }), "onChange")
+      })
+    ), "area");
+    const hint = /* @__PURE__ */ __name((text) => h("p", { className: "am-row-hint", style: { whiteSpace: "normal" } }, text), "hint");
+    return h(
+      "div",
+      { "data-role": "project-settings" },
+      h("p", { className: "am-group-title" }, tr("settings.projectTitle")),
+      h(
+        "select",
+        {
+          className: "am-select",
+          "aria-label": tr("settings.projectPick"),
+          value: project,
+          onChange: /* @__PURE__ */ __name((e) => {
+            setPicked(e.target.value);
+            setDraft({});
+            setMsg("");
+          }, "onChange")
+        },
+        ...projects.map((option) => h("option", { key: option.path, value: option.path }, option.label))
+      ),
+      h("p", { className: "am-group-title" }, tr("settings.setupTitle")),
+      hint(tr("settings.setupDesc")),
+      area("files", tr("settings.setupFiles"), tr("settings.setupFilesHint")),
+      area("commands", tr("settings.setupCommands"), tr("settings.setupCommandsHint")),
+      h("p", { className: "am-group-title" }, tr("settings.verifyTitle")),
+      hint(tr("settings.verifyDesc")),
+      area("verify", tr("settings.verifyCommands"), "pnpm check"),
+      h(
+        "div",
+        { className: "am-footer-bar", style: { marginTop: "10px" } },
+        msg ? h("span", { className: "am-notice" }, msg) : null,
+        h(
+          "button",
+          { type: "button", className: "am-btn primary", disabled: Object.keys(draft).length === 0, onClick: /* @__PURE__ */ __name(() => void save(), "onClick") },
+          tr("settings.saveSettings")
+        )
+      )
+    );
+  }
+  __name(ProjectSettingsSection, "ProjectSettingsSection");
+
   // packages/dsh-plugin-agent-mesh/ui/src/components/quota.ts
   var QUOTA_STATUS_BADGES = {
     limited: { tone: "err", get label() {
@@ -22919,549 +23557,6 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
   }
   __name(SwarmMembersTab, "SwarmMembersTab");
 
-  // packages/dsh-plugin-agent-mesh/ui/src/components/skill-board.ts
-  var CONFIDENCE_RANK2 = { confirmed: 0, expected: 1, "scan-only": 2 };
-  var CARD_STYLE = {
-    display: "flex",
-    flexDirection: "column",
-    gap: "6px",
-    padding: "10px",
-    minWidth: "0",
-    overflow: "hidden",
-    border: "0.5px solid var(--dsw-alias-border-neutral,rgba(128,128,128,.28))",
-    borderRadius: "10px",
-    background: "var(--dsw-alias-bg-elevated,rgba(127,127,127,.04))"
-  };
-  var ROW_STYLE = {
-    display: "flex",
-    alignItems: "center",
-    gap: "6px",
-    padding: "3px 0",
-    minWidth: "0"
-  };
-  var NAME_STYLE = {
-    fontFamily: "var(--am-font-code)",
-    fontSize: "var(--am-text-sm)",
-    flex: "0 1 auto",
-    maxWidth: "46%",
-    minWidth: "0",
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap"
-  };
-  var DESC_STYLE = {
-    fontSize: "var(--am-text-xs)",
-    color: "var(--dsw-alias-label-tertiary,#6b7280)",
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-    flex: "1 1 auto",
-    minWidth: "0"
-  };
-  var CATEGORY_DEFS = [
-    { id: "project", get label() {
-      return tr("skills.groupProject");
-    }, hint: ".agents/skills", get empty() {
-      return tr("skills.groupProjectEmpty");
-    } },
-    { id: "global", get label() {
-      return tr("skills.groupGlobal");
-    }, hint: "~/.agents/skills", get empty() {
-      return tr("skills.groupGlobalEmpty");
-    } },
-    { id: "native", get label() {
-      return tr("skills.groupNative");
-    }, get hint() {
-      return tr("skills.groupNativeHint");
-    }, get empty() {
-      return tr("skills.groupNativeEmpty");
-    } }
-  ];
-  function classifySkillCategory(skill) {
-    if (skill.originScope === "project") return "project";
-    if (skill.originScope === "global") return "global";
-    return "native";
-  }
-  __name(classifySkillCategory, "classifySkillCategory");
-  function groupCatalogSkills(skills3, query = "") {
-    const needle = String(query || "").trim().toLowerCase();
-    const buckets = {
-      project: [],
-      global: [],
-      native: []
-    };
-    for (const skill of skills3) {
-      if (needle) {
-        const hay = `${skill.displayName} ${skill.rawName} ${skill.description || ""}`.toLowerCase();
-        if (!hay.includes(needle)) continue;
-      }
-      buckets[classifySkillCategory(skill)].push(skill);
-    }
-    return CATEGORY_DEFS.map((def) => ({
-      id: def.id,
-      label: def.label,
-      hint: def.hint,
-      skills: sortSkills(buckets[def.id])
-    }));
-  }
-  __name(groupCatalogSkills, "groupCatalogSkills");
-  function renderSkillName(skill) {
-    const text = skill.displayName || skill.rawName;
-    const colonIdx = text.indexOf(":");
-    if (colonIdx <= 0 || colonIdx >= text.length - 1) return text;
-    const ns = text.slice(0, colonIdx);
-    const rest = text.slice(colonIdx + 1);
-    return h(
-      React.Fragment,
-      null,
-      h("span", { className: "am-skill-ns" }, `${ns}:`),
-      rest
-    );
-  }
-  __name(renderSkillName, "renderSkillName");
-  function sortSkills(skills3) {
-    return skills3.slice().sort((a, b) => {
-      const rank = (CONFIDENCE_RANK2[a.confidence] ?? 9) - (CONFIDENCE_RANK2[b.confidence] ?? 9);
-      if (rank !== 0) return rank;
-      const scope = (a.originScope === "project" ? 0 : 1) - (b.originScope === "project" ? 0 : 1);
-      if (scope !== 0) return scope;
-      return a.displayName.localeCompare(b.displayName);
-    });
-  }
-  __name(sortSkills, "sortSkills");
-  function memberCard(member, cwd, onAlign) {
-    const entry = readSkillCatalog(member.adapterId, cwd);
-    const skills3 = sortSkills(Array.isArray(entry?.skills) ? entry.skills : []);
-    const counts = { confirmed: 0, expected: 0, "scan-only": 0 };
-    for (const skill of skills3) counts[skill.confidence] = (counts[skill.confidence] || 0) + 1;
-    const summary = skills3.length === 0 ? tr("skills.noEntries") : tr("skills.confidenceCounts", { confirmed: counts.confirmed, expected: counts.expected, scanOnly: counts["scan-only"] });
-    return h(
-      "div",
-      { key: member.memberId, style: CARD_STYLE },
-      h(
-        "div",
-        { style: { display: "flex", alignItems: "center", gap: "6px" } },
-        h(AgentFace, { adapterId: member.adapterId, size: 16 }),
-        h("strong", { style: { fontSize: "var(--am-text-sm)" } }, `@${member.name}`),
-        h("span", { className: "am-notice", style: { fontSize: "var(--am-text-xs)" } }, displayAdapterName(member.adapterId)),
-        h(
-          "button",
-          {
-            type: "button",
-            className: "am-btn tiny",
-            style: { marginLeft: "auto" },
-            title: tr("skills.rescanTitle"),
-            onClick: /* @__PURE__ */ __name(() => void refreshSkillCatalog(member.adapterId, cwd), "onClick")
-          },
-          tr("common.refresh")
-        )
-      ),
-      h("div", { className: "am-notice", style: { fontSize: "var(--am-text-xs)" } }, `${summary} · ${shorten(cwd || tr("skills.noWorkDir"), 64)}`),
-      skillCatalogStatusNode(member.adapterId, cwd),
-      skills3.map(
-        (skill) => h(
-          "div",
-          { key: `${member.memberId}:${skill.rawName}`, style: ROW_STYLE },
-          h("span", { style: NAME_STYLE }, skill.displayName),
-          h("span", { style: skillTagStyle(skill.confidence) }, SKILL_CONFIDENCE_LABELS[skill.confidence] || skill.confidence),
-          skill.originScope ? h("span", { style: SKILL_SCOPE_STYLE }, SKILL_SCOPE_LABELS[skill.originScope] || skill.originScope) : null,
-          h("span", { style: DESC_STYLE, title: skill.description || skill.rawName }, skill.description || "—"),
-          h(
-            "button",
-            {
-              type: "button",
-              className: "am-btn tiny",
-              title: tr("skills.alignTitle", { command: skillInvokeText(skill.rawName) }),
-              onClick: /* @__PURE__ */ __name(() => onAlign(member, skill), "onClick")
-            },
-            tr("skills.align")
-          )
-        )
-      )
-    );
-  }
-  __name(memberCard, "memberCard");
-  function SkillBoardTab(props) {
-    const s = useMeshStore();
-    const { members, cwdFor, onAlign } = props;
-    const pairs = members.map((member) => `${member.adapterId}\0${cwdFor(member)}`);
-    const pairKey = pairs.join("");
-    React.useEffect(() => {
-      for (const member of members) {
-        const cwd = cwdFor(member);
-        if (member.adapterId && cwd) void ensureSkillCatalog(member.adapterId, cwd);
-      }
-    }, [pairKey]);
-    return h(
-      "div",
-      { className: "am-dock-body", style: { display: "flex", flexDirection: "column", gap: "8px" } },
-      h(
-        "div",
-        { className: "am-head-row" },
-        h("span", { className: "am-notice" }, tr("skills.boardIntro")),
-        h(
-          "button",
-          {
-            type: "button",
-            className: "am-btn tiny",
-            onClick: /* @__PURE__ */ __name(() => {
-              for (const member of members) {
-                const cwd = cwdFor(member);
-                if (member.adapterId && cwd) void refreshSkillCatalog(member.adapterId, cwd);
-              }
-            }, "onClick")
-          },
-          tr("skills.refreshAll")
-        )
-      ),
-      members.length === 0 ? h("span", { className: "am-notice" }, tr("skills.noMembers")) : members.map((member) => memberCard(member, cwdFor(member), onAlign))
-    );
-  }
-  __name(SkillBoardTab, "SkillBoardTab");
-  function collectKnownProjects(sessions, swarms, defaultCwd) {
-    const options = [];
-    const seen = /* @__PURE__ */ new Set();
-    const add = /* @__PURE__ */ __name((rawPath, label) => {
-      const clean = typeof rawPath === "string" ? rawPath.trim() : "";
-      if (!clean) return;
-      const key = clean.replace(/[\\/]+$/, "").toLowerCase();
-      if (!key || seen.has(key)) return;
-      seen.add(key);
-      const base = clean.split(/[\\/]/).filter(Boolean).pop() || clean;
-      const text = typeof label === "string" && label.trim() ? label.trim() : base;
-      options.push({ path: clean, label: `${text} · ${shorten(clean, 52)}` });
-    }, "add");
-    const wsSnap = getWorkspacesService()?.list?.getSnapshot?.();
-    if (Array.isArray(wsSnap?.items)) {
-      for (const item of wsSnap.items) {
-        if (item && typeof item === "object") {
-          const rec = item;
-          add(rec.path ?? rec.cwd, rec.name ?? rec.title);
-        }
-      }
-    }
-    const sessSnap = getSessionsService()?.list?.getSnapshot?.();
-    const byId = sessSnap?.byId;
-    if (byId && typeof byId === "object") {
-      for (const entry of Object.values(byId)) {
-        if (entry && typeof entry === "object") {
-          const rec = entry;
-          add(rec.cwd, rec.displayTitle ?? rec.title);
-        }
-      }
-    }
-    for (const view of sessions) add(view.session?.cwd);
-    for (const entry of swarms) add(entry.swarm?.projectId);
-    add(defaultCwd, tr("skills.defaultWorkDir"));
-    return options;
-  }
-  __name(collectKnownProjects, "collectKnownProjects");
-  function renderSkillRow(adapterId, skill, showConfidence) {
-    return h(
-      "div",
-      { key: `${adapterId}:${skill.rawName}`, className: "am-skill-row" },
-      h(
-        "span",
-        { className: "am-skill-name", title: skillInvokeText(skill.rawName) || skill.displayName },
-        renderSkillName(skill)
-      ),
-      h(
-        "span",
-        { className: "am-skill-desc", title: skill.description || skill.rawName },
-        skill.description || "—"
-      ),
-      skill.inputHint || showConfidence ? h(
-        "span",
-        { className: "am-skill-meta" },
-        skill.inputHint ? tagLabel(skill.inputHint) : null,
-        showConfidence ? h(
-          "span",
-          { style: skillTagStyle(skill.confidence) },
-          SKILL_CONFIDENCE_LABELS[skill.confidence] || skill.confidence
-        ) : null
-      ) : null
-    );
-  }
-  __name(renderSkillRow, "renderSkillRow");
-  function ProjectSkillCatalogSection() {
-    const s = useMeshStore();
-    const readyAdapters = s.adapters.filter((adapter) => adapter.found && adapter.enabled);
-    const projects = collectKnownProjects(s.sessions, s.swarms, s.settings?.defaultCwd || "");
-    const [selectedProject, setSelectedProject] = React.useState("");
-    const [customPath, setCustomPath] = React.useState("");
-    const [selectedAdapterId, setSelectedAdapterId] = React.useState("");
-    const [selectedCategory, setSelectedCategory] = React.useState("all");
-    const [searchQuery, setSearchQuery] = React.useState("");
-    const activeCwd = selectedProject || (projects[0]?.path ?? "") || s.settings?.defaultCwd || "";
-    const activeAdapter = readyAdapters.find((adapter) => adapter.id === selectedAdapterId) || readyAdapters[0] || null;
-    const adapterKey = readyAdapters.map((adapter) => adapter.id).join(",");
-    React.useEffect(() => {
-      if (!activeCwd) return;
-      for (const adapter of readyAdapters) {
-        void ensureSkillCatalog(adapter.id, activeCwd);
-      }
-    }, [activeCwd, adapterKey]);
-    const applyCustomPath = /* @__PURE__ */ __name(() => {
-      const next = customPath.trim();
-      if (!next) return;
-      setSelectedProject(next);
-    }, "applyCustomPath");
-    const refreshActive = /* @__PURE__ */ __name(() => {
-      if (!activeCwd || !activeAdapter) return;
-      void refreshSkillCatalog(activeAdapter.id, activeCwd);
-    }, "refreshActive");
-    const refreshAll = /* @__PURE__ */ __name(() => {
-      if (!activeCwd) return;
-      for (const adapter of readyAdapters) {
-        void refreshSkillCatalog(adapter.id, activeCwd);
-      }
-    }, "refreshAll");
-    const entry = activeAdapter && activeCwd ? readSkillCatalog(activeAdapter.id, activeCwd) : null;
-    const allSkills = sortSkills(Array.isArray(entry?.skills) ? entry.skills : []);
-    const baseGroups = groupCatalogSkills(allSkills, "");
-    const filteredGroups = groupCatalogSkills(allSkills, searchQuery);
-    const countsByCategory = {
-      project: baseGroups[0]?.skills.length ?? 0,
-      global: baseGroups[1]?.skills.length ?? 0,
-      native: baseGroups[2]?.skills.length ?? 0
-    };
-    const confidenceCounts = { confirmed: 0, expected: 0, "scan-only": 0 };
-    for (const skill of allSkills) {
-      confidenceCounts[skill.confidence] = (confidenceCounts[skill.confidence] || 0) + 1;
-    }
-    const presentConfidences = ["confirmed", "expected", "scan-only"].filter(
-      (key) => confidenceCounts[key] > 0
-    );
-    const uniformConfidence = presentConfidences.length === 1 ? presentConfidences[0] : null;
-    const hasMixedConfidence = presentConfidences.length > 1;
-    const trimmedQuery = searchQuery.trim();
-    const visibleGroups = selectedCategory === "all" ? filteredGroups.filter((group) => group.skills.length > 0) : filteredGroups.filter((group) => group.id === selectedCategory);
-    const totalFiltered = visibleGroups.reduce((sum, group) => sum + group.skills.length, 0);
-    const confidenceSummary = allSkills.length === 0 ? tr("skills.noEntries") : uniformConfidence ? tr("skills.totalCount", { count: allSkills.length }) : tr("skills.totalWithConfidence", { count: allSkills.length, confirmed: confidenceCounts.confirmed, expected: confidenceCounts.expected, scanOnly: confidenceCounts["scan-only"] });
-    const categoryTabs = [
-      { id: "all", label: tr("swarm.filterAll"), count: allSkills.length },
-      { id: "project", label: tr("skills.scopeProject"), count: countsByCategory.project },
-      { id: "global", label: tr("skills.filterGlobal"), count: countsByCategory.global },
-      { id: "native", label: tr("skills.groupNative"), count: countsByCategory.native }
-    ];
-    return h(
-      "div",
-      { className: "am-card", "data-role": "project-skill-catalog" },
-      h(
-        "div",
-        { className: "am-head-row" },
-        h(
-          "div",
-          null,
-          h("h3", { className: "am-h2" }, tr("skills.catalogTitle")),
-          h("p", { className: "am-sub" }, tr("skills.catalogIntro"))
-        ),
-        h(
-          "div",
-          { className: "am-row-actions" },
-          h(
-            "button",
-            {
-              type: "button",
-              className: "am-btn tiny",
-              "data-action": "refresh-active-skill-catalog",
-              disabled: !activeCwd || !activeAdapter,
-              onClick: refreshActive
-            },
-            tr("skills.refreshCurrent")
-          ),
-          h(
-            "button",
-            {
-              type: "button",
-              className: "am-btn tiny",
-              disabled: !activeCwd || readyAdapters.length === 0,
-              onClick: refreshAll
-            },
-            tr("skills.refreshAll")
-          )
-        )
-      ),
-      h(
-        "div",
-        { className: "am-skill-project-bar" },
-        projects.length > 0 ? h(
-          "select",
-          {
-            className: "am-select",
-            "data-role": "skill-project-select",
-            value: projects.some((p) => p.path === activeCwd) ? activeCwd : "",
-            onChange: /* @__PURE__ */ __name((event) => {
-              if (event.target.value) {
-                setSelectedProject(event.target.value);
-                setCustomPath("");
-              }
-            }, "onChange")
-          },
-          !projects.some((p) => p.path === activeCwd) && activeCwd ? h("option", { value: "" }, tr("skills.customCwd", { path: shorten(activeCwd, 56) })) : null,
-          ...projects.map(
-            (project) => h("option", { key: project.path, value: project.path }, project.label)
-          )
-        ) : null,
-        h("input", {
-          className: "am-input",
-          "data-role": "skill-project-input",
-          value: customPath,
-          placeholder: activeCwd ? tr("skills.otherPathPlaceholder") : tr("skills.pathPlaceholder"),
-          onChange: /* @__PURE__ */ __name((event) => setCustomPath(event.target.value), "onChange"),
-          onKeyDown: /* @__PURE__ */ __name((event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              applyCustomPath();
-            }
-          }, "onKeyDown")
-        }),
-        h(
-          "button",
-          {
-            type: "button",
-            className: "am-btn tiny",
-            "data-action": "apply-skill-project",
-            disabled: !customPath.trim(),
-            onClick: applyCustomPath
-          },
-          tr("skills.switchProject")
-        )
-      ),
-      !activeCwd ? h("div", { className: "am-empty-card" }, tr("skills.pickProjectFirst")) : !activeAdapter ? h("div", { className: "am-empty-card" }, tr("skills.noEnabledAgents")) : h(
-        React.Fragment,
-        null,
-        h(
-          "div",
-          { className: "am-skill-agent-tabs", "data-role": "skill-agent-tabs" },
-          ...readyAdapters.map((adapter) => {
-            const tabEntry = readSkillCatalog(adapter.id, activeCwd);
-            const countLabel = !tabEntry || tabEntry.updatedAt === null ? tr("skills.notCollectedShort") : String(Array.isArray(tabEntry.skills) ? tabEntry.skills.length : 0);
-            return h(
-              "button",
-              {
-                key: adapter.id,
-                type: "button",
-                className: "am-skill-agent-tab",
-                "data-role": "skill-agent-tab",
-                "data-adapter": adapter.id,
-                "data-active": String(activeAdapter.id === adapter.id),
-                onClick: /* @__PURE__ */ __name(() => setSelectedAdapterId(adapter.id), "onClick")
-              },
-              h(AgentFace, { adapterId: adapter.id, size: 16 }),
-              h("span", null, displayAdapterName(adapter.id, adapter.title)),
-              h("span", { className: "am-skill-count" }, countLabel)
-            );
-          })
-        ),
-        h(
-          "div",
-          {
-            className: "am-skill-panel",
-            "data-role": "skill-agent-panel",
-            "data-adapter": activeAdapter.id
-          },
-          h(
-            "div",
-            { className: "am-skill-panel-head" },
-            h(
-              "div",
-              { className: "am-skill-panel-id" },
-              h(AgentFace, { adapterId: activeAdapter.id, size: 18 }),
-              h("strong", { style: { fontSize: "var(--am-text-md)" } }, displayAdapterName(activeAdapter.id, activeAdapter.title)),
-              uniformConfidence ? h(
-                "span",
-                { style: skillTagStyle(uniformConfidence) },
-                SKILL_CONFIDENCE_LABELS[uniformConfidence] || uniformConfidence
-              ) : null,
-              h(
-                "span",
-                { className: "am-notice", style: { fontSize: "var(--am-text-sm)" } },
-                `${confidenceSummary} · ${shorten(activeCwd, 56)}`
-              )
-            ),
-            h(
-              "div",
-              { className: "am-skill-search-wrap" },
-              h("input", {
-                className: "am-input am-skill-search",
-                "data-role": "skill-search-input",
-                value: searchQuery,
-                placeholder: tr("skills.searchPlaceholder"),
-                onChange: /* @__PURE__ */ __name((event) => setSearchQuery(event.target.value), "onChange")
-              }),
-              trimmedQuery ? h(
-                "button",
-                {
-                  type: "button",
-                  className: "am-btn tiny",
-                  "data-action": "clear-skill-search",
-                  onClick: /* @__PURE__ */ __name(() => setSearchQuery(""), "onClick")
-                },
-                tr("skills.clear")
-              ) : null
-            )
-          ),
-          h(
-            "div",
-            { className: "am-skill-cat-bar", "data-role": "skill-category-tabs" },
-            ...categoryTabs.map(
-              (cat) => h(
-                "button",
-                {
-                  key: cat.id,
-                  type: "button",
-                  className: "am-skill-cat-pill",
-                  "data-role": "skill-category-tab",
-                  "data-category": cat.id,
-                  "data-active": String(selectedCategory === cat.id),
-                  onClick: /* @__PURE__ */ __name(() => setSelectedCategory(cat.id), "onClick")
-                },
-                `${cat.label} (${cat.count})`
-              )
-            )
-          ),
-          skillCatalogStatusNode(activeAdapter.id, activeCwd),
-          selectedCategory === "all" && !trimmedQuery && countsByCategory.project === 0 && allSkills.length > 0 ? h("div", { className: "am-notice", style: { fontSize: "var(--am-text-sm)" } }, tr("skills.noProjectSkills")) : null,
-          totalFiltered === 0 ? allSkills.length > 0 ? h(
-            "div",
-            { className: "am-empty-card" },
-            trimmedQuery ? tr("skills.noMatch", { query: trimmedQuery }) : CATEGORY_DEFS.find((def) => def.id === selectedCategory)?.empty || tr("skills.noEntriesDot")
-          ) : null : selectedCategory === "all" ? h(
-            "div",
-            { className: "am-skill-groups" },
-            ...visibleGroups.map(
-              (group) => h(
-                "div",
-                { key: group.id, className: "am-skill-group", "data-category": group.id },
-                h(
-                  "div",
-                  { className: "am-skill-group-head" },
-                  h("span", { className: "am-skill-group-title" }, tr("skills.groupCount", { label: group.label, count: group.skills.length })),
-                  h("span", { className: "am-skill-group-hint" }, group.hint)
-                ),
-                h(
-                  "div",
-                  { className: "am-skill-list" },
-                  ...group.skills.map(
-                    (skill) => renderSkillRow(activeAdapter.id, skill, hasMixedConfidence)
-                  )
-                )
-              )
-            )
-          ) : h(
-            "div",
-            { className: "am-skill-list", "data-category": selectedCategory },
-            ...(visibleGroups[0]?.skills || []).map(
-              (skill) => renderSkillRow(activeAdapter.id, skill, hasMixedConfidence)
-            )
-          )
-        )
-      )
-    );
-  }
-  __name(ProjectSkillCatalogSection, "ProjectSkillCatalogSection");
-
   // packages/dsh-plugin-agent-mesh/ui/src/components/host-settings.ts
   var CEILINGS = ["off", "read_only", "workspace_full"];
   var CEILING_LABELS = {
@@ -23593,95 +23688,6 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
     return h(React.Fragment, null, h(HostInfoCard), h(ExternalCallersCard));
   }
   __name(HostSection, "HostSection");
-
-  // packages/dsh-plugin-agent-mesh/ui/src/components/project-settings.ts
-  var lines = /* @__PURE__ */ __name((text) => text.split("\n").map((line) => line.trim()).filter(Boolean), "lines");
-  function ProjectSettingsSection() {
-    const s = useMeshStore();
-    const [picked, setPicked] = React.useState("");
-    const [draft, setDraft] = React.useState({});
-    const [msg, setMsg] = React.useState("");
-    if (!s.settings) return null;
-    const verifyCommands = s.settings.verifyCommands ?? {};
-    const worktreeSetup = s.settings.worktreeSetup ?? {};
-    const projects = collectKnownProjects(s.sessions, s.swarms, s.settings.defaultCwd || "");
-    for (const path of [...Object.keys(verifyCommands), ...Object.keys(worktreeSetup)]) {
-      if (!projects.some((project2) => project2.path === path)) projects.push({ path, label: path });
-    }
-    const project = picked || projects[0]?.path || "";
-    if (!project) return null;
-    const saved = {
-      files: (worktreeSetup[project]?.files ?? []).join("\n"),
-      commands: (worktreeSetup[project]?.commands ?? []).join("\n"),
-      verify: (verifyCommands[project] ?? []).join("\n")
-    };
-    const textOf = /* @__PURE__ */ __name((field) => draft[field] ?? saved[field], "textOf");
-    const save = /* @__PURE__ */ __name(async () => {
-      setMsg(tr("swarm.saving"));
-      try {
-        const data = await saveSettings({
-          verifyCommands: { ...verifyCommands, [project]: lines(textOf("verify")) },
-          worktreeSetup: {
-            ...worktreeSetup,
-            [project]: { files: lines(textOf("files")), commands: lines(textOf("commands")) }
-          }
-        });
-        if (data?.settings) store.applySnapshot({ settings: data.settings });
-        setDraft({});
-        setMsg(tr("settings.saved"));
-      } catch (error) {
-        setMsg(error instanceof ApiError && error.status === 400 ? error.message : describeError(error, tr("settings.saveFailed")));
-      }
-    }, "save");
-    const area = /* @__PURE__ */ __name((field, label, placeholder) => h("textarea", {
-      key: field,
-      className: "am-input",
-      style: { width: "100%", height: "auto", marginTop: "8px", padding: "6px 9px", resize: "vertical" },
-      rows: 3,
-      "aria-label": label,
-      placeholder,
-      value: textOf(field),
-      onChange: /* @__PURE__ */ __name((e) => setDraft({ ...draft, [field]: e.target.value }), "onChange")
-    }), "area");
-    const hint = /* @__PURE__ */ __name((text) => h("p", { className: "am-row-hint", style: { whiteSpace: "normal" } }, text), "hint");
-    return h(
-      "div",
-      { "data-role": "project-settings" },
-      h("p", { className: "am-group-title" }, tr("settings.projectTitle")),
-      h(
-        "select",
-        {
-          className: "am-select",
-          "aria-label": tr("settings.projectPick"),
-          value: project,
-          onChange: /* @__PURE__ */ __name((e) => {
-            setPicked(e.target.value);
-            setDraft({});
-            setMsg("");
-          }, "onChange")
-        },
-        ...projects.map((option) => h("option", { key: option.path, value: option.path }, option.label))
-      ),
-      h("p", { className: "am-group-title" }, tr("settings.setupTitle")),
-      hint(tr("settings.setupDesc")),
-      area("files", tr("settings.setupFiles"), tr("settings.setupFilesHint")),
-      area("commands", tr("settings.setupCommands"), tr("settings.setupCommandsHint")),
-      h("p", { className: "am-group-title" }, tr("settings.verifyTitle")),
-      hint(tr("settings.verifyDesc")),
-      area("verify", tr("settings.verifyTitle"), "pnpm check"),
-      h(
-        "div",
-        { className: "am-footer-bar", style: { marginTop: "10px" } },
-        msg ? h("span", { className: "am-notice" }, msg) : null,
-        h(
-          "button",
-          { type: "button", className: "am-btn primary", disabled: Object.keys(draft).length === 0, onClick: /* @__PURE__ */ __name(() => void save(), "onClick") },
-          tr("settings.saveSettings")
-        )
-      )
-    );
-  }
-  __name(ProjectSettingsSection, "ProjectSettingsSection");
 
   // packages/dsh-plugin-agent-mesh/ui/src/pages.ts
   function AgentMeshSettingsPage() {
@@ -24209,6 +24215,7 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
       searchProjectFiles,
       ActiveSessionsSection,
       GlobalDefaultsSection,
+      ProjectSettingsSection,
       StartupActivity,
       ToastStack,
       ConnectionIndicator,

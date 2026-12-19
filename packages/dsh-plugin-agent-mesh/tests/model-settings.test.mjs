@@ -335,3 +335,17 @@ test('generic model_config defaults hide the unified window option once an adapt
     ['contextWindow', 'ultracode'],
   );
 });
+
+test('project settings never offer a member worktree and label every field', () => {
+  const { api, render } = loadClient();
+  const inWorktree = 'C:\\w\\.agent-mesh-worktrees\\shop\\swarm-fixer-1a2b3c';
+  Object.assign(api.store, {
+    sessions: [{ session: { cwd: inWorktree } }, { session: { cwd: 'C:\\w\\shop' } }],
+    swarms: [],
+    settings: { defaultCwd: '', worktreeSetup: { 'C:\\w\\shop': { files: ['.env'], commands: ['pnpm install'] } }, adapters: {} },
+  });
+  const nodes = render(api.ProjectSettingsSection, {});
+  assert.deepEqual(nodes.filter((n) => n.type === 'option').map((n) => n.props.value), ['C:\\w\\shop']);
+  const fields = nodes.filter((n) => n.type === 'label').map((n) => [textOf(n).trim(), n.children[1].props.value]);
+  assert.deepEqual(fields, [['复制的文件或目录', '.env'], ['准备命令', 'pnpm install'], ['验证命令', '']]);
+});

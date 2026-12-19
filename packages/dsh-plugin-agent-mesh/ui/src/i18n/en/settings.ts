@@ -199,6 +199,7 @@ export const settings: DictShape<typeof zh> = {
   setupCommands: 'Setup commands',
   setupCommandsHint: 'One per line; no pipes or other shell syntax, e.g. pnpm install',
   verifyTitle: 'Checks before review',
+  verifyCommands: 'Check commands',
   verifyDesc: 'One command per line; no pipes or other shell syntax. When a member submits for review or delivers a result, the host runs these in its worktree; a failure goes back to that member and wakes no one else. Applies only to members with their own worktree. Takes effect for every swarm on the project once saved; leave empty to turn off.',
   externalCallersTitle: 'External callers',
   externalCallerCeiling: 'Highest permission for external CLIs',
