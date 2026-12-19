@@ -400,59 +400,17 @@ test('failed criteria lookup keeps the unsent review pending for retry', async t
   }
 });
 
-test('manual rollover does not carry a prior review into a different assignment', async () => {
+test('two owners and three independent reviewers see their own evidence, not peer reasoning', async () => {
   const harness = await createHarness();
   try {
     const { swarmId, entry } = await startSwarm(harness);
     const detail = () => harness.swarm.detail(swarmId);
-    for (const name of ['owner', 'judge']) {
+    for (const name of ['owner1', 'owner2', 'judge1', 'judge2', 'judge3']) {
       const r = await mcpTool(entry, 'swarm_spawn', spawnArgs(name, { permission: 'read_only', standby: true }));
       assert.equal(r.isError, false, r.text);
     }
     const sessionOf = name => detail().members.find(m => m.name === name).sessionId;
     const nativeId = name => harness.service.getSession(sessionOf(name)).session.acpSessionId;
-    const actor = async name => {
-      const id = nativeId(name);
-      return swarmEntry((await harness.logs()).find(x => x.type === 'session_new' && x.sessionId === id));
-    };
-    const post = async (from, kind, body, options) => {
-      const r = await mcpTool(from, 'swarm_post', { kind, body, idempotency_key: body, ...options });
-      assert.equal(r.isError, false, r.text);
-      await harness.swarm.idle(swarmId);
-      return r.json.seq;
-    };
-    const assign = label => post(entry, 'directive', `criteria-${label}`, { mentions: ['owner'], reviewer: 'judge' });
-    const submit = async (task, label) => post(await actor('owner'), 'review_request', `work-${label}`, {
-      review_action: 'submit', reply_to_seq: task, artifact_ref: `${label}-v1`,
-    });
-    const first = await submit(await assign('first'), 'first');
-    await post(await actor('judge'), 'result', 'pass-first', { review_action: 'pass', reply_to_seq: first });
-    await harness.swarm.rolloverMember(swarmId, 'judge', { handoff: 'OLD_REVIEW_ONLY' });
-    const id = nativeId('judge');
-    await submit(await assign('second'), 'second');
-    const turns = (await harness.logs()).filter(x => x.type === 'prompt' && x.sessionId === id);
-    assert.equal(turns.length, 1);
-    assert.match(turns[0].text, /criteria-second/);
-    assert.match(turns[0].text, /work-second/);
-    assert.doesNotMatch(turns[0].text, /OLD_REVIEW_ONLY|criteria-first|pass-first/);
-  } finally {
-    await harness.dispose();
-  }
-});
-
-test('two owners and two independent reviewers see their own evidence, not peer reasoning', async () => {
-  const harness = await createHarness();
-  try {
-    const { swarmId, entry } = await startSwarm(harness);
-    const detail = () => harness.swarm.detail(swarmId);
-    for (const name of ['owner1', 'owner2', 'judge1', 'judge2']) {
-      const r = await mcpTool(entry, 'swarm_spawn', spawnArgs(name, { permission: 'read_only', standby: true }));
-      assert.equal(r.isError, false, r.text);
-    }
-    const sessionOf = name => detail().members.find(m => m.name === name).sessionId;
-    const nativeId = name => harness.service.getSession(sessionOf(name)).session.acpSessionId;
-    const firstJudgeSession = sessionOf('judge1');
-    const firstJudgeNative = nativeId('judge1');
     const actor = async name => {
       const id = nativeId(name);
       return swarmEntry((await harness.logs()).find(x => x.type === 'session_new' && x.sessionId === id));
@@ -465,7 +423,7 @@ test('two owners and two independent reviewers see their own evidence, not peer 
     };
     const checks = [
       ['owner1', 'judge1', 'functional'],
-      ['owner2', 'judge1', 'integration'],
+      ['owner2', 'judge3', 'integration'],
       ['owner1', 'judge2', 'compatibility'],
     ];
     for (const [owner, reviewer, scope] of checks) {
@@ -475,21 +433,21 @@ test('two owners and two independent reviewers see their own evidence, not peer 
       });
       await post(await actor(reviewer), 'result', `pass-${scope}`, { review_action: 'pass', reply_to_seq: submit });
     }
+    const reused = await mcpTool(entry, 'swarm_post', {
+      kind: 'directive', body: 'criteria-again', idempotency_key: 'again', mentions: ['owner2'], reviewer: 'judge1',
+    });
+    assert.equal(reused.isError, true);
+    assert.match(reused.text, /assign a new read_only worker/);
     const trace = await harness.logs();
     const prompts = name => {
       const id = harness.service.getSession(detail().members.find(m => m.name === name).sessionId).session.acpSessionId;
       return trace.filter(x => x.type === 'prompt' && x.sessionId === id).map(x => x.text);
     };
-    assert.notEqual(sessionOf('judge1'), firstJudgeSession);
-    assert.notEqual(nativeId('judge1'), firstJudgeNative);
-    const previous = trace.filter(x => x.type === 'prompt' && x.sessionId === firstJudgeNative);
-    assert.equal(previous.length, 1);
-    const first = previous[0].text;
-    const [second] = prompts('judge1');
-    assert.equal(prompts('judge1').length, 1);
-    assert.match(second, /Fresh independent review/);
+    const [first, second] = [prompts('judge1'), prompts('judge3')].map((turns) => {
+      assert.equal(turns.length, 1);
+      return turns[0];
+    });
     assert.match(second, /<review_contract>/);
-    assert.equal(detail().members.find(m => m.name === 'judge1').sessionHistory.length, 2);
     assert.match(first, /criteria-functional/);
     assert.match(second, /criteria-integration/);
     assert.doesNotMatch(second, /criteria-functional|work-functional|pass-functional/);
@@ -501,7 +459,7 @@ test('two owners and two independent reviewers see their own evidence, not peer 
     const reviews = harness.swarm.metrics(swarmId).reviews;
     assert.equal(reviews.firstPass, 3);
     assert.equal(reviews.pending, 0);
-    assert.equal(detail().members.length, 5);
+    assert.equal(detail().members.length, 6);
   } finally {
     await harness.dispose();
   }

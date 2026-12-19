@@ -46,7 +46,7 @@ async function spawnWorker(store) {
   return store.getMember('w1');
 }
 
-test('member session assignment seeds v1 and appendSessionVersion keeps previous session ids', async () => {
+test('member session assignment seeds v1 and a new session keeps previous session ids', async () => {
   const { store, filePath, advance } = await makeStore();
   const spawned = await spawnWorker(store);
   assert.equal(spawned.activeVersion, 1);
@@ -72,13 +72,11 @@ test('member session assignment seeds v1 and appendSessionVersion keeps previous
   ]);
 
   advance(1000);
-  const v2 = await store.appendSessionVersion('w1', {
+  await store.setMemberSession('w1', {
     sessionId: 'sess-v2',
     worktreeCommit: 'a'.repeat(40),
-    reason: 'context window full',
-    activate: true,
+    reason: 'restarted',
   });
-  assert.equal(v2.version, 2);
   member = store.getMember('w1');
   assert.equal(member.activeVersion, 2);
   assert.equal(member.sessionId, 'sess-v2');
@@ -91,20 +89,13 @@ test('member session assignment seeds v1 and appendSessionVersion keeps previous
     'appending a version must never overwrite the previous session id',
   );
 
-  // Old versions stay addressable via setActiveVersion (bookkeeping only, no ACP involved).
-  await store.setActiveVersion('w1', 1);
-  member = store.getMember('w1');
-  assert.equal(member.activeVersion, 1);
-  assert.equal(member.sessionId, 'sess-v1');
-  await assert.rejects(() => store.setActiveVersion('w1', 99), /no session version 99/);
-
   // A returned row is a clone: mutating it cannot rewrite the persisted history.
   const versions = store.readMemberVersions('w1');
   versions[0].sessionId = 'tampered';
   assert.equal(store.readMemberVersions('w1')[0].sessionId, 'sess-v1');
 
   const reopened = await SwarmStore.open({ filePath });
-  assert.equal(reopened.getMember('w1').activeVersion, 1);
+  assert.equal(reopened.getMember('w1').activeVersion, 2);
   assert.deepEqual(
     reopened.readMemberVersions('w1').map((entry) => entry.sessionId),
     ['sess-v1', 'sess-v2'],

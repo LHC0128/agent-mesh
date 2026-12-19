@@ -59,20 +59,17 @@ export interface SwarmMemberNodeActions {
   onPause?: (memberName: string) => void;
   /** Resume: back to waiting and push the suspended backlog once. */
   onResume?: (memberName: string) => void;
-  /** "+ 子节点": prefill the inline child composer with this member as the parent. */
-  onAddChild?: (memberName: string) => void;
+  /** Opens the inline quick-add drawer from the coordinator's node. */
+  onAddMember?: () => void;
   /** Green-gate shortcut: worktree diff + a conservative (dry-run) merge precheck. */
   onDiffMerge?: (member: SwarmMemberRecord) => void;
-  /** Roll over the member to a fresh ACP session while keeping its slot and worktree. */
-  onRollover?: (memberName: string) => void;
-  /** Retire the member (and its helpers), preserving its worktree on disk. */
+  /** Retire the member, preserving its worktree on disk. */
   onRetire?: (memberName: string) => void;
 }
 
-/** Inline quick-add child drawer state kept on the work graph so + 子节点 never leaves the tree. */
+/** Inline quick-add drawer state kept on the work graph. */
 export interface SwarmQuickAddProps {
   open: boolean;
-  parent: string;
   adapterId: string;
   name: string;
   model: string;
@@ -105,7 +102,7 @@ export interface SwarmGraphTabProps extends SwarmMemberNodeActions {
   /** Proposal card currently expanded for inline editing right below/beside the graph. */
   editingProposalName?: string | null;
   onEditProposal?: (memberName: string | null) => void;
-  /** Inline quick-add child drawer bound to "+ 子节点" right on the graph. */
+  /** Inline quick-add drawer right on the graph. */
   quickAdd?: SwarmQuickAddProps;
   /** Execute a real merge only after the operator confirms a passed dry-run precheck. */
   onConfirmMerge?: (memberName: string, sessionId: string) => void;
@@ -204,9 +201,6 @@ export interface SwarmMembersTabProps extends SwarmMemberNodeActions {
   setNewWs: (next: string) => void;
   newBrief: string;
   setNewBrief: (next: string) => void;
-  /** Parent node of the member being dispatched ("+ 子节点" prefills it). */
-  newParent?: string;
-  setNewParent?: (next: string) => void;
   readyAdapters: AdapterDetailView[];
   effectiveAddAdapterId: string;
   addCaps: AmCaps;

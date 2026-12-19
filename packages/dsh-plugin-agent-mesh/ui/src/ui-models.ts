@@ -216,8 +216,6 @@ export interface AmSwarmStartInput {
   slots?: AmSwarmSlotPreference[];
   permissionCeiling?: AmSwarmPermission;
   maxActiveWorkers?: number;
-  verifyCommands?: string[];
-  verifyTimeoutMs?: number;
   loopPolicy?: AmDict;
   [key: string]: unknown;
 }

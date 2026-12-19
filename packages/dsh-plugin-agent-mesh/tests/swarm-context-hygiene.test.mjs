@@ -243,7 +243,7 @@ test('objective revisions after the first delivery carry only changed fields', (
   assert.doesNotMatch(lockedOnly, /"goal"|"focus"|"result"/);
 });
 
-test('workers receive slim <swarm_charter> on turn 1 only without leaking peer scopes, narrow inbox filters peer chatter, and rollover re-injects charter', async () => {
+test('workers receive slim <swarm_charter> on turn 1 only without leaking peer scopes, and narrow inbox filters peer chatter', async () => {
   const { root, repo } = await createTempRepo();
   const logDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-ctx-log-'));
   const swarmDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-ctx-state-'));
@@ -415,24 +415,6 @@ test('workers receive slim <swarm_charter> on turn 1 only without leaking peer s
       assert.doesNotMatch(text, /stale focus/);
     }
     assert.doesNotMatch(turns[4].text, /<swarm_objective/);
-
-    // Rollover w1 -> fresh session receives <swarm_charter> again alongside <rollover_handoff>.
-    const rolled = await swarm.rolloverMember(started.swarm.id, 'w1', {
-      handoff: 'Storage schema done; next add index.',
-      resumePrompt: 'continue indexing',
-    });
-    await swarm.idle(started.swarm.id);
-
-    const newAcpId = service.getSession(rolled.sessionId).session.acpSessionId;
-    const rolledPrompts = (await readLog(logDir)).filter(
-      (r) => r.type === 'prompt' && r.sessionId === newAcpId,
-    );
-    assert.equal(rolledPrompts.length, 1);
-    assert.ok(rolledPrompts[0].text.includes('<swarm_charter>'));
-    assert.ok(rolledPrompts[0].text.includes('Shared schema: docs/CONTRACT.md'));
-    assert.ok(rolledPrompts[0].text.includes('<rollover_handoff member="w1"'));
-    assert.equal(rolledPrompts[0].text.match(/Revised sync engine/g)?.length, 1);
-    assert.match(rolledPrompts[0].text, /verify indexing/);
   } finally {
     await swarm.dispose().catch(() => {});
     await service.dispose().catch(() => {});

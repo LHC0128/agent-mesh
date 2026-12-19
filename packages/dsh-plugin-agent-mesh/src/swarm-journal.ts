@@ -74,7 +74,7 @@ export async function journalUser(host: SwarmHost, rt: SwarmRuntime, body: strin
   }));
 }
 
-// Keep the original turn version even if the member is retired or rolled over during teardown.
+// Keep the original turn version even if the member is retired during teardown.
 // Never retain the assembled ACP prompt, tool payloads, tool titles, thoughts or notices.
 export function turnJournal(host: SwarmHost, rt: SwarmRuntime, member: SwarmMemberRecord) {
   const items: JournalItem[] = [];

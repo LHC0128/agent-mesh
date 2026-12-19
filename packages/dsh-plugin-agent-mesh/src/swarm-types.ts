@@ -94,10 +94,6 @@ export interface SwarmStartInput {
   slots?: SwarmSlotPreference[];
   permissionCeiling?: SwarmPermission;
   maxActiveWorkers?: number;
-  /** Optional host-side deterministic commands run in a worker's worktree before waking downstream on review_request/result. */
-  verifyCommands?: string[];
-  /** Per-command timeout for `verifyCommands` (default 120000ms). */
-  verifyTimeoutMs?: number;
   /** Optional per-swarm overrides for anti-loop and review round caps. */
   loopPolicy?: SwarmLoopPolicy;
 }
@@ -122,11 +118,6 @@ export interface SwarmHostSpawnInput {
   reasoningEffort?: string | null;
   permission?: SwarmPermission;
   workspaceMode?: SwarmWorkspaceMode;
-  /**
-   * Parent the new member is spawned by (defaults to the coordinator). The node card's
-   * "+ 子节点" action prefills it so the graph keeps its auto-layered parent → child edges.
-   */
-  spawnedBy?: string;
   idempotencyKey?: string;
 }
 
@@ -180,24 +171,6 @@ export interface SwarmShutdownResult {
   hibernated?: true;
 }
 
-export interface SwarmRolloverOptions {
-  /** Optional structured handoff summary carried into the fresh session's first turn. */
-  handoff?: string;
-  /** Optional directive posted to wake the member immediately after rollover. */
-  resumePrompt?: string;
-  /** Why the rollover happened; recorded on the new session version (default "rollover"). */
-  reason?: string;
-}
-
-export interface SwarmRolloverResult {
-  swarmId: string;
-  member: SwarmMemberRecord;
-  previousSessionId: string | null;
-  sessionId: string;
-  worktreePath: string | null;
-  branch: string | null;
-}
-
 /** Metadata list returned by `GET /swarms/:id/members/:name/versions`. */
 export interface SwarmMemberVersionsView {
   swarmId: string;
@@ -208,7 +181,7 @@ export interface SwarmMemberVersionsView {
 }
 
 /**
- * Read-only transcript of one session version. `source` distinguishes the durable rollover
+ * Read-only transcript of one session version. `source` distinguishes a legacy
  * archive (sidecar JSON) from a still-queryable live/archived ACP session.
  */
 export interface SwarmMemberVersionTranscript extends SwarmSessionVersion {
@@ -281,7 +254,7 @@ export interface SwarmDetailView {
   coldResume?: SwarmColdResumeView;
   /**
    * Members whose last WorktreeGate passed while their worktree still has unmerged work, keyed by
-   * member name. Runtime state only; absent for swarms without `verifyCommands`.
+   * member name. Runtime state only; absent for projects without `verifyCommands`.
    */
   gates?: Record<string, SwarmMemberGate>;
 }
@@ -424,14 +397,6 @@ export type SwarmEvent =
       timestamp: string;
     }
   | { type: 'swarm_goal'; swarmId: string; swarm: SwarmRecord; timestamp: string }
-  | {
-      type: 'swarm_member_rollover';
-      swarmId: string;
-      member: SwarmMemberRecord;
-      previousSessionId: string | null;
-      sessionId: string;
-      timestamp: string;
-    }
   | { type: 'swarm_warning'; swarmId: string; message: string; timestamp: string }
   | { type: 'swarm_shutdown'; swarmId: string; result: SwarmShutdownResult; timestamp: string }
   | {
@@ -493,11 +458,7 @@ export interface SwarmRuntime {
   store: SwarmStore;
   projectRoot: string;
   coordinatorSessionId: string;
-  verifyCommands: string[];
-  verifyTimeoutMs: number;
   gateIntents: Map<string, SwarmGateIntentCache>;
-  /** Rendered overlay diagnostics already surfaced, so unchanged warnings are not repeated. */
-  promptOverlayDiagnostics?: Set<string>;
   /**
    * Project-relative path of the read-only live board, injected as a pointer on a member's first
    * turn only. `null` when the swarm id cannot be mapped inside the project root.

@@ -90,10 +90,9 @@ export interface SwarmTopologyProps {
   onInspectActivity?: (name: string) => void;
   onPause?: (name: string) => void;
   onResume?: (name: string) => void;
-  onAddChild?: (name: string) => void;
+  onAddMember?: () => void;
   onDiffMerge?: (member: SwarmMemberRecord) => void;
   onOpenDiff?: (member: SwarmMemberRecord) => void;
-  onRollover?: (name: string) => void;
   onRetire?: (name: string) => void;
   onApproveProposal?: (name: string, mode: 'start' | 'waiting') => void;
   onEditProposal?: (name: string) => void;
@@ -610,15 +609,13 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
           !isParked &&
           member.state !== 'killed' &&
           member.state !== 'spawning';
-        const canAddChild =
-          Number(member.depth) < 2 && member.state !== 'killed' && !isProposed;
         const turns = Number(member.sessionTurnCount) || 0;
         const versions = member.sessionHistory ?? [];
         const summary = nodeSummary(member, props.detail, props.s);
         const metaParts = [
           displayAdapterName(member.adapterId),
           member.model ? shorten(member.model, 16) : null,
-          turns > 0 && turns < 8 ? tr('common.statTurns', { turns }) : null,
+          turns > 0 ? tr('common.statTurns', { turns }) : null,
           member.permission === 'read_only' ? tr('common.modeReadOnly') : null,
         ].filter(Boolean);
         const scopeLine =
@@ -733,20 +730,19 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
               ),
             );
           }
-          if (canAddChild && props.onAddChild) {
+          if (member.role === 'coordinator' && props.onAddMember) {
             actions.push(
               h(
                 'button',
                 {
-                  key: 'add-child',
+                  key: 'add-member',
                   type: 'button',
                   className: 'am-btn tiny',
-                  'data-role': 'add-child',
+                  'data-role': 'add-member',
                   disabled,
-                  title: tr('swarm.addChildShortTitle', { member: member.name }),
-                  onClick: (e: AmDomEvent) => stopClick(e, () => props.onAddChild?.(member.name)),
+                  onClick: (e: AmDomEvent) => stopClick(e, () => props.onAddMember?.()),
                 },
-                tr('swarm.addChild'),
+                tr('swarm.addMember'),
               ),
             );
           }
@@ -793,23 +789,6 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
             member.role !== 'coordinator' &&
             member.state !== 'killed'
           ) {
-            if (props.onRollover) {
-              actions.push(
-                h(
-                  'button',
-                  {
-                    key: 'rollover',
-                    type: 'button',
-                    className: 'am-btn tiny',
-                    'data-role': 'rollover',
-                    disabled,
-                    title: tr('swarm.rolloverTitle'),
-                    onClick: (e: AmDomEvent) => stopClick(e, () => props.onRollover?.(member.name)),
-                  },
-                  tr('swarm.newSession'),
-                ),
-              );
-            }
             if (props.onRetire) {
               actions.push(
                 h(
@@ -947,13 +926,6 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
                   memberPill(props.s, props.detail, member),
                   showGreenGate
                     ? h('span', { className: 'am-gate-badge', 'data-role': 'gate' }, tr('swarm.gatePassedBadge'))
-                    : null,
-                  turns >= 8
-                    ? h(
-                        'span',
-                        { className: 'am-topo-chip', 'data-tone': 'warn' },
-                        tr('swarm.turnsSuggestRollover', { turns }),
-                      )
                     : null,
                   h('span', { className: 'am-topo-card-summary-text' }, summary.text),
                 ),

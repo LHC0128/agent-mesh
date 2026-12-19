@@ -17,7 +17,6 @@ import {
   writeFileAtomically,
   type SwarmMemberRecord,
   type SwarmRecord,
-  type SwarmStructureEventInput,
 } from '@agent-mesh/swarm';
 
 import { isWithinRoots } from './path-confinement.js';
@@ -137,8 +136,8 @@ async function lstatOrNull(target: string): Promise<Awaited<ReturnType<typeof fs
 /**
  * The board directory ignores itself (`*`), so a member's `git add -A` or the operator's
  * `git status` never picks up host-generated boards. It lives inside the directory we own: no
- * user `.gitignore` or `.git/info/exclude` is touched, it works in linked worktrees, and the
- * user-authored `.agent-mesh/prompts` layer stays trackable. An existing file is left as is.
+ * user `.gitignore` or `.git/info/exclude` is touched, and it works in linked worktrees.
+ * An existing file is left as is.
  */
 export const SWARM_BOARD_GITIGNORE =
   '# Agent Mesh live boards: host-generated, rewritten every refresh. Never commit.\n*\n';
@@ -226,7 +225,7 @@ async function writeBoardNow(host: SwarmHost, rt: SwarmRuntime): Promise<void> {
 
 /**
  * Schedules a coalesced board refresh. Triggers are host-side and deterministic (spawn, approve,
- * pause, retire, rollover, turn end); no model is called and nothing is awaited by the caller.
+ * pause, retire, turn end); no model is called and nothing is awaited by the caller.
  */
 export function scheduleBoardRefresh(
   host: SwarmHost,
@@ -258,26 +257,4 @@ export async function flushBoardRefresh(host: SwarmHost, rt: SwarmRuntime): Prom
   const next = previous.then(run, run);
   rt.boardWriteChain = next;
   await next;
-}
-
-/**
- * Single seam for host workflows that change the roster (#3 proposal approvals, #5 pause/retire,
- * session rollover): records the structure event and refreshes the board. Failures stay visible
- * as diagnostics and never abort the caller.
- */
-export async function recordStructureChange(
-  host: SwarmHost,
-  rt: SwarmRuntime,
-  input: SwarmStructureEventInput,
-): Promise<void> {
-  try {
-    await rt.store.recordStructureEvent(input);
-  } catch (error) {
-    host.emitWarning(
-      rt.id,
-      `Could not record the structure change "${input.kind} ${input.memberName}": ${errorMessage(error)}`,
-    );
-    return;
-  }
-  scheduleBoardRefresh(host, rt);
 }

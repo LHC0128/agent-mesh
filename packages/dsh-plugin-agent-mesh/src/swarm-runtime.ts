@@ -21,8 +21,6 @@ export interface SwarmRuntimeInit {
   projectRoot: string;
   coordinatorSessionId: string;
   conversationId?: string;
-  verifyCommands: string[];
-  verifyTimeoutMs: number;
   slotPreferences: TrackedSlotPreference[];
 }
 

@@ -24,11 +24,11 @@ export * from './service.js';
 export * from './dsh-bridge.js';
 export * from './dsh-commands.js';
 export * from './handoff.js';
-export * from './prompt-overlay.js';
 export * from './web-panel.js';
 export * from './swarm-mcp-gateway.js';
 export * from './swarm-service.js';
 export * from './worktree-gate.js';
+export { verifyCommandsFor } from './verify-commands.js';
 export * from './owner-lock.js';
 
 function isDshSessionStore(value: unknown): value is DshSessionStoreLike {

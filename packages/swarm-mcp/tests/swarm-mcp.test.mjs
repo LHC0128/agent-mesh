@@ -19,7 +19,6 @@ const manifestVersion = JSON.parse(
 const members = new Map([
   ['tok-coord', { swarmId: 's1', memberName: 'coordinator', role: 'coordinator', depth: 0 }],
   ['tok-worker', { swarmId: 's1', memberName: 'w1', role: 'worker', depth: 1 }],
-  ['tok-helper', { swarmId: 's1', memberName: 'h1', role: 'worker', depth: 2 }],
 ]);
 
 const calls = [];
@@ -127,22 +126,16 @@ describe('swarm mcp transport', () => {
 });
 
 describe('swarm mcp tool exposure', () => {
-  it('hides swarm_spawn from depth-2 members', async () => {
+  it('hides swarm_spawn from workers', async () => {
     const worker = await rpc('tok-worker', { jsonrpc: '2.0', id: 1, method: 'tools/list' });
     assert.deepEqual(
       worker.body.result.tools.map((t) => t.name),
-      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn'],
-    );
-
-    const helper = await rpc('tok-helper', { jsonrpc: '2.0', id: 1, method: 'tools/list' });
-    assert.deepEqual(
-      helper.body.result.tools.map((t) => t.name),
       ['swarm_status', 'swarm_post', 'swarm_read_board'],
     );
   });
 
   it('refuses a hidden tool at call time as well', async () => {
-    const res = await callTool('tok-helper', 'swarm_spawn', {
+    const res = await callTool('tok-worker', 'swarm_spawn', {
       idempotency_key: 'k',
       name: 'x',
       brief: 'b',
@@ -161,7 +154,7 @@ describe('swarm mcp tool exposure', () => {
       ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn', 'swarm_update_goal', 'swarm_retire', 'swarm_restart'],
     );
     calls.length = 0;
-    for (const token of ['tok-worker', 'tok-helper']) {
+    for (const token of ['tok-worker']) {
       for (const toolName of ['swarm_retire', 'swarm_restart']) {
         const res = await callTool(token, toolName, { name: 'w1' });
         assert.equal(res.body.result.isError, true, `${token} ${toolName}`);
@@ -172,7 +165,7 @@ describe('swarm mcp tool exposure', () => {
         );
       }
     }
-    const disguised = await callTool('tok-helper', 'swarm_retire', { name: 'w1', role: 'coordinator', depth: 0 });
+    const disguised = await callTool('tok-worker', 'swarm_retire', { name: 'w1', role: 'coordinator', depth: 0 });
     assert.equal(disguised.body.result.isError, true);
     assert.equal(calls.length, 0);
   });
@@ -255,7 +248,7 @@ describe('swarm_update_goal', () => {
   it('refuses workers over HTTP and in shared dispatch, regardless of claimed identity', async () => {
     calls.length = 0;
     const update = { expectedRevision: 0, focus: 'verify' };
-    for (const token of ['tok-worker', 'tok-helper']) {
+    for (const token of ['tok-worker']) {
       const res = await callTool(token, name, { ...update, ...coordinator });
       assert.equal(res.body.result.isError, true);
       assert.match(res.body.result.content[0].text, /not available/);

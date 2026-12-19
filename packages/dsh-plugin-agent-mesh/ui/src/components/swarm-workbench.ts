@@ -52,7 +52,6 @@ import { SwarmGraphTab } from './swarm-graph-tab.js';
 import { AttentionInbox } from './attention-inbox.js';
 import { scopeInboxForSwarm } from '../swarm-inbox-scope.js';
 import { PairCapSelect } from './pair-cap-select.js';
-import { SwarmStartForm } from './board.js';
 import { SwarmRecoveredList } from './swarm-recovered.js';
 import { BackgroundProcessesStrip, useSwarmBackgroundProcesses } from './swarm-context-cards.js';
 import { WorkbenchSplit } from './workbench-split.js';
@@ -67,11 +66,10 @@ export interface SwarmWorkbenchProps {
   sessionId?: string | null;
 }
 
-/** Input of one dispatch from the work graph; `parent` is the "+ 子节点" prefill. */
+/** Input of one dispatch from the work graph. */
 export interface SwarmSpawnDraft {
   adapterId: string;
   brief: string;
-  parent: string;
   name?: string;
   model?: string;
   reasoningEffort?: string;
@@ -79,10 +77,6 @@ export interface SwarmSpawnDraft {
   workspaceMode: string;
 }
 
-/**
- * Request body of one dispatch. The parent is always sent ("+ 子节点" prefills it, a plain
- * dispatch keeps the coordinator), so the graph keeps its real spawn edges at both scales.
- */
 /** Steps that only read: a failed one may be replayed from its notice. */
 function isReadOnlySwarmStep(label: string): boolean {
   return label === tr('swarm.stepReadDiff') || label === tr('swarm.stepSafetyCheck');
@@ -105,7 +99,6 @@ export function buildSpawnPayload(input: SwarmSpawnDraft): Record<string, unknow
   return {
     adapterId: input.adapterId,
     brief: input.brief,
-    spawnedBy: input.parent || SWARM_COORDINATOR,
     ...(input.name?.trim() ? { name: input.name.trim() } : {}),
     ...(input.model ? { model: input.model } : {}),
     ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}),
@@ -181,7 +174,6 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   const [newPerm, setNewPerm] = React.useState('workspace_full');
   const [newWs, setNewWs] = React.useState('worktree');
   const [newBrief, setNewBrief] = React.useState('');
-  const [newParent, setNewParent] = React.useState(SWARM_COORDINATOR);
   const [goalExpanded, setGoalExpanded] = React.useState(false);
   const [proposalFeedback, setProposalFeedback] = React.useState('');
   const [replaySeq, setReplaySeq] = React.useState<number | null>(null);
@@ -247,7 +239,6 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     setAddOpen(false);
     setNewBrief('');
     setNewName('');
-    setNewParent(SWARM_COORDINATOR);
     setEditingProposalName(null);
     setProposalFeedback('');
   }, [detail?.swarm?.id]);
@@ -473,8 +464,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
       }),
     });
   }
-  // The standalone page has its own "start & history" view; the workbench only shows live swarms.
-  const historyButton = standaloneHost ? null : h('button', {
+  const historyButton = h('button', {
     type: 'button', className: 'am-btn tiny', 'data-action': 'swarm-history', disabled: Boolean(pending),
     onClick: () => setHistoryProject(detail?.swarm.projectId || resolveSessionCwd(appCtx, dshSessionId)),
   }, tr('swarm.swarmHistory'));
@@ -749,21 +739,14 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
       applyMemberState(res.member);
     });
 
-  const rolloverMember = (memberName: string) =>
-    void run(tr('swarm.rolloverSession'), async () => {
-      await s.swarmAction(swarm.id, `/members/${encodeURIComponent(memberName)}/rollover`, {});
-      await s.refreshSwarms();
-    });
-
   const retireMember = (memberName: string) =>
     void run(tr('swarm.removeMember'), async () => {
       await s.swarmAction(swarm.id, `/members/${encodeURIComponent(memberName)}/retire`, {});
       await s.refreshSwarms();
     });
 
-  /** "+ 子节点": open the inline quick-add drawer right on the work graph. */
-  const addChildNode = (memberName: string) => {
-    setNewParent(memberName);
+  /** Opens the inline quick-add drawer right on the work graph. */
+  const addMember = () => {
     setAddOpen(true);
     if (!full && tab !== 'graph') {
       setTab('graph');
@@ -810,7 +793,6 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
         buildSpawnPayload({
           adapterId: effectiveAddAdapterId,
           brief: newBrief.trim(),
-          parent: newParent,
           name: newName,
           model: newModel,
           reasoningEffort: newEffort,
@@ -820,7 +802,6 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
       );
       setNewName('');
       setNewBrief('');
-      setNewParent(SWARM_COORDINATOR);
       setAddOpen(false);
       if (res?.state === 'proposed') {
         setTab('graph');
@@ -839,15 +820,13 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   const nodeActions = {
     onPause: pauseMember,
     onResume: resumeMember,
-    onAddChild: addChildNode,
+    onAddMember: addMember,
     onDiffMerge: openMemberDiffMerge,
-    onRollover: rolloverMember,
     onRetire: retireMember,
   };
 
   const quickAdd: SwarmQuickAddProps = {
     open: addOpen,
-    parent: newParent || SWARM_COORDINATOR,
     adapterId: effectiveAddAdapterId,
     name: newName,
     model: newModel,
@@ -1131,52 +1110,5 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
           paneHeader,
           tab === 'board' ? boardView : graphView,
         ),
-  );
-}
-
-/**
- * Full-canvas collaboration section. It is only a shell: the start form plus the *same*
- * `SwarmWorkbench` the right dock renders, so both scales compose one work graph and share the
- * selected swarm/node through the store.
- */
-export function SwarmSection() {
-  const hasSwarms = useMeshStore((st) => st.swarms.length > 0);
-  const s = store;
-  const [formOpen, setFormOpen] = React.useState(false);
-  React.useEffect(() => {
-    void s.refreshSwarms();
-  }, []);
-  // Standalone: starting a swarm and its history live in their own view.
-  const showForm = !standaloneHost && (formOpen || !hasSwarms);
-
-  return h(
-    'div',
-    { className: 'am-swarm' },
-    hasSwarms && !standaloneHost
-      ? h(
-          'div',
-          { className: 'am-footer-bar' },
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'am-btn',
-              onClick: () => setFormOpen((value) => !value),
-            },
-            showForm ? tr('swarm.collapseStartForm') : tr('swarm.startSwarm'),
-          ),
-          h(
-            'span',
-            { className: 'am-notice', 'data-role': 'workbench-shared' },
-            tr('swarm.workbenchHint'),
-          ),
-        )
-      : null,
-    showForm ? h(SwarmStartForm) : null,
-    h(
-      'div',
-      { className: 'am-dock am-root am-workbench-full' },
-      h(SwarmWorkbench, { variant: 'full' }),
-    ),
   );
 }

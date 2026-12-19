@@ -471,9 +471,9 @@ export interface AmSettingsPayload {
   defaultPermissionPolicy?: AcpPermissionPolicy;
   defaultWorkspaceMode?: AmWorkspaceMode;
   defaultCwd?: string;
-  defaultEnableCollabBoard?: boolean;
   maxActiveWorkers?: number;
   externalCallerCeiling?: AmExternalCallerCeiling;
+  verifyCommands?: AgentMeshSettings['verifyCommands'];
   adapters?: Record<string, AgentMeshAdapterOverride | AmAdapterOverridePatch>;
 }
 

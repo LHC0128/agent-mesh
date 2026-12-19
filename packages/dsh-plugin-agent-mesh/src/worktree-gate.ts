@@ -8,7 +8,8 @@ import { errorMessage } from '@agent-mesh/wire';
 
 const execFileAsync = promisify(execFile);
 
-export const DEFAULT_GATE_TIMEOUT_MS = 120_000;
+/** Only there to end a hung command: a real project's full check can take several minutes. */
+export const DEFAULT_GATE_TIMEOUT_MS = 600_000;
 export const DEFAULT_GATE_MAX_OUTPUT_TAIL_BYTES = 4096;
 const MAX_DIFF_STAT_CHARS = 1500;
 const MAX_CHANGED_FILES = 50;
@@ -279,7 +280,7 @@ function truncateTailUtf8(buf: Buffer, maxBytes: number): string {
 }
 
 /** Git helper shared by the gate probes; returns null instead of throwing when git is unavailable. */
-async function gitOutput(cwd: string, args: string[]): Promise<string | null> {
+export async function gitOutput(cwd: string, args: string[]): Promise<string | null> {
   try {
     const { stdout } = await execFileAsync('git', args, {
       cwd,
@@ -440,6 +441,29 @@ export async function getWorktreeStatusFingerprint(cwd: string): Promise<string 
   ]);
   if (statusV2 === null) return null;
   return `${statusV2}\n---\n${diffStat ?? ''}`;
+}
+
+/**
+ * Rejects a submission whose `artifact_ref` is not the revision under review. A hash must name a
+ * commit in `cwd`. When the gate is on, the ref must also be HEAD with no uncommitted edits:
+ * the gate runs on the worktree, so anything else would attach evidence to code nobody submitted.
+ */
+export async function assertSubmittedRevision(cwd: string, ref: string, gated: boolean): Promise<void> {
+  if (!gated && !/^[0-9a-f]{7,40}$/i.test(ref)) return;
+  const head = (await gitOutput(cwd, ['rev-parse', '--verify', 'HEAD']))?.trim();
+  if (!head && !gated) return;
+  const commit = (await gitOutput(cwd, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]))?.trim();
+  if (!commit) {
+    throw new Error(`artifact_ref "${ref}" is not a commit in ${cwd}. Commit your work and submit that commit hash.`);
+  }
+  if (!gated) return;
+  if (commit !== head) {
+    throw new Error(`artifact_ref "${ref}" is not the HEAD of your worktree (${head}). Submit HEAD, which is what the host verifies.`);
+  }
+  const dirty = await gitOutput(cwd, ['status', '--porcelain', '--untracked-files=no']);
+  if (dirty === null || dirty.trim()) {
+    throw new Error('Your worktree has uncommitted changes to tracked files. Commit or revert them, then submit the new HEAD.');
+  }
 }
 
 /**

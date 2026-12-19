@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -146,6 +147,9 @@ test('an external caller spawns a mesh worker and collects its reply with swarm_
     const messages = delivered.deliveries.flatMap((delivery) => delivery.messages);
     assert.ok(messages.some((message) => message.sender === 'w1' && message.body === 'answer-42'));
 
+    const board = harness.swarm.listDetails()[0].board;
+    assert.ok(!board.some((message) => message.body.startsWith('Host relay')), 'a worker that posted is not relayed');
+
     const status = await client.call('swarm_status');
     assert.ok(status.json.adapterChoices.some((adapter) => adapter.id === 'worker'), 'a live swarm keeps showing the choices');
 
@@ -209,6 +213,52 @@ async function waitForDelivery(client, label) {
   }
   assert.fail(`${label}: no delivery`);
 }
+
+test('a worker that ends its turn without posting still reaches the board through a host relay', async () => {
+  // Regression: an Antigravity read_only reviewer briefed to run `rg` had that execute call refused
+  // by the read_only policy; Antigravity then cancels the whole turn, so it never called
+  // swarm_post and the board kept only the brief. The external caller saw nothing to read.
+  const harness = await createHarness();
+  try {
+    const discovery = JSON.parse(await fs.readFile(harness.discoveryFile, 'utf8'));
+    const client = externalClient(discovery, harness.project);
+    for (const [name, brief] of [
+      ['quiet', 'Answer in chat.\nSUMMARY@quiet:final-answer-7'],
+      ['refused', 'Run a command.\nREQUEST_PERMISSION@refused'],
+    ]) {
+      const spawned = await client.call('swarm_spawn', {
+        idempotency_key: `spawn-${name}`, name, brief, adapter_id: 'worker', permission: 'read_only',
+      });
+      assert.equal(spawned.isError, false, spawned.text);
+    }
+
+    let messages = [];
+    for (let i = 0; i < 20 && messages.filter((m) => m.body.startsWith('Host relay')).length < 2; i += 1) {
+      const waited = await client.call('swarm_wait', { timeout_seconds: 5 });
+      assert.equal(waited.isError, false, waited.text);
+      if (waited.json.status === 'delivered') {
+        messages = messages.concat(waited.json.deliveries.flatMap((delivery) => delivery.messages));
+      }
+    }
+    const relayOf = (name) => messages.find((m) => m.body.startsWith(`Host relay: @${name} `));
+    const quiet = relayOf('quiet');
+    assert.ok(quiet, 'the silent worker is relayed into the delivery');
+    assert.equal(quiet.sender, null);
+    assert.equal(quiet.kind, 'status_update', 'a relay wakes nobody');
+    assert.deepEqual(quiet.mentions, ['coordinator']);
+    assert.match(quiet.body, /Its final reply:\n\nfinal-answer-7/);
+    const refused = relayOf('refused');
+    assert.ok(refused, 'the worker whose tool call was refused is relayed too');
+    assert.match(refused.body, /"Write file" \(kind edit\) was refused by its read_only permission/);
+
+    const board = harness.swarm.listDetails()[0].board;
+    for (const name of ['quiet', 'refused']) {
+      assert.ok(board.some((m) => m.sender === null && m.body.startsWith(`Host relay: @${name} `)), `${name} relay is on the board`);
+    }
+  } finally {
+    await harness.dispose();
+  }
+});
 
 function sleepyWorker(name, sleepMs, kind = 'result') {
   const reply = JSON.stringify({ idempotency_key: `r-${name}`, kind, body: `done-${name}`, mentions: ['coordinator'] });
@@ -362,4 +412,39 @@ test('adapter choices list visible models, reasoning efforts and the defaults a 
   assert.equal(unprobed.reasoningEfforts, null);
   assert.equal(unprobed.defaultWorkspaceMode, 'inherit');
   assert.equal(unprobed.unprobed, true);
+});
+
+test('the project verify commands gate an external swarm, and still do after it is cold-resumed', async () => {
+  const harness = await createHarness();
+  try {
+    const git = (...args) => execFileSync('git', args, { cwd: harness.project, windowsHide: true });
+    git('init', '-b', 'main');
+    git('-c', 'user.name=T', '-c', 'user.email=t@local', 'commit', '--allow-empty', '-m', 'init');
+    await harness.service.updateSettings({
+      externalCallerCeiling: 'workspace_full',
+      verifyCommands: { [harness.project]: [`"${process.execPath}" -e "process.exit(3)"`] },
+    });
+    const gates = [];
+    harness.swarm.subscribe((event) => { if (event.type === 'swarm_gate') gates.push(event); });
+    const post = (key) =>
+      `SWARM_CALL@w1:swarm_post:${JSON.stringify({ idempotency_key: key, kind: 'result', body: 'done', mentions: ['coordinator'] })}`;
+
+    const client = externalClient(JSON.parse(await fs.readFile(harness.discoveryFile, 'utf8')), harness.project);
+    const spawned = await client.call('swarm_spawn', {
+      idempotency_key: 'spawn-w1', name: 'w1', brief: post('r1'),
+      adapter_id: 'worker', permission: 'workspace_full', workspace_mode: 'worktree',
+    });
+    assert.equal(spawned.isError, false, spawned.text);
+    const swarmId = harness.swarm.listDetails()[0].swarm.id;
+    await harness.swarm.idle(swarmId);
+    assert.deepEqual(gates.map((gate) => gate.passed), [false], 'the external swarm is gated');
+
+    await harness.swarm.hibernate(swarmId);
+    await harness.swarm.resumeRecoveredSwarm(swarmId);
+    await harness.swarm.send(swarmId, { body: post('r2'), mentions: ['w1'] });
+    await harness.swarm.idle(swarmId);
+    assert.deepEqual(gates.map((gate) => gate.passed), [false, false], 'the resumed swarm is gated');
+  } finally {
+    await harness.dispose();
+  }
 });

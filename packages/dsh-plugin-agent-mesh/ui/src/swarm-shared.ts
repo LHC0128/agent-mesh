@@ -14,7 +14,7 @@ export const PAIR_CAP_UNLIMITED = 0;
 
 /** Depth label used by every member row and the activity header. */
 export function depthLabel(depth: number): string {
-  return depth === 0 ? tr('swarm.roleCoordinator') : depth === 1 ? tr('swarm.roleMember') : tr('swarm.roleSubAgent');
+  return depth === 0 ? tr('swarm.roleCoordinator') : tr('swarm.roleMember');
 }
 
 export const AUTONOMY_LABELS: Record<string, string> = {

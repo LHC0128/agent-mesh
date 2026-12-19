@@ -1,7 +1,7 @@
 /**
  * Every `/agent-mesh/api/swarms*` route (plus the attention inbox) as route-table entries:
  * list/create, history, recovered crash boards and the per-swarm detail/send/refill/shutdown plus
- * member rollover/retire slices. web-router.ts owns dispatch, the cross-site defense and the
+ * member retire slices. web-router.ts owns dispatch, the cross-site defense and the
  * error -> HTTP status mapping; this module owns only the request shape of these routes.
  */
 import type {
@@ -23,7 +23,6 @@ import {
   requiredString,
   sendJson,
   stringList,
-  verifyCommandList,
 } from './web-http.js';
 import type { ApiRoute } from './web-router.js';
 
@@ -160,12 +159,6 @@ function parseSwarmStart(body: Record<string, unknown>): SwarmStartInput {
     body.permissionCeiling === 'read_only' || body.permissionCeiling === 'workspace_full'
       ? body.permissionCeiling
       : undefined;
-  const verifyTimeoutMs =
-    typeof body.verifyTimeoutMs === 'number' &&
-    Number.isFinite(body.verifyTimeoutMs) &&
-    body.verifyTimeoutMs > 0
-      ? body.verifyTimeoutMs
-      : undefined;
   const loopPolicyRaw =
     body.loopPolicy && typeof body.loopPolicy === 'object' && !Array.isArray(body.loopPolicy)
       ? (body.loopPolicy as Record<string, unknown>)
@@ -248,10 +241,6 @@ function parseSwarmStart(body: Record<string, unknown>): SwarmStartInput {
     ...(maxActiveWorkers !== undefined ? { maxActiveWorkers } : {}),
     ...(autonomyMode ? { autonomyMode } : {}),
     ...(permissionCeiling ? { permissionCeiling } : {}),
-    ...(verifyCommandList(body.verifyCommands)
-      ? { verifyCommands: verifyCommandList(body.verifyCommands) }
-      : {}),
-    ...(verifyTimeoutMs !== undefined ? { verifyTimeoutMs } : {}),
     ...(loopPolicy && Object.keys(loopPolicy).length > 0 ? { loopPolicy } : {}),
   };
 }
@@ -557,8 +546,6 @@ export function buildSwarmRoutes(swarmService: SwarmService | undefined): ApiRou
           adapterId: requiredString(body, 'adapterId'),
           brief: requiredString(body, 'brief'),
           ...(optionalString(body, 'name') ? { name: optionalString(body, 'name') } : {}),
-          // "+ 子节点" prefills the parent; omitted keeps the historical coordinator parent.
-          ...(optionalString(body, 'spawnedBy') ? { spawnedBy: optionalString(body, 'spawnedBy') } : {}),
           ...(optionalString(body, 'model') ? { model: optionalString(body, 'model') } : {}),
           ...(optionalString(body, 'reasoningEffort')
             ? { reasoningEffort: optionalString(body, 'reasoningEffort') }
@@ -584,21 +571,6 @@ export function buildSwarmRoutes(swarmService: SwarmService | undefined): ApiRou
         sendJson(res, 200, action === 'resume'
           ? await service.resumeMember(swarmId, memberName)
           : await service.pauseMember(swarmId, memberName));
-      },
-    },
-    {
-      method: 'POST',
-      path: memberPath('/rollover'),
-      handler: async ({ req, res, params: [swarmId, memberName] }) => {
-        const service = swarm();
-        const body = await readJsonBody(req);
-        sendJson(res, 200, await service.rolloverMember(swarmId, memberName, {
-          ...(optionalString(body, 'handoff') ? { handoff: optionalString(body, 'handoff') } : {}),
-          ...(optionalString(body, 'resumePrompt')
-            ? { resumePrompt: optionalString(body, 'resumePrompt') }
-            : {}),
-          ...(optionalString(body, 'reason') ? { reason: optionalString(body, 'reason') } : {}),
-        }));
       },
     },
     {

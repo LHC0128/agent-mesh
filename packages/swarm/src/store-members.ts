@@ -150,7 +150,7 @@ export class SwarmMemberOps {
       name: input.name,
       memberId: `sm_${randomUUID().replace(/-/g, '').slice(0, 16)}`,
       role: 'worker',
-      depth: (parent.depth + 1) as 1 | 2,
+      depth: 1,
       spawnedBy: parent.name,
       adapterId: input.adapterId,
       model: input.model ?? null,
@@ -266,8 +266,8 @@ export class SwarmMemberOps {
     if (parent.state === 'killed') {
       throw new SwarmError('STATE_CONFLICT', `Member "${parent.name}" is killed and cannot spawn.`);
     }
-    if (parent.depth >= 2) {
-      throw new SwarmError('DEPTH_LIMIT', 'Members at depth 2 cannot spawn further members.');
+    if (parent.role !== 'coordinator') {
+      throw new SwarmError('SCOPE_DENIED', 'Only the coordinator can spawn members.');
     }
     assertMemberName(input.name);
     if (!options.skipNameConflict && this.deps.membersByName.has(input.name)) {
@@ -363,7 +363,7 @@ export class SwarmMemberOps {
       name: input.name,
       memberId: `sm_${randomUUID().replace(/-/g, '').slice(0, 16)}`,
       role: 'worker',
-      depth: (parent.depth + 1) as 1 | 2,
+      depth: 1,
       spawnedBy: parent.name,
       adapterId: input.adapterId,
       model: input.model ?? null,
@@ -553,11 +553,9 @@ export class SwarmMemberOps {
       });
       if (mode === 'waiting') continue;
       const body = assertPostBody(member.brief ?? '');
-      const sender = member.spawnedBy ?? SWARM_COORDINATOR_NAME;
-      const senderMember = this.deps.membersByName.get(sender);
       const brief = this.deps.createMessage({
-        sender,
-        senderDepth: senderMember?.depth ?? 0,
+        sender: SWARM_COORDINATOR_NAME,
+        senderDepth: 0,
         kind: 'brief',
         priority: 'normal',
         mentions: [member.name],
@@ -571,7 +569,7 @@ export class SwarmMemberOps {
       plannedWakes.push(...routed.planned.map(cloneWake));
       skipped.push(...routed.skipped.map(cloneSkipped));
       if (member.joinGroup && routed.planned.length > 0) {
-        this.registerJoinMembers(sender, member.joinGroup, [member.name]);
+        this.registerJoinMembers(SWARM_COORDINATOR_NAME, member.joinGroup, [member.name]);
         joinGroupIds.add(member.joinGroup);
       }
     }
@@ -605,13 +603,6 @@ export class SwarmMemberOps {
     this.deps.requireActive();
     const targets = this.resolveProposalTargets(names);
     const discarded = targets.map(cloneMember);
-    const spawners = new Set(
-      targets
-        .map((member) => member.spawnedBy)
-        .filter((name): name is string => Boolean(name)),
-    );
-    const [onlySpawner] = spawners;
-    const recipient = spawners.size === 1 && onlySpawner ? onlySpawner : SWARM_COORDINATOR_NAME;
     const trimmedFeedback = (feedback ?? '').trim();
     const directiveBody = trimmedFeedback
       ? assertPostBody(
@@ -650,7 +641,7 @@ export class SwarmMemberOps {
         senderDepth: null,
         kind: 'directive',
         priority: 'normal',
-        mentions: [recipient],
+        mentions: [SWARM_COORDINATOR_NAME],
         replyToSeq: null,
         body: directiveBody,
       });
@@ -733,7 +724,7 @@ export class SwarmMemberOps {
     return targets;
   }
 
-  async beginTurn(name: string, audience: 'board' | 'inbox', isolateReviews = false): Promise<SwarmTurnEnvelope | null> {
+  async beginTurn(name: string, audience: 'board' | 'inbox'): Promise<SwarmTurnEnvelope | null> {
     this.deps.requireActive();
     const member = this.deps.getMember(name);
     if (member.state === 'killed') {
@@ -757,11 +748,8 @@ export class SwarmMemberOps {
     if (!hasPendingSwarmWake(member)) return null;
 
     const fromSeq = member.deliveredSeq;
-    const split = isolateReviews && audience === 'inbox' && member.role === 'worker' && member.permission === 'read_only';
-    const { kept, foldedCount, foldedBodyChars, foldedSeqRange, nextReviewSeq } =
-      this.deps.readDelta(member, audience, split);
-    const toSeq = nextReviewSeq === undefined ? this.deps.swarm.boardHeadSeq : nextReviewSeq - 1;
-    if (nextReviewSeq !== undefined) member.pendingWakeSeq = Math.max(member.pendingWakeSeq, nextReviewSeq);
+    const { kept, foldedCount, foldedBodyChars, foldedSeqRange } = this.deps.readDelta(member, audience);
+    const toSeq = this.deps.swarm.boardHeadSeq;
     const joinCompletions = member.pendingJoinCompletions?.map(cloneJoinCompletion) ?? [];
     if (joinCompletions.length > 0) delete member.pendingJoinCompletions;
 
@@ -823,7 +811,7 @@ export class SwarmMemberOps {
     const settledInParents =
       member.state === 'failed' ||
       (member.state === 'waiting' &&
-        !this.hasActiveDescendants(name) &&
+        !this.hasActiveWorkers(name) &&
         !this.deps.joinGroups.some((group) => group.owner === name));
     if (settledInParents) {
       releasedWakes = this.settleMemberInParentJoinGroups(name, input.outcome);
@@ -853,9 +841,9 @@ export class SwarmMemberOps {
       nativeSessionId?: string | null;
       worktreePath?: string | null;
       branch?: string | null;
-      /** Commit anchor captured when this attempt starts (rollover), otherwise null. */
+      /** Commit anchor captured when this attempt starts, otherwise null. */
       worktreeCommit?: string | null;
-      /** Why this attempt was created (rollover), otherwise null. */
+      /** Why this attempt was created, otherwise null. */
       reason?: string | null;
     },
   ): Promise<SwarmMemberRecord> {
@@ -1016,42 +1004,26 @@ export class SwarmMemberOps {
     name: string,
   ): Promise<{
     member: SwarmMemberRecord;
-    killed: SwarmMemberRecord[];
     releasedWakes: SwarmPlannedWake[];
   }> {
     const member = this.deps.getMember(name);
-    const killed: SwarmMemberRecord[] = [];
-    const queue = [member];
-    const iso = this.deps.now().toISOString();
-    while (queue.length > 0) {
-      const current = queue.shift() as SwarmMemberRecord;
-      if (current.state === 'killed') continue;
-      current.state = 'killed';
-      current.updatedAt = iso;
-      killed.push(cloneMember(current));
-      for (const child of this.deps.members) {
-        if (child.spawnedBy === current.name) queue.push(child);
-      }
-    }
-    for (const killedMember of killed) {
+    if (member.state !== 'killed') {
+      member.state = 'killed';
+      member.updatedAt = this.deps.now().toISOString();
       this.deps.appendStructureEvent({
         kind: 'retired',
-        memberName: killedMember.name,
-        role: killedMember.role,
-        adapterId: killedMember.adapterId,
+        memberName: member.name,
+        role: member.role,
+        adapterId: member.adapterId,
       });
     }
-    const killedNames = new Set(killed.map((entry) => entry.name));
     for (let i = this.deps.joinGroups.length - 1; i >= 0; i -= 1) {
-      if (killedNames.has(this.deps.joinGroups[i]?.owner ?? '')) this.deps.joinGroups.splice(i, 1);
+      if (this.deps.joinGroups[i]?.owner === name) this.deps.joinGroups.splice(i, 1);
     }
-    const releasedWakes: SwarmPlannedWake[] = [];
-    for (const killedMember of killed) {
-      releasedWakes.push(...this.settleMemberInParentJoinGroups(killedMember.name));
-    }
+    const releasedWakes = this.settleMemberInParentJoinGroups(name);
     this.deps.markDirty();
     await this.deps.persist();
-    return { member: cloneMember(member), killed, releasedWakes };
+    return { member: cloneMember(member), releasedWakes };
   }
 
   registerJoinMembers(owner: string, groupId: string, memberNames: string[]): void {
@@ -1083,23 +1055,9 @@ export class SwarmMemberOps {
     this.deps.markDirty();
   }
 
-  private hasActiveDescendants(memberName: string): boolean {
-    const queue = [memberName];
-    while (queue.length > 0) {
-      const current = queue.shift() as string;
-      for (const candidate of this.deps.members) {
-        if (candidate.spawnedBy !== current) continue;
-        if (
-          candidate.state === 'spawning' ||
-          candidate.state === 'queued' ||
-          candidate.state === 'working'
-        ) {
-          return true;
-        }
-        queue.push(candidate.name);
-      }
-    }
-    return false;
+  private hasActiveWorkers(spawner: string): boolean {
+    return this.deps.members.some((member) => member.spawnedBy === spawner &&
+      (member.state === 'spawning' || member.state === 'queued' || member.state === 'working'));
   }
 
   private releaseJoinGroupForOwner(group: SwarmJoinGroup, minSeq: number): SwarmPlannedWake | null {

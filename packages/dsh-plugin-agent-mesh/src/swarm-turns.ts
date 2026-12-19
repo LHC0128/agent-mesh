@@ -5,7 +5,6 @@ import {
   SwarmError,
   hasPendingSwarmWake,
   openCoordinatorBlockers,
-  sanitizeMemberSummary,
   type SwarmMemberRecord,
   type SwarmPlannedWake,
   type SwarmPostResult,
@@ -15,15 +14,8 @@ import {
 
 import type { SwarmHost } from './swarm-host.js';
 import { turnJournal } from './swarm-journal.js';
-import { rotateForReview } from './swarm-rollover.js';
 import { qoderToolView } from './swarm-permissions.js';
 import { extractAdapterFeatures } from './session-controls.js';
-import {
-  PromptOverlayResolver,
-  builtinPromptOverlay,
-  resolveUserPromptDir,
-  type PromptOverlayResolution,
-} from './prompt-overlay.js';
 import {
   buildTurnPrompt,
   formatSwarmCharterBlock,
@@ -31,6 +23,7 @@ import {
   hadExternalEvidence,
 } from './swarm-prompt.js';
 import { scheduleBoardRefresh } from './swarm-board-file.js';
+import { TurnRefusals, deriveTurnSummary, relayUnpostedTurn } from './swarm-turn-report.js';
 import {
   externalChannelOf,
   toExternalDelivery,
@@ -80,24 +73,6 @@ export async function saveSwarmMessage(
     // A storage error must never fail or reschedule an already completed ACP turn.
     host.emitWarning(rt.id, `保存协同对话失败：${errorMessage(error)}`);
   }
-}
-
-/**
- * Deterministically extracts the member's latest progress summary from the ACP turn result: the
- * last paragraph the agent wrote. Zero model calls; the store sanitizes and caps it again before
- * it reaches the live board. `fallback` is used when the turn produced no assistant text (a
- * cancelled/failed turn), so the board still shows why the member stopped.
- */
-export function deriveTurnSummary(
-  turn: Pick<AcpPromptTurnResult, 'text'>,
-  fallback: string | null = null,
-): string | null {
-  const paragraphs = (turn.text ?? '')
-    .split(/\r?\n\s*\r?\n/)
-    .map((paragraph) => paragraph.replace(/\s+/g, ' ').trim())
-    .filter((paragraph) => paragraph.length > 0);
-  const last = paragraphs.length > 0 ? paragraphs[paragraphs.length - 1] : fallback;
-  return sanitizeMemberSummary(last);
 }
 
 async function markStructureDeltaSeen(
@@ -245,43 +220,6 @@ async function deliverToWorkingMember(
     runtime.interruptedForUrgent = false;
     host.service.reportCleanupFailure('swarm-penetrate-cancel', error);
   }
-}
-
-/**
- * Resolves the prompt overlay on every turn so edits to the user or project prompt directories
- * take effect on the next turn without restarting the swarm. Newly appeared diagnostics are
- * surfaced through the existing `swarm_warning` channel; unchanged diagnostics are not repeated.
- * A resolution failure must never fail a turn: it falls back to the built-in conservative blocks
- * and still emits a visible warning. The first-turn protocol/charter prefix is unaffected: only
- * `protocolSentSessions` decides whether it is included.
- */
-async function promptOverlayFor(
-  host: SwarmHost,
-  rt: SwarmRuntime,
-): Promise<PromptOverlayResolution> {
-  const messages: string[] = [];
-  let resolution: PromptOverlayResolution;
-  try {
-    resolution = await new PromptOverlayResolver({
-      projectRoot: rt.projectRoot,
-      userPromptDir: resolveUserPromptDir(host.service.config.configFile),
-    }).resolve();
-    for (const diagnostic of resolution.diagnostics) {
-      messages.push(`Prompt overlay [${diagnostic.layer}] ${diagnostic.message}`);
-    }
-  } catch (error) {
-    resolution = builtinPromptOverlay();
-    messages.push(
-      `Prompt overlay resolution failed; falling back to built-in prompt blocks: ${errorMessage(error)}`,
-    );
-  }
-  const current = new Set(messages);
-  const previous = rt.promptOverlayDiagnostics ?? new Set<string>();
-  for (const message of current) {
-    if (!previous.has(message)) host.emitWarning(rt.id, message);
-  }
-  rt.promptOverlayDiagnostics = current;
-  return resolution;
 }
 
 function trackHostWait(
@@ -447,7 +385,7 @@ async function runTurn(
 
   let envelope: SwarmTurnEnvelope | null;
   try {
-    envelope = await rt.store.beginTurn(memberName, 'inbox', true);
+    envelope = await rt.store.beginTurn(memberName, 'inbox');
   } catch (error) {
     member.release();
     if (!(error instanceof SwarmError)) {
@@ -510,33 +448,8 @@ async function executeTurn(
   envelope: SwarmTurnEnvelope,
   scheduledAt: number,
 ): Promise<{ requeue: boolean; releasedWakes: SwarmPlannedWake[] }> {
-  let member = rt.store.getMember(memberName);
-  let sessionId = member.sessionId ?? rt.members.sessionOf(memberName) ?? null;
-  const submission = envelope.messages.find(m => m.review?.action === 'submit' && m.review.reviewer === memberName);
-  const task = submission?.review?.taskSeq;
-  if (sessionId && task !== undefined && member.role === 'worker' && member.permission === 'read_only') {
-    // Distinct from the successful prompt cursor: an interrupted review may already have
-    // reached the model. The native context stays scoped even across unrelated follow-ups.
-    const prior = runtime.reviewContext;
-    // A manual rollover may already have opened a fresh session. Never forward the
-    // previous assignment’s generic handoff to the next independent review.
-    if (prior && prior.sessionId !== sessionId && prior.task !== task) {
-      runtime.handoff = null;
-    }
-    if (prior?.sessionId === sessionId && prior.task !== task) {
-      try {
-        const rotated = await rotateForReview(host, rt, memberName, task);
-        sessionId = rotated.sessionId;
-        member = rotated.member;
-        if (rt.closing || host.isDisposed() || runtime.isPausing) throw new Error('Review interrupted.');
-      } catch (error) {
-        const reason = `Review #${task} not dispatched: ${errorMessage(error)}`;
-        const releasedWakes = await settleFailed(host, rt, memberName, reason, envelope);
-        return { requeue: false, releasedWakes };
-      }
-    }
-    runtime.reviewContext = { sessionId, task };
-  }
+  const member = rt.store.getMember(memberName);
+  const sessionId = member.sessionId ?? rt.members.sessionOf(memberName) ?? null;
   const triggerPosts = envelope.messages
     .filter((m) => m.sender !== memberName && m.body.trim().length > 0)
     .map((m) => ({ seq: m.seq, sender: m.sender ?? 'system', kind: m.kind, body: m.body }));
@@ -580,7 +493,6 @@ async function executeTurn(
       ? host.service.getSession(sessionId, { includeEvents: false })?.session.metadata?.permissionPolicy
       : undefined;
     const handoffBlock = runtime.handoff;
-    const promptOverlay = await promptOverlayFor(host, rt);
     const snapshot = rt.store.readSwarmRecord();
     // Keep only the most recent successful delivery per member, never one per retired session.
     const last = runtime.promptCursor;
@@ -593,7 +505,7 @@ async function executeTurn(
     if (cursor) cursor.reviewTask = undefined;
     const requests = envelope.messages.filter((m) => m.kind === 'review_request');
     const request = requests.length === 1 ? requests[0] : undefined;
-    const reviewTask = member.permission === 'read_only' && promptOverlay.sources.review_contract === 'builtin' &&
+    const reviewTask = member.permission === 'read_only' &&
       request?.review?.action === 'submit' && request.mentions.includes(memberName)
       ? request.review.taskSeq : undefined;
     const interrupted = runtime.interruptedForUrgent;
@@ -612,8 +524,9 @@ async function executeTurn(
       handoffBlock,
       ...(interruptNote ? { interruptNote } : {}),
       boardPath: includeProtocol ? rt.boardRelativePath : null,
-      promptOverlay: promptOverlay.blocks,
     });
+    const refusals = new TurnRefusals();
+    const headAtStart = rt.store.readBoardStats().headSeq;
     const turn = await rt.metrics.measure(member, envelope, prompt.length,
       observe => {
         dispatched = true;
@@ -622,6 +535,7 @@ async function executeTurn(
             observe(event);
             trackTurnEvent(host, rt, memberName, runtime, event);
             journal.observe(event);
+            refusals.observe(event);
           },
         });
       },
@@ -641,6 +555,13 @@ async function executeTurn(
     const worktreeChanged = beforeFp !== null && afterFp !== null && beforeFp !== afterFp;
     const outcome = turn.stopReason === 'cancelled' ? 'cancelled' : 'succeeded';
     const evidence = hadExternalEvidence(turn, member, { worktreeChanged });
+    // Before endTurn, so a Fork-Join owner released by this settle reads the relay in its delta.
+    // A turn the host cut short itself (urgent interrupt, pause, close) is requeued or intended.
+    const hostCut = runtime.interruptedForUrgent || runtime.isPausing || rt.closing || host.isDisposed();
+    const relayed = hostCut ? null : await relayUnpostedTurn(host, rt, {
+      memberName, envelope, headAtStart, text: turn.text, cancelled: outcome === 'cancelled', refused: refusals.last,
+    });
+    if (relayed) afterPost(host, rt, relayed);
     const settled = await rt.store.endTurn(memberName, {
       outcome,
       hadExternalEvidence: evidence,

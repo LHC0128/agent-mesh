@@ -152,7 +152,7 @@ async function createHarness() {
   };
 }
 
-test('subsequent turns omit <swarm_protocol> for prompt-cache hygiene and rolloverMember rotates session keeping worktree and handoff', async () => {
+test('subsequent turns omit <swarm_protocol> for prompt-cache hygiene', async () => {
   const harness = await createHarness();
   try {
     const spawned = await mcpTool(harness.coordEntry, 'swarm_spawn', {
@@ -174,84 +174,28 @@ test('subsequent turns omit <swarm_protocol> for prompt-cache hygiene and rollov
     });
     await harness.swarm.idle(harness.swarmId);
 
-    const beforeRollover = harness.swarm.detail(harness.swarmId).members.find((m) => m.name === 'w1');
-    assert.equal(beforeRollover.sessionTurnCount, 2);
-    const oldSessionId = beforeRollover.sessionId;
-    const oldAcpId = harness.service.getSession(oldSessionId).session.acpSessionId;
+    const w1 = harness.swarm.detail(harness.swarmId).members.find((m) => m.name === 'w1');
+    assert.equal(w1.sessionTurnCount, 2);
+    const acpId = harness.service.getSession(w1.sessionId).session.acpSessionId;
 
-    const oldPrompts = (await harness.logs()).filter(
-      (r) => r.type === 'prompt' && r.sessionId === oldAcpId,
+    const prompts = (await harness.logs()).filter(
+      (r) => r.type === 'prompt' && r.sessionId === acpId,
     );
-    assert.equal(oldPrompts.length, 2);
-    assert.ok(oldPrompts[0].text.includes('<swarm_protocol role="worker" name="w1" depth="1">'));
+    assert.equal(prompts.length, 2);
+    assert.ok(prompts[0].text.includes('<swarm_protocol role="worker" name="w1" depth="1">'));
     assert.equal(
-      oldPrompts[1].text.includes('<swarm_protocol'),
+      prompts[1].text.includes('<swarm_protocol'),
       false,
       'turn 2 on the same session must omit <swarm_protocol> to protect prompt cache',
     );
-    assert.ok(oldPrompts[1].text.includes('second turn work'));
+    assert.ok(prompts[1].text.includes('second turn work'));
 
-    // Edit a file inside w1's worktree so rollover handoff includes live diff_stat.
-    await fs.writeFile(path.join(beforeRollover.worktreePath, 'README.md'), '# P2 updated\n', 'utf8');
-
-    // Coordinator cannot be rolled over.
-    await assert.rejects(
-      () => harness.swarm.rolloverMember(harness.swarmId, 'coordinator'),
-      /Cannot rollover the coordinator/,
-    );
-
-    const rolled = await harness.swarm.rolloverMember(harness.swarmId, 'w1', {
-      handoff: 'Parser tokens done; next implement AST nodes.',
-      resumePrompt: 'continue AST implementation',
-    });
-    assert.equal(rolled.previousSessionId, oldSessionId);
-    assert.notEqual(rolled.sessionId, oldSessionId);
-    assert.equal(norm(rolled.worktreePath), norm(beforeRollover.worktreePath));
-    assert.equal(rolled.branch, beforeRollover.branch);
-    assert.equal(rolled.member.sessionTurnCount, 0, 'sessionTurnCount resets on rollover');
-
-    await harness.swarm.idle(harness.swarmId);
-
-    // Old session is closed; new session is active in the same worktree and received protocol + handoff.
-    const oldView = harness.service.getSession(oldSessionId);
-    assert.ok(!oldView || oldView.session.status === 'closed');
-
-    const newAcpId = harness.service.getSession(rolled.sessionId).session.acpSessionId;
-    const logsAfter = await harness.logs();
-    const newSessionRec = logsAfter.find((r) => r.type === 'session_new' && r.sessionId === newAcpId);
-    assert.ok(newSessionRec);
-    assert.equal(norm(newSessionRec.cwd), norm(beforeRollover.worktreePath));
-
-    const newPrompts = logsAfter.filter((r) => r.type === 'prompt' && r.sessionId === newAcpId);
-    assert.equal(newPrompts.length, 1);
-    assert.ok(newPrompts[0].text.includes('<swarm_protocol role="worker" name="w1" depth="1">'));
-    assert.ok(newPrompts[0].text.includes('<rollover_handoff member="w1"'));
-    assert.ok(newPrompts[0].text.includes('Parser tokens done; next implement AST nodes.'));
-    assert.ok(newPrompts[0].text.includes('README.md'));
-    assert.ok(newPrompts[0].text.includes('continue AST implementation'));
-
-    // New session's MCP token resolves cleanly to member w1.
-    const newEntry = swarmEntry(newSessionRec);
-    const status = await mcpTool(newEntry, 'swarm_status', {});
-    assert.equal(status.isError, false, status.text);
-    assert.equal(status.json.you.name, 'w1');
-    const w1Status = status.json.members.find((m) => m.name === 'w1');
-    assert.equal(w1Status.sessionTurnCount, 1);
-
-    assert.ok(
-      harness.events.some(
-        (e) =>
-          e.type === 'swarm_member_rollover' &&
-          e.member.name === 'w1' &&
-          e.sessionId === rolled.sessionId,
-      ),
-    );
   } finally {
     await harness.dispose();
   }
 });
 
-test('retireMember closes worker and descendant sessions mid-swarm while preserving worktrees', async () => {
+test('retireMember closes the worker session mid-swarm while preserving its worktree', async () => {
   const harness = await createHarness();
   try {
     await mcpTool(harness.coordEntry, 'swarm_spawn', {
@@ -269,30 +213,14 @@ test('retireMember closes worker and descendant sessions mid-swarm while preserv
     const w1Rec = (await harness.logs()).find((r) => r.type === 'session_new' && r.sessionId === w1AcpId);
     const w1Entry = swarmEntry(w1Rec);
 
-    // w1 spawns a depth-2 helper h1.
-    const hSpawn = await mcpTool(w1Entry, 'swarm_spawn', {
-      idempotency_key: 'spawn-h1',
-      name: 'h1',
-      brief: 'helper task',
-      adapter_id: 'worker',
-      permission: 'workspace_full',
-      workspace_mode: 'inherit',
-    });
-    assert.equal(hSpawn.isError, false, hSpawn.text);
-    await harness.swarm.idle(harness.swarmId);
-
-    const h1 = harness.swarm.detail(harness.swarmId).members.find((m) => m.name === 'h1');
-    assert.ok(h1?.sessionId);
-
     await assert.rejects(
       () => harness.swarm.retireMember(harness.swarmId, 'coordinator'),
       /Cannot retire the coordinator/,
     );
 
     const retired = await harness.swarm.retireMember(harness.swarmId, 'w1');
-    assert.deepEqual(retired.retired.slice().sort(), ['h1', 'w1']);
+    assert.deepEqual(retired.retired, ['w1']);
     assert.ok(retired.closedSessions.includes(w1.sessionId));
-    assert.ok(retired.closedSessions.includes(h1.sessionId));
     assert.ok(retired.keptWorktrees.some((p) => norm(p) === norm(w1.worktreePath)));
 
     const stat = await fs.stat(w1.worktreePath);
@@ -305,13 +233,12 @@ test('retireMember closes worker and descendant sessions mid-swarm while preserv
     const detail = harness.swarm.detail(harness.swarmId);
     assert.equal(detail.swarm.status, 'active', 'swarm stays active after retiring a worker');
     assert.equal(detail.members.find((m) => m.name === 'w1').state, 'killed');
-    assert.equal(detail.members.find((m) => m.name === 'h1').state, 'killed');
   } finally {
     await harness.dispose();
   }
 });
 
-test('web panel exposes member rollover and retire endpoints with proper HTTP status codes', async () => {
+test('web panel exposes member retire and restart endpoints with proper HTTP status codes', async () => {
   const { root, repo } = await createTempRepo();
   const logDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-p2-web-log-'));
   const swarmDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-p2-web-state-'));
@@ -417,31 +344,7 @@ test('web panel exposes member rollover and retire endpoints with proper HTTP st
     });
     await swarmServiceRef.idle(swarmId);
 
-    const badCoordRollover = await fetch(
-      `${baseUrl}/agent-mesh/api/swarms/${swarmId}/members/coordinator/rollover`,
-      { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' },
-    );
-    assert.equal(badCoordRollover.status, 400);
-
-    const missingRollover = await fetch(
-      `${baseUrl}/agent-mesh/api/swarms/${swarmId}/members/ghost/rollover`,
-      { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' },
-    );
-    assert.equal(missingRollover.status, 404);
-
-    const okRollover = await fetch(
-      `${baseUrl}/agent-mesh/api/swarms/${swarmId}/members/w1/rollover`,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ handoff: 'clean handoff' }),
-      },
-    );
-    assert.equal(okRollover.status, 200);
-    const rolloverBody = await okRollover.json();
-    assert.equal(rolloverBody.member.name, 'w1');
-    assert.notEqual(rolloverBody.sessionId, rolloverBody.previousSessionId);
-
+    const { sessionId: retiredSession } = swarmServiceRef.detail(swarmId).members.find((m) => m.name === 'w1');
     const okRetire = await fetch(
       `${baseUrl}/agent-mesh/api/swarms/${swarmId}/members/w1/retire`,
       { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' },
@@ -469,7 +372,7 @@ test('web panel exposes member rollover and retire endpoints with proper HTTP st
     assert.equal(restartBody.member.name, 'w1');
     assert.equal(restartBody.member.state, 'waiting');
     assert.ok(restartBody.sessionId);
-    assert.notEqual(restartBody.sessionId, rolloverBody.sessionId);
+    assert.notEqual(restartBody.sessionId, retiredSession);
     const conflictRestart = await fetch(
       `${baseUrl}/agent-mesh/api/swarms/${swarmId}/members/w1/restart`,
       { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' },

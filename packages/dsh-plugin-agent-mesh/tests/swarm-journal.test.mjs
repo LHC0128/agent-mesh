@@ -4,7 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { journalUser, readJournal, turnJournal } from '../dist/swarm-journal.js';
-import { writeSessionArchive } from '../dist/swarm-history.js';
 
 const swarmId = 'swarm_0123456789abcdef';
 const timestamp = '2026-01-02T00:00:00Z';
@@ -76,7 +75,7 @@ test('backwards cursor crosses UTF-8 chunk boundaries and survives concurrent ap
   assert.equal(torn.items.at(-1).text, 'fifth');
 });
 
-test('legacy fallback stays read-only, partial and sanitised; new rollover archives filter at write time', async t => {
+test('legacy fallback stays read-only, partial and sanitised', async t => {
   const { query, file } = await fixture(t);
   const { swarmDir, memberName, version } = query;
   const record = { sessionId, version, createdAt: timestamp, reason: null, worktreeCommit: null };
@@ -89,8 +88,6 @@ test('legacy fallback stays read-only, partial and sanitised; new rollover archi
   const first = await readJournal({ ...query, before: last.nextBefore });
   assert.deepEqual(first.items.map(x => x.text), ['开始 [redacted]', 'read · completed']);
   await assert.rejects(fs.stat(file), { code: 'ENOENT' });
-  await writeSessionArchive({ swarmDir, stateFilePath: path.join(swarmDir, `${swarmId}.json`), memberName, record, events: events() });
-  assert.doesNotMatch(await fs.readFile(legacy, 'utf8'), /hidden_/);
 });
 
 test('journal validates selectors before disk access; failed writes warn without failing the turn', async t => {

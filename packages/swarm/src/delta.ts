@@ -35,14 +35,11 @@ export function foldDelta(
   member: Pick<SwarmMemberRecord, 'name' | 'role'>,
   lookupSender: (seq: number) => string | null | undefined,
   audience: 'board' | 'inbox' = 'board',
-  isolateReviews = false,
-): { nextReviewSeq?: number; kept: SwarmBoardMessage[]; foldedCount: number; foldedBodyChars: number; foldedSeqRange: [number, number] | null } {
+): { kept: SwarmBoardMessage[]; foldedCount: number; foldedBodyChars: number; foldedSeqRange: [number, number] | null } {
   let first = Infinity;
   let last = -Infinity;
   let foldedBodyChars = 0;
   let foldedCount = 0;
-  let nextReviewSeq: number | undefined;
-  let hasSubmission = false;
   const fold = ({ seq, body }: SwarmBoardMessage) => {
     foldedCount++;
     foldedBodyChars += body.length;
@@ -73,14 +70,6 @@ export function foldDelta(
       fold(message);
       continue;
     }
-    // Filter superseded steps across the full tail, but charge only this delivery.
-    if (isolateReviews && message.review?.action === 'submit' && message.review.reviewer === member.name) {
-      if (hasSubmission) {
-        nextReviewSeq = message.seq;
-        break;
-      }
-      hasSubmission = true;
-    }
     relevant.push(message);
     chars += message.body.length;
   }
@@ -98,6 +87,5 @@ export function foldDelta(
       return false;
     });
   }
-  return { kept, foldedCount, foldedBodyChars, foldedSeqRange: foldedCount ? [first, last] : null,
-    ...(nextReviewSeq !== undefined ? { nextReviewSeq } : {}) };
+  return { kept, foldedCount, foldedBodyChars, foldedSeqRange: foldedCount ? [first, last] : null };
 }

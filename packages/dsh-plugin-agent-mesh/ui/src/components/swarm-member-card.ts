@@ -21,14 +21,6 @@ function pausable(props: SwarmMemberCardProps): boolean {
   return member.state !== 'killed' && member.state !== 'proposed' && member.state !== 'spawning';
 }
 
-/** "+ 子节点" exists only below the depth ceiling, and only for a member that can still act. */
-function canSpawnChild(props: SwarmMemberCardProps): boolean {
-  const member = props.member;
-  return (
-    Number(member.depth) < 2 && member.state !== 'killed' && member.state !== 'proposed'
-  );
-}
-
 const GATE_LABELS: Record<string, string> = {
   get review_request() { return tr('swarm.gateKindReview'); },
   get result() { return tr('swarm.gateKindResult'); },
@@ -52,7 +44,6 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
     onPause,
     onResume,
     onSelectVersion,
-    onAddChild,
     onDiffMerge,
   } = props;
   const signals = memberSignals(member, detail, s);
@@ -114,7 +105,7 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
     {
       key: member.name,
       className: 'am-tree-row',
-      'data-depth': String(Math.min(2, Number(member.depth) || 0)),
+      'data-depth': String(Number(member.depth) || 0),
       'data-selected': String(selected),
       'data-proposed': String(member.state === 'proposed'),
       'data-paused': String(paused),
@@ -217,20 +208,6 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
             paused ? tr('swarm.continue') : tr('swarm.pause'),
           )
         : null,
-      canSpawnChild(props)
-        ? h(
-            'button',
-            {
-              type: 'button',
-              className: 'am-btn tiny',
-              'data-role': 'add-child',
-              disabled: Boolean(pending),
-              title: tr('swarm.addChildTitle', { member: member.name, depth: Number(member.depth) + 1 }),
-              onClick: () => onAddChild?.(member.name),
-            },
-            tr('swarm.addChild'),
-          )
-        : null,
       h(
         'button',
         {
@@ -290,30 +267,6 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
               onClick: () => onOpenDiff(member),
             },
             'Diff',
-          )
-        : null,
-      !compact &&
-      member.role !== 'coordinator' &&
-      member.state !== 'killed' &&
-      member.state !== 'proposed'
-        ? h(
-            'button',
-            {
-              type: 'button',
-              className: 'am-btn tiny',
-              disabled: Boolean(pending),
-              title: tr('swarm.rolloverTitle'),
-              onClick: () =>
-                void run(tr('swarm.rolloverSession'), async () => {
-                  await s?.swarmAction(
-                    swarmId,
-                    `/members/${encodeURIComponent(member.name)}/rollover`,
-                    {},
-                  );
-                  await s?.refreshSwarms();
-                }),
-            },
-            tr('swarm.newSession'),
           )
         : null,
       !compact &&

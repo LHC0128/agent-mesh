@@ -62,7 +62,6 @@ import {
   buildMemberVersionsView,
   readMemberVersionTranscript,
 } from './swarm-history.js';
-import { rolloverMember } from './swarm-rollover.js';
 import { mountRecoveredSwarm, startRecoveredTargets } from './swarm-cold-resume.js';
 import {
   appendSlotBlock,
@@ -113,8 +112,6 @@ import {
   type SwarmPauseResult,
   type SwarmPendingRestore,
   type SwarmRetireResult,
-  type SwarmRolloverOptions,
-  type SwarmRolloverResult,
   type SwarmRuntime,
   type SwarmServiceOptions,
   type SwarmShutdownResult,
@@ -145,8 +142,6 @@ export type {
   SwarmPendingRestore,
   SwarmRestoreFailure,
   SwarmRetireResult,
-  SwarmRolloverOptions,
-  SwarmRolloverResult,
   SwarmServiceOptions,
   SwarmShutdownResult,
   SwarmSlotPreference,
@@ -852,25 +847,13 @@ export class SwarmService implements SessionMcpProvider {
       input.permission ??
       (swarm.permissionCeiling === 'read_only' ? 'read_only' : defaults.permission);
 
-    // "+ 子节点": the operator picks the parent node on the work graph. The parent is validated
-    // exactly like a coordinator spawn (it must exist, be alive and be below the depth ceiling),
-    // and the existing memberSpawn flow performs the spawn: no second spawn channel is created.
-    const spawnedBy = (input.spawnedBy ?? '').trim() || SWARM_COORDINATOR_NAME;
-    const parent = rt.store.getMember(spawnedBy);
-    if (parent.depth >= 2) {
-      throw new SwarmError(
-        'DEPTH_LIMIT',
-        `Member "${parent.name}" is at depth 2 and cannot spawn further members.`,
-      );
-    }
-
     return memberSpawn(
       this.host,
       {
         swarmId: rt.id,
-        memberName: parent.name,
-        role: parent.role,
-        depth: parent.depth,
+        memberName: SWARM_COORDINATOR_NAME,
+        role: 'coordinator',
+        depth: 0,
       },
       {
         name,
@@ -952,18 +935,6 @@ export class SwarmService implements SessionMcpProvider {
     return snapshot;
   }
 
-  /**
-   * Rotates a worker to a brand-new ACP session while preserving its worktree, branch, member
-   * identity and board cursors (Ralph-Loop fresh context). Never rolls over the coordinator.
-   */
-  async rolloverMember(
-    swarmId: string,
-    memberName: string,
-    options: SwarmRolloverOptions = {},
-  ): Promise<SwarmRolloverResult> {
-    return rolloverMember(this.host, swarmId, memberName, options);
-  }
-
   /** Metadata list of a member slot's ACP session versions (oldest first). */
   listMemberVersions(swarmId: string, memberName: string): SwarmMemberVersionsView {
     const rt = this.requireHistoryRuntime(swarmId);
@@ -972,7 +943,7 @@ export class SwarmService implements SessionMcpProvider {
   }
 
   /**
-   * Read-only transcript of one session version. Prefers the durable rollover archive and falls
+   * Read-only transcript of one session version. Prefers a legacy archive and falls
    * back to a live/archived ACP session; never mutates the member or starts an ACP call.
    */
   async readMemberVersion(
@@ -999,8 +970,8 @@ export class SwarmService implements SessionMcpProvider {
   }
 
   /**
-   * Retires a worker mid-swarm (cascading to any descendants): closes ACP session processes in
-   * parallel while preserving worktrees for diff/review/merge.
+   * Retires a worker mid-swarm: closes its ACP session while preserving its worktree for
+   * diff/review/merge.
    */
   async retireMember(swarmId: string, memberName: string): Promise<SwarmRetireResult> {
     return retireMember(this.host, swarmId, memberName);

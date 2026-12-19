@@ -1,18 +1,18 @@
 /**
  * Persistent member slots vs. single ACP session attempts: append-only `sessionHistory` and the
  * `activeVersion` pointer. The store owns the single write queue; this module owns the version
- * invariants so a rollover can append instead of overwriting the previous session id.
+ * invariants so a new attempt appends instead of overwriting the previous session id.
  */
 import {
+  SWARM_COORDINATOR_NAME,
   SwarmError,
   assertCommitAnchor,
   assertSessionReason,
   type SwarmMemberRecord,
   type SwarmSessionSealInput,
   type SwarmSessionVersion,
-  type SwarmSessionVersionInput,
 } from './contracts.js';
-import { cloneMember, cloneSessionVersion } from './store-records.js';
+import { cloneSessionVersion } from './store-records.js';
 
 /** Everything the version transitions need from the store. */
 export interface SwarmHistoryDeps {
@@ -68,6 +68,15 @@ export function normalizeMemberSessionHistory(members: SwarmMemberRecord[]): voi
           ]
         : [];
     }
+  }
+}
+
+/** State written while workers could still spawn helpers: those become ordinary workers. */
+export function flattenNestedMembers(members: SwarmMemberRecord[]): void {
+  for (const member of members) {
+    if (Number(member.depth) < 2) continue;
+    member.depth = 1;
+    member.spawnedBy = SWARM_COORDINATOR_NAME;
   }
 }
 
@@ -174,38 +183,6 @@ export class SwarmHistoryOps {
     record.sessionId = next;
     this.applyActiveVersion(member, record);
     return record;
-  }
-
-  /**
-   * Appends a version (or enriches the row of an already registered session) and, when
-   * `activate` is set, points the member's top-level `sessionId` at it. Never reorders history.
-   */
-  async appendSessionVersion(
-    name: string,
-    input: SwarmSessionVersionInput,
-  ): Promise<SwarmSessionVersion> {
-    const member = this.getMember(name);
-    const record = this.ensureSessionVersion(name, input.sessionId, {
-      worktreeCommit: input.worktreeCommit ?? null,
-      reason: input.reason ?? null,
-      nativeSessionId: input.nativeSessionId ?? null,
-    });
-    if (input.activate) this.applyActiveVersion(member, record);
-    await this.deps.persist();
-    return cloneSessionVersion(record);
-  }
-
-  /**
-   * Bookkeeping pointer for flows that already own the live ACP switch (rollover/restore).
-   * It never opens, reopens or validates ACP sessions: a stale session id would surface as a
-   * session lookup failure, not as an implicit restart.
-   */
-  async setActiveVersion(name: string, version: number): Promise<SwarmMemberRecord> {
-    const member = this.getMember(name);
-    const record = this.requireVersion(member, version);
-    this.applyActiveVersion(member, record);
-    await this.deps.persist();
-    return cloneMember(member);
   }
 
   /**

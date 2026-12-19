@@ -69,7 +69,7 @@ export interface MemberWake {
   scheduledAt: number;
 }
 
-/** Last successful prompt delivery; a new session (rollover/cold resume) always gets a snapshot. */
+/** Last successful prompt delivery; a new session (cold resume) always gets a snapshot. */
 export interface MemberPromptCursor {
   sessionId: string;
   toolView: SwarmToolView;
@@ -77,12 +77,6 @@ export interface MemberPromptCursor {
   reviewTask: number | undefined;
   /** Objective fields the member has seen; unchanged fields are not re-sent on later revisions. */
   objective: SwarmObjectiveDelivery;
-}
-
-/** Review scope that may already have reached the model, even when the turn was interrupted. */
-export interface MemberReviewContext {
-  sessionId: string;
-  task: number;
 }
 
 export class MemberRuntime {
@@ -97,10 +91,9 @@ export class MemberRuntime {
   /** Cold-resumed from a pending proposal whose brief never reached the board. */
   pendingBrief = false;
   worktreeHealth: SwarmWorktreeHealth | null = null;
-  /** Rollover handoff block delivered with the next successful turn. */
+  /** Conversation handoff block delivered with the next successful turn. */
   handoff: string | null = null;
   promptCursor: MemberPromptCursor | null = null;
-  reviewContext: MemberReviewContext | null = null;
   /** The cancel of a host wait tool is in flight for the current turn. */
   unblockingWait = false;
   /** A mid-turn steer/cancel for the working turn is in flight (coalesces a burst of wakes). */

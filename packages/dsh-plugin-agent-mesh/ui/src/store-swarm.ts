@@ -392,15 +392,6 @@ export const swarmSlice = {
       }
     } else if (ev.type === 'swarm_member_state') {
       if (!this.patchSwarmMember(swarmId, ev.member)) return false;
-    } else if (ev.type === 'swarm_member_rollover') {
-      // A rollover changes the active version and rewrites the old archive: drop the pinned
-      // read-only selection and its cached transcript so the member returns to the live view.
-      if (!this.patchSwarmMember(swarmId, ev.member)) return false;
-      const key = memberVersionKey(swarmId, ev.member.name);
-      this.memberVersionSelection.delete(key);
-      for (const transcriptKey of Array.from(this.memberVersionTranscripts.keys())) {
-        if (transcriptKey.startsWith(`${key}:`)) this.memberVersionTranscripts.delete(transcriptKey);
-      }
     } else if (ev.type === 'swarm_board_posted') {
       const seen = new Set(entry.board.map((post) => post.seq));
       const added = [ev.message, ...(ev.breakerMessages || [])].filter(

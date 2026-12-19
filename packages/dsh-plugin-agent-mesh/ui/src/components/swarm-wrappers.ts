@@ -2,7 +2,7 @@
  * Display-only folding of the system prompt wrappers a swarm turn injects.
  *
  * The backend prefixes a member's prompt with `<swarm_protocol>`, `<swarm_charter>`,
- * `<swarm_board_delta>`, `<swarm_board_pointer>` and (after a rollover) `<rollover_handoff>`
+ * `<swarm_board_delta>`, `<swarm_board_pointer>` and (in transcripts from before manual rollover was removed) `<rollover_handoff>`
  * blocks. When that raw text reaches a transcript row it floods the pane, so the UI turns each
  * closed block into one compact summary card that expands to the untouched original text.
  * Parsing never rewrites a message: every segment keeps the exact injected slice.

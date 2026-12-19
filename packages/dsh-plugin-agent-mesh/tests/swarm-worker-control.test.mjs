@@ -183,7 +183,7 @@ async function createHarness(options = {}) {
   };
 }
 
-test('coordinator swarm_retire retires a spawned worker and its descendants, closing sessions and keeping worktrees', async () => {
+test('coordinator swarm_retire retires a spawned worker, closing its session and keeping its worktree', async () => {
   const h = await createHarness();
   try {
     const coordinatorPrompt = (await h.logs()).find(
@@ -203,22 +203,9 @@ test('coordinator swarm_retire retires a spawned worker and its descendants, clo
     const workerList = await mcpRpc(w1Entry, 'tools/list');
     assert.deepEqual(
       workerList.body.result.tools.map((tool) => tool.name),
-      ['swarm_status', 'swarm_post', 'swarm_read_board', 'swarm_spawn'],
-      'workers never see retire or restart',
+      ['swarm_status', 'swarm_post', 'swarm_read_board'],
+      'workers never see spawn, retire or restart',
     );
-
-    const helperSpawn = await mcpTool(w1Entry, 'swarm_spawn', {
-      idempotency_key: 'spawn-h1',
-      name: 'h1',
-      brief: 'helper work',
-      adapter_id: 'worker',
-      permission: 'workspace_full',
-      workspace_mode: 'inherit',
-    });
-    assert.equal(helperSpawn.isError, false, helperSpawn.text);
-    await h.swarm.idle(h.swarmId);
-    const h1 = h.member('h1');
-    assert.ok(h1?.sessionId);
 
     const workerRetire = await mcpTool(w1Entry, 'swarm_retire', { name: 'w1' });
     assert.equal(workerRetire.isError, true);
@@ -229,16 +216,10 @@ test('coordinator swarm_retire retires a spawned worker and its descendants, clo
     const unknownRetire = await mcpTool(h.coordEntry, 'swarm_retire', { name: 'ghost' });
     assert.equal(unknownRetire.isError, true);
     assert.match(unknownRetire.text, /Unknown member "ghost"/);
-    const foreignRetire = await mcpTool(h.coordEntry, 'swarm_retire', { name: 'h1' });
-    assert.equal(foreignRetire.isError, true);
-    assert.match(foreignRetire.text, /was not spawned by "coordinator"/);
-    assert.equal(h.member('h1').state, 'waiting');
-
     const retired = await mcpTool(h.coordEntry, 'swarm_retire', { name: 'w1' });
     assert.equal(retired.isError, false, retired.text);
-    assert.deepEqual(retired.json.retired.slice().sort(), ['h1', 'w1']);
+    assert.deepEqual(retired.json.retired, ['w1']);
     assert.ok(retired.json.closedSessions.includes(w1.sessionId));
-    assert.ok(retired.json.closedSessions.includes(h1.sessionId));
     assert.ok(retired.json.keptWorktrees.some((p) => norm(p) === norm(w1.worktreePath)));
     assert.match(retired.json.nextStep, /swarm_restart/);
 
@@ -248,7 +229,6 @@ test('coordinator swarm_retire retires a spawned worker and its descendants, clo
     const detail = h.swarm.detail(h.swarmId);
     assert.equal(detail.swarm.status, 'active');
     assert.equal(detail.members.find((m) => m.name === 'w1').state, 'killed');
-    assert.equal(detail.members.find((m) => m.name === 'h1').state, 'killed');
     assert.equal((await mcpTool(w1Entry, 'swarm_status', {})).status, 401, 'retired token is revoked');
 
     const again = await mcpTool(h.coordEntry, 'swarm_retire', { name: 'w1' });
@@ -256,16 +236,11 @@ test('coordinator swarm_retire retires a spawned worker and its descendants, clo
     assert.equal(again.json.alreadyRetired, true);
     assert.deepEqual(again.json.retired, []);
 
-    const cannotRestartHelper = await mcpTool(h.coordEntry, 'swarm_restart', { name: 'h1' });
-    assert.equal(cannotRestartHelper.isError, true);
-    assert.match(cannotRestartHelper.text, /was not spawned by "coordinator"/);
-
     const status = await mcpTool(h.coordEntry, 'swarm_status', {});
     assert.equal(status.isError, false, status.text);
     assert.equal(status.json.activeWorkerCount, 0);
     assert.equal(status.json.maxActiveWorkers, 10);
     assert.equal(status.json.members.find((m) => m.name === 'w1').spawnedBy, 'coordinator');
-    assert.equal(status.json.members.find((m) => m.name === 'h1').spawnedBy, 'w1');
     assert.ok(
       h.events.some(
         (event) =>

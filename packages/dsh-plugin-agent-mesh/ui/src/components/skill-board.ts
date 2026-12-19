@@ -264,7 +264,7 @@ interface ProjectOption {
   label: string;
 }
 
-function collectKnownProjects(
+export function collectKnownProjects(
   sessions: Array<{ session?: { cwd?: string | null } }>,
   swarms: Array<{ swarm?: { projectId?: string | null } }>,
   defaultCwd: string,

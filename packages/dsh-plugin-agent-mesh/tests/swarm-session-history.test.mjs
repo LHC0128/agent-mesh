@@ -148,7 +148,7 @@ function detailMember(swarm, swarmId, name) {
   return swarm.detail(swarmId).members.find((member) => member.name === name);
 }
 
-test('rolloverMember appends session versions and serves read-only transcripts with commit anchors', async () => {
+test('a restarted member keeps its session versions, and legacy transcript sidecars stay readable', async () => {
   const { root, repo } = await createTempRepo();
   const logDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-history-log-'));
   const swarmDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-history-state-'));
@@ -192,108 +192,33 @@ test('rolloverMember appends session versions and serves read-only transcripts w
     assert.equal(before.sessionHistory.length, 1);
     assert.equal(before.sessionHistory[0].sessionId, before.sessionId);
     const oldSessionId = before.sessionId;
-    const oldAcpId = harness.service.getSession(oldSessionId).session.acpSessionId;
 
-    // A second turn gives the old session a transcript that must survive the rollover.
-    await harness.swarm.send(swarmId, {
-      kind: 'directive',
-      body: 'history evidence turn',
-      mentions: ['w1'],
-    });
+    await harness.swarm.send(swarmId, { kind: 'directive', body: 'history evidence turn', mentions: ['w1'] });
     await harness.swarm.idle(swarmId);
-    const oldView = harness.service.getSession(oldSessionId);
-    assert.ok(
-      oldView.session.recentEvents.some(
-        (event) => event.type === 'text_delta' && event.text.includes('history evidence turn'),
-      ),
-      'the old ACP session must hold turn events before rollover',
-    );
+    const api = async (suffix) => (await fetch(`${harness.baseUrl}/agent-mesh/api/swarms/${swarmId}/members/w1/versions${suffix}`)).json();
+    const live = await api('/1');
+    assert.equal(live.source, 'live');
+    assert.equal(live.active, true);
+    assert.ok(live.events.some((event) => event.type === 'text_delta' && event.text.includes('history evidence turn')));
 
-    const headBefore = await git(before.worktreePath, ['rev-parse', 'HEAD']);
-    const rolloverRes = await fetch(
-      `${harness.baseUrl}/agent-mesh/api/swarms/${swarmId}/members/w1/rollover`,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          handoff: 'parser tokens done',
-          reason: 'context-window-full',
-        }),
-      },
-    );
-    assert.equal(rolloverRes.status, 200);
-    const rolled = await rolloverRes.json();
-    assert.equal(rolled.previousSessionId, oldSessionId);
-    assert.notEqual(rolled.sessionId, oldSessionId);
-    assert.equal(rolled.member.name, 'w1');
-    assert.equal(rolled.member.spawnedBy, 'coordinator');
-    assert.equal(rolled.member.worktreePath, before.worktreePath);
-    assert.equal(rolled.member.branch, before.branch);
-    assert.equal(rolled.member.sessionTurnCount, 0);
-    assert.equal(rolled.member.activeVersion, 2);
-    assert.equal(rolled.member.sessionId, rolled.sessionId);
-    assert.equal(rolled.member.sessionHistory.length, 2);
-    const [v1, v2] = rolled.member.sessionHistory;
-    assert.equal(v1.version, 1);
-    assert.equal(v1.sessionId, oldSessionId);
-    assert.equal(v1.worktreeCommit, headBefore);
-    assert.equal(v2.version, 2);
-    assert.equal(v2.sessionId, rolled.sessionId);
-    assert.equal(v2.worktreeCommit, headBefore);
-    assert.equal(v2.reason, 'context-window-full');
-    assert.equal(v2.createdAt >= v1.createdAt, true);
+    await harness.swarm.retireMember(swarmId, 'w1');
+    await harness.swarm.restartMember(swarmId, 'w1');
+    const restarted = detailMember(harness.swarm, swarmId, 'w1');
+    assert.notEqual(restarted.sessionId, oldSessionId);
+    const listed = await api('');
+    assert.equal(listed.activeVersion, restarted.activeVersion);
+    assert.equal(listed.currentSessionId, restarted.sessionId);
+    assert.deepEqual(listed.versions, restarted.sessionHistory);
 
-    await harness.swarm.idle(swarmId);
-    const reopenedOld = harness.service.getSession(oldSessionId);
-    assert.ok(!reopenedOld || reopenedOld.session.status === 'closed');
-
-    const rolloverEvent = harness.events.find(
-      (event) => event.type === 'swarm_member_rollover' && event.member.name === 'w1',
-    );
-    assert.ok(rolloverEvent, 'rollover must be observable over SSE');
-    assert.equal(rolloverEvent.member.activeVersion, 2);
-    assert.equal(rolloverEvent.member.sessionHistory.length, 2);
-    assert.equal(rolloverEvent.previousSessionId, oldSessionId);
-    assert.equal(rolloverEvent.sessionId, rolled.sessionId);
-
-    const versionsRes = await fetch(
-      `${harness.baseUrl}/agent-mesh/api/swarms/${swarmId}/members/w1/versions`,
-    );
-    assert.equal(versionsRes.status, 200);
-    const versionsJson = await versionsRes.json();
-    assert.equal(versionsJson.activeVersion, 2);
-    assert.equal(versionsJson.currentSessionId, rolled.sessionId);
-    assert.deepEqual(
-      versionsJson.versions.map((entry) => entry.version),
-      [1, 2],
-    );
-    assert.equal(versionsJson.versions[0].sessionId, oldSessionId);
-
-    const v1Res = await fetch(
-      `${harness.baseUrl}/agent-mesh/api/swarms/${swarmId}/members/w1/versions/1`,
-    );
-    assert.equal(v1Res.status, 200);
-    const v1Json = await v1Res.json();
-    assert.equal(v1Json.version, 1);
-    assert.equal(v1Json.sessionId, oldSessionId);
-    assert.equal(v1Json.active, false);
-    assert.equal(v1Json.source, 'archive');
-    assert.equal(v1Json.worktreeCommit, headBefore);
-    assert.ok(
-      v1Json.events.some(
-        (event) => event.type === 'text_delta' && event.text.includes('history evidence turn'),
-      ),
-      'the archived transcript must contain the old turn',
-    );
-
-    const v2Res = await fetch(
-      `${harness.baseUrl}/agent-mesh/api/swarms/${swarmId}/members/w1/versions/2`,
-    );
-    assert.equal(v2Res.status, 200);
-    const v2Json = await v2Res.json();
-    assert.equal(v2Json.active, true);
-    assert.equal(v2Json.source, 'live');
-    assert.equal(v2Json.sessionId, rolled.sessionId);
+    // Written by the manual rollover that older builds had.
+    await fs.mkdir(path.join(swarmDir, `${swarmId}.sessions`), { recursive: true });
+    await fs.writeFile(path.join(swarmDir, `${swarmId}.sessions`, 'w1-v1.json'), JSON.stringify({
+      ...listed.versions[0],
+      events: [{ type: 'text_delta', sessionId: listed.versions[0].sessionId, text: 'archived evidence' }],
+    }), 'utf8');
+    const archived = await api('/1');
+    assert.equal(archived.source, 'archive');
+    assert.equal(archived.events[0].text, 'archived evidence');
 
     for (const badVersion of ['999', '0', 'abc', '1.5', '01']) {
       const res = await fetch(
@@ -312,25 +237,7 @@ test('rolloverMember appends session versions and serves read-only transcripts w
     const ghostBody = await ghostRes.json();
     assert.equal(ghostBody.code, 'NOT_FOUND');
 
-    const state = JSON.parse(await fs.readFile(path.join(swarmDir, `${swarmId}.json`), 'utf8'));
-    const stateWorker = state.members.find((member) => member.name === 'w1');
-    assert.equal(stateWorker.activeVersion, 2);
-    assert.equal(stateWorker.sessionHistory.length, 2);
-    assert.equal(stateWorker.sessionId, rolled.sessionId);
-
-
-    const statePath = path.join(swarmDir, `${swarmId}.json`);
-    const reopenedStore = await SwarmStore.open({ filePath: statePath });
-    const reopenedWorker = reopenedStore.getMember('w1');
-    assert.equal(reopenedWorker.activeVersion, 2);
-    assert.deepEqual(
-      reopenedWorker.sessionHistory.map((entry) => [entry.version, entry.sessionId]),
-      [
-        [1, oldSessionId],
-        [2, rolled.sessionId],
-      ],
-      'a live swarm state file with versions must reopen cleanly',
-    );
+    const reopenedStore = await SwarmStore.open({ filePath: path.join(swarmDir, `${swarmId}.json`) });
     const reopenedCoordinator = reopenedStore.getMember('coordinator');
     assert.equal(reopenedCoordinator.activeVersion, 1);
     assert.equal(reopenedCoordinator.sessionHistory.length, 1);
@@ -339,13 +246,6 @@ test('rolloverMember appends session versions and serves read-only transcripts w
       started.coordinatorSessionId,
       'the coordinator history row must point at the managed session, not the ACP id',
     );
-
-    const sidecarPath = path.join(swarmDir, `${swarmId}.sessions`, 'w1-v1.json');
-    const sidecar = JSON.parse(await fs.readFile(sidecarPath, 'utf8'));
-    assert.equal(sidecar.version, 1);
-    assert.equal(sidecar.sessionId, oldSessionId);
-    assert.equal(sidecar.worktreeCommit, headBefore);
-    assert.ok(sidecar.events.length > 0);
   } finally {
     await harness.dispose();
     delete process.env.FAKE_SWARM_LOG_DIR;

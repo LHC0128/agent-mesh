@@ -9,9 +9,12 @@ import { promisify } from 'node:util';
 import {
   AgentMeshService,
   SwarmService,
+  assertSubmittedRevision,
+  normalizeSettings,
   parseVerifyCommand,
   resolveVerifySpawnPlan,
   runWorktreeGate,
+  verifyCommandsFor,
 } from '../dist/index.js';
 
 const execFileAsync = promisify(execFile);
@@ -58,7 +61,7 @@ async function readLog(logDir) {
   return records;
 }
 
-async function createSwarmHarness(verifyCommands, verifyTimeoutMs) {
+async function createSwarmHarness(verifyCommands) {
   const { root, repo } = await createTempRepo('agent-mesh-gate-swarm-');
   const logDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-gate-log-'));
   const swarmDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-gate-state-'));
@@ -89,6 +92,7 @@ async function createSwarmHarness(verifyCommands, verifyTimeoutMs) {
   const events = [];
   const unsub = swarm.subscribe((event) => events.push(event));
 
+  await service.updateSettings({ verifyCommands: { [repo]: verifyCommands } });
   const coordinator = await service.spawnSession({
     adapterId: 'coord',
     cwd: repo,
@@ -98,8 +102,6 @@ async function createSwarmHarness(verifyCommands, verifyTimeoutMs) {
     coordinatorSessionId: coordinator.session.id,
     goal: 'gate test goal',
     allowedAdapters: ['coord', 'worker'],
-    verifyCommands,
-    verifyTimeoutMs,
   });
   await swarm.idle(started.swarm.id);
 
@@ -193,7 +195,7 @@ test('runWorktreeGate passes commands, collects diffStat, fails fast with bounde
 
 test('host gate short-circuits failed review_request (0 reviewer prompts) and attaches evidence when passing', async () => {
   const checkCmd = `"${process.execPath}" -e "const fs = require('node:fs'); if (!fs.existsSync('READY.txt')) { console.error('MISSING_READY_FILE'); process.exit(1); }"`;
-  const harness = await createSwarmHarness([checkCmd], 10_000);
+  const harness = await createSwarmHarness([checkCmd]);
   try {
     const logs0 = await harness.logs();
     const coordRec = logs0.find(
@@ -477,29 +479,53 @@ test('verify commands can run .cmd batch shims without opening a shell to arbitr
   }
 });
 
-test('SwarmService.start rejects shell-syntax or empty verifyCommands with INVALID_REQUEST', async () => {
-  const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-gate-invalid-'));
+test('verifyCommands are validated on save and looked up by project, including from a linked worktree', async () => {
+  const { root, repo } = await createTempRepo();
   const service = new AgentMeshService({ configFile: null });
-  const swarm = new SwarmService(service, { swarmDir: workspace });
   try {
-    for (const commands of [['echo hi; rm -rf /'], ['']]) {
-      await assert.rejects(
-        () =>
-          swarm.start({
-            goal: 'gate validation',
-            coordinatorSessionId: 'missing-session',
-            verifyCommands: commands,
-          }),
-        (error) => {
-          assert.equal(error.code, 'INVALID_REQUEST');
-          assert.match(error.message, /把命令拆成 commands 数组的多条/);
-          return true;
-        },
-      );
+    for (const bad of [{ [repo]: ['echo hi; rm -rf /'] }, { [repo]: [''] }, { relative: ['node -v'] }, { [repo]: 'node -v' }]) {
+      await assert.rejects(() => service.updateSettings({ verifyCommands: bad }), /verifyCommands|把命令拆成/);
     }
+    await service.updateSettings({ verifyCommands: { [repo]: ['node -v'] } });
+    await service.updateSettings({ maxActiveWorkers: 3 });
+    const setting = service.getSettings().verifyCommands;
+    assert.deepEqual(setting, { [repo]: ['node -v'] }, 'an unrelated save keeps the commands');
+
+    const linked = path.join(root, 'linked');
+    await git(repo, ['worktree', 'add', '-b', 'side', linked]);
+    const sub = path.join(repo, 'sub');
+    await fs.mkdir(sub);
+    for (const dir of [repo, linked, sub]) assert.deepEqual(await verifyCommandsFor(setting, dir), ['node -v'], dir);
+    assert.deepEqual(await verifyCommandsFor({ [root]: ['node -v'] }, repo), [], 'another project stays ungated');
+
+    await service.updateSettings({ verifyCommands: { [repo]: [] } });
+    assert.deepEqual(service.getSettings().verifyCommands, {}, 'an empty list turns the gate off');
+    assert.deepEqual(normalizeSettings({ verifyCommands: { [repo]: 'pnpm check' } }).verifyCommands, { [repo]: ['pnpm check'] });
   } finally {
-    await swarm.dispose().catch(() => {});
     await service.dispose().catch(() => {});
-    await fs.rm(workspace, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(root, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test('a submitted revision must exist, and under the gate must be the clean HEAD that gets verified', async () => {
+  const { root, repo } = await createTempRepo();
+  try {
+    const first = await git(repo, ['rev-parse', 'HEAD']);
+    await fs.writeFile(path.join(repo, 'app.txt'), 'second\n', 'utf8');
+    await git(repo, ['commit', '-am', 'second']);
+    const head = await git(repo, ['rev-parse', 'HEAD']);
+
+    await assertSubmittedRevision(repo, 'v1', false);
+    await assertSubmittedRevision(repo, first, false);
+    await assertSubmittedRevision(root, head, false); // outside Git there is nothing to check against
+    await assert.rejects(() => assertSubmittedRevision(repo, 'deadbeef', false), /is not a commit/);
+
+    await assertSubmittedRevision(repo, head.slice(0, 10), true);
+    await assert.rejects(() => assertSubmittedRevision(repo, 'v1', true), /is not a commit/);
+    await assert.rejects(() => assertSubmittedRevision(repo, first, true), /is not the HEAD/);
+    await fs.writeFile(path.join(repo, 'app.txt'), 'uncommitted\n', 'utf8');
+    await assert.rejects(() => assertSubmittedRevision(repo, head, true), /uncommitted changes/);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true }).catch(() => {});
   }
 });

@@ -1053,17 +1053,12 @@ export function GlobalDefaultsSection() {
   const save = async () => {
     setSaveMsg(tr('swarm.saving'));
     try {
-      const data = await saveSettings(settings);
+      // Only this form's fields: the draft's copy of the others may be older than what their own cards saved.
+      const { interactiveWarmMode, defaultPermissionPolicy, defaultWorkspaceMode, defaultCwd, maxActiveWorkers } = settings;
+      const data = await saveSettings({ interactiveWarmMode, defaultPermissionPolicy, defaultWorkspaceMode, defaultCwd, maxActiveWorkers });
       setDraft(structuredClone(data.settings));
       setSaveMsg(tr('settings.saved'));
-      if (data?.settings || data?.adapters) {
-        s.applySnapshot({
-          ...(data.settings ? { settings: data.settings } : {}),
-          ...(data.adapters ? { adapters: data.adapters } : {}),
-        });
-      } else {
-        await s.refreshState();
-      }
+      s.applySnapshot({ settings: data.settings, adapters: data.adapters });
       setTimeout(() => setSaveMsg(''), 2000);
     } catch (error) {
       setSaveMsg(describeError(error, tr('settings.saveFailed')));

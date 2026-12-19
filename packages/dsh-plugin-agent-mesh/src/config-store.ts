@@ -20,6 +20,7 @@ import type {
 import { SWARM_DEFAULT_MAX_ACTIVE_WORKERS } from '@agent-mesh/swarm';
 import { isAcpPermissionPolicy } from './permissions.js';
 import { parseContextLimit } from './context-limit.js';
+import { normalizeVerifyCommands } from './verify-commands.js';
 import { errorMessage, onSettled } from '@agent-mesh/wire';
 
 export interface AdapterOverrideConfig {
@@ -54,6 +55,12 @@ export interface AgentMeshSettings {
    * permission they may spawn. Conservative default: read-only workers.
    */
   externalCallerCeiling: ExternalCallerCeiling;
+  /**
+   * Project directory -> commands the host runs in a worker's worktree before its review_request or
+   * result wakes anyone. The one source for every swarm (panel, external CLI, cold resume), read
+   * when the gate runs.
+   */
+  verifyCommands: Record<string, string[]>;
   adapters: Record<string, AdapterOverrideConfig>;
 }
 
@@ -106,6 +113,7 @@ export function createDefaultSettings(): AgentMeshSettings {
     defaultCwd: '',
     maxActiveWorkers: SWARM_DEFAULT_MAX_ACTIVE_WORKERS,
     externalCallerCeiling: 'read_only',
+    verifyCommands: {},
     adapters: {},
   };
 }
@@ -183,23 +191,8 @@ export function normalizeSettings(
     const defaultContextLimit = parseContextLimit(id, rec.defaultContextLimit);
     if (defaultContextLimit !== undefined) normalized.defaultContextLimit = defaultContextLimit;
 
-    if (
-      normalized.enabled !== undefined ||
-      normalized.title !== undefined ||
-      normalized.command !== undefined ||
-      normalized.args !== undefined ||
-      normalized.env !== undefined ||
-      normalized.defaultModelId !== undefined ||
-      normalized.defaultReasoningEffort !== undefined ||
-      normalized.defaultModeId !== undefined ||
-      normalized.permissionPolicy !== undefined ||
-      normalized.workspaceMode !== undefined ||
-      normalized.visibleModelIds !== undefined ||
-      normalized.defaultConfigOptions !== undefined ||
-      normalized.defaultContextLimit !== undefined
-    ) {
-      adapters[id] = normalized;
-    }
+    // Every assignment above stores a defined value, so a key means an override.
+    if (Object.keys(normalized).length > 0) adapters[id] = normalized;
   }
 
   return {
@@ -228,6 +221,9 @@ export function normalizeSettings(
       obj.externalCallerCeiling === 'workspace_full'
         ? obj.externalCallerCeiling
         : fallback.externalCallerCeiling ?? base.externalCallerCeiling,
+    verifyCommands: obj.verifyCommands === undefined
+      ? fallback.verifyCommands
+      : normalizeVerifyCommands(obj.verifyCommands),
     adapters,
   };
 }

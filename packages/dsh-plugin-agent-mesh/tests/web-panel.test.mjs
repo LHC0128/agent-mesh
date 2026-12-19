@@ -684,7 +684,7 @@ test('web-panel keeps a long ask alive with heartbeats and reports late failures
     await fs.rm(cfgDir, { recursive: true, force: true }).catch(() => {});
   }
 });
-test('rejects shell-syntax verifyCommands at swarm start with a clear 400', async () => {
+test('rejects shell-syntax verifyCommands on save with a clear 400', async () => {
   const { server, ctx, disposers } = createFakeWebHost();
   const service = apply(ctx, { configFile: null });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -692,14 +692,10 @@ test('rejects shell-syntax verifyCommands at swarm start with a clear 400', asyn
 
   try {
     const post = (verifyCommands) =>
-      fetch(`${baseUrl}/agent-mesh/api/swarms`, {
+      fetch(`${baseUrl}/agent-mesh/api/config`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          coordinatorSessionId: 'missing-session',
-          goal: 'gate validation',
-          verifyCommands,
-        }),
+        body: JSON.stringify({ verifyCommands: { [process.cwd()]: verifyCommands } }),
       });
 
     const shellSyntax = await post(['echo hi; rm -rf /']);

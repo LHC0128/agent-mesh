@@ -456,14 +456,10 @@
     nav: "Agent Mesh",
     panel: "Agent Mesh",
     newSession: "New Session",
-    standaloneBadge: "Local host",
     standaloneLanguage: "Chinese",
     standaloneLanguageHint: "Switch the interface language",
     standaloneEmpty: "The panel is not ready yet; reload the page.",
-    standaloneViewWorkbench: "Workbench",
-    standaloneViewLaunch: "Start & history",
     standaloneViewConversations: "Conversations",
-    launchStartTitle: "Start a swarm",
     convFilterExternal: "External",
     convFilterAll: "All",
     convLive: "Live",
@@ -536,6 +532,7 @@
     tabStartingSuffix: " · starting {count}",
     tabQueuedSuffix: " · queued {count}",
     tabSwarm: "Swarm{suffix}",
+    tabSettings: "Settings",
     redetect: "Detect again",
     redetectTitle: "Rescan this machine for Agent CLIs now (skips the detection cache); no Agent is started",
     sourceRedetect: "Detect agents again",
@@ -712,6 +709,9 @@
     hostTokenDesc: "Delete this file and restart the host to sign out every browser.",
     hostStop: "Start and stop",
     hostStopDesc: "Use the Agent Mesh start / stop shortcuts or run agent-mesh-host start / stop. Stopping ends all sub-agents first and releases the lock.",
+    verifyTitle: "Checks before review",
+    verifyProject: "Project",
+    verifyDesc: "One command per line; no pipes or other shell syntax. When a member submits for review or delivers a result, the host runs these in its worktree; a failure goes back to that member and wakes no one else. Applies only to members with their own worktree. Takes effect for every swarm on the project once saved; leave empty to turn off.",
     externalCallersTitle: "External callers",
     externalCallerCeiling: "Highest permission for external CLIs",
     externalCallerCeilingDesc: 'The most a sub-agent dispatched by Claude Code, Codex and others through agent-mesh-mcp may get. "Off" withdraws the external entry at once; changes apply to external swarms started afterwards.',
@@ -795,7 +795,6 @@
     sourceLoadInbox: "Load attention inbox",
     roleCoordinator: "Coordinator",
     roleMember: "Member",
-    roleSubAgent: "Sub-agent",
     autonomyAuto: "Auto dispatch",
     autonomySupervised: "Dispatch needs approval",
     inboxKindPermission: "Permission approval",
@@ -837,7 +836,6 @@
     interruptedAt: "Interrupted at {time} · {id} · {file}",
     restoreTitle: "Remount the member roster, message board and any worktrees that still exist; no ACP process is started and no model request is sent",
     restoring: "Restoring…",
-    subAgentTag: "sub",
     readOnlyVersion: "Read-only v{version}",
     versionSwitchTitle: "Switch session version: earlier versions are read-only replays and make no ACP calls",
     versionCurrentSuffix: " · current",
@@ -953,9 +951,6 @@
     leaveEmptyDefault: "Leave empty for default",
     reasoningEffort: "Reasoning effort",
     cliNotProvided: "Not provided by this CLI",
-    parentNode: "Parent node",
-    parentNodeTitle: "The new member hangs under this node (only depth < 2 can dispatch further children)",
-    coordinatorOption: "@coordinator · Coordinator",
     taskDescription: "Task description",
     taskDescriptionPlaceholder: "Describe the concrete task this member owns and its definition of done…",
     dispatchNowHint: "Create the session and start work immediately",
@@ -1083,29 +1078,22 @@
     pauseTitle: "Cancel this member's running ACP turn and pause it; it is not woken while paused",
     continue: "Continue",
     pause: "Pause",
-    addChildTitle: "Add a child node under @{member} (depth {depth})",
-    addChild: "+ Child node",
+    addMember: "+ Member",
     liveActivity: "Live activity",
     board: "Board",
     worktreeBrokenContinueTitle: "The worktree is broken; continuing will be refused with a diagnosis",
     continueTitle: "Create a new ACP session for this member and pick up from its message board cursor",
     diffMergeTitle: "View the worktree diff and run a conservative merge preflight (dry-run; nothing is merged)",
     diffMerge: "Diff & merge",
-    rolloverTitle: "Start a fresh-context session (worktree and changes are kept; the old session stays archived for replay)",
-    rolloverSession: "Switch to new session",
-    newSession: "New session",
     stopMemberTitle: "Stop this member and the sub-agents it dispatched (worktrees are kept)",
     joinWaitingTitle: "Waiting for all to finish: {members}",
     joinWaitingNone: "none",
     proposedCount: "Proposals pending {count}{parked}",
     parkedSuffix: " · parked {count}",
-    addChildHeader: "New child node · parent @{parent}",
     autoNamePlaceholder: "Leave empty to auto-name",
     permissionWorkspace: "Permission / workspace",
     readWrite: "Read/write",
-    childBriefPlaceholder: "Write a clear one-line division of work for @{parent}'s child node…",
     creating: "Creating…",
-    createChild: "Create child node",
     replayViewAt: "Replay view: as of #{seq}",
     diffAndMergeTitle: "@{member} worktree diff & safe merge",
     confirmMergeBack: "Confirm merge back into the main branch",
@@ -1124,7 +1112,7 @@
     autonomyChip: "Autonomy: {label}",
     startingEllipsis: "Starting…",
     rejectFeedbackPlaceholder: "Revision notes for the rejection (optional; sent back to the requester for replanning)",
-    graphHint: "Click a node card to focus its conversation or edit a proposal; pause, + child node and gated merge all work directly on the graph",
+    graphHint: "Click a node card to focus its conversation or edit a proposal; pause, + Member and gated merge all work directly on the graph",
     proposalEditHeader: "Edit proposal · @{name} (click another grey card on the graph to switch)",
     approvedParkedCount: "Approved and parked ({count})",
     topoWorktreeHealth: "Worktree {problem}: {detail}",
@@ -1142,7 +1130,7 @@
     stepRejectProposal: "Reject proposal",
     stepMergePrecheck: "Merge preflight",
     noActiveSwarm: 'No Swarm is in progress. Click "Swarm" in the chat box on the left, or type /swarm followed by the objective, to start one.',
-    noActiveSwarmStandalone: 'No swarm is in progress. Start one from "Start & history" at the top, or dispatch sub-agents through agent-mesh from Claude Code and other external tools.',
+    noActiveSwarmStandalone: "No swarm is in progress. Start one above, or dispatch sub-agents through agent-mesh from Claude Code and other external tools.",
     runningSessions: "Running agent sessions ({count})",
     backgroundSession: "Independent background session",
     jumpToLinkedTitle: "Click to jump to the linked conversation",
@@ -1173,7 +1161,7 @@
     closeSwarmTitle: "End the Swarm; its history becomes read-only and cannot continue. Hibernate instead if you want to continue later.",
     closeSwarm: "Close Swarm",
     collapseStartForm: "Hide start form",
-    workbenchHint: "Full screen and the right dock share the same interactive work graph: pause/continue, + child node and Diff & merge work right on the cards.",
+    workbenchHint: "Full screen and the right dock share the same interactive work graph: pause/continue, + Member and Diff & merge work right on the cards.",
     topoWorking: "Working",
     topoStandby: "Standing by",
     topoWaiting: "Waiting",
@@ -1190,7 +1178,6 @@
     deleteShort: "Del",
     resumeShortTitle: "Return to standby and resume the suspended messages",
     pauseShortTitle: "Pause this member and cancel its current turn",
-    addChildShortTitle: "Add a child node under @{member}",
     diffMergeShortTitle: "View the diff and run a safe merge preflight",
     memberDiffTitle: "View this member's worktree diff",
     stopMemberShortTitle: "Stop this member and its sub-agents (worktrees are kept)",
@@ -1198,7 +1185,6 @@
     scopeLine: "\nScope: {scope}",
     branchLine: "\nBranch: {branch}",
     versionsTitle: "{count} session versions; click to view history",
-    turnsSuggestRollover: "{turns} turns · new session suggested",
     foldedTitle: "Folded {count} standby members that have not posted yet: {names}",
     foldedLabel: "Standing by · {count} members without posts",
     expandCount: "Expand ({count})",
@@ -1283,8 +1269,7 @@
     workGraph: "Work graph",
     boardTab: "Board ({count})",
     boardTruncatedNotice: "Showing latest {shown} of {total} messages",
-    swarmBarMeta: "{count} members{subAgents} · budget {used}/{limit}",
-    subAgentsSuffix: " (incl. {count} sub-agents)",
+    swarmBarMeta: "{count} members · budget {used}/{limit}",
     purposeSwarmLabel: "Swarm",
     memberBriefFrom: "Initial brief from @{sender}",
     expandFullText: "Show more",
@@ -1694,14 +1679,10 @@
     nav: "Agent Mesh",
     panel: "Agent 协同",
     newSession: "新建会话",
-    standaloneBadge: "本机常驻进程",
     standaloneLanguage: "English",
     standaloneLanguageHint: "切换界面语言",
     standaloneEmpty: "面板尚未就绪，请刷新页面。",
-    standaloneViewWorkbench: "工作台",
-    standaloneViewLaunch: "发起与历史",
     standaloneViewConversations: "对话",
-    launchStartTitle: "发起协同",
     convFilterExternal: "外部发起",
     convFilterAll: "全部",
     convLive: "进行中",
@@ -1774,6 +1755,7 @@
     tabStartingSuffix: " · 启动 {count}",
     tabQueuedSuffix: " · 排队 {count}",
     tabSwarm: "协同{suffix}",
+    tabSettings: "设置",
     redetect: "重新检测",
     redetectTitle: "立即重新扫描本机 Agent CLI（跳过检测缓存），不启动任何 Agent",
     sourceRedetect: "重新检测 Agent",
@@ -1950,6 +1932,9 @@
     hostTokenDesc: "删除这个文件并重启常驻进程即可让所有已登录的浏览器失效。",
     hostStop: "启动与关闭",
     hostStopDesc: '用"Agent Mesh 启动 / 关闭"快捷方式，或运行 agent-mesh-host start / stop。关闭会先结束所有子 agent 并释放锁。',
+    verifyTitle: "送审前的验证命令",
+    verifyProject: "项目",
+    verifyDesc: "每行一条，不支持管道等 shell 语法。成员送审或交付结果时，由宿主在它的工作树里依次运行；失败就退回给它修，不唤醒别人。只对使用独立 worktree 的成员生效，保存后立即用于该项目的所有协同，留空则关闭。",
     externalCallersTitle: "外部调用",
     externalCallerCeiling: "外部 CLI 的最高权限",
     externalCallerCeilingDesc: 'Claude Code、Codex 等通过 agent-mesh-mcp 派发的子 agent 最多能拿到的权限。"关闭"会立即撤下外部入口；改动对之后新建的外部协同生效。',
@@ -2033,7 +2018,6 @@
     sourceLoadInbox: "读取注意力收件箱",
     roleCoordinator: "协调者",
     roleMember: "成员",
-    roleSubAgent: "子 Agent",
     autonomyAuto: "自动派发",
     autonomySupervised: "派发需审批",
     inboxKindPermission: "权限审批",
@@ -2075,7 +2059,6 @@
     interruptedAt: "中断于 {time} · {id} · {file}",
     restoreTitle: "重新挂载成员名册、留言板与仍存在的 Worktree；不会启动任何 ACP 进程或发送模型请求",
     restoring: "恢复中…",
-    subAgentTag: "子",
     readOnlyVersion: "只读 v{version}",
     versionSwitchTitle: "切换会话版本：历史版本只读回看，不触发任何 ACP 调用",
     versionCurrentSuffix: " · 当前",
@@ -2191,9 +2174,6 @@
     leaveEmptyDefault: "留空用默认",
     reasoningEffort: "推理强度",
     cliNotProvided: "该 CLI 未提供",
-    parentNode: "上级节点",
-    parentNodeTitle: "新成员挂在该节点下（depth < 2 才能继续分发子节点）",
-    coordinatorOption: "@coordinator · 协调者",
     taskDescription: "任务说明",
     taskDescriptionPlaceholder: "交代该成员负责的具体任务与完成标准…",
     dispatchNowHint: "立即创建会话并开工",
@@ -2321,29 +2301,22 @@
     pauseTitle: "取消该成员正在运行的 ACP 回合并暂停，暂停期间不再被唤醒",
     continue: "继续",
     pause: "暂停",
-    addChildTitle: "以 @{member} 为上级新增一个子节点（depth {depth}）",
-    addChild: "+ 子节点",
+    addMember: "+ 成员",
     liveActivity: "实时过程",
     board: "看板",
     worktreeBrokenContinueTitle: "工作树异常，继续会被拒绝并给出诊断",
     continueTitle: "为该成员创建新 ACP 会话并衔接留言板游标",
     diffMergeTitle: "查看工作树 Diff 并做一次保守的合并预检（dry-run，不真正合并）",
     diffMerge: "Diff & 合并",
-    rolloverTitle: "开启新上下文会话（保留工作树与改动，旧会话存档可回看）",
-    rolloverSession: "切换新会话",
-    newSession: "新会话",
     stopMemberTitle: "停止该成员及其分发的子 Agent（保留工作树）",
     joinWaitingTitle: "等待全部完成：{members}",
     joinWaitingNone: "无",
     proposedCount: "待审提案 {count}{parked}",
     parkedSuffix: " · 已停驻 {count}",
-    addChildHeader: "新增子节点 · 上级 @{parent}",
     autoNamePlaceholder: "留空自动命名",
     permissionWorkspace: "权限 / 工作区",
     readWrite: "可读写",
-    childBriefPlaceholder: "给 @{parent} 的子节点写一句清晰分工说明…",
     creating: "创建中…",
-    createChild: "创建子节点",
     replayViewAt: "回放视角：截至 #{seq}",
     diffAndMergeTitle: "@{member} 工作树 Diff 与安全合并",
     confirmMergeBack: "确认合并回主分支",
@@ -2362,7 +2335,7 @@
     autonomyChip: "自主度：{label}",
     startingEllipsis: "启动中…",
     rejectFeedbackPlaceholder: "驳回修改意见（可选，将回投给发起者重新规划）",
-    graphHint: "点击节点卡聚焦对话或编辑提案；暂停、+ 子节点与门禁合并均可在图上直接操作",
+    graphHint: "点击节点卡聚焦对话或编辑提案；暂停、+ 成员与门禁合并均可在图上直接操作",
     proposalEditHeader: "提案编辑 · @{name}（点击图上其他灰卡切换）",
     approvedParkedCount: "已批准停驻 ({count})",
     topoWorktreeHealth: "工作树{problem}：{detail}",
@@ -2380,7 +2353,7 @@
     stepRejectProposal: "驳回提案",
     stepMergePrecheck: "合并预检",
     noActiveSwarm: "当前没有进行中的 Swarm 协同。在左侧聊天框点击「协同」或输入 /swarm 任务目标 即可一键启动。",
-    noActiveSwarmStandalone: "当前没有进行中的协同。到顶部「发起与历史」发起一个，或在 Claude Code 等外部工具里通过 agent-mesh 派发子 agent。",
+    noActiveSwarmStandalone: "当前没有进行中的协同。在上方发起一个，或在 Claude Code 等外部工具里通过 agent-mesh 派发子 agent。",
     runningSessions: "运行中的 Agent 会话 ({count})",
     backgroundSession: "独立后台会话",
     jumpToLinkedTitle: "点击跳转到关联对话",
@@ -2411,7 +2384,7 @@
     closeSwarmTitle: "结束协同；历史只读，不能继续。若还要继续，请改用休眠。",
     closeSwarm: "关闭协同",
     collapseStartForm: "收起发起表单",
-    workbenchHint: "全屏与右侧 Dock 复用同一份可交互工作图：卡片上可直接暂停/继续、+ 子节点、Diff & 合并。",
+    workbenchHint: "全屏与右侧 Dock 复用同一份可交互工作图：卡片上可直接暂停/继续、+ 成员、Diff & 合并。",
     topoWorking: "工作中",
     topoStandby: "待命中",
     topoWaiting: "等待中",
@@ -2428,7 +2401,6 @@
     deleteShort: "删",
     resumeShortTitle: "恢复待命并续推挂起消息",
     pauseShortTitle: "暂停该成员并取消当前回合",
-    addChildShortTitle: "以 @{member} 为上级新增子节点",
     diffMergeShortTitle: "查看 Diff 并执行安全合并预检",
     memberDiffTitle: "查看该成员工作树 Diff",
     stopMemberShortTitle: "停止该成员及其子 Agent（保留工作树）",
@@ -2436,7 +2408,6 @@
     scopeLine: "\n分工：{scope}",
     branchLine: "\n分支：{branch}",
     versionsTitle: "共 {count} 个会话版本，点击查看历史",
-    turnsSuggestRollover: "{turns} 轮·建议新会话",
     foldedTitle: "已折叠 {count} 名尚未发帖的待命成员：{names}",
     foldedLabel: "待命中 · {count} 名未发帖成员",
     expandCount: "展开 ({count})",
@@ -2521,8 +2492,7 @@
     workGraph: "工作图",
     boardTab: "看板 ({count})",
     boardTruncatedNotice: "仅显示最近 {shown} 条，共 {total} 条",
-    swarmBarMeta: "{count} 成员{subAgents} · 预算 {used}/{limit}",
-    subAgentsSuffix: "（含 {count} 子 Agent）",
+    swarmBarMeta: "{count} 成员 · 预算 {used}/{limit}",
     purposeSwarmLabel: "协同",
     memberBriefFrom: "来自 @{sender} 的初始指令",
     expandFullText: "展开全文",
@@ -5007,483 +4977,6 @@ ${data.diffText || tr("common.noCodeChanges")}`;
   }
   __name(updateObjective, "updateObjective");
 
-  // packages/dsh-plugin-agent-mesh/ui/src/config.ts
-  function localizeOption(map, id, fallback) {
-    const key = String(id || "");
-    return map[key] || map[key.toLowerCase()] || fallback || key;
-  }
-  __name(localizeOption, "localizeOption");
-  function asPermissionPolicy(value) {
-    return value === "auto_allow" || value === "read_only" || value === "deny_all" || value === "ask_user" ? value : void 0;
-  }
-  __name(asPermissionPolicy, "asPermissionPolicy");
-  function swarmPermissionFromPolicy(policy) {
-    return policy === "auto_allow" || policy === "ask_user" ? "workspace_full" : "read_only";
-  }
-  __name(swarmPermissionFromPolicy, "swarmPermissionFromPolicy");
-  function acpPolicyFromSwarmPermission(permission) {
-    if (permission === "read_only") return "read_only";
-    if (permission === "workspace_full") return "auto_allow";
-    return "ask_user";
-  }
-  __name(acpPolicyFromSwarmPermission, "acpPolicyFromSwarmPermission");
-  function formatModelLabel(modelId, caps) {
-    const raw = String(modelId || "").trim();
-    if (!raw) return "";
-    const option = caps?.models?.options.find((opt) => opt.id === raw);
-    if (option?.label && !option.label.startsWith("[") && !option.label.startsWith("{")) {
-      return option.label;
-    }
-    if (raw.startsWith("[")) {
-      const tokens = raw.match(/"([^"]+)"/g);
-      if (tokens && tokens.length > 0) {
-        const last = tokens.at(-1)?.slice(1, -1).trim();
-        if (last) return last;
-      }
-    }
-    return raw;
-  }
-  __name(formatModelLabel, "formatModelLabel");
-  function flattenConfigOptions(rawOptions) {
-    if (!Array.isArray(rawOptions)) return [];
-    const out = [];
-    for (const entry of rawOptions) {
-      if (!entry || typeof entry !== "object") continue;
-      if (Array.isArray(entry.options)) {
-        const groupLabel = entry.name || entry.group || "";
-        for (const child of entry.options) {
-          if (!child || typeof child !== "object" || child.value === void 0) continue;
-          out.push({
-            id: String(child.value),
-            label: child.name || String(child.value),
-            ...groupLabel ? { group: groupLabel } : {},
-            ...child.description ? { description: child.description } : {}
-          });
-        }
-        continue;
-      }
-      if (entry.value === void 0) continue;
-      out.push({
-        id: String(entry.value),
-        label: entry.name || String(entry.value),
-        ...entry.description ? { description: entry.description } : {}
-      });
-    }
-    return out;
-  }
-  __name(flattenConfigOptions, "flattenConfigOptions");
-  function renderSelectOptions(options) {
-    const hasGroups = options.some((opt) => opt.group);
-    if (!hasGroups) {
-      return options.map(
-        (opt) => h("option", { key: opt.id, value: opt.id, title: opt.description || void 0 }, opt.label)
-      );
-    }
-    const groups = [];
-    const byGroup = /* @__PURE__ */ new Map();
-    for (const opt of options) {
-      const key = opt.group || "";
-      let bucket = byGroup.get(key);
-      if (!bucket) {
-        bucket = [];
-        byGroup.set(key, bucket);
-        groups.push([key, bucket]);
-      }
-      bucket.push(opt);
-    }
-    return groups.map(
-      ([groupLabel, items]) => groupLabel ? h(
-        "optgroup",
-        { key: groupLabel, label: groupLabel },
-        ...items.map(
-          (opt) => h("option", { key: opt.id, value: opt.id, title: opt.description || void 0 }, opt.label)
-        )
-      ) : items.map(
-        (opt) => h("option", { key: opt.id, value: opt.id, title: opt.description || void 0 }, opt.label)
-      )
-    );
-  }
-  __name(renderSelectOptions, "renderSelectOptions");
-  function configOptionsOf(caps) {
-    return caps?.configOptions || [];
-  }
-  __name(configOptionsOf, "configOptionsOf");
-  function extractCaps(adapter, liveSession) {
-    const caps = liveSession ? {
-      models: liveSession.models,
-      modes: liveSession.modes,
-      configOptions: liveSession.configOptions
-    } : adapter?.capabilities;
-    if (!caps) return { models: null, efforts: null, modes: null };
-    let models = null;
-    const modelCfg = configOptionsOf(caps).find(
-      (o) => o.category === "model" || o.id === "model"
-    );
-    const modelCfgOptions = modelCfg ? flattenConfigOptions(modelCfg.options) : [];
-    if (modelCfg && modelCfgOptions.length > 0) {
-      models = {
-        source: "config",
-        configId: modelCfg.id,
-        currentId: String(modelCfg.currentValue || ""),
-        options: modelCfgOptions
-      };
-    } else if (caps.models?.availableModels?.length) {
-      models = {
-        source: "models",
-        currentId: caps.models.currentModelId || "",
-        options: caps.models.availableModels.map((m) => ({
-          id: m.modelId,
-          label: m.name || m.modelId,
-          ...m.description ? { description: m.description } : {}
-        }))
-      };
-    }
-    let efforts = null;
-    const effortCfg = configOptionsOf(caps).find(isEffortOption);
-    const effortCfgOptions = effortCfg ? sortEfforts(flattenConfigOptions(effortCfg.options)) : [];
-    if (effortCfg && effortCfgOptions.length > 0) {
-      efforts = {
-        configId: effortCfg.id,
-        label: effortCfg.name || tr("chat.effortConfigFallback"),
-        currentId: String(effortCfg.currentValue || ""),
-        options: effortCfgOptions
-      };
-    }
-    let modes = null;
-    if (caps.modes?.availableModes?.length) {
-      modes = {
-        currentId: caps.modes.currentModeId || "",
-        options: caps.modes.availableModes.map((m) => ({
-          id: m.id,
-          label: m.name || m.id,
-          ...m.description ? { description: m.description } : {}
-        }))
-      };
-    }
-    const approvalCfg = configOptionsOf(caps).find((o) => o.category === "_permission");
-    const approvalOptions = approvalCfg ? flattenConfigOptions(approvalCfg.options) : [];
-    const approval = approvalCfg && approvalOptions.length ? { configId: approvalCfg.id, label: String(approvalCfg.name || approvalCfg.id || ""), currentId: String(approvalCfg.currentValue || ""), options: approvalOptions } : null;
-    return { models, efforts, modes, approval, extras: extraConfigOptions(configOptionsOf(caps)) };
-  }
-  __name(extractCaps, "extractCaps");
-  var isEffortOption = /* @__PURE__ */ __name((o) => o.category === "thought_level" || /reason|thought|effort/i.test(String(o.id || "")), "isEffortOption");
-  var DEDICATED_CATEGORIES = /* @__PURE__ */ new Set(["model", "thought_level", "mode", "_permission"]);
-  function extraConfigOptions(entries) {
-    const extras = [];
-    for (const entry of entries) {
-      if (DEDICATED_CATEGORIES.has(String(entry.category || "")) || entry.id === "model" || isEffortOption(entry)) continue;
-      if (entry.type !== void 0 && entry.type !== "select") continue;
-      const options = flattenConfigOptions(entry.options);
-      if (!entry.id || options.length < 2) continue;
-      extras.push({
-        id: String(entry.id),
-        ...entry.category ? { category: String(entry.category) } : {},
-        label: entry.name || String(entry.id),
-        ...entry.description ? { description: entry.description } : {},
-        currentId: String(entry.currentValue ?? ""),
-        options
-      });
-    }
-    return extras;
-  }
-  __name(extraConfigOptions, "extraConfigOptions");
-  var EFFORT_ORDER = ["default", "off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
-  function sortEfforts(options) {
-    const rank = /* @__PURE__ */ __name((id) => {
-      const at = EFFORT_ORDER.indexOf(id.toLowerCase());
-      return at < 0 ? EFFORT_ORDER.length : at;
-    }, "rank");
-    return options.map((option, index) => ({ option, index })).sort((a, b) => rank(a.option.id) - rank(b.option.id) || a.index - b.index).map(({ option }) => option);
-  }
-  __name(sortEfforts, "sortEfforts");
-  function pickableCaps(caps, visibleModelIds, keep) {
-    if (!caps.models || !visibleModelIds?.length) return caps;
-    const shown = /* @__PURE__ */ new Set([...visibleModelIds, ...keep.filter((id) => Boolean(id))]);
-    const options = caps.models.options.filter((option) => shown.has(option.id));
-    if (!options.some((option) => visibleModelIds.includes(option.id))) return caps;
-    return { ...caps, models: { ...caps.models, options } };
-  }
-  __name(pickableCaps, "pickableCaps");
-
-  // packages/dsh-plugin-agent-mesh/ui/src/swarm-shared.ts
-  var SWARM_COORDINATOR = "coordinator";
-  var AUTONOMY_STORAGE_KEY = "agent-mesh:swarm-autonomy-mode";
-  var PAIR_CAP_DEFAULT = 20;
-  var PAIR_CAP_WINDOW_HOURS = 2;
-  var PAIR_CAP_UNLIMITED = 0;
-  function depthLabel(depth) {
-    return depth === 0 ? tr("swarm.roleCoordinator") : depth === 1 ? tr("swarm.roleMember") : tr("swarm.roleSubAgent");
-  }
-  __name(depthLabel, "depthLabel");
-  var AUTONOMY_LABELS = {
-    get autonomous() {
-      return tr("swarm.autonomyAuto");
-    },
-    get supervised() {
-      return tr("swarm.autonomySupervised");
-    },
-    get manual_step() {
-      return tr("swarm.autonomySupervised");
-    }
-  };
-  var AUTONOMY_SHORT_LABELS = {
-    get supervised() {
-      return tr("swarm.autonomySupervised");
-    },
-    get autonomous() {
-      return tr("swarm.autonomyAuto");
-    }
-  };
-  function isSwarmAutonomyMode(value) {
-    return value === "autonomous" || value === "supervised" || value === "manual_step";
-  }
-  __name(isSwarmAutonomyMode, "isSwarmAutonomyMode");
-  function uiAutonomyMode(value, fallback = "supervised") {
-    if (value === "autonomous") return "autonomous";
-    if (value === "supervised" || value === "manual_step") return "supervised";
-    return fallback;
-  }
-  __name(uiAutonomyMode, "uiAutonomyMode");
-  function readStoredAutonomyMode(fallback) {
-    try {
-      if (typeof localStorage === "undefined") return fallback;
-      const raw = localStorage.getItem(AUTONOMY_STORAGE_KEY);
-      return isSwarmAutonomyMode(raw) ? uiAutonomyMode(raw, fallback) : fallback;
-    } catch (error) {
-      console.warn("[agent-mesh] failed to read saved autonomyMode", error);
-      return fallback;
-    }
-  }
-  __name(readStoredAutonomyMode, "readStoredAutonomyMode");
-  function writeStoredAutonomyMode(mode) {
-    try {
-      if (typeof localStorage === "undefined") return;
-      localStorage.setItem(AUTONOMY_STORAGE_KEY, mode);
-    } catch (error) {
-      console.warn("[agent-mesh] failed to persist autonomyMode", error);
-    }
-  }
-  __name(writeStoredAutonomyMode, "writeStoredAutonomyMode");
-  function autonomyLabel(mode) {
-    return AUTONOMY_LABELS[mode || "autonomous"] || tr("swarm.autonomyAuto");
-  }
-  __name(autonomyLabel, "autonomyLabel");
-
-  // packages/dsh-plugin-agent-mesh/ui/src/store-swarm-view.ts
-  function memberVersionKey(swarmId, memberName) {
-    return `${swarmId}:${memberName}`;
-  }
-  __name(memberVersionKey, "memberVersionKey");
-  function memberVersionTranscriptKey(swarmId, memberName, version2) {
-    return `${memberVersionKey(swarmId, memberName)}:${version2}`;
-  }
-  __name(memberVersionTranscriptKey, "memberVersionTranscriptKey");
-  function findSwarmMember(swarms, swarmId, memberName) {
-    const detail = swarms.find((entry) => entry.swarm.id === swarmId);
-    return detail?.members.find((member) => member.name === memberName) ?? null;
-  }
-  __name(findSwarmMember, "findSwarmMember");
-  function findSwarmCoordinator(detail) {
-    return detail.members.find((member) => member.role === "coordinator") ?? detail.members.find((member) => member.name === SWARM_COORDINATOR) ?? null;
-  }
-  __name(findSwarmCoordinator, "findSwarmCoordinator");
-  var swarmViewSlice = {
-    getSwarmDraft(sessionId) {
-      return this.swarmDraftBySession.get(sessionId) || {
-        active: false,
-        permissionCeiling: "workspace_full",
-        autonomyMode: readStoredAutonomyMode("supervised"),
-        slots: []
-      };
-    },
-    setSwarmDraft(sessionId, patch) {
-      if (!sessionId) return;
-      if (patch.autonomyMode) {
-        writeStoredAutonomyMode(patch.autonomyMode);
-      }
-      const prev = this.getSwarmDraft(sessionId);
-      this.swarmDraftBySession.set(sessionId, { ...prev, ...patch });
-      this.notify();
-    },
-    addSwarmSlot(sessionId, adapterId, options = {}) {
-      if (!sessionId || !adapterId) return null;
-      const prev = this.getSwarmDraft(sessionId);
-      if (options.reuseExisting) {
-        const existing = prev.slots.find((slot2) => slot2.adapterId === adapterId);
-        if (existing) {
-          this.ensureProbed(adapterId);
-          return existing;
-        }
-      }
-      const ceiling = prev.permissionCeiling || "workspace_full";
-      const globalPermission = swarmPermissionFromPolicy(this.settings?.defaultPermissionPolicy);
-      const permission = ceiling === "read_only" || globalPermission === "read_only" ? "read_only" : "workspace_full";
-      const slot = {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        adapterId,
-        name: "",
-        model: "",
-        reasoningEffort: "",
-        permission,
-        workspaceMode: permission === "read_only" ? "inherit" : ""
-      };
-      this.swarmDraftBySession.set(sessionId, {
-        ...prev,
-        active: true,
-        slots: [...prev.slots, slot]
-      });
-      this.ensureProbed(adapterId);
-      this.notify();
-      return slot;
-    },
-    updateSwarmSlot(sessionId, slotId, patch) {
-      if (!sessionId) return;
-      const prev = this.getSwarmDraft(sessionId);
-      this.swarmDraftBySession.set(sessionId, {
-        ...prev,
-        slots: prev.slots.map((slot) => slot.id === slotId ? { ...slot, ...patch } : slot)
-      });
-      this.notify();
-    },
-    removeSwarmSlot(sessionId, slotId) {
-      if (!sessionId) return;
-      const prev = this.getSwarmDraft(sessionId);
-      this.swarmDraftBySession.set(sessionId, {
-        ...prev,
-        slots: prev.slots.filter((slot) => slot.id !== slotId)
-      });
-      this.notify();
-    },
-    focusedSwarmMember(dshSessionId) {
-      const focus = this.memberFocusBySession.get(dshSessionId);
-      const detail = this.swarms.find((entry) => entry.swarm.id === focus?.swarmId) ?? this.findSwarmForSession(dshSessionId);
-      if (!detail) return null;
-      const coordinator = findSwarmCoordinator(detail);
-      if (!focus || focus.swarmId !== detail.swarm.id) return coordinator;
-      const member = detail.members.find((item) => item.name === focus.memberName);
-      if (!member || member.role === "coordinator" || member.name === SWARM_COORDINATOR) {
-        return coordinator;
-      }
-      return member;
-    },
-    focusedMemberName(dshSessionId) {
-      return this.focusedSwarmMember(dshSessionId)?.name || "";
-    },
-    focusSwarmMember(dshSessionId, memberName, swarmId) {
-      const owner = this.findSwarmForSession(dshSessionId);
-      const detail = swarmId ? this.swarms.find((entry) => entry.swarm.id === swarmId) : owner;
-      if (!detail || !memberName) return false;
-      const member = detail.members.find((item) => item.name === memberName);
-      if (!member) return false;
-      const isCoordinator = member.role === "coordinator" || member.name === SWARM_COORDINATOR;
-      if (isCoordinator && detail === owner) {
-        this.memberFocusBySession.delete(dshSessionId);
-      } else {
-        this.memberFocusBySession.set(dshSessionId, {
-          swarmId: detail.swarm.id,
-          memberName: member.name
-        });
-      }
-      this.notify();
-      if ((!isCoordinator || detail !== owner) && member.sessionId) void this.loadSessionHistory(member.sessionId);
-      return true;
-    },
-    clearSwarmFocus(dshSessionId) {
-      if (this.memberFocusBySession.delete(dshSessionId)) this.notify();
-    },
-    pruneSwarmFocus() {
-      let changed = false;
-      for (const [dshSessionId, focus] of [...this.memberFocusBySession.entries()]) {
-        const detail = this.swarms.find((entry) => entry.swarm.id === focus.swarmId);
-        const member = detail?.members.find((item) => item.name === focus.memberName);
-        if (!detail || !member || member.role === "coordinator" && detail === this.findSwarmForSession(dshSessionId)) {
-          this.memberFocusBySession.delete(dshSessionId);
-          changed = true;
-        }
-      }
-      return changed;
-    },
-    setRightPaneState(patch) {
-      if (patch.mode) this.rightPaneMode = patch.mode;
-      if (patch.dshSessionId !== void 0) this.splitSessionId = patch.dshSessionId;
-      if (patch.swarmId !== void 0) {
-        this.rightSwarmId = patch.swarmId;
-        const owner = patch.forSessionId !== void 0 ? patch.forSessionId : patch.dshSessionId;
-        this.rightSwarmOwnerSessionId = owner || null;
-        if (owner) {
-          if (patch.swarmId) this.rightSwarmBySession.set(owner, patch.swarmId);
-          else this.rightSwarmBySession.delete(owner);
-        }
-      }
-      if (patch.tab) this.rightSwarmTab = patch.tab;
-      if (patch.memberName !== void 0) this.rightInspectMember = patch.memberName;
-      this.notify();
-    },
-    /** Selected historical version, or the member's active version when none is pinned. */
-    selectedMemberVersion(swarmId, memberName) {
-      const member = findSwarmMember(this.swarms, swarmId, memberName);
-      return this.memberVersionSelection.get(memberVersionKey(swarmId, memberName)) ?? member?.activeVersion ?? 1;
-    },
-    /**
-     * Pins the read-only view of one member to a historical version. Selecting the active version
-     * clears the pin and restores the live feed; no ACP call is ever made from this path.
-     */
-    selectMemberVersion(swarmId, memberName, version2) {
-      const member = findSwarmMember(this.swarms, swarmId, memberName);
-      if (!member || !Number.isInteger(version2) || version2 < 1) return;
-      const activeVersion = member.activeVersion ?? 1;
-      if (!(member.sessionHistory ?? []).some((entry) => entry.version === version2)) return;
-      const key = memberVersionKey(swarmId, memberName);
-      if (version2 === activeVersion) this.memberVersionSelection.delete(key);
-      else this.memberVersionSelection.set(key, version2);
-      this.notify();
-      if (version2 !== activeVersion) {
-        void this.loadMemberVersion(swarmId, memberName, version2);
-      } else if (member.sessionId) {
-        void this.loadSessionHistory(member.sessionId);
-      }
-    },
-    /** Read-only projection for the activity tab; null while the active (live) version is selected. */
-    memberHistoryView(swarmId, memberName) {
-      const member = findSwarmMember(this.swarms, swarmId, memberName);
-      if (!member) return null;
-      const selectedVersion = this.selectedMemberVersion(swarmId, memberName);
-      if (selectedVersion === (member.activeVersion ?? 1)) return null;
-      const meta = (member.sessionHistory ?? []).find((entry) => entry.version === selectedVersion);
-      if (!meta) return null;
-      const key = memberVersionTranscriptKey(swarmId, memberName, selectedVersion);
-      const transcript = this.memberVersionTranscripts.get(key);
-      return {
-        version: selectedVersion,
-        sessionId: transcript?.sessionId ?? meta.sessionId,
-        worktreeCommit: transcript?.worktreeCommit ?? meta.worktreeCommit,
-        reason: transcript?.reason ?? meta.reason,
-        createdAt: transcript?.createdAt ?? meta.createdAt,
-        loading: this.memberVersionLoading.has(key),
-        error: this.memberVersionErrors.get(key) || "",
-        events: transcript?.events ?? []
-      };
-    },
-    async loadMemberVersion(swarmId, memberName, version2) {
-      const key = memberVersionTranscriptKey(swarmId, memberName, version2);
-      if (this.memberVersionTranscripts.has(key) || this.memberVersionLoading.has(key)) return;
-      this.memberVersionLoading.add(key);
-      this.memberVersionErrors.delete(key);
-      this.notify();
-      try {
-        const data = await apiJson(
-          `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/members/${encodeURIComponent(memberName)}/versions/${version2}`
-        );
-        this.memberVersionTranscripts.set(key, data);
-      } catch (error) {
-        this.memberVersionErrors.set(key, describeError(error, tr("swarm.loadVersionFailed")));
-      } finally {
-        this.memberVersionLoading.delete(key);
-        this.notify();
-      }
-    }
-  };
-
   // packages/dsh-plugin-agent-mesh/ui/src/store-swarm.ts
   function mergeSwarmMembers(existing, incoming) {
     if (existing.length === 0) return incoming;
@@ -5826,13 +5319,6 @@ ${data.diffText || tr("common.noCodeChanges")}`;
         }
       } else if (ev.type === "swarm_member_state") {
         if (!this.patchSwarmMember(swarmId, ev.member)) return false;
-      } else if (ev.type === "swarm_member_rollover") {
-        if (!this.patchSwarmMember(swarmId, ev.member)) return false;
-        const key = memberVersionKey(swarmId, ev.member.name);
-        this.memberVersionSelection.delete(key);
-        for (const transcriptKey of Array.from(this.memberVersionTranscripts.keys())) {
-          if (transcriptKey.startsWith(`${key}:`)) this.memberVersionTranscripts.delete(transcriptKey);
-        }
       } else if (ev.type === "swarm_board_posted") {
         const seen = new Set(entry.board.map((post) => post.seq));
         const added = [ev.message, ...ev.breakerMessages || []].filter(
@@ -5867,6 +5353,483 @@ ${data.diffText || tr("common.noCodeChanges")}`;
       this.pruneSwarmFocus();
       this.scheduleNotify();
       return true;
+    }
+  };
+
+  // packages/dsh-plugin-agent-mesh/ui/src/config.ts
+  function localizeOption(map, id, fallback) {
+    const key = String(id || "");
+    return map[key] || map[key.toLowerCase()] || fallback || key;
+  }
+  __name(localizeOption, "localizeOption");
+  function asPermissionPolicy(value) {
+    return value === "auto_allow" || value === "read_only" || value === "deny_all" || value === "ask_user" ? value : void 0;
+  }
+  __name(asPermissionPolicy, "asPermissionPolicy");
+  function swarmPermissionFromPolicy(policy) {
+    return policy === "auto_allow" || policy === "ask_user" ? "workspace_full" : "read_only";
+  }
+  __name(swarmPermissionFromPolicy, "swarmPermissionFromPolicy");
+  function acpPolicyFromSwarmPermission(permission) {
+    if (permission === "read_only") return "read_only";
+    if (permission === "workspace_full") return "auto_allow";
+    return "ask_user";
+  }
+  __name(acpPolicyFromSwarmPermission, "acpPolicyFromSwarmPermission");
+  function formatModelLabel(modelId, caps) {
+    const raw = String(modelId || "").trim();
+    if (!raw) return "";
+    const option = caps?.models?.options.find((opt) => opt.id === raw);
+    if (option?.label && !option.label.startsWith("[") && !option.label.startsWith("{")) {
+      return option.label;
+    }
+    if (raw.startsWith("[")) {
+      const tokens = raw.match(/"([^"]+)"/g);
+      if (tokens && tokens.length > 0) {
+        const last = tokens.at(-1)?.slice(1, -1).trim();
+        if (last) return last;
+      }
+    }
+    return raw;
+  }
+  __name(formatModelLabel, "formatModelLabel");
+  function flattenConfigOptions(rawOptions) {
+    if (!Array.isArray(rawOptions)) return [];
+    const out = [];
+    for (const entry of rawOptions) {
+      if (!entry || typeof entry !== "object") continue;
+      if (Array.isArray(entry.options)) {
+        const groupLabel = entry.name || entry.group || "";
+        for (const child of entry.options) {
+          if (!child || typeof child !== "object" || child.value === void 0) continue;
+          out.push({
+            id: String(child.value),
+            label: child.name || String(child.value),
+            ...groupLabel ? { group: groupLabel } : {},
+            ...child.description ? { description: child.description } : {}
+          });
+        }
+        continue;
+      }
+      if (entry.value === void 0) continue;
+      out.push({
+        id: String(entry.value),
+        label: entry.name || String(entry.value),
+        ...entry.description ? { description: entry.description } : {}
+      });
+    }
+    return out;
+  }
+  __name(flattenConfigOptions, "flattenConfigOptions");
+  function renderSelectOptions(options) {
+    const hasGroups = options.some((opt) => opt.group);
+    if (!hasGroups) {
+      return options.map(
+        (opt) => h("option", { key: opt.id, value: opt.id, title: opt.description || void 0 }, opt.label)
+      );
+    }
+    const groups = [];
+    const byGroup = /* @__PURE__ */ new Map();
+    for (const opt of options) {
+      const key = opt.group || "";
+      let bucket = byGroup.get(key);
+      if (!bucket) {
+        bucket = [];
+        byGroup.set(key, bucket);
+        groups.push([key, bucket]);
+      }
+      bucket.push(opt);
+    }
+    return groups.map(
+      ([groupLabel, items]) => groupLabel ? h(
+        "optgroup",
+        { key: groupLabel, label: groupLabel },
+        ...items.map(
+          (opt) => h("option", { key: opt.id, value: opt.id, title: opt.description || void 0 }, opt.label)
+        )
+      ) : items.map(
+        (opt) => h("option", { key: opt.id, value: opt.id, title: opt.description || void 0 }, opt.label)
+      )
+    );
+  }
+  __name(renderSelectOptions, "renderSelectOptions");
+  function configOptionsOf(caps) {
+    return caps?.configOptions || [];
+  }
+  __name(configOptionsOf, "configOptionsOf");
+  function extractCaps(adapter, liveSession) {
+    const caps = liveSession ? {
+      models: liveSession.models,
+      modes: liveSession.modes,
+      configOptions: liveSession.configOptions
+    } : adapter?.capabilities;
+    if (!caps) return { models: null, efforts: null, modes: null };
+    let models = null;
+    const modelCfg = configOptionsOf(caps).find(
+      (o) => o.category === "model" || o.id === "model"
+    );
+    const modelCfgOptions = modelCfg ? flattenConfigOptions(modelCfg.options) : [];
+    if (modelCfg && modelCfgOptions.length > 0) {
+      models = {
+        source: "config",
+        configId: modelCfg.id,
+        currentId: String(modelCfg.currentValue || ""),
+        options: modelCfgOptions
+      };
+    } else if (caps.models?.availableModels?.length) {
+      models = {
+        source: "models",
+        currentId: caps.models.currentModelId || "",
+        options: caps.models.availableModels.map((m) => ({
+          id: m.modelId,
+          label: m.name || m.modelId,
+          ...m.description ? { description: m.description } : {}
+        }))
+      };
+    }
+    let efforts = null;
+    const effortCfg = configOptionsOf(caps).find(isEffortOption);
+    const effortCfgOptions = effortCfg ? sortEfforts(flattenConfigOptions(effortCfg.options)) : [];
+    if (effortCfg && effortCfgOptions.length > 0) {
+      efforts = {
+        configId: effortCfg.id,
+        label: effortCfg.name || tr("chat.effortConfigFallback"),
+        currentId: String(effortCfg.currentValue || ""),
+        options: effortCfgOptions
+      };
+    }
+    let modes = null;
+    if (caps.modes?.availableModes?.length) {
+      modes = {
+        currentId: caps.modes.currentModeId || "",
+        options: caps.modes.availableModes.map((m) => ({
+          id: m.id,
+          label: m.name || m.id,
+          ...m.description ? { description: m.description } : {}
+        }))
+      };
+    }
+    const approvalCfg = configOptionsOf(caps).find((o) => o.category === "_permission");
+    const approvalOptions = approvalCfg ? flattenConfigOptions(approvalCfg.options) : [];
+    const approval = approvalCfg && approvalOptions.length ? { configId: approvalCfg.id, label: String(approvalCfg.name || approvalCfg.id || ""), currentId: String(approvalCfg.currentValue || ""), options: approvalOptions } : null;
+    return { models, efforts, modes, approval, extras: extraConfigOptions(configOptionsOf(caps)) };
+  }
+  __name(extractCaps, "extractCaps");
+  var isEffortOption = /* @__PURE__ */ __name((o) => o.category === "thought_level" || /reason|thought|effort/i.test(String(o.id || "")), "isEffortOption");
+  var DEDICATED_CATEGORIES = /* @__PURE__ */ new Set(["model", "thought_level", "mode", "_permission"]);
+  function extraConfigOptions(entries) {
+    const extras = [];
+    for (const entry of entries) {
+      if (DEDICATED_CATEGORIES.has(String(entry.category || "")) || entry.id === "model" || isEffortOption(entry)) continue;
+      if (entry.type !== void 0 && entry.type !== "select") continue;
+      const options = flattenConfigOptions(entry.options);
+      if (!entry.id || options.length < 2) continue;
+      extras.push({
+        id: String(entry.id),
+        ...entry.category ? { category: String(entry.category) } : {},
+        label: entry.name || String(entry.id),
+        ...entry.description ? { description: entry.description } : {},
+        currentId: String(entry.currentValue ?? ""),
+        options
+      });
+    }
+    return extras;
+  }
+  __name(extraConfigOptions, "extraConfigOptions");
+  var EFFORT_ORDER = ["default", "off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+  function sortEfforts(options) {
+    const rank = /* @__PURE__ */ __name((id) => {
+      const at = EFFORT_ORDER.indexOf(id.toLowerCase());
+      return at < 0 ? EFFORT_ORDER.length : at;
+    }, "rank");
+    return options.map((option, index) => ({ option, index })).sort((a, b) => rank(a.option.id) - rank(b.option.id) || a.index - b.index).map(({ option }) => option);
+  }
+  __name(sortEfforts, "sortEfforts");
+  function pickableCaps(caps, visibleModelIds, keep) {
+    if (!caps.models || !visibleModelIds?.length) return caps;
+    const shown = /* @__PURE__ */ new Set([...visibleModelIds, ...keep.filter((id) => Boolean(id))]);
+    const options = caps.models.options.filter((option) => shown.has(option.id));
+    if (!options.some((option) => visibleModelIds.includes(option.id))) return caps;
+    return { ...caps, models: { ...caps.models, options } };
+  }
+  __name(pickableCaps, "pickableCaps");
+
+  // packages/dsh-plugin-agent-mesh/ui/src/swarm-shared.ts
+  var SWARM_COORDINATOR = "coordinator";
+  var AUTONOMY_STORAGE_KEY = "agent-mesh:swarm-autonomy-mode";
+  var PAIR_CAP_DEFAULT = 20;
+  var PAIR_CAP_WINDOW_HOURS = 2;
+  var PAIR_CAP_UNLIMITED = 0;
+  function depthLabel(depth) {
+    return depth === 0 ? tr("swarm.roleCoordinator") : tr("swarm.roleMember");
+  }
+  __name(depthLabel, "depthLabel");
+  var AUTONOMY_LABELS = {
+    get autonomous() {
+      return tr("swarm.autonomyAuto");
+    },
+    get supervised() {
+      return tr("swarm.autonomySupervised");
+    },
+    get manual_step() {
+      return tr("swarm.autonomySupervised");
+    }
+  };
+  var AUTONOMY_SHORT_LABELS = {
+    get supervised() {
+      return tr("swarm.autonomySupervised");
+    },
+    get autonomous() {
+      return tr("swarm.autonomyAuto");
+    }
+  };
+  function isSwarmAutonomyMode(value) {
+    return value === "autonomous" || value === "supervised" || value === "manual_step";
+  }
+  __name(isSwarmAutonomyMode, "isSwarmAutonomyMode");
+  function uiAutonomyMode(value, fallback = "supervised") {
+    if (value === "autonomous") return "autonomous";
+    if (value === "supervised" || value === "manual_step") return "supervised";
+    return fallback;
+  }
+  __name(uiAutonomyMode, "uiAutonomyMode");
+  function readStoredAutonomyMode(fallback) {
+    try {
+      if (typeof localStorage === "undefined") return fallback;
+      const raw = localStorage.getItem(AUTONOMY_STORAGE_KEY);
+      return isSwarmAutonomyMode(raw) ? uiAutonomyMode(raw, fallback) : fallback;
+    } catch (error) {
+      console.warn("[agent-mesh] failed to read saved autonomyMode", error);
+      return fallback;
+    }
+  }
+  __name(readStoredAutonomyMode, "readStoredAutonomyMode");
+  function writeStoredAutonomyMode(mode) {
+    try {
+      if (typeof localStorage === "undefined") return;
+      localStorage.setItem(AUTONOMY_STORAGE_KEY, mode);
+    } catch (error) {
+      console.warn("[agent-mesh] failed to persist autonomyMode", error);
+    }
+  }
+  __name(writeStoredAutonomyMode, "writeStoredAutonomyMode");
+  function autonomyLabel(mode) {
+    return AUTONOMY_LABELS[mode || "autonomous"] || tr("swarm.autonomyAuto");
+  }
+  __name(autonomyLabel, "autonomyLabel");
+
+  // packages/dsh-plugin-agent-mesh/ui/src/store-swarm-view.ts
+  function memberVersionKey(swarmId, memberName) {
+    return `${swarmId}:${memberName}`;
+  }
+  __name(memberVersionKey, "memberVersionKey");
+  function memberVersionTranscriptKey(swarmId, memberName, version2) {
+    return `${memberVersionKey(swarmId, memberName)}:${version2}`;
+  }
+  __name(memberVersionTranscriptKey, "memberVersionTranscriptKey");
+  function findSwarmMember(swarms, swarmId, memberName) {
+    const detail = swarms.find((entry) => entry.swarm.id === swarmId);
+    return detail?.members.find((member) => member.name === memberName) ?? null;
+  }
+  __name(findSwarmMember, "findSwarmMember");
+  function findSwarmCoordinator(detail) {
+    return detail.members.find((member) => member.role === "coordinator") ?? detail.members.find((member) => member.name === SWARM_COORDINATOR) ?? null;
+  }
+  __name(findSwarmCoordinator, "findSwarmCoordinator");
+  var swarmViewSlice = {
+    getSwarmDraft(sessionId) {
+      return this.swarmDraftBySession.get(sessionId) || {
+        active: false,
+        permissionCeiling: "workspace_full",
+        autonomyMode: readStoredAutonomyMode("supervised"),
+        slots: []
+      };
+    },
+    setSwarmDraft(sessionId, patch) {
+      if (!sessionId) return;
+      if (patch.autonomyMode) {
+        writeStoredAutonomyMode(patch.autonomyMode);
+      }
+      const prev = this.getSwarmDraft(sessionId);
+      this.swarmDraftBySession.set(sessionId, { ...prev, ...patch });
+      this.notify();
+    },
+    addSwarmSlot(sessionId, adapterId, options = {}) {
+      if (!sessionId || !adapterId) return null;
+      const prev = this.getSwarmDraft(sessionId);
+      if (options.reuseExisting) {
+        const existing = prev.slots.find((slot2) => slot2.adapterId === adapterId);
+        if (existing) {
+          this.ensureProbed(adapterId);
+          return existing;
+        }
+      }
+      const ceiling = prev.permissionCeiling || "workspace_full";
+      const globalPermission = swarmPermissionFromPolicy(this.settings?.defaultPermissionPolicy);
+      const permission = ceiling === "read_only" || globalPermission === "read_only" ? "read_only" : "workspace_full";
+      const slot = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        adapterId,
+        name: "",
+        model: "",
+        reasoningEffort: "",
+        permission,
+        workspaceMode: permission === "read_only" ? "inherit" : ""
+      };
+      this.swarmDraftBySession.set(sessionId, {
+        ...prev,
+        active: true,
+        slots: [...prev.slots, slot]
+      });
+      this.ensureProbed(adapterId);
+      this.notify();
+      return slot;
+    },
+    updateSwarmSlot(sessionId, slotId, patch) {
+      if (!sessionId) return;
+      const prev = this.getSwarmDraft(sessionId);
+      this.swarmDraftBySession.set(sessionId, {
+        ...prev,
+        slots: prev.slots.map((slot) => slot.id === slotId ? { ...slot, ...patch } : slot)
+      });
+      this.notify();
+    },
+    removeSwarmSlot(sessionId, slotId) {
+      if (!sessionId) return;
+      const prev = this.getSwarmDraft(sessionId);
+      this.swarmDraftBySession.set(sessionId, {
+        ...prev,
+        slots: prev.slots.filter((slot) => slot.id !== slotId)
+      });
+      this.notify();
+    },
+    focusedSwarmMember(dshSessionId) {
+      const focus = this.memberFocusBySession.get(dshSessionId);
+      const detail = this.swarms.find((entry) => entry.swarm.id === focus?.swarmId) ?? this.findSwarmForSession(dshSessionId);
+      if (!detail) return null;
+      const coordinator = findSwarmCoordinator(detail);
+      if (!focus || focus.swarmId !== detail.swarm.id) return coordinator;
+      const member = detail.members.find((item) => item.name === focus.memberName);
+      if (!member || member.role === "coordinator" || member.name === SWARM_COORDINATOR) {
+        return coordinator;
+      }
+      return member;
+    },
+    focusedMemberName(dshSessionId) {
+      return this.focusedSwarmMember(dshSessionId)?.name || "";
+    },
+    focusSwarmMember(dshSessionId, memberName, swarmId) {
+      const owner = this.findSwarmForSession(dshSessionId);
+      const detail = swarmId ? this.swarms.find((entry) => entry.swarm.id === swarmId) : owner;
+      if (!detail || !memberName) return false;
+      const member = detail.members.find((item) => item.name === memberName);
+      if (!member) return false;
+      const isCoordinator = member.role === "coordinator" || member.name === SWARM_COORDINATOR;
+      if (isCoordinator && detail === owner) {
+        this.memberFocusBySession.delete(dshSessionId);
+      } else {
+        this.memberFocusBySession.set(dshSessionId, {
+          swarmId: detail.swarm.id,
+          memberName: member.name
+        });
+      }
+      this.notify();
+      if ((!isCoordinator || detail !== owner) && member.sessionId) void this.loadSessionHistory(member.sessionId);
+      return true;
+    },
+    clearSwarmFocus(dshSessionId) {
+      if (this.memberFocusBySession.delete(dshSessionId)) this.notify();
+    },
+    pruneSwarmFocus() {
+      let changed = false;
+      for (const [dshSessionId, focus] of [...this.memberFocusBySession.entries()]) {
+        const detail = this.swarms.find((entry) => entry.swarm.id === focus.swarmId);
+        const member = detail?.members.find((item) => item.name === focus.memberName);
+        if (!detail || !member || member.role === "coordinator" && detail === this.findSwarmForSession(dshSessionId)) {
+          this.memberFocusBySession.delete(dshSessionId);
+          changed = true;
+        }
+      }
+      return changed;
+    },
+    setRightPaneState(patch) {
+      if (patch.mode) this.rightPaneMode = patch.mode;
+      if (patch.dshSessionId !== void 0) this.splitSessionId = patch.dshSessionId;
+      if (patch.swarmId !== void 0) {
+        this.rightSwarmId = patch.swarmId;
+        const owner = patch.forSessionId !== void 0 ? patch.forSessionId : patch.dshSessionId;
+        this.rightSwarmOwnerSessionId = owner || null;
+        if (owner) {
+          if (patch.swarmId) this.rightSwarmBySession.set(owner, patch.swarmId);
+          else this.rightSwarmBySession.delete(owner);
+        }
+      }
+      if (patch.tab) this.rightSwarmTab = patch.tab;
+      if (patch.memberName !== void 0) this.rightInspectMember = patch.memberName;
+      this.notify();
+    },
+    /** Selected historical version, or the member's active version when none is pinned. */
+    selectedMemberVersion(swarmId, memberName) {
+      const member = findSwarmMember(this.swarms, swarmId, memberName);
+      return this.memberVersionSelection.get(memberVersionKey(swarmId, memberName)) ?? member?.activeVersion ?? 1;
+    },
+    /**
+     * Pins the read-only view of one member to a historical version. Selecting the active version
+     * clears the pin and restores the live feed; no ACP call is ever made from this path.
+     */
+    selectMemberVersion(swarmId, memberName, version2) {
+      const member = findSwarmMember(this.swarms, swarmId, memberName);
+      if (!member || !Number.isInteger(version2) || version2 < 1) return;
+      const activeVersion = member.activeVersion ?? 1;
+      if (!(member.sessionHistory ?? []).some((entry) => entry.version === version2)) return;
+      const key = memberVersionKey(swarmId, memberName);
+      if (version2 === activeVersion) this.memberVersionSelection.delete(key);
+      else this.memberVersionSelection.set(key, version2);
+      this.notify();
+      if (version2 !== activeVersion) {
+        void this.loadMemberVersion(swarmId, memberName, version2);
+      } else if (member.sessionId) {
+        void this.loadSessionHistory(member.sessionId);
+      }
+    },
+    /** Read-only projection for the activity tab; null while the active (live) version is selected. */
+    memberHistoryView(swarmId, memberName) {
+      const member = findSwarmMember(this.swarms, swarmId, memberName);
+      if (!member) return null;
+      const selectedVersion = this.selectedMemberVersion(swarmId, memberName);
+      if (selectedVersion === (member.activeVersion ?? 1)) return null;
+      const meta = (member.sessionHistory ?? []).find((entry) => entry.version === selectedVersion);
+      if (!meta) return null;
+      const key = memberVersionTranscriptKey(swarmId, memberName, selectedVersion);
+      const transcript = this.memberVersionTranscripts.get(key);
+      return {
+        version: selectedVersion,
+        sessionId: transcript?.sessionId ?? meta.sessionId,
+        worktreeCommit: transcript?.worktreeCommit ?? meta.worktreeCommit,
+        reason: transcript?.reason ?? meta.reason,
+        createdAt: transcript?.createdAt ?? meta.createdAt,
+        loading: this.memberVersionLoading.has(key),
+        error: this.memberVersionErrors.get(key) || "",
+        events: transcript?.events ?? []
+      };
+    },
+    async loadMemberVersion(swarmId, memberName, version2) {
+      const key = memberVersionTranscriptKey(swarmId, memberName, version2);
+      if (this.memberVersionTranscripts.has(key) || this.memberVersionLoading.has(key)) return;
+      this.memberVersionLoading.add(key);
+      this.memberVersionErrors.delete(key);
+      this.notify();
+      try {
+        const data = await apiJson(
+          `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/members/${encodeURIComponent(memberName)}/versions/${version2}`
+        );
+        this.memberVersionTranscripts.set(key, data);
+      } catch (error) {
+        this.memberVersionErrors.set(key, describeError(error, tr("swarm.loadVersionFailed")));
+      } finally {
+        this.memberVersionLoading.delete(key);
+        this.notify();
+      }
     }
   };
 
@@ -7683,7 +7646,6 @@ button.am-board-pill:hover{filter:brightness(.96)}
 .am-eff td .am-eff-track>div{margin-left:auto}
 .am-tree-row{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));background:var(--dsw-alias-bg-layer-1,transparent)}
 .am-tree-row[data-depth="1"]{margin-left:14px;border-left:2px solid var(--dsw-alias-border-l2,rgba(128,128,128,.35))}
-.am-tree-row[data-depth="2"]{margin-left:28px;border-left:2px solid rgba(59,130,246,.45)}
 .am-tree-row[data-selected="true"]{border-color:var(--dsw-alias-label-primary,#111827)}
 .am-tree-row[data-clickable="true"]{cursor:pointer;transition:background .12s,border-color .12s}
 .am-tree-row[data-clickable="true"]:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.06));border-color:var(--dsw-alias-border-l2,rgba(128,128,128,.36))}
@@ -14037,7 +13999,6 @@ ${newText.slice(0, 4e3)}`);
             },
             h(AgentFace, { adapterId: member.adapterId, size: 14 }),
             h("span", null, `@${member.name}`),
-            member.depth >= 2 ? tagLabel(tr("swarm.subAgentTag")) : null,
             h(StatusPill, { status: member.state, dotOnly: true })
           )
         )
@@ -15402,14 +15363,13 @@ ${newText.slice(0, 4e3)}`);
             );
             const health = props.detail?.worktreeHealth?.[member.name];
             const canPause = member.role !== "coordinator" && !isProposed && !isParked && member.state !== "killed" && member.state !== "spawning";
-            const canAddChild = Number(member.depth) < 2 && member.state !== "killed" && !isProposed;
             const turns = Number(member.sessionTurnCount) || 0;
             const versions = member.sessionHistory ?? [];
             const summary = nodeSummary(member, props.detail, props.s);
             const metaParts = [
               displayAdapterName(member.adapterId),
               member.model ? shorten(member.model, 16) : null,
-              turns > 0 && turns < 8 ? tr("common.statTurns", { turns }) : null,
+              turns > 0 ? tr("common.statTurns", { turns }) : null,
               member.permission === "read_only" ? tr("common.modeReadOnly") : null
             ].filter(Boolean);
             const scopeLine = member.scopeSummary && member.scopeSummary !== summary.text ? member.scopeSummary : null;
@@ -15516,20 +15476,19 @@ ${newText.slice(0, 4e3)}`);
                   )
                 );
               }
-              if (canAddChild && props.onAddChild) {
+              if (member.role === "coordinator" && props.onAddMember) {
                 actions.push(
                   h(
                     "button",
                     {
-                      key: "add-child",
+                      key: "add-member",
                       type: "button",
                       className: "am-btn tiny",
-                      "data-role": "add-child",
+                      "data-role": "add-member",
                       disabled,
-                      title: tr("swarm.addChildShortTitle", { member: member.name }),
-                      onClick: /* @__PURE__ */ __name((e) => stopClick(e, () => props.onAddChild?.(member.name)), "onClick")
+                      onClick: /* @__PURE__ */ __name((e) => stopClick(e, () => props.onAddMember?.()), "onClick")
                     },
-                    tr("swarm.addChild")
+                    tr("swarm.addMember")
                   )
                 );
               }
@@ -15567,23 +15526,6 @@ ${newText.slice(0, 4e3)}`);
                 );
               }
               if (props.selectedName === member.name && member.role !== "coordinator" && member.state !== "killed") {
-                if (props.onRollover) {
-                  actions.push(
-                    h(
-                      "button",
-                      {
-                        key: "rollover",
-                        type: "button",
-                        className: "am-btn tiny",
-                        "data-role": "rollover",
-                        disabled,
-                        title: tr("swarm.rolloverTitle"),
-                        onClick: /* @__PURE__ */ __name((e) => stopClick(e, () => props.onRollover?.(member.name)), "onClick")
-                      },
-                      tr("swarm.newSession")
-                    )
-                  );
-                }
                 if (props.onRetire) {
                   actions.push(
                     h(
@@ -15702,11 +15644,6 @@ ${newText.slice(0, 4e3)}`);
                   },
                   memberPill(props.s, props.detail, member),
                   showGreenGate ? h("span", { className: "am-gate-badge", "data-role": "gate" }, tr("swarm.gatePassedBadge")) : null,
-                  turns >= 8 ? h(
-                    "span",
-                    { className: "am-topo-chip", "data-tone": "warn" },
-                    tr("swarm.turnsSuggestRollover", { turns })
-                  ) : null,
                   h("span", { className: "am-topo-card-summary-text" }, summary.text)
                 ),
                 scopeLine ? h(
@@ -16435,11 +16372,11 @@ ${newText.slice(0, 4e3)}`);
     const effortOptions = qa.caps.efforts?.options || [];
     return h(
       "div",
-      { className: "am-graph-drawer", "data-role": "quick-add-child" },
+      { className: "am-graph-drawer", "data-role": "quick-add-member" },
       h(
         "div",
         { className: "am-graph-drawer-head" },
-        h("span", { className: "am-topo-label" }, tr("swarm.addChildHeader", { parent: qa.parent })),
+        h("span", { className: "am-topo-label" }, tr("swarm.dispatchNewMember")),
         h(
           "button",
           { type: "button", className: "am-btn tiny", onClick: qa.onClose },
@@ -16551,7 +16488,7 @@ ${newText.slice(0, 4e3)}`);
         className: "am-input am-swarm-goal",
         rows: 2,
         value: qa.brief,
-        placeholder: tr("swarm.childBriefPlaceholder", { parent: qa.parent }),
+        placeholder: tr("swarm.taskDescriptionPlaceholder"),
         onChange: /* @__PURE__ */ __name((e) => qa.setBrief(e.target.value), "onChange")
       }),
       h(
@@ -16566,7 +16503,7 @@ ${newText.slice(0, 4e3)}`);
             disabled: disabled || !qa.brief.trim() || !qa.adapterId,
             onClick: qa.onSubmit
           },
-          qa.pending === tr("swarm.dispatchMember") ? tr("swarm.creating") : tr("swarm.createChild")
+          qa.pending === tr("swarm.dispatchMember") ? tr("swarm.creating") : tr("swarm.dispatchMember")
         )
       )
     );
@@ -16591,10 +16528,9 @@ ${newText.slice(0, 4e3)}`);
       onConfirmMerge,
       onPause,
       onResume,
-      onAddChild,
+      onAddMember,
       onDiffMerge,
       onOpenDiff,
-      onRollover,
       onRetire,
       replaySeq = null,
       onExitReplay,
@@ -16847,10 +16783,9 @@ ${newText.slice(0, 4e3)}`);
           onInspectActivity: /* @__PURE__ */ __name((name) => inspectMember(name, "activity"), "onInspectActivity"),
           ...onPause ? { onPause } : {},
           ...onResume ? { onResume } : {},
-          ...onAddChild ? { onAddChild } : {},
+          ...onAddMember ? { onAddMember } : {},
           ...onDiffMerge ? { onDiffMerge } : {},
           ...onOpenDiff ? { onOpenDiff } : {},
-          ...onRollover ? { onRollover } : {},
           ...onRetire ? { onRetire } : {},
           onApproveProposal: /* @__PURE__ */ __name((name, mode) => proposals.approve([name], mode), "onApproveProposal"),
           onEditProposal: /* @__PURE__ */ __name((name) => onEditProposal?.(name), "onEditProposal"),
@@ -17267,7 +17202,6 @@ ${newText.slice(0, 4e3)}`);
     return {
       adapterId: input.adapterId,
       brief: input.brief,
-      spawnedBy: input.parent || SWARM_COORDINATOR,
       ...input.name?.trim() ? { name: input.name.trim() } : {},
       ...input.model ? { model: input.model } : {},
       ...input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {},
@@ -17336,7 +17270,6 @@ ${newText.slice(0, 4e3)}`);
     const [newPerm, setNewPerm] = React.useState("workspace_full");
     const [newWs, setNewWs] = React.useState("worktree");
     const [newBrief, setNewBrief] = React.useState("");
-    const [newParent, setNewParent] = React.useState(SWARM_COORDINATOR);
     const [goalExpanded, setGoalExpanded] = React.useState(false);
     const [proposalFeedback, setProposalFeedback] = React.useState("");
     const [replaySeq, setReplaySeq] = React.useState(null);
@@ -17385,7 +17318,6 @@ ${newText.slice(0, 4e3)}`);
       setAddOpen(false);
       setNewBrief("");
       setNewName("");
-      setNewParent(SWARM_COORDINATOR);
       setEditingProposalName(null);
       setProposalFeedback("");
     }, [detail?.swarm?.id]);
@@ -17559,7 +17491,7 @@ ${newText.slice(0, 4e3)}`);
         }), "onResume")
       });
     }
-    const historyButton = standaloneHost ? null : h("button", {
+    const historyButton = h("button", {
       type: "button",
       className: "am-btn tiny",
       "data-action": "swarm-history",
@@ -17805,21 +17737,16 @@ ${newText.slice(0, 4e3)}`);
       );
       applyMemberState(res.member);
     }), "resumeMember");
-    const rolloverMember = /* @__PURE__ */ __name((memberName) => void run(tr("swarm.rolloverSession"), async () => {
-      await s.swarmAction(swarm3.id, `/members/${encodeURIComponent(memberName)}/rollover`, {});
-      await s.refreshSwarms();
-    }), "rolloverMember");
     const retireMember = /* @__PURE__ */ __name((memberName) => void run(tr("swarm.removeMember"), async () => {
       await s.swarmAction(swarm3.id, `/members/${encodeURIComponent(memberName)}/retire`, {});
       await s.refreshSwarms();
     }), "retireMember");
-    const addChildNode = /* @__PURE__ */ __name((memberName) => {
-      setNewParent(memberName);
+    const addMember = /* @__PURE__ */ __name(() => {
       setAddOpen(true);
       if (!full && tab !== "graph") {
         setTab("graph");
       }
-    }, "addChildNode");
+    }, "addMember");
     const selectedMemberVersion = inspectedMember ? s.selectedMemberVersion(swarm3.id, inspectedMember.name) : 1;
     const versionView = inspectedMember ? s.memberHistoryView(swarm3.id, inspectedMember.name) : null;
     const versionFeed = versionView ? buildHistoryFeed(versionView.events, versionView.sessionId) : [];
@@ -17851,7 +17778,6 @@ ${newText.slice(0, 4e3)}`);
         buildSpawnPayload({
           adapterId: effectiveAddAdapterId,
           brief: newBrief.trim(),
-          parent: newParent,
           name: newName,
           model: newModel,
           reasoningEffort: newEffort,
@@ -17861,7 +17787,6 @@ ${newText.slice(0, 4e3)}`);
       );
       setNewName("");
       setNewBrief("");
-      setNewParent(SWARM_COORDINATOR);
       setAddOpen(false);
       if (res?.state === "proposed") {
         setTab("graph");
@@ -17875,14 +17800,12 @@ ${newText.slice(0, 4e3)}`);
     const nodeActions = {
       onPause: pauseMember,
       onResume: resumeMember,
-      onAddChild: addChildNode,
+      onAddMember: addMember,
       onDiffMerge: openMemberDiffMerge,
-      onRollover: rolloverMember,
       onRetire: retireMember
     };
     const quickAdd = {
       open: addOpen,
-      parent: newParent || SWARM_COORDINATOR,
       adapterId: effectiveAddAdapterId,
       name: newName,
       model: newModel,
@@ -18159,44 +18082,6 @@ ${newText.slice(0, 4e3)}`);
     );
   }
   __name(SwarmWorkbench, "SwarmWorkbench");
-  function SwarmSection() {
-    const hasSwarms = useMeshStore((st) => st.swarms.length > 0);
-    const s = store;
-    const [formOpen, setFormOpen] = React.useState(false);
-    React.useEffect(() => {
-      void s.refreshSwarms();
-    }, []);
-    const showForm = !standaloneHost && (formOpen || !hasSwarms);
-    return h(
-      "div",
-      { className: "am-swarm" },
-      hasSwarms && !standaloneHost ? h(
-        "div",
-        { className: "am-footer-bar" },
-        h(
-          "button",
-          {
-            type: "button",
-            className: "am-btn",
-            onClick: /* @__PURE__ */ __name(() => setFormOpen((value) => !value), "onClick")
-          },
-          showForm ? tr("swarm.collapseStartForm") : tr("swarm.startSwarm")
-        ),
-        h(
-          "span",
-          { className: "am-notice", "data-role": "workbench-shared" },
-          tr("swarm.workbenchHint")
-        )
-      ) : null,
-      showForm ? h(SwarmStartForm) : null,
-      h(
-        "div",
-        { className: "am-dock am-root am-workbench-full" },
-        h(SwarmWorkbench, { variant: "full" })
-      )
-    );
-  }
-  __name(SwarmSection, "SwarmSection");
 
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm.ts
   function RightPaneSwarm(props) {
@@ -19417,7 +19302,6 @@ ${newText.slice(0, 4e3)}`);
             { className: "am-dim" },
             tr("swarm.swarmBarMeta", {
               count: (activeSwarm.members || []).length,
-              subAgents: (activeSwarm.members || []).some((m) => m.depth >= 2) ? tr("swarm.subAgentsSuffix", { count: (activeSwarm.members || []).filter((m) => m.depth >= 2).length }) : "",
               used: activeSwarm.budget?.used ?? 0,
               limit: activeSwarm.budget?.limit ?? 0
             })
@@ -22074,17 +21958,11 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
     const save = /* @__PURE__ */ __name(async () => {
       setSaveMsg(tr("swarm.saving"));
       try {
-        const data = await saveSettings(settings3);
+        const { interactiveWarmMode, defaultPermissionPolicy, defaultWorkspaceMode, defaultCwd, maxActiveWorkers } = settings3;
+        const data = await saveSettings({ interactiveWarmMode, defaultPermissionPolicy, defaultWorkspaceMode, defaultCwd, maxActiveWorkers });
         setDraft(structuredClone(data.settings));
         setSaveMsg(tr("settings.saved"));
-        if (data?.settings || data?.adapters) {
-          s.applySnapshot({
-            ...data.settings ? { settings: data.settings } : {},
-            ...data.adapters ? { adapters: data.adapters } : {}
-          });
-        } else {
-          await s.refreshState();
-        }
+        s.applySnapshot({ settings: data.settings, adapters: data.adapters });
         setTimeout(() => setSaveMsg(""), 2e3);
       } catch (error) {
         setSaveMsg(describeError(error, tr("settings.saveFailed")));
@@ -22391,6 +22269,53 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
   }
   __name(StartupActivity, "StartupActivity");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-section.ts
+  function SwarmSection() {
+    const swarmCount = useMeshStore((st) => st.swarms.length);
+    const hasSwarms = swarmCount > 0;
+    const s = store;
+    const [formOpen, setFormOpen] = React.useState(false);
+    React.useEffect(() => {
+      void s.refreshSwarms();
+    }, []);
+    const seenCount = React.useRef(swarmCount);
+    React.useEffect(() => {
+      if (swarmCount > seenCount.current) setFormOpen(false);
+      seenCount.current = swarmCount;
+    }, [swarmCount]);
+    const showForm = formOpen || !hasSwarms;
+    return h(
+      "div",
+      { className: "am-swarm" },
+      hasSwarms ? h(
+        "div",
+        { className: "am-footer-bar" },
+        h(
+          "button",
+          {
+            type: "button",
+            className: "am-btn",
+            onClick: /* @__PURE__ */ __name(() => setFormOpen((value) => !value), "onClick")
+          },
+          showForm ? tr("swarm.collapseStartForm") : tr("swarm.startSwarm")
+        ),
+        // The standalone page has no right dock to share the graph with.
+        standaloneHost ? null : h(
+          "span",
+          { className: "am-notice", "data-role": "workbench-shared" },
+          tr("swarm.workbenchHint")
+        )
+      ) : null,
+      showForm ? h(SwarmStartForm) : null,
+      h(
+        "div",
+        { className: "am-dock am-root am-workbench-full" },
+        h(SwarmWorkbench, { variant: "full" })
+      )
+    );
+  }
+  __name(SwarmSection, "SwarmSection");
+
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-member-card.ts
   function pausable(props) {
     const member = props.member;
@@ -22398,11 +22323,6 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
     return member.state !== "killed" && member.state !== "proposed" && member.state !== "spawning";
   }
   __name(pausable, "pausable");
-  function canSpawnChild(props) {
-    const member = props.member;
-    return Number(member.depth) < 2 && member.state !== "killed" && member.state !== "proposed";
-  }
-  __name(canSpawnChild, "canSpawnChild");
   var GATE_LABELS = {
     get review_request() {
       return tr("swarm.gateKindReview");
@@ -22429,7 +22349,6 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
       onPause,
       onResume,
       onSelectVersion,
-      onAddChild,
       onDiffMerge
     } = props;
     const signals = memberSignals(member, detail, s);
@@ -22484,7 +22403,7 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
       {
         key: member.name,
         className: "am-tree-row",
-        "data-depth": String(Math.min(2, Number(member.depth) || 0)),
+        "data-depth": String(Number(member.depth) || 0),
         "data-selected": String(selected),
         "data-proposed": String(member.state === "proposed"),
         "data-paused": String(paused),
@@ -22572,18 +22491,6 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
           },
           paused ? tr("swarm.continue") : tr("swarm.pause")
         ) : null,
-        canSpawnChild(props) ? h(
-          "button",
-          {
-            type: "button",
-            className: "am-btn tiny",
-            "data-role": "add-child",
-            disabled: Boolean(pending),
-            title: tr("swarm.addChildTitle", { member: member.name, depth: Number(member.depth) + 1 }),
-            onClick: /* @__PURE__ */ __name(() => onAddChild?.(member.name), "onClick")
-          },
-          tr("swarm.addChild")
-        ) : null,
         h(
           "button",
           {
@@ -22635,24 +22542,6 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
             onClick: /* @__PURE__ */ __name(() => onOpenDiff(member), "onClick")
           },
           "Diff"
-        ) : null,
-        !compact && member.role !== "coordinator" && member.state !== "killed" && member.state !== "proposed" ? h(
-          "button",
-          {
-            type: "button",
-            className: "am-btn tiny",
-            disabled: Boolean(pending),
-            title: tr("swarm.rolloverTitle"),
-            onClick: /* @__PURE__ */ __name(() => void run(tr("swarm.rolloverSession"), async () => {
-              await s?.swarmAction(
-                swarmId,
-                `/members/${encodeURIComponent(member.name)}/rollover`,
-                {}
-              );
-              await s?.refreshSwarms();
-            }), "onClick")
-          },
-          tr("swarm.newSession")
         ) : null,
         !compact && member.role !== "coordinator" && member.state !== "killed" && member.state !== "proposed" ? h(
           "button",
@@ -22716,15 +22605,8 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
       proposals,
       onPause,
       onResume,
-      onAddChild,
-      onDiffMerge,
-      newParent,
-      setNewParent
+      onDiffMerge
     } = props;
-    const parentCandidates = orderedMembers.filter(
-      (member) => Number(member.depth) < 2 && member.state !== "proposed" && member.state !== "killed"
-    );
-    const effectiveParent = newParent || "coordinator";
     const proposedMembers = proposals.proposedMembers;
     const parkedMembers = proposals.parkedMembers;
     const proposalNames = new Set(
@@ -22951,35 +22833,6 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
               h("option", { value: "worktree" }, tr("chat.wsIsolatedTitle")),
               h("option", { value: "inherit" }, tr("chat.wsInheritTitle"))
             )
-          ),
-          h(
-            "label",
-            { className: "am-field" },
-            tr("swarm.parentNode"),
-            h(
-              "select",
-              {
-                className: "am-select",
-                "data-role": "spawn-parent",
-                value: effectiveParent,
-                title: tr("swarm.parentNodeTitle"),
-                onChange: /* @__PURE__ */ __name((e) => setNewParent?.(e.target.value), "onChange")
-              },
-              ...parentCandidates.some((member) => member.name === "coordinator") ? [
-                h(
-                  "option",
-                  { key: "coordinator", value: "coordinator" },
-                  tr("swarm.coordinatorOption")
-                )
-              ] : [],
-              ...parentCandidates.filter((member) => member.name !== "coordinator").map(
-                (member) => h(
-                  "option",
-                  { key: member.name, value: member.name },
-                  `@${member.name} · ${depthLabel(member.depth)}`
-                )
-              )
-            )
           )
         ),
         h(
@@ -23030,7 +22883,6 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
           onSelectVersion: selectVersion,
           ...onPause ? { onPause } : {},
           ...onResume ? { onResume } : {},
-          ...onAddChild ? { onAddChild } : {},
           ...onDiffMerge ? { onDiffMerge } : {}
         })
       ),
@@ -23728,6 +23580,74 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
   }
   __name(HostSection, "HostSection");
 
+  // packages/dsh-plugin-agent-mesh/ui/src/components/verify-commands.ts
+  function VerifyCommandsSection() {
+    const s = useMeshStore();
+    const [picked, setPicked] = React.useState("");
+    const [draft, setDraft] = React.useState(null);
+    const [msg, setMsg] = React.useState("");
+    if (!s.settings) return null;
+    const saved = s.settings.verifyCommands ?? {};
+    const projects = collectKnownProjects(s.sessions, s.swarms, s.settings.defaultCwd || "");
+    for (const path of Object.keys(saved)) {
+      if (!projects.some((project2) => project2.path === path)) projects.push({ path, label: path });
+    }
+    const project = picked || projects[0]?.path || "";
+    if (!project) return null;
+    const save = /* @__PURE__ */ __name(async () => {
+      const commands = (draft ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
+      setMsg(tr("swarm.saving"));
+      try {
+        const data = await saveSettings({ verifyCommands: { ...saved, [project]: commands } });
+        if (data?.settings) store.applySnapshot({ settings: data.settings });
+        setDraft(null);
+        setMsg(tr("settings.saved"));
+      } catch (error) {
+        setMsg(error instanceof ApiError && error.status === 400 ? error.message : describeError(error, tr("settings.saveFailed")));
+      }
+    }, "save");
+    return h(
+      "div",
+      { "data-role": "verify-commands" },
+      h("p", { className: "am-group-title" }, tr("settings.verifyTitle")),
+      h("p", { className: "am-row-hint", style: { whiteSpace: "normal" } }, tr("settings.verifyDesc")),
+      h(
+        "select",
+        {
+          className: "am-select",
+          "aria-label": tr("settings.verifyProject"),
+          value: project,
+          onChange: /* @__PURE__ */ __name((e) => {
+            setPicked(e.target.value);
+            setDraft(null);
+            setMsg("");
+          }, "onChange")
+        },
+        ...projects.map((option) => h("option", { key: option.path, value: option.path }, option.label))
+      ),
+      h("textarea", {
+        className: "am-input",
+        style: { width: "100%", height: "auto", marginTop: "8px", padding: "6px 9px", resize: "vertical" },
+        rows: 3,
+        "aria-label": tr("settings.verifyTitle"),
+        placeholder: "pnpm check",
+        value: draft ?? (saved[project] ?? []).join("\n"),
+        onChange: /* @__PURE__ */ __name((e) => setDraft(e.target.value), "onChange")
+      }),
+      h(
+        "div",
+        { className: "am-footer-bar", style: { marginTop: "10px" } },
+        msg ? h("span", { className: "am-notice" }, msg) : null,
+        h(
+          "button",
+          { type: "button", className: "am-btn primary", disabled: draft === null, onClick: /* @__PURE__ */ __name(() => void save(), "onClick") },
+          tr("settings.saveSettings")
+        )
+      )
+    );
+  }
+  __name(VerifyCommandsSection, "VerifyCommandsSection");
+
   // packages/dsh-plugin-agent-mesh/ui/src/pages.ts
   function AgentMeshSettingsPage() {
     useStoreRetention();
@@ -23767,13 +23687,13 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
         )
       ),
       tab === "config" ? h(AgentRoster, {}) : null,
-      tab === "defaults" ? h(GlobalDefaultsSection) : null,
+      tab === "defaults" ? h(React.Fragment, null, h(GlobalDefaultsSection), h(VerifyCommandsSection)) : null,
       tab === "skills" ? h(React.Fragment, null, h(SkillSyncSection), h(ProjectSkillCatalogSection)) : null,
       tab === "host" ? h(HostSection) : null
     );
   }
   __name(AgentMeshSettingsPage, "AgentMeshSettingsPage");
-  function AgentMeshBoardPage() {
+  function AgentMeshBoardPage(props = {}) {
     const { activeSessionCount, pendingApprovals, swarmsCount, startupActive, startupQueued } = useMeshStore((s) => ({
       activeSessionCount: s.sessions.reduce((n, v) => n + (v.session?.status !== "closed" ? 1 : 0), 0),
       pendingApprovals: s.pendingApprovals,
@@ -23781,63 +23701,55 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
       startupActive: s.startup?.active || 0,
       startupQueued: s.startup?.waiting?.length ? s.startup.waiting.length + s.startup.omitted : 0
     }));
-    const [tab, setTab] = React.useState("agents");
+    const [ownTab, setOwnTab] = React.useState("swarm");
+    const extraTabs = props.extraTabs ?? [];
+    const tab = props.tab ?? ownTab;
+    const setTab = /* @__PURE__ */ __name((id) => {
+      setOwnTab(id);
+      props.onTabChange?.(id);
+    }, "setTab");
+    const tabButton = /* @__PURE__ */ __name((id, ...label) => h(
+      "button",
+      { key: id, type: "button", className: "am-tab", "data-tab": id, "data-active": String(tab === id), onClick: /* @__PURE__ */ __name(() => setTab(id), "onClick") },
+      ...label
+    ), "tabButton");
+    const extra = extraTabs.find((entry) => entry.id === tab);
     return h(
       "div",
       { className: "am-board-scroll am-root" },
       h(
         "div",
-        { className: "am-board" },
+        { className: "am-board", "data-tab": tab },
         h(
           "div",
           { className: "am-head-row" },
-          h("h2", { className: "am-h1" }, tr("host.panel"))
+          h("h2", { className: "am-h1" }, tr("host.panel")),
+          props.headerEnd ?? null
         ),
         h(ToastStack),
         pendingApprovals.length > 0 ? h(ApprovalQueueRows, { approvals: pendingApprovals }) : null,
         h(
           "div",
           { className: "am-tabs" },
-          h(
-            "button",
-            { type: "button", className: "am-tab", "data-active": String(tab === "agents"), onClick: /* @__PURE__ */ __name(() => setTab("agents"), "onClick") },
-            tr("settings.tabAgents")
-          ),
-          h(
-            "button",
-            { type: "button", className: "am-tab", "data-active": String(tab === "sessions"), onClick: /* @__PURE__ */ __name(() => setTab("sessions"), "onClick") },
+          tabButton("swarm", tr("settings.tabSwarm", { suffix: swarmsCount > 0 ? ` (${swarmsCount})` : "" })),
+          ...extraTabs.map((entry) => tabButton(entry.id, entry.label)),
+          tabButton(
+            "sessions",
             tr("settings.tabActiveSessions", { count: activeSessionCount }),
             startupActive ? tr("settings.tabStartingSuffix", { count: startupActive }) : null,
             startupQueued ? tr("settings.tabQueuedSuffix", { count: startupQueued }) : null
           ),
-          h(
-            "button",
-            { type: "button", className: "am-tab", "data-active": String(tab === "swarm"), onClick: /* @__PURE__ */ __name(() => setTab("swarm"), "onClick") },
-            tr("settings.tabSwarm", { suffix: swarmsCount > 0 ? ` (${swarmsCount})` : "" })
-          ),
-          h(
-            "button",
-            { type: "button", className: "am-tab", "data-active": String(tab === "defaults"), onClick: /* @__PURE__ */ __name(() => setTab("defaults"), "onClick") },
-            tr("settings.tabDefaults")
-          ),
-          h(
-            "button",
-            { type: "button", className: "am-tab", "data-active": String(tab === "skills"), onClick: /* @__PURE__ */ __name(() => setTab("skills"), "onClick") },
-            tr("settings.tabSkills")
-          ),
-          h(
-            "button",
-            { type: "button", className: "am-tab", "data-active": String(tab === "host"), onClick: /* @__PURE__ */ __name(() => setTab("host"), "onClick") },
-            tr("settings.tabHost")
-          )
+          tabButton("agents", tr("settings.tabAgents")),
+          tabButton("skills", tr("settings.tabSkills")),
+          tabButton("settings", tr("settings.tabSettings"))
         ),
-        tab === "agents" ? h(AgentRoster, {}) : null,
+        tab === "swarm" ? h(SwarmSection) : null,
+        extra ? extra.render() : null,
         tab === "sessions" ? h(StartupActivity) : null,
         tab === "sessions" ? h(ActiveSessionsSection) : null,
-        tab === "swarm" ? h(SwarmSection) : null,
-        tab === "defaults" ? h(GlobalDefaultsSection) : null,
+        tab === "agents" ? h(AgentRoster, {}) : null,
         tab === "skills" ? h(React.Fragment, null, h(SkillSyncSection), h(ProjectSkillCatalogSection)) : null,
-        tab === "host" ? h(HostSection) : null
+        tab === "settings" ? h(React.Fragment, null, h(GlobalDefaultsSection), h(VerifyCommandsSection), h(HostSection)) : null
       )
     );
   }

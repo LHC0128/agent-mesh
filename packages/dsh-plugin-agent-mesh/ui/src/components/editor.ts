@@ -352,7 +352,7 @@ export function parseMentionedMembers(
 }
 
 
-/** Orders swarm members in parent-child hierarchy (depth 0 -> 1 -> 2) so sub-agents sit under their spawner. */
+/** Orders swarm members in parent-child hierarchy so workers sit under the coordinator. */
 export function sortMembersTree(members: SwarmMemberRecord[] | undefined): SwarmMemberRecord[] {
   const list = Array.isArray(members) ? members : [];
   const byName = new Map<string, SwarmMemberRecord>(list.map((m) => [m.name, m]));

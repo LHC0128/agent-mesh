@@ -904,7 +904,6 @@ button.am-board-pill:hover{filter:brightness(.96)}
 .am-eff td .am-eff-track>div{margin-left:auto}
 .am-tree-row{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:var(--am-radius-md);border:0.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));background:var(--dsw-alias-bg-layer-1,transparent)}
 .am-tree-row[data-depth="1"]{margin-left:14px;border-left:2px solid var(--dsw-alias-border-l2,rgba(128,128,128,.35))}
-.am-tree-row[data-depth="2"]{margin-left:28px;border-left:2px solid rgba(59,130,246,.45)}
 .am-tree-row[data-selected="true"]{border-color:var(--dsw-alias-label-primary,#111827)}
 .am-tree-row[data-clickable="true"]{cursor:pointer;transition:background .12s,border-color .12s}
 .am-tree-row[data-clickable="true"]:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.06));border-color:var(--dsw-alias-border-l2,rgba(128,128,128,.36))}

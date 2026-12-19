@@ -148,29 +148,25 @@ describe('swarm lifecycle', () => {
 });
 
 describe('member spawning rules', () => {
-  it('enforces the depth limit', async () => {
+  it('lets only the coordinator spawn', async () => {
     const { store } = await makeStore();
     await spawnWorker(store, 'w1');
-    await store.spawnMember({
-      caller: 'w1',
-      name: 'h1',
-      brief: 'helper',
-      adapterId: 'dsh',
-      permission: 'workspace_full',
-    });
-    assert.equal(store.getMember('h1').depth, 2);
+    const request = { caller: 'w1', name: 'h1', brief: 'helper', adapterId: 'dsh', permission: 'workspace_full' };
+    await assert.rejects(store.spawnMember(request), { code: 'SCOPE_DENIED' });
+    await assert.rejects(store.proposeMember(request), { code: 'SCOPE_DENIED' });
+    assert.equal(store.findMember('h1'), undefined);
+  });
 
-    await assert.rejects(
-      () =>
-        store.spawnMember({
-          caller: 'h1',
-          name: 'h2',
-          brief: 'too deep',
-          adapterId: 'dsh',
-          permission: 'workspace_full',
-        }),
-      (err) => err instanceof SwarmError && err.code === 'DEPTH_LIMIT',
-    );
+  it('reopens state written while workers could still spawn helpers', async () => {
+    const { store, filePath, now } = await makeStore();
+    await spawnWorker(store, 'w1');
+    await spawnWorker(store, 'h1');
+    const state = JSON.parse(await fs.readFile(filePath, 'utf8'));
+    Object.assign(state.members.find((m) => m.name === 'h1'), { depth: 2, spawnedBy: 'w1' });
+    await fs.writeFile(filePath, JSON.stringify(state), 'utf8');
+    const reopened = await SwarmStore.open({ filePath, now });
+    const { depth, spawnedBy } = reopened.getMember('h1');
+    assert.deepEqual({ depth, spawnedBy }, { depth: 1, spawnedBy: SWARM_COORDINATOR_NAME });
   });
 
   it('enforces permission monotonicity, adapter allowlist and worktree rules', async () => {
@@ -229,27 +225,11 @@ describe('member spawning rules', () => {
     );
   });
 
-  it('cascades kill to spawned descendants', async () => {
+  it('a killed member can no longer post', async () => {
     const { store } = await makeStore();
     await spawnWorker(store, 'w1');
-    await store.spawnMember({
-      caller: 'w1',
-      name: 'h1',
-      brief: 'helper',
-      adapterId: 'dsh',
-      permission: 'workspace_full',
-    });
-
-    const result = await store.killMember('w1');
-    assert.deepEqual(
-      result.killed.map((m) => m.name).sort(),
-      ['h1', 'w1'],
-    );
-    assert.equal(store.getMember('h1').state, 'killed');
-    await assert.rejects(
-      () => store.post({ caller: 'w1', kind: 'result', body: 'x', mentions: [] }),
-      (err) => err.code === 'STATE_CONFLICT',
-    );
+    assert.equal((await store.killMember('w1')).member.state, 'killed');
+    await assert.rejects(store.post({ caller: 'w1', kind: 'result', body: 'x', mentions: [] }), { code: 'STATE_CONFLICT' });
   });
 });
 
@@ -367,41 +347,23 @@ describe('board protocol', () => {
     assert.deepEqual((await store.beginTurn(owner, 'inbox')).messages.map((m) => m.body), ['next']);
   });
 
-  it('splits independent pending reviews, restores an unsent claim and never loses the next task', async () => {
-    const { store } = await makeStore();
+  it('binds a reviewer to one task so its session never carries an earlier verdict', async () => {
+    const { store, filePath, now } = await makeStore();
     await spawnWorker(store, 'b');
-    await spawnWorker(store, 'c', { permission: 'read_only', workspaceMode: 'inherit' });
-    await spawnWorker(store, 'd');
-    const assign = (body, owner = 'b') => store.post({ caller: SWARM_COORDINATOR_NAME, kind: 'directive', body, mentions: [owner], reviewer: 'c' });
-    const submit = (parent, body, artifactRef) => store.post({
-      caller: parent.message.review.owner, kind: 'review_request', body,
-      replyToSeq: parent.message.seq, reviewAction: 'submit', artifactRef });
-    const a = await submit(await assign('scope A'), 'evidence A', 'v1');
-    const b = await submit(await assign('scope B', 'd'), 'evidence B', 'v1');
-    const later = await store.post({ caller: 'd', kind: 'status_update', body: 'after second review', mentions: ['b'] });
-    const claim = () => store.beginTurn('c', 'inbox', true);
-    const first = await claim();
-    assert.deepEqual(first.messages.filter(m => m.review).map(m => m.seq), [a.message.seq]);
-    assert.ok(first.toSeq < b.message.seq);
-    assert.ok(!first.foldedSeqRange || first.foldedSeqRange[1] <= first.toSeq);
-    await store.endTurn('c', { outcome: 'failed', undelivered: first, error: 'session failed' });
-    const retry = await claim();
-    assert.deepEqual(retry.messages, first.messages);
-    assert.equal((await store.endTurn('c', { outcome: 'succeeded' })).requeue, true);
-    const next = await claim();
-    assert.deepEqual(next.messages.filter(m => m.review).map(m => m.seq), [b.message.seq]);
-    assert.equal(next.foldedBodyChars, later.message.body.length);
-    assert.equal(next.foldedCount, 1);
-    assert.equal((await store.endTurn('c', { outcome: 'succeeded' })).requeue, false);
-    assert.equal(await claim(), null);
+    for (const name of ['c', 'c2']) await spawnWorker(store, name, { permission: 'read_only', workspaceMode: 'inherit' });
+    const assign = (target, body, reviewer) => target.post({ caller: SWARM_COORDINATOR_NAME, kind: 'directive', body, mentions: ['b'], reviewer });
+    await assign(store, 'scope A', 'c');
+    await assert.rejects(assign(store, 'scope B', 'c'), { code: 'CONFLICT', message: /new read_only worker/ });
+    const reopened = await SwarmStore.open({ filePath, now });
+    await assert.rejects(assign(reopened, 'scope B', 'c'), { code: 'CONFLICT' });
+    assert.equal((await assign(reopened, 'scope B', 'c2')).message.review.reviewer, 'c2');
   });
 
   it('only current review steps enter a delayed inbox while criteria and past revisions remain on the board', async () => {
     const { store } = await makeStore();
     await spawnWorker(store, 'b');
     await spawnWorker(store, 'c', { permission: 'read_only', workspaceMode: 'inherit' });
-    await spawnWorker(store, 'd');
-    const assign = (body, owner = 'b') => store.post({ caller: SWARM_COORDINATOR_NAME, kind: 'directive', body, mentions: [owner], reviewer: 'c' });
+    const assign = (body) => store.post({ caller: SWARM_COORDINATOR_NAME, kind: 'directive', body, mentions: ['b'], reviewer: 'c' });
     const submit = (parent, body, artifactRef) => store.post({
       caller: parent.message.review.owner, kind: 'review_request', body,
       replyToSeq: parent.message.seq, reviewAction: 'submit', artifactRef });
@@ -410,11 +372,8 @@ describe('board protocol', () => {
     const changes = await store.post({ caller: 'c', kind: 'handoff', reviewAction: 'changes',
       replyToSeq: first.message.seq, body: 'old feedback' });
     const current = await submit(changes, 'fixed deliverable', 'v2');
-    // An independent owner supplies the same version label without bypassing the per-pair review cap.
-    const independent = await submit(await assign('requirements B', 'd'), 'second scope', 'v2');
-    assert.equal(independent.message.review.taskSeq, independent.message.replyToSeq);
     const inbox = await store.beginTurn('c', 'inbox');
-    assert.deepEqual(inbox.messages.filter(m => m.review).map(m => m.seq), [current.message.seq, independent.message.seq]);
+    assert.deepEqual(inbox.messages.filter(m => m.review).map(m => m.seq), [current.message.seq]);
     assert.equal(store.readMessage(first.message.seq).body, 'old deliverable');
     assert.equal(store.readMessage(changes.message.seq).body, 'old feedback');
     assert.equal(store.readMessage(original.message.seq).body, 'requirements A');
@@ -1068,52 +1027,6 @@ describe('fork-join barrier', () => {
     assert.equal(killed.releasedWakes.length, 1);
     assert.equal(killed.releasedWakes[0].memberName, SWARM_COORDINATOR_NAME);
     assert.equal(killed.releasedWakes[0].reason, 'join');
-    assert.equal(store.readJoinGroups().length, 0);
-  });
-
-  it('does not prematurely settle a worker in a parent join_group while its depth-2 helper is active', async () => {
-    const { store } = await makeStore();
-    await store.post({ caller: null, kind: 'brief', body: 'go', mentions: [SWARM_COORDINATOR_NAME] });
-    await store.beginTurn(SWARM_COORDINATOR_NAME);
-    await store.spawnMember({
-      caller: SWARM_COORDINATOR_NAME,
-      name: 'w1',
-      brief: 'delegate to helper',
-      adapterId: 'qoder',
-      permission: 'workspace_full',
-      workspaceMode: 'inherit',
-      joinGroup: 'g-nested',
-    });
-    await store.endTurn(SWARM_COORDINATOR_NAME, { outcome: 'succeeded' });
-
-    // w1 spawns depth-2 helper h1 and yields its turn while waiting for h1.
-    await store.beginTurn('w1');
-    await store.spawnMember({
-      caller: 'w1',
-      name: 'h1',
-      brief: 'subtask',
-      adapterId: 'dsh',
-      permission: 'workspace_full',
-      workspaceMode: 'inherit',
-    });
-    const w1Yield = await store.endTurn('w1', { outcome: 'succeeded' });
-    assert.equal(w1Yield.releasedWakes.length, 0, 'w1 still has active helper h1');
-    assert.deepEqual(store.readJoinGroups()[0].pendingMembers, ['w1']);
-
-    // Once h1 finishes and w1 finishes and posts back, coordinator wakes.
-    await store.beginTurn('h1');
-    await store.post({ caller: 'h1', kind: 'result', body: 'sub-done', mentions: ['w1'] });
-    await store.endTurn('h1', { outcome: 'succeeded' });
-
-    await store.beginTurn('w1');
-    const w1Post = await store.post({
-      caller: 'w1',
-      kind: 'result',
-      body: 'all-done',
-      mentions: [SWARM_COORDINATOR_NAME],
-    });
-    assert.equal(w1Post.plannedWakes.length, 1);
-    assert.equal(w1Post.plannedWakes[0].reason, 'join');
     assert.equal(store.readJoinGroups().length, 0);
   });
 

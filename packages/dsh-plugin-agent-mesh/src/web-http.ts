@@ -139,14 +139,6 @@ export function stringList(value: unknown): string[] | undefined {
   return out.length > 0 ? out : undefined;
 }
 
-/**
- * verifyCommands are executed by the host gate, so empty/shell-looking entries must reach the
- * validator instead of being silently dropped here; it fails closed with a 400.
- */
-export function verifyCommandList(value: unknown): string[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  return value.filter((item): item is string => typeof item === 'string');
-}
 export function parseSwarmSlots(value: unknown): SwarmSlotPreference[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const out: SwarmSlotPreference[] = [];

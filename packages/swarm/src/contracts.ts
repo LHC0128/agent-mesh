@@ -3,7 +3,6 @@ export type SwarmErrorCode =
   | 'SCOPE_DENIED'
   | 'NOT_FOUND'
   | 'CONFLICT'
-  | 'DEPTH_LIMIT'
   | 'STATE_CONFLICT'
   | 'BUDGET_EXHAUSTED';
 
@@ -41,7 +40,6 @@ export const SWARM_PAIR_HOP_WINDOW_MS = 2 * 60 * 60 * 1000;
 /** Leading text of the host blocker a pair breaker posts; the edge itself is the live state. */
 export const SWARM_BREAKER_BODY_PREFIX = 'Circuit breaker on pair ';
 export const SWARM_DEFAULT_MAX_REVIEW_ROUNDS_PER_PAIR = 2;
-export const SWARM_DEFAULT_ROLLOVER_SUGGEST_TURNS = 8;
 export const SWARM_RATE_LIMIT_WINDOW_MS = 60_000;
 export const SWARM_RATE_LIMIT_MAX_WAKES = 12;
 export const SWARM_EPOCH_WAKE_LIMIT_MIN = 30;
@@ -65,7 +63,7 @@ export const SWARM_BOARD_LOG_VERSION = 2;
 export const SWARM_BOARD_MAX_LIVE_MESSAGES = 1000;
 /** Oldest messages moved to the archive file in one pass once the live board is over the cap. */
 export const SWARM_BOARD_ARCHIVE_CHUNK = 256;
-/** Upper bound of an operator-supplied rollover reason recorded on a session version. */
+/** Upper bound of a reason recorded on a session version. */
 export const SWARM_SESSION_REASON_MAX_CHARS = 240;
 
 export const SWARM_POST_KINDS = [
@@ -84,7 +82,7 @@ export type SwarmPostKind = (typeof SWARM_POST_KINDS)[number];
 export const SWARM_NON_WAKING_KINDS: readonly SwarmPostKind[] = ['ack', 'status_update'];
 
 export type SwarmRole = 'coordinator' | 'worker';
-export type SwarmDepth = 0 | 1 | 2;
+export type SwarmDepth = 0 | 1;
 export type SwarmPermission = 'read_only' | 'workspace_full';
 export type SwarmWorkspaceMode = 'inherit' | 'worktree';
 export type SwarmPriority = 'normal' | 'urgent';
@@ -139,6 +137,7 @@ export const SWARM_STRUCTURE_EVENT_KINDS = [
   'paused',
   'resumed',
   'retired',
+  /** No longer written; kept so earlier state files stay readable. */
   'rolled_over',
 ] as const;
 export type SwarmStructureEventKind = (typeof SWARM_STRUCTURE_EVENT_KINDS)[number];
@@ -165,8 +164,8 @@ export interface SwarmStructureEventInput {
 }
 
 /**
- * One ACP session attempt of a persistent member slot. Versions are append-only: a rollover
- * appends the fresh session instead of overwriting the previous one, so the old transcript stays
+ * One ACP session attempt of a persistent member slot. Versions are append-only: a cold
+ * resume appends the fresh session instead of overwriting the previous one, so the old transcript stays
  * addressable through the member's history.
  */
 export interface SwarmSessionVersion {
@@ -181,7 +180,7 @@ export interface SwarmSessionVersion {
   nativeSessionId?: string;
   /** HEAD commit of the member's worktree captured when this attempt ended, or null. */
   worktreeCommit: string | null;
-  /** Why this attempt ended / why the next attempt started (operator supplied or "rollover"). */
+  /** Why this attempt ended / why the next attempt started (for example "retired"). */
   reason: string | null;
   createdAt: string;
 }
@@ -207,7 +206,7 @@ export interface SwarmMemberRecord {
   wakeCountedSeq: number;
   recentWakeAt: number[];
   lastTurnHadExternalEvidence: boolean;
-  /** Completed turns executed on the member's current ACP session (resets on session rollover). */
+  /** Completed turns executed on the member's current ACP session (resets with a new session). */
   sessionTurnCount?: number;
   /** Compact one-line summary of the member's brief, used in shared `<swarm_charter>` division maps. */
   scopeSummary?: string | null;
@@ -638,17 +637,6 @@ export interface SwarmTurnSettleResult {
   releasedWakes: SwarmPlannedWake[];
 }
 
-/** Input of `SwarmStore.appendSessionVersion()`; the version number is assigned by the store. */
-export interface SwarmSessionVersionInput {
-  sessionId: string;
-  /** Agent-side ACP session id, recorded once and never overwritten. */
-  nativeSessionId?: string | null;
-  worktreeCommit?: string | null;
-  reason?: string | null;
-  /** Point the member's `activeVersion`/`sessionId` at this record after writing it. */
-  activate?: boolean;
-}
-
 /**
  * Seal of the ACP attempt a host can no longer reach (crash/restart cold resume). The version row
  * stays in `sessionHistory`, the top-level `sessionId` is cleared and `activeVersion` keeps
@@ -733,7 +721,7 @@ export function assertCommitAnchor(commit: string | null | undefined): string | 
   return trimmed;
 }
 
-/** Rollover reasons are optional, human-readable and bounded; an empty string means "no reason". */
+/** Session reasons are optional, human-readable and bounded; an empty string means "no reason". */
 export function assertSessionReason(reason: string | null | undefined): string | null {
   if (reason === undefined || reason === null) return null;
   const trimmed = reason.trim();

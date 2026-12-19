@@ -202,7 +202,10 @@ async function handlePrompt(params) {
   // visible to every member; a turn only executes the directives addressed to itself.
   // Subsequent turns on the same session omit `<swarm_protocol>` for prompt-cache hygiene,
   // so remember the member identity established on the first turn of the session.
-  const parsedMember = /<swarm_protocol[^>]*\sname="([a-z0-9_-]+)"/i.exec(promptText)?.[1] ?? null;
+  // Only the host header names this session: board text (e.g. a host relay of another member's
+  // echoed reply) is untrusted data and must never redefine who this agent is.
+  const header = promptText.split(/<swarm_board_delta/i)[0] ?? '';
+  const parsedMember = /<swarm_protocol[^>]*\sname="([a-z0-9_-]+)"/i.exec(header)?.[1] ?? null;
   if (parsedMember) state.memberName = parsedMember;
   const memberName = parsedMember ?? state.memberName ?? null;
   const mine = (tag, suffix = '') =>
@@ -213,8 +216,9 @@ async function handlePrompt(params) {
 
   // Execute test directives only from the live board delta (not from `<swarm_charter>` or
   // `<rollover_handoff>` metadata summaries that quote the goal or brief).
+  // Greedy: a relayed reply that echoes another member's prompt nests a closing tag in the delta.
   const directiveText =
-    /<swarm_board_delta[^>]*>([\s\S]*?)<\/swarm_board_delta>/i.exec(promptText)?.[1] ?? promptText;
+    /<swarm_board_delta[^>]*>([\s\S]*)<\/swarm_board_delta>/i.exec(promptText)?.[1] ?? promptText;
 
   for (const match of directiveText.matchAll(mine('SLEEP_MS', ':(\\d+)'))) {
     if (!isMine(match[1])) continue;

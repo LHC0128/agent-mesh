@@ -388,7 +388,7 @@ test('board rendering is inert data and the board path can never escape the proj
   assert.equal(markdown.includes('<swarm_board_delta>'), false);
 });
 
-test('supervised proposals, approvals, discards and rollover keep the live board and the delta tail current', async () => {
+test('supervised proposals, approvals and discards keep the live board and the delta tail current', async () => {
   const harness = await createHarness();
   try {
     await harness.swarm.setAutonomyMode(harness.swarmId, 'supervised');
@@ -460,21 +460,10 @@ test('supervised proposals, approvals, discards and rollover keep the live board
     const w1Turn3 = promptsFor(await harness.logs(), w1Acp)[2];
     assert.equal(deltaTailLine(w1Turn3.text), '- member w2 retired');
 
-    // Rollover keeps #7's version stack and #9's structure event together; the fresh session
-    // still receives the pointer but not a line about its own rollover.
-    const rolled = await harness.swarm.rolloverMember(harness.swarmId, 'w1', {
-      resumePrompt: 'continue after rollover',
-    });
-    await harness.swarm.idle(harness.swarmId);
-    const detail = harness.swarm.detail(harness.swarmId);
     assert.deepEqual(
-      detail.swarm.structureEvents.map((event) => event.kind),
-      ['proposed', 'approved', 'proposed', 'retired', 'rolled_over'],
+      harness.swarm.detail(harness.swarmId).swarm.structureEvents.map((event) => event.kind),
+      ['proposed', 'approved', 'proposed', 'retired'],
     );
-    const rolledAcp = harness.service.getSession(rolled.sessionId).session.acpSessionId;
-    const rolledTurn = promptsFor(await harness.logs(), rolledAcp)[0];
-    assert.ok(rolledTurn.text.includes('<swarm_board_pointer>'));
-    assert.equal(rolledTurn.text.includes('~ member w1 rolled over'), false);
     await waitForFile(harness.boardPath, (text) =>
       text.includes('| w1 | worker | 1 | worker | workspace_full | waiting |'),
     );

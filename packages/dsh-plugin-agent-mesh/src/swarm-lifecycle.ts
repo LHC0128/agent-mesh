@@ -30,7 +30,6 @@ import type {
 } from './swarm-types.js';
 import { ConflictError, NotFoundError, ValidationError } from './mesh-errors.js';
 import { currentModelId, requireRuntime } from './swarm-util.js';
-import { DEFAULT_GATE_TIMEOUT_MS, assertVerifyCommandsRunnable } from './worktree-gate.js';
 import { errorMessage } from '@agent-mesh/wire';
 
 /**
@@ -44,18 +43,6 @@ export async function start(
   if (host.isDisposed()) throw new Error('SwarmService has been disposed.');
   const goal = (input.goal ?? '').trim();
   if (!goal) throw new ValidationError('A swarm needs a non-empty goal.');
-
-  // Validate the host gate commands up front: shell syntax must never reach spawn(), and a bad
-  // list must fail before a coordinator is spawned or swarm state is written.
-  let verifyCommands: string[];
-  try {
-    verifyCommands = assertVerifyCommandsRunnable(input.verifyCommands);
-  } catch (error) {
-    throw new SwarmError(
-      'INVALID_REQUEST',
-      errorMessage(error),
-    );
-  }
 
   let view: MeshSessionView | undefined;
   const metrics = new SwarmMetrics();
@@ -166,13 +153,6 @@ export async function start(
     throw error;
   }
 
-  const verifyTimeoutMs =
-    typeof input.verifyTimeoutMs === 'number' &&
-    Number.isFinite(input.verifyTimeoutMs) &&
-    input.verifyTimeoutMs > 0
-      ? Math.floor(input.verifyTimeoutMs)
-      : DEFAULT_GATE_TIMEOUT_MS;
-
   const slotPreferences = slots.map(toTrackedSlotPreference);
 
   const rt = createSwarmRuntime({
@@ -183,8 +163,6 @@ export async function start(
     projectRoot: view.session.cwd,
     coordinatorSessionId: view.session.id,
     conversationId: input.conversationId,
-    verifyCommands,
-    verifyTimeoutMs,
     slotPreferences,
   });
   host.mountRuntime(rt);
@@ -297,8 +275,6 @@ export async function startExternal(host: SwarmHost, input: ExternalSwarmStartIn
     store,
     projectRoot: input.cwd,
     coordinatorSessionId: '',
-    verifyCommands: [],
-    verifyTimeoutMs: DEFAULT_GATE_TIMEOUT_MS,
     slotPreferences: [],
   });
   attachExternalChannel(rt, input.channel);
@@ -381,55 +357,35 @@ export async function retireMember(
     );
   }
 
-  rt.store.getMember(memberName);
-  const { killed, releasedWakes } = await rt.store.killMember(memberName);
-  const retiredNames = killed.map((m) => m.name);
-  const retiredSet = new Set(retiredNames);
-
-  await Promise.all(retiredNames.map((name) => host.waitForMemberIdle(rt, name)));
+  const { member, releasedWakes } = await rt.store.killMember(memberName);
+  await host.waitForMemberIdle(rt, memberName);
 
   const closedSessions: string[] = [];
-  const keptWorktrees: string[] = [];
-  const closes: Array<Promise<void>> = [];
-
-  for (const killedMember of killed) {
-    const runtime = rt.members.peek(killedMember.name);
-    if (runtime) {
-      runtime.handoff = null;
-      runtime.clearSubagentTracking();
-    }
-    if (killedMember.worktreePath) keptWorktrees.push(killedMember.worktreePath);
-    const sessionId = rt.members.unbindSession(killedMember.name) ?? killedMember.sessionId;
-    if (sessionId) {
-      rt.protocolSentSessions.delete(sessionId);
-      closes.push(
-        host.service.closeSession(sessionId).then(
-          () => {
-            closedSessions.push(sessionId);
-          },
-          (error) => {
-            host.emitWarning(
-              rt.id,
-              `Failed to close retired session ${sessionId} of "${killedMember.name}": ${errorMessage(error)}`,
-            );
-          },
-        ),
-      );
-    }
-    emitMember(host, rt, killedMember);
+  const runtime = rt.members.peek(memberName);
+  if (runtime) {
+    runtime.handoff = null;
+    runtime.clearSubagentTracking();
   }
-
-  host.tokens.unbindSwarm(rt.id, (name) => name !== null && retiredSet.has(name));
-
-  await Promise.all(closes);
+  const sessionId = rt.members.unbindSession(memberName) ?? member.sessionId;
+  emitMember(host, rt, member);
+  host.tokens.unbindSwarm(rt.id, (name) => name === memberName);
+  if (sessionId) {
+    rt.protocolSentSessions.delete(sessionId);
+    try {
+      await host.service.closeSession(sessionId);
+      closedSessions.push(sessionId);
+    } catch (error) {
+      host.emitWarning(rt.id, `Failed to close retired session ${sessionId} of "${memberName}": ${errorMessage(error)}`);
+    }
+  }
   if (releasedWakes.length > 0) scheduleWakes(host, rt, releasedWakes);
   scheduleBoardRefresh(host, rt);
 
   return {
     swarmId: rt.id,
-    retired: retiredNames,
+    retired: [memberName],
     closedSessions,
-    keptWorktrees,
+    keptWorktrees: member.worktreePath ? [member.worktreePath] : [],
   };
 }
 

@@ -2998,13 +2998,6 @@ test('popup highlight uses explicit RGBA contrast, topology renders pixel avatar
     ),
     'collaboration graph tab must display each member scopeSummary directly on its node card',
   );
-  assert.ok(
-    graphPaneEls.some(
-      (el) =>
-        el.props.className === 'am-topo-chip' && textOf(el).includes('9 轮·建议新会话'),
-    ),
-    'collaboration graph tab must highlight members past the rollover turn threshold',
-  );
   const enrichedTopoEls = renderTree(SwarmTopology, {
     id: enrichedDetail.swarm.id,
     members: enrichedDetail.members,
@@ -3191,7 +3184,7 @@ test('global defaults edit and save the swarm worker ceiling with the other defa
     await new Promise((resolve) => setTimeout(resolve, 10));
     const saveCall = fetcher.calls.find((c) => c.url === '/agent-mesh/api/config' && c.options.method === 'POST');
     assert.ok(saveCall, 'saving global defaults posts the settings');
-    assert.equal(JSON.parse(saveCall.options.body).maxActiveWorkers, 12);
+    assert.deepEqual(JSON.parse(saveCall.options.body), { interactiveWarmMode: 'balanced', defaultPermissionPolicy: 'ask_user', defaultWorkspaceMode: 'inherit', defaultCwd: '', maxActiveWorkers: 12 }, 'other cards own adapters, the external ceiling and verify commands');
     assert.equal(store.settings.maxActiveWorkers, 12, 'the saved ceiling replaces the store settings');
   } finally {
     fetcher.restore();
@@ -4842,7 +4835,7 @@ function pausableDetail() {
   return detail;
 }
 
-test('active node cards expose pause/resume, + 子节点 and the green gate Diff & Merge shortcut', () => {
+test('active node cards expose pause/resume and the green gate Diff & Merge shortcut', () => {
   const moduleExports = loadClientModule();
   const ctx = createFakeCtx(SESSION_SERVICES);
   moduleExports.apply(ctx);
@@ -4870,7 +4863,6 @@ test('active node cards expose pause/resume, + 子节点 and the green gate Diff
       onSelectVersion: (name, version) => calls.push(['version', name, version]),
       onPause: (name) => calls.push(['pause', name]),
       onResume: (name) => calls.push(['resume', name]),
-      onAddChild: (name) => calls.push(['child', name]),
       onDiffMerge: (target) => calls.push(['diffMerge', target.name]),
     });
 
@@ -4883,15 +4875,6 @@ test('active node cards expose pause/resume, + 子节点 and the green gate Diff
   assert.equal(textOf(pauseBtn), '暂停');
   pauseBtn.props.onClick();
   assert.deepEqual(calls.pop(), ['pause', 'worker-a']);
-
-  const childBtn = findElement(
-    workerA,
-    (el) => el.type === 'button' && el.props['data-role'] === 'add-child',
-  );
-  assert.ok(childBtn, 'a depth-1 card must offer + 子节点');
-  assert.equal(textOf(childBtn), '+ 子节点');
-  childBtn.props.onClick();
-  assert.deepEqual(calls.pop(), ['child', 'worker-a']);
 
   // Green gate badge + one-click Diff & Merge, both derived from the runtime gate evidence.
   const badge = findElement(workerA, (el) => el.props['data-role'] === 'gate');
@@ -4930,13 +4913,7 @@ test('active node cards expose pause/resume, + 子节点 and the green gate Diff
   );
   assert.equal(pausedRow.props['data-paused'], 'true', 'a paused node is visibly marked');
 
-  // Depth 2 is the ceiling: no + 子节点; the coordinator is never pausable.
-  const subLint = card(detail.members[3]);
-  assert.equal(
-    subLint.some((el) => el.type === 'button' && el.props['data-role'] === 'add-child'),
-    false,
-    'a depth-2 node must not offer + 子节点',
-  );
+  // The coordinator is never pausable.
   const coordinator = card(detail.members[0]);
   assert.equal(
     coordinator.some(
@@ -6049,7 +6026,7 @@ test('the work graph lists interrupted swarms, mounts one only on click and offe
 });
 
 
-test('the work graph pauses members over HTTP, prefills + 子节点 and reuses one workbench at both scales', async () => {
+test('the work graph pauses members over HTTP, adds members from the coordinator and reuses one workbench at both scales', async () => {
   const moduleExports = loadClientModule();
   const panels = [];
   const ctx = createFakeCtx({
@@ -6063,7 +6040,6 @@ test('the work graph pauses members over HTTP, prefills + 子节点 and reuses o
     SwarmSection,
     SwarmWorkbench,
     SwarmMembersTab,
-    buildSpawnPayload,
   } = moduleExports.__testables;
   seedStore(store);
   const detail = pausableDetail();
@@ -6153,17 +6129,13 @@ test('the work graph pauses members over HTTP, prefills + 子节点 and reuses o
       'the destructive merge keeps its conservative default: precheck only',
     );
 
-    // 3. "+ 子节点" opens the inline quick-add drawer directly on the work graph without leaving the tree.
-    const addChildTree = renderTree(RightPaneSwarm, { sessionId: 'dsh-1' });
-    const addChild = findElement(
-      addChildTree,
-      (el) => el.type === 'button' && el.props['data-role'] === 'add-child',
-    );
-    assert.ok(addChild, 'the active node card must offer + 子节点');
-    addChild.props.onClick();
-    assert.equal(store.rightSwarmTab, 'graph', 'the child prefill stays on the work graph');
+    // 3. "+ 成员" on the coordinator opens the inline quick-add drawer directly on the work graph without leaving the tree.
+    const addTree = renderTree(RightPaneSwarm, { sessionId: 'dsh-1' });
+    const addButtons = addTree.filter((el) => el.type === 'button' && el.props['data-role'] === 'add-member');
+    assert.equal(addButtons.length, 1, 'only the coordinator node offers + 成员');
+    addButtons[0].props.onClick({ stopPropagation() {} });
+    assert.equal(store.rightSwarmTab, 'graph', 'adding a member stays on the work graph');
 
-    const parentValues = [];
     const spawnCalls = [];
     const memberForm = renderTree(SwarmMembersTab, {
       s: store,
@@ -6208,8 +6180,6 @@ test('the work graph pauses members over HTTP, prefills + 子节点 and reuses o
       setNewWs() {},
       newBrief: 'child work',
       setNewBrief() {},
-      newParent: 'worker-a',
-      setNewParent: (next) => parentValues.push(next),
       readyAdapters: ADAPTERS.filter((adapter) => adapter.found),
       effectiveAddAdapterId: 'qoder',
       addCaps: { models: null, efforts: null },
@@ -6217,46 +6187,10 @@ test('the work graph pauses members over HTTP, prefills + 子节点 and reuses o
       diffState: { member: '', text: '' },
       setDiffState() {},
     });
-    const parentSelect = findElement(
-      memberForm,
-      (el) => el.type === 'select' && el.props['data-role'] === 'spawn-parent',
-    );
-    assert.ok(parentSelect, 'the dispatch form must expose the parent node');
-    assert.equal(parentSelect.props.value, 'worker-a', '+ 子节点 prefills the parent node');
-    assert.deepEqual(
-      parentSelect.children
-        .filter((el) => el.type === 'option')
-        .map((el) => el.props.value),
-      ['coordinator', 'worker-a'],
-      'only nodes below the depth ceiling can be parents',
-    );
     const dispatch = findElement(memberForm, (el) => el.type === 'button' && textOf(el) === '立即派发');
     assert.ok(dispatch);
     dispatch.props.onClick();
     assert.deepEqual(spawnCalls, ['spawn']);
-    assert.equal(
-      buildSpawnPayload({
-        adapterId: 'qoder',
-        brief: 'child work',
-        parent: 'worker-a',
-        permission: 'workspace_full',
-        workspaceMode: 'worktree',
-      }).spawnedBy,
-      'worker-a',
-      'the dispatch body must carry the prefilled parent',
-    );
-    assert.equal(
-      buildSpawnPayload({
-        adapterId: 'qoder',
-        brief: 'top level work',
-        parent: '',
-        permission: 'workspace_full',
-        workspaceMode: 'worktree',
-      }).spawnedBy,
-      'coordinator',
-      'an empty parent falls back to the coordinator',
-    );
-
     // 4. Both scales mount the *same* workbench and share the selected node.
     store.rightSwarmTab = 'graph';
     store.rightInspectMember = 'worker-a';
@@ -6319,7 +6253,7 @@ test('the work graph pauses members over HTTP, prefills + 子节点 and reuses o
   }
 });
 
-test('mixed-initiative UX polish: composer autonomy toggle, ghost-card click-to-edit, inline quick-add child, and two-step safe merge', async () => {
+test('mixed-initiative UX polish: composer autonomy toggle, ghost-card click-to-edit, inline quick-add member, and two-step safe merge', async () => {
   const moduleExports = loadClientModule();
   moduleExports.apply(createFakeCtx(SESSION_SERVICES));
   const { store, SwarmComposerBar, MeshConversation, SwarmGraphTab } = moduleExports.__testables;
@@ -6414,7 +6348,6 @@ test('mixed-initiative UX polish: composer autonomy toggle, ghost-card click-to-
     onEditProposal: (name) => events.push(['editProposal', name]),
     quickAdd: {
       open: true,
-      parent: 'worker-a',
       adapterId: 'qoder',
       name: '',
       model: '',
@@ -6455,9 +6388,9 @@ test('mixed-initiative UX polish: composer autonomy toggle, ghost-card click-to-
   ghostCard.props.onClick();
   assert.deepEqual(events.shift(), ['editProposal', 'ghost-ui']);
 
-  // 3. Inline quick-add child drawer renders right on the graph and submits.
-  const quickAddDrawer = findElement(graphEls, (el) => el.props['data-role'] === 'quick-add-child');
-  assert.ok(quickAddDrawer, 'quick-add child drawer renders directly on the work graph');
+  // 3. Inline quick-add drawer renders right on the graph and submits.
+  const quickAddDrawer = findElement(graphEls, (el) => el.props['data-role'] === 'quick-add-member');
+  assert.ok(quickAddDrawer, 'quick-add drawer renders directly on the work graph');
   const submitChildBtn = findElement(
     graphEls,
     (el) => el.type === 'button' && el.props['data-action'] === 'submit-quick-child',
@@ -6774,7 +6707,7 @@ test('swarm efficiency panel reports partial usage, preserves last snapshot on e
   }
 });
 
-test('right dock slims to Graph + Board, graph cards host rollover/retire, focus view switches versions, and skills move to project-scoped Settings', async () => {
+test('right dock slims to Graph + Board, graph cards host retire, focus view switches versions, and skills move to project-scoped Settings', async () => {
   const moduleExports = loadClientModule();
   moduleExports.apply(createFakeCtx(SESSION_SERVICES));
   const { store, RightPaneSwarm, SwarmWorkbench, ProjectSkillCatalogSection } = moduleExports.__testables;
@@ -6799,10 +6732,7 @@ test('right dock slims to Graph + Board, graph cards host rollover/retire, focus
   assert.equal(dockTabLabels[0], '工作图');
   assert.match(dockTabLabels[1], /^看板/);
 
-  // 2. Selected active graph node exposes 新会话 & 移除 in a single row and moves version badge to header.
-  const rolloverBtn = dockEls.find((el) => el.type === 'button' && el.props['data-role'] === 'rollover');
-  assert.ok(rolloverBtn, 'selected worker node on graph exposes 新会话');
-  assert.equal(textOf(rolloverBtn), '新会话');
+  // 2. Selected active graph node exposes 移除 and moves version badge to header.
   const verPill = dockEls.find((el) => el.type === 'button' && el.props['data-role'] === 'open-versions');
   assert.ok(verPill, 'multi-version worker renders version badge');
   assert.equal(verPill.props.className, 'am-topo-ver-pill', 'version badge lives in card header, not action bar');
@@ -9113,7 +9043,7 @@ test('SwarmTopology auto-fits, wraps narrow rows, and exposes compact card actio
     edges: [],
     onSelectMember: (name) => selected.push(name),
     onPause: (name) => paused.push(name),
-    onAddChild: (name) => added.push(name),
+    onAddMember: () => added.push('member'),
   };
   const renderAt = (viewportWidth, overrides = {}) => {
     const renderProps = { ...props, ...overrides };
@@ -9269,13 +9199,12 @@ test('SwarmTopology auto-fits, wraps narrow rows, and exposes compact card actio
   const selectionButtons = selectionParts.filter((el) => el.type === 'button');
   assert.deepEqual(
     selectionButtons.map((el) => el.props['data-role']),
-    ['pause', 'add-child'],
-    'the action bar mirrors the existing pause and add-child actions',
+    ['pause'],
+    'the action bar mirrors the existing pause action',
   );
   selectionButtons[0].props.onClick({ stopPropagation() {} });
-  selectionButtons[1].props.onClick({ stopPropagation() {} });
   assert.deepEqual(paused, ['analysis']);
-  assert.deepEqual(added, ['analysis']);
+  assert.deepEqual(added, []);
 
   const wide = renderAt(1005);
   const wideViewport = byClass(wide, 'am-topo-viewport')[0];

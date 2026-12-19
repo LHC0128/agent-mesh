@@ -1,5 +1,4 @@
 import {
-  SWARM_DEFAULT_ROLLOVER_SUGGEST_TURNS,
   SWARM_MAX_BODY_CHARS,
   SWARM_POST_KINDS,
   SwarmError,
@@ -31,7 +30,9 @@ import type { SwarmHost } from './swarm-host.js';
 import { afterPost, emitBoardPost, emitBudgetIfChanged, emitMember, scheduleWake, scheduleWakes } from './swarm-turns.js';
 import type { SwarmGateIntentCache, SwarmRuntime, SwarmWarmSlot } from './swarm-types.js';
 import { NotFoundError } from './mesh-errors.js';
+import { verifyCommandsFor } from './verify-commands.js';
 import {
+  assertSubmittedRevision,
   formatGateEvidenceBlock,
   formatGateFailureBlocker,
   hasUnmergedChanges,
@@ -148,7 +149,6 @@ export function memberStatus(
       worktreePath: member.worktreePath,
       branch: member.branch,
       sessionTurnCount: member.sessionTurnCount ?? 0,
-      rolloverSuggested: (member.sessionTurnCount ?? 0) >= SWARM_DEFAULT_ROLLOVER_SUGGEST_TURNS,
       ...(member.scopeSummary ? { scopeSummary: member.scopeSummary } : {}),
       ...(member.joinGroup ? { wake: 'all' } : {}),
       ...(member.state === 'proposed' ? { proposed: true } : {}),
@@ -223,10 +223,10 @@ export async function memberPost(
   const kind = input.kind as SwarmPostKind;
   const rawMentions = input.mentions ?? [];
   const member = rt.store.getMember(ctx.memberName);
-  const shouldGate =
-    rt.verifyCommands.length > 0 &&
-    (kind === 'review_request' || kind === 'result') &&
-    Boolean(member.worktreePath);
+  const verifyCommands = member.worktreePath && (kind === 'review_request' || kind === 'result')
+    ? await verifyCommandsFor(host.service.getSettings().verifyCommands, rt.projectRoot)
+    : [];
+  const submittedRef = input.review_action === 'submit' ? input.artifact_ref : undefined;
 
   let effectiveBody = input.body;
   let effectiveMentions = rawMentions;
@@ -234,7 +234,10 @@ export async function memberPost(
   let cachedGate: SwarmGateIntentCache | undefined;
   const intentCacheKey = input.idempotency_key ? `${ctx.memberName}:${input.idempotency_key}` : null;
 
-  if (shouldGate && member.worktreePath) {
+  if (verifyCommands.length === 0 && submittedRef) {
+    await assertSubmittedRevision(member.worktreePath ?? rt.projectRoot, submittedRef, false);
+  }
+  if (verifyCommands.length > 0 && member.worktreePath) {
     const existing = intentCacheKey ? rt.gateIntents.get(intentCacheKey) : undefined;
     if (existing && existing.reviewKey !== JSON.stringify([input.reply_to_seq, input.review_action, input.artifact_ref])) {
       throw new Error('Gate idempotency key already belongs to another review.');
@@ -250,11 +253,8 @@ export async function memberPost(
       effectiveMentions = existing.effectiveMentions;
       gateReport = existing.report;
     } else if (!existing) {
-      gateReport = await runWorktreeGate({
-        cwd: member.worktreePath,
-        commands: rt.verifyCommands,
-        timeoutMs: rt.verifyTimeoutMs,
-      });
+      if (submittedRef) await assertSubmittedRevision(member.worktreePath, submittedRef, true);
+      gateReport = await runWorktreeGate({ cwd: member.worktreePath, commands: verifyCommands });
       host.emit({
         type: 'swarm_gate',
         swarmId: rt.id,
@@ -563,21 +563,14 @@ function requireCoordinatorControl(host: SwarmHost, ctx: SwarmMcpMemberContext):
   return rt;
 }
 
-function requireOwnedWorker(
+function requireWorker(
   rt: SwarmRuntime,
-  ctx: SwarmMcpMemberContext,
   targetName: string,
   action: 'retire' | 'restart',
 ): SwarmMemberRecord {
   const target = rt.store.getMember(targetName);
   if (target.role === 'coordinator') {
     throw new SwarmError('INVALID_REQUEST', `Cannot ${action} the coordinator.`);
-  }
-  if (target.spawnedBy !== ctx.memberName) {
-    throw new SwarmError(
-      'SCOPE_DENIED',
-      `Member "${target.name}" was not spawned by "${ctx.memberName}"; only its spawner can ${action} it.`,
-    );
   }
   return target;
 }
@@ -588,7 +581,7 @@ export async function memberRetire(
   input: SwarmMcpRetireInput,
 ): Promise<unknown> {
   const rt = requireCoordinatorControl(host, ctx);
-  const target = requireOwnedWorker(rt, ctx, input.name, 'retire');
+  const target = requireWorker(rt, input.name, 'retire');
   if (target.state === 'proposed') {
     throw new SwarmError(
       'STATE_CONFLICT',
@@ -622,7 +615,7 @@ export async function memberRestart(
   input: SwarmMcpRestartInput,
 ): Promise<unknown> {
   const rt = requireCoordinatorControl(host, ctx);
-  const target = requireOwnedWorker(rt, ctx, input.name, 'restart');
+  const target = requireWorker(rt, input.name, 'restart');
   if (rt.closing || host.isDisposed()) {
     throw new SwarmError('STATE_CONFLICT', `Swarm ${rt.id} is closing.`);
   }

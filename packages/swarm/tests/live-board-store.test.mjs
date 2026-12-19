@@ -97,9 +97,7 @@ test('spawn/retire record bounded structure events that only reach members after
   assert.deepEqual(third.structureEvents, []);
   await store.endTurn('w1', { outcome: 'succeeded' });
 
-  // Retirement cascades and is recorded once per killed member.
-  const killed = await store.killMember('w2');
-  assert.deepEqual(killed.killed.map((member) => member.name), ['w2']);
+  await store.killMember('w2');
   await wake(store, 'w1');
   const fourth = await store.beginTurn('w1');
   assert.ok(fourth);

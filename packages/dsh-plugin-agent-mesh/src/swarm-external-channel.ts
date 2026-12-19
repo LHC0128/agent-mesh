@@ -4,7 +4,7 @@ import type { SwarmRuntime } from './swarm-types.js';
 
 /**
  * What an external coordinator receives for one coordinator wake: the board delta the kernel
- * handed to that turn, without the ACP prompt framing (protocol, charter, overlays) that only
+ * handed to that turn, without the ACP prompt framing (protocol, charter) that only
  * makes sense for a mesh-hosted agent.
  */
 export interface ExternalDelivery {

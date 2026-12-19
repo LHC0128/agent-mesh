@@ -66,7 +66,6 @@ export function SwarmActivityTab(props: SwarmActivityTabProps) {
           },
           h(AgentFace, { adapterId: member.adapterId, size: 14 }),
           h('span', null, `@${member.name}`),
-          member.depth >= 2 ? tagLabel(tr('swarm.subAgentTag')) : null,
           h(StatusPill, { status: member.state, dotOnly: true }),
         ),
       ),

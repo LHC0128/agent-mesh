@@ -96,6 +96,14 @@ export class SwarmBoardReads {
     return seq < boundary && this.archive().some((m) => m.seq <= boundary && consumed(m));
   }
 
+  /** The formal review a reviewer is already bound to, including archived assignments. */
+  reviewTaskOf(reviewer: string): number | null {
+    const assigned = (m: SwarmBoardMessage) => m.review?.action === 'assign' && m.review.reviewer === reviewer;
+    const found = this.deps.board.find(assigned) ??
+      (this.deps.archivedThroughSeq > 0 ? this.archive().find((m) => m.seq <= this.deps.archivedThroughSeq && assigned(m)) : undefined);
+    return found?.seq ?? null;
+  }
+
   readBoard(query: SwarmBoardQuery = {}): SwarmBoardMessage[] {
     const limit = Math.min(200, Math.max(1, query.limit ?? 50));
     const fromSeq = query.fromSeq ?? 1;
@@ -121,7 +129,7 @@ export class SwarmBoardReads {
   }
 
   /** One synchronous view for the unread tail and all reply parents, including older turns. */
-  readDelta(member: SwarmMemberRecord, audience: 'board' | 'inbox', isolateReviews = false): ReturnType<typeof foldDelta> {
+  readDelta(member: SwarmMemberRecord, audience: 'board' | 'inbox'): ReturnType<typeof foldDelta> {
     const boundary = this.deps.archivedThroughSeq;
     const live = this.deps.board;
     const from = member.deliveredSeq + 1;
@@ -138,7 +146,7 @@ export class SwarmBoardReads {
       if (seq > boundary) return lookup(live, seq)?.sender;
       archived ??= this.archive();
       return lookup(archived, seq)?.sender;
-    }, audience, isolateReviews);
+    }, audience);
   }
 
   replayPost(record: SwarmIntentRecord): SwarmPostResult {

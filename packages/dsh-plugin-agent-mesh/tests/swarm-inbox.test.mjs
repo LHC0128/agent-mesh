@@ -237,12 +237,12 @@ test('the attention inbox aggregates permissions, proposals, open blockers and p
       cwd: harness.repo,
       permissionPolicy: 'ask_user',
     });
+    await harness.service.updateSettings({ verifyCommands: { [harness.repo]: ['node -e "1"'] } });
     const started = await harness.swarm.start({
       coordinatorSessionId: coordinator.session.id,
       goal: 'attention inbox\nNATIVE_TOOL@coordinator',
       allowedAdapters: ['coord', 'worker'],
       autonomyMode: 'autonomous',
-      verifyCommands: ['node -e "1"'],
     });
     const swarmId = started.swarm.id;
     await harness.swarm.idle(swarmId);
@@ -691,10 +691,12 @@ test('a paused pair edge is one inbox item that an operator release or a lifted 
     assert.deepEqual(releasedBody.releasedPairs, [pairKey]);
     assert.equal(releasedBody.edges.find((edge) => edge.pairKey === pairKey).paused, false);
     assert.equal(harness.swarm.inbox().counts.blocker, 0);
+    // Silent w1 turns also leave host relays (system status_update) on the board: find the note.
     const note = harness.swarm
       .detail(swarmId)
-      .board.find((message) => message.kind === 'status_update' && message.sender === null);
-    assert.ok(note?.body.includes('操作者已解除 @coordinator ↔ @w1 的熔断'));
+      .board.find((message) => message.kind === 'status_update' && message.sender === null &&
+        message.body.includes('操作者已解除 @coordinator ↔ @w1 的熔断'));
+    assert.ok(note, 'the operator release leaves a note on the board');
     assert.deepEqual(note.mentions, ['coordinator']);
     assert.ok(harness.events.some((event) => event.type === 'swarm_edges' && event.swarmId === swarmId));
 

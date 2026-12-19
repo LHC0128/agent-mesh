@@ -24,7 +24,7 @@ export interface SwarmMcpMemberContext {
   swarmId: string;
   memberName: string;
   role: 'coordinator' | 'worker';
-  depth: 0 | 1 | 2;
+  depth: 0 | 1;
   /**
    * `external`: the coordinator is a CLI outside the mesh that reached the gateway through the
    * stdio bridge. It sees the external tool view (with `swarm_wait`) instead of the ACP one.
@@ -166,7 +166,7 @@ const POST_TOOL: SwarmMcpToolDefinition = {
       },
       priority: { type: 'string', enum: ['normal', 'urgent'] },
       reply_to_seq: { type: 'integer', minimum: 1, description: 'Board sequence this message replies to.' },
-      reviewer: { type: 'string', pattern: NON_BLANK, description: 'Optional coordinator directive: mention one owner and name a separate read_only reviewer. Put acceptance criteria in body.' },
+      reviewer: { type: 'string', pattern: NON_BLANK, description: 'Optional coordinator directive: mention one owner and name a separate read_only reviewer (a new one per task). Put acceptance criteria in body.' },
       review_action: { type: 'string', enum: ['submit', 'changes', 'pass'],
         description: 'For assigned reviews only: reply_to_seq=current step, omit mentions. submit=review_request, changes=handoff, pass=result.' },
       artifact_ref: { type: 'string', pattern: NON_BLANK, description: 'Only with review_action=submit on a review step assigned by the coordinator: unique revision ID, preferably an immutable commit hash. Plain results put the hash in the body.' },
@@ -202,7 +202,7 @@ const READ_BOARD_TOOL: SwarmMcpToolDefinition = {
 const SPAWN_TOOL: SwarmMcpToolDefinition = {
   name: 'swarm_spawn',
   description:
-    'Spawn a worker member with a brief (non-blocking). The swarm enforces a hard active-worker concurrency quota: check swarm_status for activeWorkerCount/maxActiveWorkers and retire one with swarm_retire before exceeding it (an over-quota spawn is rejected without creating anything). Spawns in the same turn batch by default (0-token wait until all workers settle, then one wake); pass wake="each" to be woken per reply. Urgent, blocker and question posts still wake immediately. End your turn after dispatching; never call wait_agent or poll for swarm replies. Depth is limited to 2; members at depth 2 cannot spawn.',
+    'Coordinator only. Spawn a worker member with a brief (non-blocking). The swarm enforces a hard active-worker concurrency quota: check swarm_status for activeWorkerCount/maxActiveWorkers and retire one with swarm_retire before exceeding it (an over-quota spawn is rejected without creating anything). Spawns in the same turn batch by default (0-token wait until all workers settle, then one wake); pass wake="each" to be woken per reply. Urgent, blocker and question posts still wake immediately. End your turn after dispatching; never call wait_agent or poll for swarm replies.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -211,7 +211,11 @@ const SPAWN_TOOL: SwarmMcpToolDefinition = {
       brief: { type: 'string', pattern: NON_BLANK, description: 'Assignment brief (max 16000 characters).' },
       standby: { type: 'boolean', description: 'For a role-only brief, start the session without inference. Dispatch later via a waking post (no wake="all" at spawn). Default false.' },
       adapter_id: { type: 'string', pattern: NON_BLANK, description: 'Adapter to run, e.g. qoder / antigravity / dsh.' },
-      permission: { type: 'string', enum: ['read_only', 'workspace_full'] },
+      permission: {
+        type: 'string',
+        enum: ['read_only', 'workspace_full'],
+        description: 'read_only workers can only read and search: edits and most shell commands (rg, git, tests) are refused, and some agents then end the turn. Do not brief them to run commands; use workspace_full (within your ceiling) when the task needs them.',
+      },
       workspace_mode: {
         type: 'string',
         enum: ['inherit', 'worktree'],
@@ -235,7 +239,7 @@ const SPAWN_TOOL: SwarmMcpToolDefinition = {
 const RETIRE_TOOL: SwarmMcpToolDefinition = {
   name: 'swarm_retire',
   description:
-    'Coordinator only. Retire a worker you spawned (cascades to its descendants): closes its ACP session, frees its active-worker slot and keeps its worktree. Retired members stay on the roster and can be brought back with swarm_restart.',
+    'Coordinator only. Retire a worker you spawned: closes its ACP session, frees its active-worker slot and keeps its worktree. Retired members stay on the roster and can be brought back with swarm_restart.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -302,16 +306,15 @@ export const EXTERNAL_SWARM_MCP_TOOLS: readonly SwarmMcpToolDefinition[] = deepF
   WAIT_TOOL,
 ]);
 
+const COORDINATOR_TOOLS = new Set([UPDATE_GOAL_TOOL.name, SPAWN_TOOL.name, RETIRE_TOOL.name, RESTART_TOOL.name]);
+
 export function toolsForMember(ctx: SwarmMcpMemberContext): SwarmMcpToolDefinition[] {
   if (ctx.host === 'external') {
     return ctx.role === 'coordinator' && ctx.depth === 0 ? [...EXTERNAL_SWARM_MCP_TOOLS] : [];
   }
   const coordinator = ctx.role === 'coordinator' && ctx.depth === 0;
   return SWARM_MCP_TOOLS.filter((tool) => {
-    if (tool.name === UPDATE_GOAL_TOOL.name) return coordinator;
-    if (tool.name === RETIRE_TOOL.name || tool.name === RESTART_TOOL.name) return coordinator;
-    if (tool.name === 'swarm_spawn') return ctx.depth < 2;
-    return true;
+    return coordinator || !COORDINATOR_TOOLS.has(tool.name);
   });
 }
 

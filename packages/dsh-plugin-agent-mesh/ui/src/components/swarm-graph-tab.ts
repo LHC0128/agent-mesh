@@ -1,6 +1,6 @@
 /**
  * Graph tab: goal overview, batch proposal controls, interactive work-graph topology, and
- * contextual drawers (ghost-card editor, inline quick-add child, and Diff & Safe-Merge).
+ * contextual drawers (ghost-card editor, inline quick-add member, and Diff & Safe-Merge).
  * Every member renders once on the graph; clicking a node focuses it without hiding the tree.
  */
 import { h, React } from '../runtime.js';
@@ -24,11 +24,11 @@ function renderQuickAddDrawer(qa: SwarmQuickAddProps): unknown {
   const effortOptions = qa.caps.efforts?.options || [];
   return h(
     'div',
-    { className: 'am-graph-drawer', 'data-role': 'quick-add-child' },
+    { className: 'am-graph-drawer', 'data-role': 'quick-add-member' },
     h(
       'div',
       { className: 'am-graph-drawer-head' },
-      h('span', { className: 'am-topo-label' }, tr('swarm.addChildHeader', { parent: qa.parent })),
+      h('span', { className: 'am-topo-label' }, tr('swarm.dispatchNewMember')),
       h(
         'button',
         { type: 'button', className: 'am-btn tiny', onClick: qa.onClose },
@@ -144,7 +144,7 @@ function renderQuickAddDrawer(qa: SwarmQuickAddProps): unknown {
       className: 'am-input am-swarm-goal',
       rows: 2,
       value: qa.brief,
-      placeholder: tr('swarm.childBriefPlaceholder', { parent: qa.parent }),
+      placeholder: tr('swarm.taskDescriptionPlaceholder'),
       onChange: (e) => qa.setBrief(e.target.value),
     }),
     h(
@@ -159,7 +159,7 @@ function renderQuickAddDrawer(qa: SwarmQuickAddProps): unknown {
           disabled: disabled || !qa.brief.trim() || !qa.adapterId,
           onClick: qa.onSubmit,
         },
-        qa.pending === tr('swarm.dispatchMember') ? tr('swarm.creating') : tr('swarm.createChild'),
+        qa.pending === tr('swarm.dispatchMember') ? tr('swarm.creating') : tr('swarm.dispatchMember'),
       ),
     ),
   );
@@ -184,10 +184,9 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
     onConfirmMerge,
     onPause,
     onResume,
-    onAddChild,
+    onAddMember,
     onDiffMerge,
     onOpenDiff,
-    onRollover,
     onRetire,
     replaySeq = null,
     onExitReplay,
@@ -467,10 +466,9 @@ export function SwarmGraphTab(props: SwarmGraphTabProps) {
         onInspectActivity: (name) => inspectMember(name, 'activity'),
         ...(onPause ? { onPause } : {}),
         ...(onResume ? { onResume } : {}),
-        ...(onAddChild ? { onAddChild } : {}),
+        ...(onAddMember ? { onAddMember } : {}),
         ...(onDiffMerge ? { onDiffMerge } : {}),
         ...(onOpenDiff ? { onOpenDiff } : {}),
-        ...(onRollover ? { onRollover } : {}),
         ...(onRetire ? { onRetire } : {}),
         onApproveProposal: (name, mode) => proposals.approve([name], mode),
         onEditProposal: (name) => onEditProposal?.(name),

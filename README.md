@@ -37,7 +37,7 @@ flowchart TB
 
     subgraph Orchestration["2. 编排、预热与验证层"]
         MeshSvc["AgentMeshService<br/>会话/绑定/能力快照/审批队列"]
-        SwarmSvc["SwarmService<br/>成员调度 · 唤醒队列 · 生命周期(rollover/retire)"]
+        SwarmSvc["SwarmService<br/>成员调度 · 唤醒队列 · 生命周期(retire/restart)"]
         Pool["AcpWarmPool 进程预热池<br/>槽位令牌预热 + 领用重绑定"]
         Gate["WorktreeGate<br/>宿主侧 0-Token 验证闸门"]
         Gw["SwarmMcpGateway<br/>进程内单跳 HTTP MCP 分发"]
@@ -81,14 +81,14 @@ flowchart TB
 - **三种扩展方式**：内置适配器、运行时 `registerAdapterDefinition()` 动态注册、`~/.dsh/agent-mesh/config.json` 零代码声明自定义 ACP Agent；发现结果默认带 60s 进程级缓存，并自动联动 `@agent-mesh/skill-sync`。
 
 ### 3. Swarm 自主多 Agent 协同（`@agent-mesh/swarm` + `@agent-mesh/swarm-mcp` + `SwarmService`）
-- **分工**：协调者可复用入口会话，成员可以继承项目目录或使用独立 Git Worktree。派生受角色、权限和并发配额约束，深度为 2 的成员不能继续派生。
+- **分工**：协调者可复用入口会话，成员可以继承项目目录或使用独立 Git Worktree。只有协调者能派发成员，受权限和并发配额约束；成员可以使用自己 CLI 自带的子 Agent。
 - **共享看板与定向投递**：v3 状态文件记录目标、成员及协作关系，消息保存在追加式 JSONL 看板中。成员可按需查阅历史；消息过滤减少无关上下文，不等于访问控制。
 - **成员侧 HTTP MCP 网关**：用每个成员的独立令牌识别身份。`swarm_status`、`swarm_read_board`、`swarm_post`、`swarm_spawn` 和 `swarm_update_goal` 按角色与权限提供，调用时再次校验。
 - **并发协调与防死循环**：
   - **逐个 / 成批唤醒（`wake`）**：默认 `wake="each"`，成员每次回报都会唤醒派发者；同一轮外派里在 spawn/post 上标 `wake="all"`，运行时自动归为一批，全部结束后一次性唤醒，避免多次无效打断；阻塞、提问、紧急帖可立即穿透。协调者不需要自己维护组名。
   - **三层防循环**：纯文本互 @ 连续计数熔断、单对（pair）最大跳数硬顶、epoch 唤醒预算上限。
-  - **验证闸门**：配置验证命令后，可在成员的独立 Worktree 中先执行构建或测试。检查失败时反馈给执行者，不提前唤醒下游验收者。
-  - **生命周期**：支持切换会话（`rollover`）、成员退场（`retire`）和中断恢复。关闭协作后请检查 `restoreFailures`，确认临时修改的模型偏好已恢复。
+  - **验证闸门**：在设置页按项目填写验证命令后，成员送审或交付时先在其独立 Worktree 中执行。检查失败时反馈给执行者，不提前唤醒下游验收者；送审版本必须是该 Worktree 已提交的 HEAD。共用项目目录（`inherit`）的成员不经过闸门。
+  - **生命周期**：支持成员退场（`retire`）、重新启用（`restart`）和中断恢复。每个验收者只接一个任务的正式验收，换任务就派新的验收者。关闭协作后请检查 `restoreFailures`，确认临时修改的模型偏好已恢复。
 
 ### 4. 低延迟与高性能设计
 - **进程预热池（`AcpWarmPool`）**：利用实测特征（CLI 首次 `session/new` 需 2.5–4.2s，热进程复用仅需 25–129ms），在 Swarm 启动与交互切换时提前并行完成 `spawn → initialize → session/new`（零推理、零配置写入），并以槽位令牌保证 `mcpServers` 签名一致，领用时原地重绑定成员身份。

@@ -829,9 +829,6 @@ export function MeshConversation(props: MeshConversationProps) {
               { className: 'am-dim' },
               tr('swarm.swarmBarMeta', {
                 count: (activeSwarm.members || []).length,
-                subAgents: (activeSwarm.members || []).some((m) => m.depth >= 2)
-                  ? tr('swarm.subAgentsSuffix', { count: (activeSwarm.members || []).filter((m) => m.depth >= 2).length })
-                  : '',
                 used: activeSwarm.budget?.used ?? 0,
                 limit: activeSwarm.budget?.limit ?? 0,
               }),

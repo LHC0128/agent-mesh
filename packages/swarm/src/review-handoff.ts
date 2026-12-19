@@ -12,6 +12,7 @@ export function resolveReview(
   nextSeq: number,
   read: (seq: number) => SwarmBoardMessage | null,
   advanced: (seq: number) => boolean,
+  reviewTaskOf: (reviewer: string) => number | null,
 ): { review: SwarmReview; target: string } | undefined {
   const { caller, reviewer, reviewAction, replyToSeq, artifactRef } = input;
   if (reviewer === undefined && reviewAction === undefined && artifactRef === undefined) return;
@@ -37,6 +38,11 @@ export function resolveReview(
     if (owner === reviewer || participant(owner).role !== 'worker' || participant(reviewer).role !== 'worker' ||
         participant(reviewer).permission !== 'read_only') {
       invalid('Choose distinct workers and a read_only reviewer.');
+    }
+    // One reviewer, one task: its session would carry the earlier verdict into the next review.
+    const bound = reviewTaskOf(reviewer);
+    if (bound !== null) {
+      throw new SwarmError('CONFLICT', `Reviewer ${reviewer} already has review #${bound}; assign a new read_only worker so this review stays independent.`);
     }
     return { review: { taskSeq: nextSeq, owner, reviewer, action: 'assign' }, target: owner };
   }

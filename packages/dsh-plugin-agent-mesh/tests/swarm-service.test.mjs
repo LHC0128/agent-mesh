@@ -1744,7 +1744,7 @@ test('a wake="all" batch releases coordinator when the last pending worker is re
   }
 });
 
-test('silent wake="all" workers wake a caught-up coordinator with completion notices and no board posts', async () => {
+test('silent wake="all" workers wake a caught-up coordinator once, with completion notices and their replies relayed to the board', async () => {
   const harness = await createHarness();
   const priorEcho = process.env.FAKE_SWARM_ECHO;
   process.env.FAKE_SWARM_ECHO = '0';
@@ -1840,8 +1840,10 @@ test('silent wake="all" workers wake a caught-up coordinator with completion not
     );
     const after = harness.swarm.detail(id);
     assert.equal(after.joinGroups.length, 0);
-    assert.equal(after.swarm.boardHeadSeq, before.swarm.boardHeadSeq, 'notices add no synthetic board posts');
-    assert.equal(after.board.length, before.board.length);
+    // Without a post the board used to show nothing of these turns; the host now relays each
+    // reply as a non-waking note to the requester, so the single completion wake above holds.
+    const relays = after.board.slice(before.board.length).map((m) => [m.sender, m.kind, m.mentions.join(), m.body.split('\n\n').at(-1)]);
+    assert.deepEqual(relays.sort(), ['w1', 'w2'].map((name) => [null, 'status_update', 'coordinator', `${name}-silent-summary`]));
     for (const member of after.members.filter((entry) => entry.role === 'worker')) {
       assert.equal(member.state, 'waiting', `${member.name} finished its turn without a post`);
       assert.equal(member.lastError, null);
@@ -2572,11 +2574,11 @@ test('a passed worktree gate with unmerged work is exposed as detail evidence, n
       cwd: harness.repo,
       permissionPolicy: 'auto_allow',
     });
+    await harness.service.updateSettings({ verifyCommands: { [harness.repo]: ['node -e "1"'] } });
     const started = await harness.swarm.start({
       coordinatorSessionId: coordinator.session.id,
       goal: 'gate evidence\nNATIVE_TOOL@coordinator',
       allowedAdapters: ['coord', 'worker'],
-      verifyCommands: ['node -e "1"'],
     });
     await harness.swarm.idle(started.swarm.id);
 
@@ -2612,75 +2614,3 @@ test('a passed worktree gate with unmerged work is exposed as detail evidence, n
   }
 });
 
-test('host spawn accepts spawnedBy so a node card can add a child at depth 2', async () => {
-  const harness = await createHarness();
-  try {
-    const coordinator = await harness.service.spawnSession({
-      adapterId: 'coord',
-      cwd: harness.repo,
-      permissionPolicy: 'auto_allow',
-    });
-    const started = await harness.swarm.start({
-      coordinatorSessionId: coordinator.session.id,
-      goal: 'child nodes\nNATIVE_TOOL@coordinator',
-      allowedAdapters: ['coord', 'worker'],
-    });
-    await harness.swarm.idle(started.swarm.id);
-    const swarmId = started.swarm.id;
-
-    const parent = await harness.swarm.spawnMember(swarmId, {
-      adapterId: 'worker',
-      name: 'w1',
-      brief: 'parent work',
-      permission: 'workspace_full',
-      workspaceMode: 'inherit',
-    });
-    assert.equal(parent.spawnedBy, 'coordinator');
-
-    const child = await harness.swarm.spawnMember(swarmId, {
-      adapterId: 'worker',
-      name: 'w1-child',
-      brief: 'child work',
-      permission: 'workspace_full',
-      workspaceMode: 'inherit',
-      spawnedBy: 'w1',
-    });
-    assert.equal(child.spawnedBy, 'w1');
-    assert.equal(child.depth, 2, 'a child of a depth-1 member is depth 2');
-
-    await assert.rejects(
-      () =>
-        harness.swarm.spawnMember(swarmId, {
-          adapterId: 'worker',
-          name: 'too-deep',
-          brief: 'depth limit',
-          permission: 'workspace_full',
-          workspaceMode: 'inherit',
-          spawnedBy: 'w1-child',
-        }),
-      (error) => error.code === 'DEPTH_LIMIT',
-      'depth 2 can never spawn another member',
-    );
-    await assert.rejects(
-      () =>
-        harness.swarm.spawnMember(swarmId, {
-          adapterId: 'worker',
-          name: 'orphan',
-          brief: 'unknown parent',
-          permission: 'workspace_full',
-          workspaceMode: 'inherit',
-          spawnedBy: 'ghost',
-        }),
-      (error) => error.code === 'NOT_FOUND',
-    );
-    await harness.swarm.idle(swarmId);
-    const members = harness.swarm.detail(swarmId).members;
-    assert.equal(
-      members.find((member) => member.name === 'w1-child').spawnedBy,
-      'w1',
-      'the parent edge is kept so the graph stays layered by actual spawns',
-    );
-  } finally {
-    await harness.dispose();
-  }
-});

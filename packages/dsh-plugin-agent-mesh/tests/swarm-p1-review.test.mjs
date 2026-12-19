@@ -104,8 +104,8 @@ test('formal handoff supplies verified criteria once or asks for the board, neve
   }
 });
 
-test('formal reminders require the same task and session, never replace project rules or mixed batches', () => {
-  const member = { name: 'c', role: 'worker', depth: 2, permission: 'read_only' };
+test('formal reminders require the same task and session, never replace mixed batches', () => {
+  const member = { name: 'c', role: 'worker', depth: 1, permission: 'read_only' };
   const review = { action: 'submit', taskSeq: 7, owner: 'b', reviewer: 'c', artifactRef: 'v2' };
   const post = { seq: 14, kind: 'review_request', sender: 'b', mentions: ['c'], body: 'inspect diff', review };
   const envelope = { messages: [post], fromSeq: 12, toSeq: 14, foldedCount: 0 };
@@ -122,11 +122,9 @@ test('formal reminders require the same task and session, never replace project 
   assert.match(render({ handoffBlock: 'new session' }), /Burden of proof/);
   const fresh = render({ includeProtocol: true });
   assert.match(fresh, /Burden of proof/);
-  assert.match(fresh, /Depth limit: no swarm_spawn/);
+  assert.match(fresh, /No delegation through the swarm/);
   assert.doesNotMatch(fresh, /swarm_update_goal|Optional review/);
   assert.match(render({}, [post, { ...post, seq: 15, review: undefined }]), /Burden of proof/);
-  assert.match(render({ promptOverlay: { review_contract: 'PROJECT: check all migrations' } }), /PROJECT: check all migrations/);
-  assert.doesNotMatch(render({ promptOverlay: {} }), /<review_contract>/);
 });
 
 test('buildTurnPrompt injects <review_contract> only for read_only members receiving review_request', () => {

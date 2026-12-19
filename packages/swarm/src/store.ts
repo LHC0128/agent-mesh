@@ -42,7 +42,6 @@ import {
   type SwarmRosterEntry,
   type SwarmSessionSealInput,
   type SwarmSessionVersion,
-  type SwarmSessionVersionInput,
   type SwarmSnapshot,
   type SwarmSpawnInput,
   type SwarmSpawnResult,
@@ -85,7 +84,7 @@ import {
   type SwarmBoardMessageInput,
 } from './store-records.js';
 import { SwarmMemberOps } from './store-members.js';
-import { SwarmHistoryOps, normalizeMemberSessionHistory } from './store-history.js';
+import { SwarmHistoryOps, flattenNestedMembers, normalizeMemberSessionHistory } from './store-history.js';
 import { SwarmBoardReads } from './store-board.js';
 import { applyGoalUpdate } from './store-goal.js';
 import {
@@ -184,7 +183,7 @@ export class SwarmStore {
       createMessage: (input) => store.createMessage(input),
       appendMessage: (message) => store.appendMessage(message),
       route: (message, userOrigin) => store.route(message, userOrigin),
-      readDelta: (member, audience, isolate) => store.boardReads.readDelta(member, audience, isolate),
+      readDelta: (member, audience) => store.boardReads.readDelta(member, audience),
       replaySpawn: (record) => store.replaySpawn(record),
       readStructureEventsAfter: (seq) => store.readStructureEventsAfter(seq),
       appendStructureEvent: (input) => store.appendStructureEvent(input),
@@ -323,6 +322,7 @@ export class SwarmStore {
     store.swarm.autonomyMode = normalizeAutonomyMode(store.swarm.autonomyMode);
     store.setMembers(state.members ?? []);
     normalizeMemberSessionHistory(store.members);
+    flattenNestedMembers(store.members);
     store.edges = state.edges ?? [];
     store.joinGroups = (state.joinGroups ?? []).map(cloneJoinGroup);
     store.archivedThroughSeq = Number.isFinite(state.archivedThroughSeq)
@@ -507,7 +507,8 @@ export class SwarmStore {
     }
 
     const step = resolveReview(input, this.membersByName, this.swarm.boardHeadSeq + 1,
-      (seq) => this.readMessage(seq), (seq) => this.boardReads.reviewAdvanced(seq));
+      (seq) => this.readMessage(seq), (seq) => this.boardReads.reviewAdvanced(seq),
+      (name) => this.boardReads.reviewTaskOf(name));
     const target = step && !input.reviewGateFailed ? step.target : undefined;
     const effectiveMentions = target ? [target] : mentions;
     if (caller !== null && !input.reviewGateFailed &&
@@ -688,8 +689,8 @@ export class SwarmStore {
     return this.memberOps.setAutonomyMode(mode);
   }
 
-  async beginTurn(name: string, audience: 'board' | 'inbox' = 'board', isolateReviews = false): Promise<SwarmTurnEnvelope | null> {
-    return this.memberOps.beginTurn(name, audience, isolateReviews);
+  async beginTurn(name: string, audience: 'board' | 'inbox' = 'board'): Promise<SwarmTurnEnvelope | null> {
+    return this.memberOps.beginTurn(name, audience);
   }
 
   async endTurn(name: string, input: SwarmTurnSettleInput): Promise<SwarmTurnSettleResult> {
@@ -720,26 +721,6 @@ export class SwarmStore {
   /** Cloned session-version history of one member, oldest first. */
   readMemberVersions(name: string): SwarmSessionVersion[] {
     return this.historyOps.readMemberVersions(name);
-  }
-
-  /**
-   * Appends the next ACP session attempt of a member, or enriches the row of a session that is
-   * already registered. Never overwrites an existing session id, so old transcripts stay
-   * addressable after a rollover.
-   */
-  async appendSessionVersion(
-    name: string,
-    input: SwarmSessionVersionInput,
-  ): Promise<SwarmSessionVersion> {
-    return this.historyOps.appendSessionVersion(name, input);
-  }
-
-  /**
-   * Points `activeVersion`/`sessionId` at an existing version. Bookkeeping only: the caller
-   * owns the ACP lifecycle, and this never opens or reopens a session.
-   */
-  async setActiveVersion(name: string, version: number): Promise<SwarmMemberRecord> {
-    return this.historyOps.setActiveVersion(name, version);
   }
 
   /**
@@ -791,15 +772,14 @@ export class SwarmStore {
 
   async killMember(name: string): Promise<{
     member: SwarmMemberRecord;
-    killed: SwarmMemberRecord[];
     releasedWakes: SwarmPlannedWake[];
   }> {
     return this.memberOps.killMember(name);
   }
 
   /**
-   * Records one roster topology change (proposal, approval, spawn, pause, resume, retire,
-   * rollover). Public so host workflows that are not part of this store (#3 approvals, #5
+   * Records one roster topology change (proposal, approval, spawn, pause, resume,
+   * retire). Public so host workflows that are not part of this store (#3 approvals, #5
    * pause/retire) can register their transition with zero model calls: every other member's
    * next turn receives a short structural diff at the tail of its `<swarm_board_delta>`.
    */

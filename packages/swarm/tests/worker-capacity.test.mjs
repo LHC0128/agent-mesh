@@ -125,7 +125,7 @@ describe('swarm active worker concurrency gate', () => {
     await assert.rejects(() => store.spawnMember(spawnInput('w3')), isQuotaError(2, 2));
 
     const retired = await store.killMember('w1');
-    assert.equal(retired.killed[0].state, 'killed');
+    assert.equal(retired.member.state, 'killed');
     assert.equal(store.readActiveWorkerCount(), 1, 'retire frees the slot');
 
     const w3 = await store.spawnMember(spawnInput('w3'));

@@ -6,7 +6,6 @@ import { localizeOption, renderSelectOptions } from '../config.js';
 import { SwarmMemberCard } from './swarm-member-card.js';
 import { SwarmProposalCard } from './swarm-proposal-card.js';
 import { StatusPill } from './common.js';
-import { depthLabel } from '../swarm-shared.js';
 import type { SwarmMembersTabProps } from '../swarm-pane-types.js';
 import { tr } from '../i18n/index.js';
 
@@ -48,18 +47,8 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
     proposals,
     onPause,
     onResume,
-    onAddChild,
     onDiffMerge,
-    newParent,
-    setNewParent,
   } = props;
-  // "+ 子节点" is only reachable for a member below the depth ceiling; the spawn form lists the
-  // same set so an operator can pick the parent by hand.
-  const parentCandidates = orderedMembers.filter(
-    (member) =>
-      Number(member.depth) < 2 && member.state !== 'proposed' && member.state !== 'killed',
-  );
-  const effectiveParent = newParent || 'coordinator';
   const proposedMembers = proposals.proposedMembers;
   const parkedMembers = proposals.parkedMembers;
   const proposalNames = new Set(
@@ -301,39 +290,6 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
                 h('option', { value: 'inherit' }, tr('chat.wsInheritTitle')),
               ),
             ),
-            h(
-              'label',
-              { className: 'am-field' },
-              tr('swarm.parentNode'),
-              h(
-                'select',
-                {
-                  className: 'am-select',
-                  'data-role': 'spawn-parent',
-                  value: effectiveParent,
-                  title: tr('swarm.parentNodeTitle'),
-                  onChange: (e) => setNewParent?.(e.target.value),
-                },
-                ...(parentCandidates.some((member) => member.name === 'coordinator')
-                  ? [
-                      h(
-                        'option',
-                        { key: 'coordinator', value: 'coordinator' },
-                        tr('swarm.coordinatorOption'),
-                      ),
-                    ]
-                  : []),
-                ...parentCandidates
-                  .filter((member) => member.name !== 'coordinator')
-                  .map((member) =>
-                    h(
-                      'option',
-                      { key: member.name, value: member.name },
-                      `@${member.name} · ${depthLabel(member.depth)}`,
-                    ),
-                  ),
-              ),
-            ),
           ),
           h(
             'label',
@@ -393,7 +349,6 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
         onSelectVersion: selectVersion,
         ...(onPause ? { onPause } : {}),
         ...(onResume ? { onResume } : {}),
-        ...(onAddChild ? { onAddChild } : {}),
         ...(onDiffMerge ? { onDiffMerge } : {}),
       }),
     ),

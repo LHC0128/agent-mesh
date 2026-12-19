@@ -168,7 +168,8 @@ export function buildCoordinatorMember(
     reasoningEffort: input.coordinatorReasoningEffort ?? null,
     permission: permissionCeiling,
     workspaceMode: 'inherit',
-    sessionId: input.hostSessionId,
+    // An external CLI coordinator has no ACP session; '' would make the state file unreadable.
+    sessionId: input.hostSessionId || null,
     worktreePath: null,
     branch: null,
     state: 'waiting',

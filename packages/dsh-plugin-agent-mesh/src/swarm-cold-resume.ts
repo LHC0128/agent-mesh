@@ -29,7 +29,6 @@ import type {
   SwarmRuntime,
   SwarmWorktreeHealth,
 } from './swarm-types.js';
-import { DEFAULT_GATE_TIMEOUT_MS } from './worktree-gate.js';
 import { errorMessage } from '@agent-mesh/wire';
 
 /**
@@ -223,8 +222,6 @@ export async function mountRecoveredSwarm(
     // may open a new one, so the runtime starts without a coordinator session.
     coordinatorSessionId: '',
     conversationId: record.conversationId ?? legacyConversationId(host, store),
-    verifyCommands: [],
-    verifyTimeoutMs: DEFAULT_GATE_TIMEOUT_MS,
     slotPreferences: [],
   });
 
@@ -469,7 +466,7 @@ export async function startExistingMemberSession(
         ...options.metadata,
         ...(resumeSessionId ? { reattachedFrom: resumeSessionId } : {}),
       },
-      // Model / reasoning effort are applied by the swarm itself, exactly like a rollover.
+      // Model / reasoning effort are applied by the swarm itself.
       applySessionPreferences: false,
     });
     // Native reattach first: the agent's own persisted context survives the interruption, so

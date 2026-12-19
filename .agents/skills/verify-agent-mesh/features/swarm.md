@@ -7,7 +7,7 @@ Swarm 让一个统筹者把目标拆给多个成员：每个成员跑在独立 g
 - `swarm-start`：`POST api/swarms` 指定统筹者（会话或适配器）与目标，返回 swarmId 与成员。
 - `swarm-board`：`GET api/swarms` / `GET api/swarms/:id` 看成员、留言板与状态。
 - `swarm-send`：`POST api/swarms/:id/send` 发帖、点名、紧急穿透。
-- `swarm-lifecycle`：成员 spawn / rollover / retire，`shutdown` 关闭并恢复临时模型偏好。
+- `swarm-lifecycle`：成员 spawn / retire / restart，`shutdown` 关闭并恢复临时模型偏好。
 - `swarm-recovered`：崩溃留下的 swarm 以只读 `recovered` 列表展示，不自动恢复。
 
 ## How to get to it (user POV)

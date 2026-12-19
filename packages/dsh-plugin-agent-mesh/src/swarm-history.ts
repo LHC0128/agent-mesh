@@ -1,10 +1,8 @@
 /**
- * Non-destructive rollover history: before an ACP session is closed, its transcript snapshot and
- * worktree commit are written to `<swarmId>.sessions/<member>-v<version>.json` under the swarm
- * state directory. The sidecar is what makes a rolled-over version readable after the managed
- * session is gone; every path derived from a user-supplied member name is confined to that dir.
+ * Read side of member session versions. State written before manual rollover was removed may carry
+ * transcript sidecars in `<swarmId>.sessions/<member>-v<version>.json`; they stay readable, and every
+ * path derived from a user-supplied member name is confined to that dir.
  */
-import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import type { AcpTurnEvent } from '@agent-mesh/acp-core';
@@ -12,9 +10,7 @@ import {
   SwarmError,
   assertCommitAnchor,
   assertMemberName,
-  assertSessionReason,
   type SwarmMemberRecord,
-  type SwarmSessionVersion,
 } from '@agent-mesh/swarm';
 import { inspectRepo } from '@agent-mesh/worktree-manager';
 
@@ -26,7 +22,7 @@ import type {
 } from './swarm-types.js';
 import { errorMessage, isRecord } from '@agent-mesh/wire';
 
-/** Durable per-version archive written right before the old ACP session is torn down. */
+/** Legacy per-version transcript sidecar. */
 export interface SwarmSessionArchive {
   version: number;
   sessionId: string;
@@ -37,8 +33,6 @@ export interface SwarmSessionArchive {
 }
 
 const COMMIT_ANCHOR_RE = /^[0-9a-f]{7,64}$/;
-const RENAME_TRANSIENT_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
-const RENAME_MAX_ATTEMPTS = 6;
 const TURN_EVENT_TYPES = new Set([
   'thought_delta',
   'text_delta',
@@ -90,22 +84,6 @@ function isTurnEvent(value: unknown): value is AcpTurnEvent {
 function isInside(root: string, candidate: string): boolean {
   const relative = path.relative(root, candidate);
   return relative.length > 0 && !relative.startsWith('..') && !path.isAbsolute(relative);
-}
-
-/** Windows antivirus/indexers transiently lock the target; retry the same atomic swap. */
-async function renameArchiveWithRetry(from: string, to: string): Promise<void> {
-  for (let attempt = 1; attempt <= RENAME_MAX_ATTEMPTS; attempt += 1) {
-    try {
-      await fs.rename(from, to);
-      return;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (!code || !RENAME_TRANSIENT_CODES.has(code) || attempt === RENAME_MAX_ATTEMPTS) {
-        throw error;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 25 * attempt));
-    }
-  }
 }
 
 /** Resolves `<swarmId>.sessions` and refuses any state file outside the configured swarm dir. */
@@ -238,7 +216,7 @@ export function toolSummary(kind?: string, status?: string): string {
   return `${kind && kinds.has(kind) ? kind : 'tool'} · ${status && statuses.has(status) ? status : 'unknown'}`;
 }
 
-/** Old ACP titles can include entire commands. Only keep allowlisted fields, also on rollover. */
+/** Old ACP titles can include entire commands. Only keep allowlisted fields. */
 export function publicArchiveEvents(events: AcpTurnEvent[], sessionId: string): AcpTurnEvent[] {
   const visible: AcpTurnEvent[] = [];
   const tools = new Map<string, Extract<AcpTurnEvent, { type: 'tool_call' }>>();
@@ -267,47 +245,9 @@ export function publicArchiveEvents(events: AcpTurnEvent[], sessionId: string): 
   return visible;
 }
 
-/** Atomic sidecar write: temp file + rename, so a crash leaves the previous archive intact. */
-export async function writeSessionArchive(options: {
-  swarmDir: string;
-  stateFilePath: string;
-  memberName: string;
-  record: SwarmSessionVersion;
-  events: AcpTurnEvent[];
-}): Promise<void> {
-  const filePath = sessionArchivePath({
-    swarmDir: options.swarmDir,
-    stateFilePath: options.stateFilePath,
-    memberName: options.memberName,
-    version: options.record.version,
-  });
-  const archive: SwarmSessionArchive = {
-    version: options.record.version,
-    sessionId: options.record.sessionId,
-    worktreeCommit: assertCommitAnchor(options.record.worktreeCommit),
-    reason: assertSessionReason(options.record.reason ? cleanHistoryText(options.record.reason) : null),
-    createdAt: options.record.createdAt,
-    events: publicArchiveEvents(options.events, options.record.sessionId),
-  };
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
-  const tempPath = `${filePath}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`;
-  await fs.writeFile(tempPath, JSON.stringify(archive), { encoding: 'utf8', mode: 0o600 });
-  try {
-    await renameArchiveWithRetry(tempPath, filePath);
-  } catch (error) {
-    await fs.rm(tempPath, { force: true }).catch((cleanupError: unknown) => {
-      console.warn(
-        `[agent-mesh/swarm] failed to remove temporary session archive ${tempPath}: ${errorMessage(cleanupError)}`,
-      );
-    });
-    throw error;
-  }
-}
-
 /**
  * Captures the worktree HEAD as the commit anchor of a session attempt. A missing/deleted
- * worktree or a non-repository path degrades to null with a visible warning; rollover still
- * keeps the transcript, which is the part that cannot be reconstructed later.
+ * worktree or a non-repository path degrades to null with a visible warning.
  */
 export async function captureWorktreeCommit(
   host: SwarmHost,

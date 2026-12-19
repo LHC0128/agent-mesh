@@ -386,7 +386,7 @@ export class ExternalCallerHub {
           roster: this.roster(rt),
           boardHeadSeq: rt.store.readSwarmRecord().boardHeadSeq,
           nextStep:
-            'Nothing is running or scheduled, so nothing more will arrive. Results posted without mentioning you are on the board: use swarm_read_board. Post or spawn to continue.',
+            'Nothing is running or scheduled, so nothing more will arrive. Results posted without mentioning you, and host relays of workers that ended a turn without posting, are on the board: use swarm_read_board. Post or spawn to continue.',
         };
       }
       const remaining = deadline - this.now();
