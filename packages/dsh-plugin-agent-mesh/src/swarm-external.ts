@@ -20,12 +20,13 @@ import type { ExternalCallerCeiling } from './config-store.js';
 import type { SwarmHost } from './swarm-host.js';
 import { processAlive } from './owner-lock.js';
 import type { SwarmCatalog } from './swarm-catalog.js';
-import { EXTERNAL_IDLE_TTL_MS, ExternalSwarmDirectory, inFlight, isExternalSwarm } from './swarm-external-directory.js';
+import { EXTERNAL_IDLE_TTL_MS, ExternalSwarmDirectory, inFlight } from './swarm-external-directory.js';
 import { ExternalMailbox, type ExternalOwner } from './swarm-external-mailbox.js';
 import { attachExternalCoordinator, interruptedMembers } from './swarm-external-resume.js';
 import { startExternal } from './swarm-lifecycle.js';
 import type { SwarmMcpGatewayRoute, SwarmMcpJsonRpcMessage } from './swarm-mcp-gateway.js';
 import type { SwarmRuntime } from './swarm-types.js';
+import { isExternalSwarm } from './swarm-util.js';
 import { adapterChoices, type AdapterChoices } from './adapter-choices.js';
 import { errorMessage, onSettled } from '@agent-mesh/wire';
 
@@ -535,7 +536,7 @@ export class ExternalCallerHub {
           roster: this.roster(rt),
           boardHeadSeq: rt.store.readSwarmRecord().boardHeadSeq,
           nextStep:
-            'Nothing is running or scheduled, so nothing more will arrive. Results posted without mentioning you, and host relays of workers that ended a turn without posting, are on the board: use swarm_read_board. Post or spawn to continue.',
+            'Nothing is running or scheduled, so nothing more will arrive. Post or spawn to continue; swarm_read_board shows what was said before.',
         };
       }
       const remaining = deadline - this.now();

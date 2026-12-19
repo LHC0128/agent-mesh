@@ -144,9 +144,9 @@ test('a worker that ends its turn without posting still reaches the board throug
     const quiet = relayOf('quiet');
     assert.ok(quiet, 'the silent worker is relayed into the delivery');
     assert.equal(quiet.sender, null);
-    assert.equal(quiet.kind, 'status_update', 'a relay wakes nobody');
+    assert.equal(quiet.kind, 'status_update', 'the batch completion delivers it, the relay itself wakes nobody');
     assert.deepEqual(quiet.mentions, ['coordinator']);
-    assert.match(quiet.body, /Its final reply:\n\nfinal-answer-7/);
+    assert.match(quiet.body, /Its final reply:\n\n(\[Excerpt: .+\]\n\n)?final-answer-7/);
     const refused = relayOf('refused');
     assert.ok(refused, 'the worker whose tool call was refused is relayed too');
     assert.match(refused.body, /"Write file" \(kind edit\) was refused by its read_only permission/);

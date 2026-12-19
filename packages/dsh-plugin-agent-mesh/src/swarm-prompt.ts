@@ -68,6 +68,8 @@ export function hadExternalEvidence(
 export interface BuildTurnPromptOptions {
   /** Include the full `<swarm_protocol>` header (default true; false on follow-up turns of the same session). */
   includeProtocol?: boolean;
+  /** Worker of an external coordinator: results are a short conclusion plus a stored report. */
+  reports?: boolean;
   toolView?: import('./swarm-permissions.js').SwarmToolView;
   /** Optional shared `<swarm_charter>` block injected once on the session's first turn. */
   charterBlock?: string | null;
@@ -278,6 +280,9 @@ export function buildTurnPrompt(
           ] : ['No delegation through the swarm.']),
           'Mention requester, e.g. mentions=["coordinator"]; formal steps use reply_to_seq instead.',
           'Blocker/question must mention someone (usually coordinator). Plain result: kind=result, mentions=[requester], hashes in body; artifact_ref/review_action only in assigned review steps.',
+          ...(options.reports && !coordinator ? [
+            'Deliver in two parts: body = the conclusion in about 300 Chinese characters or 150 words (conclusion, changed files or commit, verification result, open issues); report = the full details. The host stores the report outside the project and gives the coordinator its path, also for read_only members: never write a report file yourself.',
+          ] : []),
         ]),
         'After asking/delegating, END YOUR TURN immediately to receive replies.',
         'NEVER call wait_agent, sleep or poll for swarm replies. You MAY spawn your own host-native subagents and wait for those only.',

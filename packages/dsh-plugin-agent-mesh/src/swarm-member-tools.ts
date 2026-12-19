@@ -23,9 +23,12 @@ import { bindMemberSession, createMemberSession, failMemberSession } from './swa
 import { matchSlotPreference, resolveMemberDefaults } from './swarm-slots.js';
 import type { SwarmHost } from './swarm-host.js';
 import { emitBoardPost, emitBudgetIfChanged, emitMember } from './swarm-emit.js';
+import { toExternalMessage } from './swarm-external-channel.js';
 import { startParkedTargets } from './swarm-external-resume.js';
+import { cappedBody, storeReport } from './swarm-reports.js';
 import { afterPost, scheduleWake, scheduleWakes } from './swarm-turns.js';
 import type { SwarmGateIntentCache, SwarmRuntime, SwarmWarmSlot } from './swarm-types.js';
+import { memberContext } from './swarm-util.js';
 import { NotFoundError } from './mesh-errors.js';
 import { verifyCommandsFor } from './verify-commands.js';
 import {
@@ -53,12 +56,7 @@ export function resolveMemberToken(
   const member = rt.store.findMember(record.memberName);
   if (!member) return null;
   if (member.state === 'killed') return null;
-  return {
-    swarmId: rt.id,
-    memberName: member.name,
-    role: member.role,
-    depth: member.depth,
-  };
+  return memberContext(rt, member);
 }
 
 export function requireMemberContext(
@@ -206,11 +204,12 @@ function appendGateEvidence(body: string, report: WorktreeGateReport): string {
 
 export async function memberPost(
   host: SwarmHost,
-  ctx: SwarmMcpMemberContext, input: SwarmMcpPostInput): Promise<unknown> {
+  ctx: SwarmMcpMemberContext, raw: SwarmMcpPostInput): Promise<unknown> {
   const rt = requireMemberContext(host, ctx);
-  if (!(SWARM_POST_KINDS as readonly string[]).includes(input.kind)) {
-    throw new Error(`Unknown post kind "${input.kind}". Allowed: ${SWARM_POST_KINDS.join(', ')}.`);
+  if (!(SWARM_POST_KINDS as readonly string[]).includes(raw.kind)) {
+    throw new Error(`Unknown post kind "${raw.kind}". Allowed: ${SWARM_POST_KINDS.join(', ')}.`);
   }
+  const input = await storeReport(rt, ctx.memberName, raw);
   if (input.priority !== undefined && input.priority !== 'normal' && input.priority !== 'urgent') {
     throw new Error(`Unknown priority "${input.priority}". Allowed: normal, urgent.`);
   }
@@ -380,17 +379,28 @@ export async function memberPost(
   };
 }
 
+/** Per message of a board range read by an external coordinator. */
+const HISTORY_BODY_MAX_CHARS = 600;
+
 export function memberReadBoard(
   host: SwarmHost,
   ctx: SwarmMcpMemberContext, input: SwarmMcpReadBoardInput): unknown {
   const rt = requireMemberContext(host, ctx);
-  return rt.store.readBoard({
+  const messages = rt.store.readBoard({
     ...(input.from_seq !== undefined ? { fromSeq: input.from_seq } : {}),
     ...(input.to_seq !== undefined ? { toSeq: input.to_seq } : {}),
     ...(input.limit !== undefined ? { limit: input.limit } : {}),
     ...(input.sender !== undefined ? { sender: input.sender } : {}),
     ...(input.mentions_me ? { mentionsMe: ctx.memberName } : {}),
   });
+  if (ctx.host !== 'external') return messages;
+  // Looking one message up returns all of it; a range is an overview.
+  const single = input.from_seq !== undefined && input.from_seq === input.to_seq;
+  return messages.map((message) => ({
+    ...toExternalMessage(message),
+    body: single ? message.body : cappedBody(message, HISTORY_BODY_MAX_CHARS),
+    ...(message.review ? { review: message.review } : {}),
+  }));
 }
 
 export async function memberSpawn(

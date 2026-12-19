@@ -1,6 +1,7 @@
 import http from 'node:http';
 
 import type { SwarmHost } from './swarm-host.js';
+import { memberContext } from './swarm-util.js';
 import { permitsSwarmCall, qoderToolView, swarmServerName, type SwarmToolView } from './swarm-permissions.js';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
@@ -383,12 +384,7 @@ export function routeSwarmToken(
   }
   const member = rt.store.findMember(record.memberName);
   if (!member || member.state === 'killed') return { kind: 'idle' };
-  const ctx: SwarmMcpMemberContext = {
-    swarmId: rt.id,
-    memberName: member.name,
-    role: member.role,
-    depth: member.depth,
-  };
+  const ctx = memberContext(rt, member);
   return {
     kind: 'bound',
     memberName: member.name,

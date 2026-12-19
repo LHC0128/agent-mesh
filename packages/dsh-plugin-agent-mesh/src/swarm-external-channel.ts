@@ -3,6 +3,7 @@ import type { SwarmBoardMessage, SwarmPlannedWake, SwarmTurnEnvelope } from '@ag
 import { emitBudgetIfChanged, emitMember, markStructureDeltaSeen } from './swarm-emit.js';
 import type { ExternalDelivery, ExternalMessage } from './swarm-external-mailbox.js';
 import type { SwarmHost } from './swarm-host.js';
+import { cappedBody } from './swarm-reports.js';
 import type { SwarmRuntime } from './swarm-types.js';
 
 /** The mailbox a swarm with an external coordinator delivers coordinator wakes into. */
@@ -30,7 +31,7 @@ export function toExternalMessage(message: SwarmBoardMessage): ExternalMessage {
     priority: message.priority,
     mentions: [...message.mentions],
     replyToSeq: message.replyToSeq,
-    body: message.body,
+    body: cappedBody(message),
   };
 }
 

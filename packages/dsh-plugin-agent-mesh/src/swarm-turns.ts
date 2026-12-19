@@ -29,10 +29,12 @@ import {
   markStructureDeltaSeen,
   saveSwarmMessage,
 } from './swarm-emit.js';
+import { postExternalFailure } from './swarm-reports.js';
 import { deliverExternalTurn, externalChannelOf } from './swarm-external-channel.js';
 import { trackTurnEvent, unblockWaitingMember } from './swarm-host-waits.js';
 import type { MemberRuntime } from './swarm-member-phase.js';
 import type { SwarmRuntime } from './swarm-types.js';
+import { isExternalSwarm } from './swarm-util.js';
 import { getWorktreeStatusFingerprint } from './worktree-gate.js';
 import { errorMessage, onSettled } from '@agent-mesh/wire';
 
@@ -398,6 +400,7 @@ async function executeTurn(
       handoffBlock,
       ...(interruptNote ? { interruptNote } : {}),
       boardPath: includeProtocol ? rt.boardRelativePath : null,
+      reports: isExternalSwarm(rt),
     });
     const refusals = new TurnRefusals();
     const headAtStart = rt.store.readBoardStats().headSeq;
@@ -513,6 +516,8 @@ async function settleFailed(
   unsent?: SwarmTurnEnvelope,
 ): Promise<SwarmPlannedWake[]> {
   let releasedWakes: SwarmPlannedWake[] = [];
+  const notice = await postExternalFailure(host, rt, memberName, error);
+  if (notice) afterPost(host, rt, notice);
   try {
     const settled = await rt.store.endTurn(memberName, {
       outcome: 'failed',

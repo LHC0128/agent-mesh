@@ -33,6 +33,8 @@ export interface SwarmMcpMemberContext {
    * stdio bridge. It sees the external tool view (with `swarm_wait`) instead of the ACP one.
    */
   host?: 'external';
+  /** Worker of an external coordinator: its posts may carry a full report the host stores. */
+  reports?: true;
 }
 
 export type SwarmWakeMode = 'each' | 'all';
@@ -62,6 +64,8 @@ export interface SwarmMcpPostInput {
   priority?: string;
   reply_to_seq?: number;
   wake?: SwarmWakeMode;
+  /** Only offered to workers of an external coordinator. */
+  report?: string;
 }
 
 export interface SwarmMcpReadBoardInput {
@@ -184,6 +188,19 @@ const POST_TOOL: SwarmMcpToolDefinition = {
     additionalProperties: false,
   },
 };
+
+/** `swarm_post` for workers whose coordinator is an external CLI: conclusion and report apart. */
+const REPORTING_POST_TOOL: SwarmMcpToolDefinition = deepFreeze({
+  ...POST_TOOL,
+  inputSchema: {
+    ...POST_TOOL.inputSchema,
+    properties: {
+      ...POST_TOOL.inputSchema.properties,
+      body: { type: 'string', pattern: NON_BLANK, description: 'For a result, the conclusion only, about 300 Chinese characters or 150 words: conclusion, changed files or commit, verification result, open issues. A result body over 1500 characters reaches the coordinator as an excerpt.' },
+      report: { type: 'string', pattern: NON_BLANK, description: 'Full report (Markdown, any length): evidence, details, logs. The host stores it outside the project, also for read_only members, and the coordinator gets its path.' },
+    },
+  },
+});
 
 const READ_BOARD_TOOL: SwarmMcpToolDefinition = {
   name: 'swarm_read_board',
@@ -324,9 +341,9 @@ export function toolsForMember(ctx: SwarmMcpMemberContext): SwarmMcpToolDefiniti
     return ctx.role === 'coordinator' && ctx.depth === 0 ? [...EXTERNAL_SWARM_MCP_TOOLS] : [];
   }
   const coordinator = ctx.role === 'coordinator' && ctx.depth === 0;
-  return SWARM_MCP_TOOLS.filter((tool) => {
-    return coordinator || !COORDINATOR_TOOLS.has(tool.name);
-  });
+  return SWARM_MCP_TOOLS
+    .filter((tool) => coordinator || !COORDINATOR_TOOLS.has(tool.name))
+    .map((tool) => (tool === POST_TOOL && ctx.reports && !coordinator ? REPORTING_POST_TOOL : tool));
 }
 
 function readBody(req: http.IncomingMessage): Promise<string> {

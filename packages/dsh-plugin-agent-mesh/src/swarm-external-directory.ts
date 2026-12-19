@@ -1,6 +1,5 @@
 import path from 'node:path';
 import {
-  SWARM_COORDINATOR_NAME,
   SwarmError,
   permissionRank,
   type SwarmMemberRecord,
@@ -12,8 +11,8 @@ import { processAlive } from './owner-lock.js';
 import { normalizeProjectKey, type SwarmCatalog } from './swarm-catalog.js';
 import { readExternalSidecar, type ExternalOwner } from './swarm-external-mailbox.js';
 import type { SwarmHost } from './swarm-host.js';
-import { EXTERNAL_COORDINATOR_ADAPTER_ID } from './swarm-lifecycle.js';
 import type { SwarmRuntime } from './swarm-types.js';
+import { EXTERNAL_COORDINATOR_ADAPTER_ID, isExternalSwarm } from './swarm-util.js';
 
 /** Which earlier swarms an external caller may reconnect to, and why another one is refused. */
 
@@ -46,10 +45,6 @@ export interface ExternalSwarmDirectoryOptions {
   ownerOf: (rt: SwarmRuntime) => ExternalOwner | null;
   /** What this host has seen of a caller since it started. */
   presence: (callerId: string) => { lastSeen: number; closedAt: number | null } | undefined;
-}
-
-export function isExternalSwarm(rt: SwarmRuntime): boolean {
-  return rt.store.findMember(SWARM_COORDINATOR_NAME)?.adapterId === EXTERNAL_COORDINATOR_ADAPTER_ID;
 }
 
 /** Whether anything can still produce a delivery: a running turn, a pending wake or a start. */

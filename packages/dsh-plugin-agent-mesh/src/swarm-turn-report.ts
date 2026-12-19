@@ -7,6 +7,7 @@ import {
 } from '@agent-mesh/swarm';
 
 import type { SwarmHost } from './swarm-host.js';
+import { owesDelivery, storeFinalReply } from './swarm-reports.js';
 import type { SwarmRuntime } from './swarm-types.js';
 import { errorMessage } from '@agent-mesh/wire';
 
@@ -81,6 +82,7 @@ function relayBody(
   text: string,
   cancelled: boolean,
   refused: RefusedToolCall | null,
+  stored: string | null,
 ): string {
   const lines = [`Host relay: @${memberName} ended its turn without posting to the board.`];
   if (refused) {
@@ -95,6 +97,8 @@ function relayBody(
   const reply = text.trim();
   if (!reply) {
     lines.push(cancelled ? 'The turn was cancelled before it wrote a reply.' : 'It wrote no reply.');
+  } else if (stored) {
+    lines.push('', 'Its final reply:', '', stored);
   } else if (reply.length > RELAY_REPLY_MAX_CHARS) {
     lines.push('', 'Its final reply (earlier text truncated):', '', `…${reply.slice(-RELAY_REPLY_MAX_CHARS)}`);
   } else {
@@ -110,7 +114,8 @@ function relayBody(
  * carries the worker's own final reply, so the result and the reason are never lost. It wakes
  * nobody, so wake batching, loop edges and the wake budget are untouched; a Fork-Join owner
  * still wakes through its completion notice and finds the note in its delta. Review steps are
- * left to the review protocol.
+ * left to the review protocol. An external coordinator has no other way to learn of it, so for it
+ * the note is a delivery, unless the member's batch reports the completion anyway.
  */
 export async function relayUnpostedTurn(
   host: SwarmHost,
@@ -133,11 +138,13 @@ export async function relayUnpostedTurn(
   const posted = rt.store.readBoard({ fromSeq: input.headAtStart + 1, sender: member.name, limit: 1 });
   if (posted.length > 0) return null;
   try {
+    const requester = requesterOf(rt, member.name, input.envelope);
+    const stored = await storeFinalReply(host, rt, member.name, input.text.trim());
     return await rt.store.post({
       caller: null,
-      kind: 'status_update',
-      body: relayBody(member.name, member.permission, input.text, input.cancelled, input.refused),
-      mentions: [requesterOf(rt, member.name, input.envelope)],
+      kind: requester === SWARM_COORDINATOR_NAME && owesDelivery(rt, member.name) ? 'result' : 'status_update',
+      body: relayBody(member.name, member.permission, input.text, input.cancelled, input.refused, stored),
+      mentions: [requester],
     });
   } catch (error) {
     host.emitWarning(

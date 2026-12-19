@@ -1,10 +1,31 @@
 import os from 'node:os';
 import path from 'node:path';
 import type { ManagedAcpSession } from '@agent-mesh/acp-core';
+import { SWARM_COORDINATOR_NAME, type SwarmMemberRecord } from '@agent-mesh/swarm';
+import type { SwarmMcpMemberContext } from '@agent-mesh/swarm-mcp';
 
 import { DEFAULT_CONFIG_FILE } from './config-store.js';
 import { NotFoundError } from './mesh-errors.js';
 import type { SwarmRuntime } from './swarm-types.js';
+
+/** Adapter id recorded for a coordinator that is an external CLI (never a spawnable adapter). */
+export const EXTERNAL_COORDINATOR_ADAPTER_ID = 'external';
+
+/** Whether an external CLI coordinates this swarm (also after it left). */
+export function isExternalSwarm(rt: SwarmRuntime): boolean {
+  return rt.store.findMember(SWARM_COORDINATOR_NAME)?.adapterId === EXTERNAL_COORDINATOR_ADAPTER_ID;
+}
+
+/** Who a member token speaks for, and so which tools it is offered. */
+export function memberContext(rt: SwarmRuntime, member: SwarmMemberRecord): SwarmMcpMemberContext {
+  return {
+    swarmId: rt.id,
+    memberName: member.name,
+    role: member.role,
+    depth: member.depth,
+    ...(isExternalSwarm(rt) ? { reports: true as const } : {}),
+  };
+}
 
 /** Resolves the directory that holds `<swarmId>.json` state files (never inside a repo). */
 export function resolveSwarmDir(

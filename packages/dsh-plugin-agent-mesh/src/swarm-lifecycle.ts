@@ -29,7 +29,7 @@ import type {
   SwarmStartInput,
 } from './swarm-types.js';
 import { ConflictError, NotFoundError, ValidationError } from './mesh-errors.js';
-import { currentModelId, requireRuntime } from './swarm-util.js';
+import { EXTERNAL_COORDINATOR_ADAPTER_ID, currentModelId, requireRuntime } from './swarm-util.js';
 import { errorMessage } from '@agent-mesh/wire';
 
 /**
@@ -217,9 +217,6 @@ export async function start(
     throw error;
   }
 }
-
-/** Coordinator adapter id recorded for a swarm whose coordinator is a CLI outside the mesh. */
-export const EXTERNAL_COORDINATOR_ADAPTER_ID = 'external';
 
 export interface ExternalSwarmStartInput {
   /** Absolute project directory the external CLI runs in; workers start there. */
