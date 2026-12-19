@@ -8,6 +8,7 @@ import {
   EXTERNAL_CALLER_HEADER,
   EXTERNAL_CLIENT_HEADER,
   EXTERNAL_CWD_HEADER,
+  EXTERNAL_PID_HEADER,
   SWARM_MCP_TOOLS,
   callSwarmTool,
   decodeHeaderValue,
@@ -41,7 +42,8 @@ export type SwarmMcpGatewayRoute =
   | {
       kind: 'bound';
       memberName: string;
-      dispatch: (message: SwarmMcpJsonRpcMessage) => Promise<Record<string, unknown>>;
+      /** `hungUp()` turns true once the client dropped this request: nobody will read the answer. */
+      dispatch: (message: SwarmMcpJsonRpcMessage, hungUp: () => boolean) => Promise<Record<string, unknown>>;
       /** JSON-RPC notifications (no id) of this caller; members have none to act on. */
       notify?: (message: SwarmMcpJsonRpcMessage) => void;
     };
@@ -51,6 +53,7 @@ export interface SwarmMcpCallerHeaders {
   callerId?: string;
   cwd?: string;
   client?: string;
+  pid?: string;
 }
 
 export interface SwarmMcpGatewayLogEntry {
@@ -251,6 +254,7 @@ export class SwarmMcpGateway {
         callerId: decodeHeaderValue(req.headers[EXTERNAL_CALLER_HEADER]),
         cwd: decodeHeaderValue(req.headers[EXTERNAL_CWD_HEADER]),
         client: decodeHeaderValue(req.headers[EXTERNAL_CLIENT_HEADER]),
+        pid: decodeHeaderValue(req.headers[EXTERNAL_PID_HEADER]),
       };
     } catch (error) {
       this.log(req.method ?? 'UNKNOWN', req.url ?? '/', null, rpcMethods, 400);
@@ -307,6 +311,8 @@ export class SwarmMcpGateway {
       if (typeof message.method === 'string') rpcMethods.push(message.method);
     }
 
+    let dropped = false;
+    res.once('close', () => { dropped = !res.writableEnded; });
     const responses: unknown[] = [];
     for (const message of messages) {
       if (message.id === undefined || message.id === null) {
@@ -314,7 +320,7 @@ export class SwarmMcpGateway {
         continue;
       }
       responses.push(
-        route.kind === 'bound' ? await route.dispatch(message) : dispatchIdle(message, route.view),
+        route.kind === 'bound' ? await route.dispatch(message, () => dropped) : dispatchIdle(message, route.view),
       );
     }
 

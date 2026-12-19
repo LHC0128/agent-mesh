@@ -283,8 +283,10 @@ export interface SwarmColdMemberResumeResult {
   sessionId: string;
   worktreePath: string | null;
   branch: string | null;
-  /** Retired-worker restart only: true when the previous agent-side session was reattached. */
+  /** True when the previous agent-side session was reattached, false for a new, empty context. */
   reattached?: boolean;
+  /** Why the context is new; present only when `reattached` is false. */
+  freshReason?: string;
 }
 
 /**

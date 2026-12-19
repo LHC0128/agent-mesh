@@ -10,7 +10,6 @@ import {
   type SwarmMemberState,
   type SwarmPlannedWake,
 } from '@agent-mesh/swarm';
-import { inspectRepo, type ManagedWorktree } from '@agent-mesh/worktree-manager';
 
 import { toAcpPermission } from './permissions.js';
 import type { MeshSessionView } from './service.js';
@@ -22,13 +21,20 @@ import { bindMemberSession } from './swarm-members.js';
 import { createSwarmMcpServerEntry } from './swarm-mcp-gateway.js';
 import { assertRecoveredSwarmId } from './swarm-recovery.js';
 import { createSwarmRuntime } from './swarm-runtime.js';
-import { afterPost, emitBudgetIfChanged, emitMember, scheduleWake } from './swarm-turns.js';
+import { emitBudgetIfChanged, emitMember } from './swarm-emit.js';
+import { afterPost, scheduleWake } from './swarm-turns.js';
 import type {
   SwarmColdMemberResumeResult,
   SwarmDetailView,
   SwarmRuntime,
-  SwarmWorktreeHealth,
 } from './swarm-types.js';
+import {
+  assertMemberWorktreeUsable,
+  existingWorktree,
+  inspectWorktreeHealth,
+  isDirectoryStat,
+  worktreeWarning,
+} from './swarm-worktree-health.js';
 import { errorMessage } from '@agent-mesh/wire';
 
 /**
@@ -49,80 +55,6 @@ const NON_TERMINAL_MEMBER_STATES: ReadonlySet<SwarmMemberState> = new Set<SwarmM
   'proposed',
 ]);
 
-function isDirectoryStat(stat: Awaited<ReturnType<typeof fs.stat>>): boolean {
-  return stat.isDirectory();
-}
-
-/**
- * Validates one member's recorded worktree without touching it: a missing directory or a path that
- * is no longer a usable Git worktree on the expected branch is reported instead of silently
- * falling back to the project root. `null` means the member does not use a worktree at all.
- */
-async function inspectWorktreeHealth(
-  member: SwarmMemberRecord,
-  projectRoot: string,
-): Promise<SwarmWorktreeHealth | null> {
-  if (member.workspaceMode !== 'worktree') return null;
-  const worktreePath = member.worktreePath?.trim() ?? '';
-  if (!worktreePath) {
-    return {
-      state: 'missing',
-      message: 'the state file records no worktree path for a worktree-mode member',
-    };
-  }
-  // A worktree member must never silently run in the project root: that is exactly the
-  // fallback this guard exists to refuse.
-  if (path.resolve(worktreePath) === path.resolve(projectRoot)) {
-    return {
-      state: 'invalid',
-      message: `worktree path ${worktreePath} is the project root, not an isolated worktree`,
-    };
-  }
-  if (!member.branch) {
-    return {
-      state: 'invalid',
-      message: 'the state file records no branch for a worktree-mode member; refusing to create a replacement worktree',
-    };
-  }
-  let stat: Awaited<ReturnType<typeof fs.stat>>;
-  try {
-    stat = await fs.stat(worktreePath);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return { state: 'missing', message: `worktree directory ${worktreePath} no longer exists` };
-    }
-    return {
-      state: 'invalid',
-      message: `cannot inspect worktree ${worktreePath}: ${errorMessage(error)}`,
-    };
-  }
-  if (!isDirectoryStat(stat)) {
-    return { state: 'invalid', message: `worktree path ${worktreePath} is not a directory` };
-  }
-  try {
-    const inspection = await inspectRepo(worktreePath);
-    if (member.branch && inspection.currentBranch !== member.branch) {
-      return {
-        state: 'invalid',
-        message:
-          `worktree ${worktreePath} is on branch "${inspection.currentBranch}", ` +
-          `expected "${member.branch}"`,
-      };
-    }
-    return { state: 'ok', message: null };
-  } catch (error) {
-    return {
-      state: 'invalid',
-      message: `worktree ${worktreePath} is not a usable Git worktree: ${errorMessage(error)}`,
-    };
-  }
-}
-
-function worktreeWarning(memberName: string, health: SwarmWorktreeHealth): string {
-  const detail = health.message ?? 'no diagnostic';
-  return `Worktree of member "${memberName}" is ${health.state}: ${detail}`;
-}
-
 /**
  * The agent-side session of the member's last attempt. A cold resume reattaches it natively
  * (`session/resume`, else `session/load`) so the agent keeps its own conversation context.
@@ -130,20 +62,6 @@ function worktreeWarning(memberName: string, health: SwarmWorktreeHealth): strin
 function nativeSessionToReattach(member: SwarmMemberRecord): string | null {
   const active = member.sessionHistory?.find((entry) => entry.version === member.activeVersion);
   return active?.nativeSessionId ?? null;
-}
-
-/** The existing worktree of a member, shaped for `spawnSession` so no new worktree is created. */
-function existingWorktree(rt: SwarmRuntime, member: SwarmMemberRecord): ManagedWorktree | undefined {
-  if (member.workspaceMode !== 'worktree') return undefined;
-  if (!member.worktreePath || !member.branch) return undefined;
-  return {
-    id: path.basename(member.worktreePath),
-    repoRoot: rt.projectRoot,
-    worktreePath: member.worktreePath,
-    branch: member.branch,
-    baseCommit: 'HEAD',
-    createdAt: member.createdAt,
-  };
 }
 
 /**
@@ -377,39 +295,6 @@ async function publishPendingBrief(
   afterPost(host, rt, posted);
 }
 
-/**
- * Refuses to start a session when the member's recorded worktree is missing or unusable. Shared
- * by cold resume and retired-worker restart so neither can silently fall back to the project root.
- */
-export async function assertMemberWorktreeUsable(
-  host: SwarmHost,
-  rt: SwarmRuntime,
-  memberName: string,
-  member: SwarmMemberRecord,
-  action: 'start' | 'restart',
-  checkOwnership?: () => void,
-): Promise<void> {
-  const health = await inspectWorktreeHealth(member, rt.projectRoot);
-  checkOwnership?.();
-  if (health) {
-    rt.members.ensure(memberName).worktreeHealth = health;
-    if (health.state !== 'ok') {
-      host.emitWarning(rt.id, worktreeWarning(memberName, health));
-      throw new SwarmError(
-        'STATE_CONFLICT',
-        `Refusing to ${action} "${memberName}": ${health.message ?? 'its worktree is not usable'}. ` +
-          'Repair the worktree; a missing one is never silently replaced by the project root.',
-      );
-    }
-  }
-  if (member.workspaceMode === 'worktree' && !existingWorktree(rt, member)) {
-    throw new SwarmError(
-      'STATE_CONFLICT',
-      `Refusing to ${action} "${memberName}": its worktree is not usable, and a replacement is never created automatically.`,
-    );
-  }
-}
-
 export interface ExistingMemberSessionOptions {
   /** Extra metadata merged into the managed session record (e.g. `coldResume` or `restart`). */
   metadata: Record<string, unknown>;
@@ -432,7 +317,7 @@ export async function startExistingMemberSession(
   rt: SwarmRuntime,
   member: SwarmMemberRecord,
   options: ExistingMemberSessionOptions,
-): Promise<{ view: MeshSessionView; token: string; reattached: boolean }> {
+): Promise<{ view: MeshSessionView; token: string; reattached: boolean; freshReason: string | null }> {
   options.checkOwnership();
   let baseUrl: string;
   try {
@@ -447,6 +332,7 @@ export async function startExistingMemberSession(
   const token = host.tokens.issue({ swarmId: rt.id, memberName: member.name });
   let view: MeshSessionView | null = null;
   let reattached = false;
+  let freshReason: string | null = null;
   const worktree = existingWorktree(rt, member);
   const started = performance.now();
   try {
@@ -480,15 +366,17 @@ export async function startExistingMemberSession(
       } catch (error) {
         options.checkOwnership();
         if (rt.coldAbort?.signal.aborted) throw error;
-        host.emitWarning(rt.id, options.failedReattachWarning(errorMessage(error)));
+        freshReason = errorMessage(error);
+        host.emitWarning(rt.id, options.failedReattachWarning(freshReason));
       }
     } else {
+      freshReason = 'no earlier session of this agent was recorded';
       host.emitWarning(rt.id, options.missingSessionWarning);
     }
     view ??= await spawn(null);
     options.checkOwnership();
     rt.metrics.recordStartup(member, performance.now() - started);
-    return { view, token, reattached };
+    return { view, token, reattached, freshReason };
   } catch (error) {
     host.tokens.unbindMember(token);
     if (view) {
@@ -586,6 +474,8 @@ async function resumeColdMember(
       sessionId: view.session.id,
       worktreePath: bound.worktreePath,
       branch: bound.branch,
+      reattached: started.reattached,
+      ...(started.freshReason ? { freshReason: started.freshReason } : {}),
     };
   } catch (error) {
     await releaseFailedResume(host, rt, memberName, view, token, error);
@@ -651,11 +541,14 @@ export async function resumeRecoveredMember(
   return attempt;
 }
 
+/** How the lazy start of one cold-resumed member ended. */
+export type RecoveredStartOutcome = { result: SwarmColdMemberResumeResult } | { error: unknown };
+
 /**
  * Lazily starts sessions for cold-resumed members that an operator message just woke without
- * blocking the HTTP `/send` response. Model posts never reach here (only the host `send` channel
- * calls it), so a recovered swarm can never spawn a process because one of its agents mentioned a
- * parked member.
+ * blocking the caller. Only operator-origin messages reach here: the host `send` channel and the
+ * posts of an external coordinator (the user's own CLI). A recovered swarm can never spawn a
+ * process because one of its own agents mentioned a parked member.
  *
  * Returns only wakes for members whose session is already live; recovered targets are kicked off
  * synchronously (marking their runtime as `starting` before returning) and scheduled by
@@ -666,6 +559,7 @@ export function startRecoveredTargets(
   rt: SwarmRuntime,
   wakes: SwarmPlannedWake[],
   onCoordinatorReady?: () => Promise<void>,
+  onOutcome?: (memberName: string, outcome: RecoveredStartOutcome) => Promise<void>,
 ): { immediateWakes: SwarmPlannedWake[]; resumingCoordinator: boolean } {
   if (!rt.members.anyRecovered()) {
     return { immediateWakes: wakes, resumingCoordinator: false };
@@ -694,14 +588,15 @@ export function startRecoveredTargets(
       name,
       false,
       isCoordinator ? onCoordinatorReady : undefined,
-    ).catch((error) => {
+    ).then((result) => onOutcome?.(name, { result }), (error: unknown) => {
       // The board message stays unread (pendingWakeSeq advanced by the post), so the next
       // explicit resume of this member delivers it; no turn is scheduled without a session.
       host.emitWarning(
         rt.id,
         `Wake for "${name}" was deferred because its session could not start: ${errorMessage(error)}`,
       );
-    });
+      return onOutcome?.(name, { error });
+    }).catch((error: unknown) => host.service.reportCleanupFailure('report-recovered-start', error));
   }
   return { immediateWakes, resumingCoordinator };
 }

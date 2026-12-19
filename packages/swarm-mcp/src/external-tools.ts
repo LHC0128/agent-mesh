@@ -53,6 +53,19 @@ export const EXTERNAL_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = Obje
     'Spawns since your last swarm_wait batch into one delivery by default (wake="each" to get each reply). Then call swarm_wait to collect the result. Depth is limited: your workers may spawn once more.',
 });
 
+export const RESUME_TOOL_NAME = 'swarm_resume';
+
+export const RESUME_TOOL_DESCRIPTION =
+  'Reconnect to an earlier swarm of this project (ids from swarm_status), e.g. after a restart. Starts no agent: afterwards swarm_post to a member continues its own conversation, and the post result says so explicitly when only a new context was possible. ' +
+  'Uncollected replies are delivered by the next swarm_wait; entries marked maybeSeen may repeat, so compare seq.';
+
+export const RESUME_TOOL_SCHEMA = {
+  type: 'object' as const,
+  properties: { swarm_id: { type: 'string', pattern: '^swarm_[0-9a-f]{16}$' } },
+  required: ['swarm_id'] as const,
+  additionalProperties: false as const,
+};
+
 export function parseWaitInput(args: Record<string, unknown>): SwarmMcpWaitInput {
   if (!args || typeof args !== 'object' || Array.isArray(args)) {
     throw new Error('swarm_wait arguments must be an object.');

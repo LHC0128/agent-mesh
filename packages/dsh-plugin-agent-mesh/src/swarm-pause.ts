@@ -14,7 +14,8 @@ import {
 import { scheduleBoardRefresh } from './swarm-board-file.js';
 import { resumeRecoveredMember } from './swarm-cold-resume.js';
 import type { SwarmHost } from './swarm-host.js';
-import { emitMember, scheduleWake } from './swarm-turns.js';
+import { emitMember } from './swarm-emit.js';
+import { scheduleWake } from './swarm-turns.js';
 import type { SwarmPauseResult, SwarmRuntime } from './swarm-types.js';
 import { requireRuntime } from './swarm-util.js';
 

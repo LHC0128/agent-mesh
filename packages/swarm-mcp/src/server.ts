@@ -4,6 +4,9 @@ import type { AddressInfo } from 'node:net';
 import { UPDATE_GOAL_TOOL, parseGoalUpdate, type SwarmMcpUpdateGoalInput } from './update-goal.js';
 import {
   EXTERNAL_TOOL_DESCRIPTIONS,
+  RESUME_TOOL_DESCRIPTION,
+  RESUME_TOOL_NAME,
+  RESUME_TOOL_SCHEMA,
   WAIT_TOOL_DESCRIPTION,
   WAIT_TOOL_NAME,
   WAIT_TOOL_SCHEMA,
@@ -294,15 +297,23 @@ const WAIT_TOOL: SwarmMcpToolDefinition = {
   inputSchema: WAIT_TOOL_SCHEMA,
 };
 
+/** Served by the external entry itself: it runs before the caller has a swarm to dispatch into. */
+export const RESUME_TOOL: SwarmMcpToolDefinition = {
+  name: RESUME_TOOL_NAME,
+  description: RESUME_TOOL_DESCRIPTION,
+  inputSchema: RESUME_TOOL_SCHEMA,
+};
+
 /**
  * Frozen tool list of an external coordinator: the coordinator tools with wording for a caller
- * that is never woken, plus `swarm_wait`. Static for the same reason as `SWARM_MCP_TOOLS`.
+ * that is never woken, plus `swarm_resume` and `swarm_wait`. Static for the same reason as `SWARM_MCP_TOOLS`.
  */
 export const EXTERNAL_SWARM_MCP_TOOLS: readonly SwarmMcpToolDefinition[] = deepFreeze([
   ...SWARM_MCP_TOOLS.map((tool) => {
     const description = EXTERNAL_TOOL_DESCRIPTIONS[tool.name];
     return description ? { ...tool, description } : tool;
   }),
+  RESUME_TOOL,
   WAIT_TOOL,
 ]);
 

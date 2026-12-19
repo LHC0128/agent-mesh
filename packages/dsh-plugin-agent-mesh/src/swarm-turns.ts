@@ -1,14 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import type { AcpPromptTurnResult, AcpTurnEvent } from '@agent-mesh/acp-core';
+import type { AcpPromptTurnResult } from '@agent-mesh/acp-core';
 import {
   SWARM_COORDINATOR_NAME,
   SwarmError,
-  hasPendingSwarmWake,
   openCoordinatorBlockers,
   type SwarmMemberRecord,
   type SwarmPlannedWake,
   type SwarmPostResult,
-  type SwarmStructureEvent,
   type SwarmTurnEnvelope,
 } from '@agent-mesh/swarm';
 
@@ -25,17 +23,16 @@ import {
 import { scheduleBoardRefresh } from './swarm-board-file.js';
 import { TurnRefusals, deriveTurnSummary, relayUnpostedTurn } from './swarm-turn-report.js';
 import {
-  externalChannelOf,
-  toExternalDelivery,
-  type ExternalCoordinatorChannel,
-} from './swarm-external-channel.js';
+  emitBoardPost,
+  emitBudgetIfChanged,
+  emitMember,
+  markStructureDeltaSeen,
+  saveSwarmMessage,
+} from './swarm-emit.js';
+import { deliverExternalTurn, externalChannelOf } from './swarm-external-channel.js';
+import { trackTurnEvent, unblockWaitingMember } from './swarm-host-waits.js';
 import type { MemberRuntime } from './swarm-member-phase.js';
-import {
-  HOST_SUBAGENT_SPAWN_RE,
-  HOST_WAIT_TOOL_RE,
-  SWARM_TOOL_TITLE_RE,
-  type SwarmRuntime,
-} from './swarm-types.js';
+import type { SwarmRuntime } from './swarm-types.js';
 import { getWorktreeStatusFingerprint } from './worktree-gate.js';
 import { errorMessage, onSettled } from '@agent-mesh/wire';
 
@@ -52,68 +49,6 @@ export function scheduleWakes(
   for (const wake of wakes) {
     scheduleWake(host, rt, wake.memberName, wake.delayMs, wake.penetrate === true);
   }
-}
-
-// The panel may be closed when a background turn finishes. Only the coordinator's
-// public text belongs in the bound chat, never injected prompts or worker streams.
-export async function saveSwarmMessage(
-  host: SwarmHost, rt: SwarmRuntime, role: 'user' | 'assistant', text: string, id: string,
-): Promise<void> {
-  if (!text.trim() || !rt.coordinatorSessionId) return;
-  const dshSessionId = rt.conversationId ?? Object.values(host.service.listBindingSummaries())
-    .find((entry) => entry.acpSessionId === rt.coordinatorSessionId)?.dshSessionId;
-  if (!dshSessionId) return;
-  const current = host.service.getBinding(dshSessionId);
-  if (current?.acpSessionId !== rt.coordinatorSessionId || current.messages.some((message) => message.id === id)) return;
-  try {
-    await host.service.upsertBinding(dshSessionId, {
-      adapterId: current.adapterId, messages: [...current.messages, { id, role, text }],
-    });
-  } catch (error) {
-    // A storage error must never fail or reschedule an already completed ACP turn.
-    host.emitWarning(rt.id, `保存协同对话失败：${errorMessage(error)}`);
-  }
-}
-
-async function markStructureDeltaSeen(
-  host: SwarmHost,
-  rt: SwarmRuntime, memberName: string, events: readonly SwarmStructureEvent[]): Promise<void> {
-  const through = events.reduce((max, event) => Math.max(max, event.seq), 0);
-  if (through <= 0) return;
-  try {
-    await rt.store.markStructureSeen(memberName, through);
-  } catch (error) {
-    // The member may be gone (killed / swarm closed); a repeated roster tail is harmless, but the
-    // missed cursor update must stay observable instead of vanishing.
-    host.emitWarning(
-      rt.id,
-      `Could not advance the structure cursor of "${memberName}"; its next delta may repeat the last roster change: ${errorMessage(error)}`,
-    );
-  }
-}
-
-function isNativeSubagentSpawnTitle(title: string | undefined): boolean {
-  if (!title) return false;
-  return !SWARM_TOOL_TITLE_RE.test(title) && HOST_SUBAGENT_SPAWN_RE.test(title);
-}
-
-function unblockWaitingMember(
-  host: SwarmHost,
-  rt: SwarmRuntime, memberName: string): void {
-  if (rt.closing || host.isDisposed()) return;
-  const member = rt.members.peek(memberName);
-  if (!member?.isBlockedInHostWait()) return;
-  if (member.unblockingWait) return;
-  const sessionId = rt.members.sessionOf(memberName);
-  if (!sessionId) return;
-  member.unblockingWait = true;
-  host.emitWarning(
-    rt.id,
-    `Member "${memberName}" was waiting in host wait_agent while a swarm wake arrived; cancelling the idle wait to deliver the board delta immediately.`,
-);
-  void host.service
-    .cancel(sessionId)
-    .catch((error) => host.service.reportCleanupFailure('cancel-host-wait-turn', error));
 }
 
 /**
@@ -219,67 +154,6 @@ async function deliverToWorkingMember(
   } catch (error) {
     runtime.interruptedForUrgent = false;
     host.service.reportCleanupFailure('swarm-penetrate-cancel', error);
-  }
-}
-
-function trackHostWait(
-  host: SwarmHost,
-  rt: SwarmRuntime, memberName: string, member: MemberRuntime, toolCallId: string): void {
-  member.addHostWait(toolCallId);
-  if (!member.isBlockedInHostWait()) return;
-  try {
-    const state = rt.store.readMember(memberName);
-    if (hasPendingSwarmWake(state)) {
-      unblockWaitingMember(host, rt, memberName);
-    }
-  } catch (error) {
-    // The member may have disappeared (killed / swarm closed); the missed unblock has
-    // to stay observable instead of vanishing.
-    host.emitWarning(
-      rt.id,
-      `Could not read state for member "${memberName}" while unblocking a host wait; leaving the wake schedule to the next board event: ${errorMessage(error)}`,
-    );
-  }
-}
-
-function trackTurnEvent(
-  host: SwarmHost,
-  rt: SwarmRuntime, memberName: string, member: MemberRuntime, event: AcpTurnEvent): void {
-  if (event.type === 'tool_call') {
-    if (isNativeSubagentSpawnTitle(event.title)) {
-      member.recordSubagentSpawn(event.toolCallId, event.status);
-      return;
-    }
-    if (HOST_WAIT_TOOL_RE.test(event.title ?? '')) {
-      if (event.status === 'completed') {
-        member.consumeSubagentWait();
-        return;
-      }
-      if (event.status === 'failed') return;
-      trackHostWait(host, rt, memberName, member, event.toolCallId);
-    }
-    return;
-  }
-
-  if (event.type === 'tool_update') {
-    if (event.status === 'failed') {
-      member.revertSubagentSpawn(event.toolCallId);
-    } else if (isNativeSubagentSpawnTitle(event.title)) {
-      member.recordSubagentSpawn(event.toolCallId, event.status);
-    }
-    if (event.status === 'completed' || event.status === 'failed') {
-      const wasWaiting = member.deleteHostWait(event.toolCallId);
-      if (
-        event.status === 'completed' &&
-        (wasWaiting || (event.title !== undefined && HOST_WAIT_TOOL_RE.test(event.title)))
-      ) {
-        member.consumeSubagentWait();
-      }
-      return;
-    }
-    if (event.title && HOST_WAIT_TOOL_RE.test(event.title)) {
-      trackHostWait(host, rt, memberName, member, event.toolCallId);
-    }
   }
 }
 
@@ -631,40 +505,6 @@ async function executeTurn(
   }
 }
 
-/**
- * The coordinator is a CLI outside the mesh: the wake cannot prompt it, so the delta goes to its
- * mailbox (collected by `swarm_wait`) and the turn settles at once. 0 model calls on the mesh side.
- */
-async function deliverExternalTurn(
-  host: SwarmHost,
-  rt: SwarmRuntime,
-  memberName: string,
-  envelope: SwarmTurnEnvelope,
-  external: ExternalCoordinatorChannel,
-): Promise<{ requeue: boolean; releasedWakes: SwarmPlannedWake[] }> {
-  external.deliver(toExternalDelivery(envelope, memberName, host.timestamp()));
-  await markStructureDeltaSeen(host, rt, memberName, envelope.structureEvents ?? []);
-  const settled = await rt.store.endTurn(memberName, {
-    outcome: 'succeeded',
-    // The caller acts outside the mesh, so the anti-loop text-only heuristics must not trip on it.
-    hadExternalEvidence: true,
-    summary: `delivered board #${envelope.fromSeq}-#${envelope.toSeq} to the external caller`,
-  });
-  emitMember(host, rt, settled.member);
-  host.emit({
-    type: 'swarm_turn',
-    swarmId: rt.id,
-    memberName,
-    phase: 'settled',
-    outcome: 'succeeded',
-    hadExternalEvidence: true,
-    sessionId: null,
-    timestamp: host.timestamp(),
-  });
-  emitBudgetIfChanged(host, rt);
-  return { requeue: settled.requeue, releasedWakes: settled.releasedWakes };
-}
-
 async function settleFailed(
   host: SwarmHost,
   rt: SwarmRuntime,
@@ -708,56 +548,10 @@ async function settleFailed(
   return releasedWakes;
 }
 
-export function emitMember(
-  host: SwarmHost,
-  rt: SwarmRuntime, member: SwarmMemberRecord): void {
-  host.emit({
-    type: 'swarm_member_state',
-    swarmId: rt.id,
-    member,
-    timestamp: host.timestamp(),
-  });
-}
-
-export function emitBoardPost(
-  host: SwarmHost,
-  rt: SwarmRuntime, result: SwarmPostResult): void {
-  host.emit({
-    type: 'swarm_board_posted',
-    swarmId: rt.id,
-    message: result.message,
-    plannedWakes: result.plannedWakes,
-    skipped: result.skipped,
-    breakers: result.breakers,
-    warnings: result.warnings,
-    breakerMessages: result.breakerMessages,
-    boardHeadSeq: rt.store.readBoardStats().headSeq,
-    timestamp: host.timestamp(),
-  });
-}
-
 export function afterPost(
   host: SwarmHost,
   rt: SwarmRuntime, result: SwarmPostResult): void {
   emitBoardPost(host, rt, result);
   scheduleWakes(host, rt, result.plannedWakes);
   emitBudgetIfChanged(host, rt);
-}
-
-export function emitBudgetIfChanged(
-  host: SwarmHost,
-  rt: SwarmRuntime): void {
-  const swarm = rt.store.readSwarmRecord();
-  const budget = rt.store.readBudget();
-  const key = [swarm.status, swarm.attentionReason ?? '', budget.used, budget.limit].join('|');
-  if (key === rt.lastBudgetKey) return;
-  rt.lastBudgetKey = key;
-  host.emit({
-    type: 'swarm_budget',
-    swarmId: rt.id,
-    status: swarm.status,
-    attentionReason: swarm.attentionReason,
-    budget,
-    timestamp: host.timestamp(),
-  });
 }

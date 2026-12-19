@@ -24,7 +24,6 @@ import { start, retireMember, shutdown, hibernate } from './swarm-lifecycle.js';
 import { SwarmCatalog } from './swarm-catalog.js';
 import { DEFAULT_CONFIG_FILE } from './config-store.js';
 import { ExternalCallerHub } from './swarm-external.js';
-import { externalChannelOf } from './swarm-external-channel.js';
 import { SwarmIdle, SwarmIdleWaiters } from './swarm-idle.js';
 import { journalUser, readJournal } from './swarm-journal.js';
 import { reviewStats } from './swarm-metrics.js';
@@ -42,12 +41,11 @@ import { memberUpdateGoal, updateSwarmGoal } from './swarm-objective.js';
 import {
   memberPost,
   memberReadBoard,
-  memberRestart,
-  memberRetire,
   memberSpawn,
   memberStatus,
   resolveMemberToken,
 } from './swarm-member-tools.js';
+import { memberRestart, memberRetire } from './swarm-member-control.js';
 import { pauseMember, resumeMember } from './swarm-pause.js';
 import { restartMember } from './swarm-restart.js';
 import {
@@ -84,7 +82,8 @@ import {
   type SwarmBlockerResolution,
   type SwarmBlockersForSessionOptions,
 } from './swarm-inbox-resolve.js';
-import { afterPost, emitBudgetIfChanged, emitMember, saveSwarmMessage } from './swarm-turns.js';
+import { emitBudgetIfChanged, emitMember, saveSwarmMessage } from './swarm-emit.js';
+import { afterPost } from './swarm-turns.js';
 import {
   releaseSwarmEdge,
   updateSwarmLoopPolicy,
@@ -235,7 +234,7 @@ export class SwarmService implements SessionMcpProvider {
         notifyIdleChanged: () => this.notifyIdleChanged(),
       }),
     };
-    this.idlePolicy = new SwarmIdle(this.host, (id) => this.releaseIdle(id));
+    this.idlePolicy = new SwarmIdle(this.host, (id) => this.hibernate(id));
     this.catalog = new SwarmCatalog(
       this.swarmDir,
       (id) => this.runtimes.has(id) || this.mounting.has(id),
@@ -247,7 +246,10 @@ export class SwarmService implements SessionMcpProvider {
       host: this.host,
       backend: this.backend,
       ceiling: () => this.service.getSettings().externalCallerCeiling,
-      shutdown: (id) => this.shutdown(id),
+      catalog: this.catalog,
+      mount: (id) => this.resumeRecoveredSwarm(id),
+      hibernate: (id) => this.hibernate(id),
+      now: () => this.now().getTime(),
     });
     // Approvals live on AgentMeshService, not on the board: their events must still refresh the
     // inbox, otherwise a decision made from the classic approval bar would leave a stale item.
@@ -582,12 +584,6 @@ export class SwarmService implements SessionMcpProvider {
   /** Where external CLIs currently find this host (null while external callers are off). */
   externalEntryFile(): string | null {
     return this.external.entryFile;
-  }
-
-  /** A swarm driven by an external CLI has no coordinator session to resume: close it instead. */
-  private releaseIdle(swarmId: string): Promise<SwarmShutdownResult> {
-    const rt = this.runtimes.get(swarmId);
-    return rt && externalChannelOf(rt) ? this.shutdown(swarmId) : this.hibernate(swarmId);
   }
 
   private createBackend(): SwarmMcpBackend {
@@ -1023,7 +1019,7 @@ export class SwarmService implements SessionMcpProvider {
     await this.external.dispose().catch((error) => this.service.reportCleanupFailure('dispose-external-callers', error));
     await Promise.all(Array.from(this.runtimes.keys(), async (swarmId) => {
       try {
-        await this.releaseIdle(swarmId);
+        await this.hibernate(swarmId);
       } catch (error) {
         // Keep tearing down the remaining swarms; each failure stays observable.
         this.service.reportCleanupFailure('dispose-swarm-runtime', error);

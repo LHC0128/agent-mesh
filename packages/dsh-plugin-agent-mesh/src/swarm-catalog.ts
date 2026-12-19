@@ -24,7 +24,8 @@ export interface SwarmCatalogItem {
 const SCAN_CONCURRENCY = 8;
 const STATE_FILE = /^swarm_[0-9a-f]{16}\.json$/;
 
-function normalizeProjectKey(value: string): string {
+/** Same directory = same key; nested or sibling directories are different projects. */
+export function normalizeProjectKey(value: string): string {
   const normalized = path.normalize(value.trim()).replace(/[\\/]+$/, '');
   return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
 }

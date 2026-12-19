@@ -10,7 +10,8 @@ import { offersValue } from './session-preferences.js';
 import type { MeshSessionView } from './service.js';
 import type { SwarmHost } from './swarm-host.js';
 import { createSwarmMcpServerEntry } from './swarm-mcp-gateway.js';
-import { emitMember, scheduleWakes } from './swarm-turns.js';
+import { emitMember } from './swarm-emit.js';
+import { scheduleWakes } from './swarm-turns.js';
 import type {
   SwarmPendingRestore,
   SwarmRestoreFailure,

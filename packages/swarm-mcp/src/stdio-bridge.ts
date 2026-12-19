@@ -8,6 +8,7 @@ import {
   EXTERNAL_CALLER_HEADER,
   EXTERNAL_CLIENT_HEADER,
   EXTERNAL_CWD_HEADER,
+  EXTERNAL_PID_HEADER,
   defaultExternalGatewayFile,
   encodeHeaderValue,
   parseExternalGatewayDiscovery,
@@ -21,7 +22,7 @@ const BRIDGE_VERSION: string = (
   createRequire(import.meta.url)('../package.json') as { version: string }
 ).version;
 
-/** Notification the bridge sends when its client hangs up, so the host can wind the swarm down. */
+/** Notification the bridge sends when its client hangs up, so the host can put the swarm to sleep. */
 export const EXTERNAL_CALLER_CLOSED_METHOD = 'notifications/agent_mesh/caller_closed';
 
 /** Overrides the working directory the bridge reports (defaults to the bridge process cwd). */
@@ -32,6 +33,7 @@ const CLOSE_NOTICE_TIMEOUT_MS = 2000;
 const INSTRUCTIONS =
   'Agent Mesh lets you delegate work to other coding agents (Claude Code, Codex, Qoder, Antigravity…) as sub-agents. ' +
   'Call swarm_status to see which adapters you can spawn, swarm_spawn to start one with a brief, and swarm_wait to collect its reply. ' +
+  'To continue earlier delegated work, swarm_status lists this project\'s swarms and swarm_resume reconnects one with its original agents. ' +
   'The user can watch and approve sub-agent actions in the Agent Mesh panel.';
 
 const MEMBER_REFUSAL =
@@ -99,6 +101,7 @@ export async function runStdioBridge(options: StdioBridgeOptions): Promise<void>
           [EXTERNAL_CALLER_HEADER]: callerId,
           [EXTERNAL_CWD_HEADER]: encodeHeaderValue(cwd),
           [EXTERNAL_CLIENT_HEADER]: encodeHeaderValue(clientName),
+          [EXTERNAL_PID_HEADER]: String(process.pid),
         },
         body: JSON.stringify(body),
         ...(signal ? { signal } : {}),
@@ -205,7 +208,7 @@ export async function runStdioBridge(options: StdioBridgeOptions): Promise<void>
   for (const controller of inflight.values()) controller.abort();
   await Promise.all(pending);
   if (isMember) return;
-  // The client hung up: tell the host so the swarm winds down after its grace period.
+  // The client hung up: tell the host, which lets running work finish and then puts the swarm to sleep.
   try {
     await post(
       { jsonrpc: '2.0', method: EXTERNAL_CALLER_CLOSED_METHOD, params: {} },

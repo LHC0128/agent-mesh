@@ -1,7 +1,6 @@
 import {
   SWARM_MAX_BODY_CHARS,
   SWARM_POST_KINDS,
-  SwarmError,
   hasPendingSwarmWake,
   normalizeMaxActiveWorkers,
   type SwarmJoinGroup,
@@ -15,19 +14,17 @@ import {
   type SwarmMcpMemberContext,
   type SwarmMcpPostInput,
   type SwarmMcpReadBoardInput,
-  type SwarmMcpRestartInput,
-  type SwarmMcpRetireInput,
   type SwarmMcpSpawnInput,
   type SwarmWakeMode,
 } from '@agent-mesh/swarm-mcp';
 
 import { scheduleBoardRefresh } from './swarm-board-file.js';
-import { retireMember } from './swarm-lifecycle.js';
 import { bindMemberSession, createMemberSession, failMemberSession } from './swarm-members.js';
-import { restartMember } from './swarm-restart.js';
 import { matchSlotPreference, resolveMemberDefaults } from './swarm-slots.js';
 import type { SwarmHost } from './swarm-host.js';
-import { afterPost, emitBoardPost, emitBudgetIfChanged, emitMember, scheduleWake, scheduleWakes } from './swarm-turns.js';
+import { emitBoardPost, emitBudgetIfChanged, emitMember } from './swarm-emit.js';
+import { startParkedTargets } from './swarm-external-resume.js';
+import { afterPost, scheduleWake, scheduleWakes } from './swarm-turns.js';
 import type { SwarmGateIntentCache, SwarmRuntime, SwarmWarmSlot } from './swarm-types.js';
 import { NotFoundError } from './mesh-errors.js';
 import { verifyCommandsFor } from './verify-commands.js';
@@ -64,7 +61,7 @@ export function resolveMemberToken(
   };
 }
 
-function requireMemberContext(
+export function requireMemberContext(
   host: SwarmHost,
   ctx: SwarmMcpMemberContext): SwarmRuntime {
   const rt = host.runtimes.get(ctx.swarmId);
@@ -289,7 +286,10 @@ export async function memberPost(
     ...(wakeBatchId !== undefined ? { joinGroup: wakeBatchId } : {}),
     idempotencyKey: input.idempotency_key,
   });
-  afterPost(host, rt, result);
+  // An external coordinator is the user's own CLI, so its post may start a member again that was
+  // parked by a hibernation or a host restart (like the panel's send).
+  const parked = ctx.host === 'external' ? startParkedTargets(host, rt, result.plannedWakes) : null;
+  afterPost(host, rt, parked ? { ...result, plannedWakes: parked.immediateWakes } : result);
 
   let blockerSeq: number | null = cachedGate?.blockerSeq ?? null;
   if (gateReport && !gateReport.passed && !cachedGate) {
@@ -341,9 +341,11 @@ export async function memberPost(
       wakeBatch.completedMembers.includes(planned.memberName))
     ? wakeBatch
     : undefined;
+  const memberStarts = await parked?.outcomes() ?? [];
 
   return {
     seq: result.message.seq,
+    ...(memberStarts.length > 0 ? { memberStarts } : {}),
     ...(result.message.review ? { review: result.message.review } : {}),
     plannedWakes: result.plannedWakes,
     skipped: result.skipped,
@@ -548,88 +550,6 @@ export async function memberSpawn(
     // The roster changed (spawned/ready/failed): refresh the read-only board once, coalesced.
     scheduleBoardRefresh(host, rt);
   }
-}
-
-/** Coordinator-only lifecycle control plane: retire a spawned worker or bring a retired one back. */
-function requireCoordinatorControl(host: SwarmHost, ctx: SwarmMcpMemberContext): SwarmRuntime {
-  const rt = requireMemberContext(host, ctx);
-  if (ctx.role !== 'coordinator' || ctx.depth !== 0) {
-    throw new SwarmError('SCOPE_DENIED', 'Only the coordinator can retire or restart workers.');
-  }
-  const caller = rt.store.getMember(ctx.memberName);
-  if (caller.role !== 'coordinator' || caller.depth !== 0 || caller.state === 'killed') {
-    throw new SwarmError('SCOPE_DENIED', 'Only the coordinator can retire or restart workers.');
-  }
-  return rt;
-}
-
-function requireWorker(
-  rt: SwarmRuntime,
-  targetName: string,
-  action: 'retire' | 'restart',
-): SwarmMemberRecord {
-  const target = rt.store.getMember(targetName);
-  if (target.role === 'coordinator') {
-    throw new SwarmError('INVALID_REQUEST', `Cannot ${action} the coordinator.`);
-  }
-  return target;
-}
-
-export async function memberRetire(
-  host: SwarmHost,
-  ctx: SwarmMcpMemberContext,
-  input: SwarmMcpRetireInput,
-): Promise<unknown> {
-  const rt = requireCoordinatorControl(host, ctx);
-  const target = requireWorker(rt, input.name, 'retire');
-  if (target.state === 'proposed') {
-    throw new SwarmError(
-      'STATE_CONFLICT',
-      `Member "${target.name}" is still a proposal; only the operator can approve or discard it.`,
-    );
-  }
-  if (rt.closing || host.isDisposed()) {
-    throw new SwarmError('STATE_CONFLICT', `Swarm ${rt.id} is closing.`);
-  }
-  if (target.state === 'killed') {
-    return {
-      swarmId: rt.id,
-      name: target.name,
-      alreadyRetired: true,
-      retired: [],
-      closedSessions: [],
-      keptWorktrees: target.worktreePath ? [target.worktreePath] : [],
-      nextStep: `"${target.name}" is already retired; use swarm_restart to bring it back.`,
-    };
-  }
-  const result = await retireMember(host, rt.id, target.name);
-  return {
-    ...result,
-    nextStep: `Retired [${result.retired.join(', ')}]. Their worktrees were kept; use swarm_restart to bring a worker back.`,
-  };
-}
-
-export async function memberRestart(
-  host: SwarmHost,
-  ctx: SwarmMcpMemberContext,
-  input: SwarmMcpRestartInput,
-): Promise<unknown> {
-  const rt = requireCoordinatorControl(host, ctx);
-  const target = requireWorker(rt, input.name, 'restart');
-  if (rt.closing || host.isDisposed()) {
-    throw new SwarmError('STATE_CONFLICT', `Swarm ${rt.id} is closing.`);
-  }
-  const result = await restartMember(host, rt.id, target.name);
-  return {
-    swarmId: result.swarmId,
-    name: result.member.name,
-    state: result.member.state,
-    sessionId: result.sessionId,
-    worktreePath: result.worktreePath,
-    branch: result.branch,
-    reattached: result.reattached === true,
-    nextStep: `"${result.member.name}" is back with a fresh session; its worktree and board cursor were preserved. Dispatch work with swarm_post (mentions=["${result.member.name}"]).`,
-  };
 }
 
 /** Result shape of one `swarm_spawn`; the idempotent replay path reuses it with live member state. */

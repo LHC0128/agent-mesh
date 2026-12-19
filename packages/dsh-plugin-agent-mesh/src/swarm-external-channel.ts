@@ -1,32 +1,14 @@
-import type { SwarmTurnEnvelope } from '@agent-mesh/swarm';
+import type { SwarmBoardMessage, SwarmPlannedWake, SwarmTurnEnvelope } from '@agent-mesh/swarm';
 
+import { emitBudgetIfChanged, emitMember, markStructureDeltaSeen } from './swarm-emit.js';
+import type { ExternalDelivery, ExternalMessage } from './swarm-external-mailbox.js';
+import type { SwarmHost } from './swarm-host.js';
 import type { SwarmRuntime } from './swarm-types.js';
-
-/**
- * What an external coordinator receives for one coordinator wake: the board delta the kernel
- * handed to that turn, without the ACP prompt framing (protocol, charter) that only
- * makes sense for a mesh-hosted agent.
- */
-export interface ExternalDelivery {
-  fromSeq: number;
-  toSeq: number;
-  messages: Array<{
-    seq: number;
-    sender: string | null;
-    kind: string;
-    priority: string;
-    mentions: string[];
-    replyToSeq: number | null;
-    body: string;
-  }>;
-  joinCompletions?: Array<{ memberName: string; outcome: string; detail: string | null }>;
-  folded?: { count: number; seqRange: [number, number] | null };
-  deliveredAt: string;
-}
 
 /** The mailbox a swarm with an external coordinator delivers coordinator wakes into. */
 export interface ExternalCoordinatorChannel {
-  deliver(delivery: ExternalDelivery): void;
+  /** Resolves when the delivery is safe on disk; the kernel turn settles only after that. */
+  deliver(delivery: ExternalDelivery): Promise<void>;
 }
 
 // Keyed by runtime so the runtime type stays untouched: only external swarms ever have an entry.
@@ -40,7 +22,19 @@ export function externalChannelOf(rt: SwarmRuntime): ExternalCoordinatorChannel 
   return channels.get(rt);
 }
 
-export function toExternalDelivery(
+export function toExternalMessage(message: SwarmBoardMessage): ExternalMessage {
+  return {
+    seq: message.seq,
+    sender: message.sender,
+    kind: message.kind,
+    priority: message.priority,
+    mentions: [...message.mentions],
+    replyToSeq: message.replyToSeq,
+    body: message.body,
+  };
+}
+
+function toExternalDelivery(
   envelope: SwarmTurnEnvelope,
   coordinatorName: string,
   deliveredAt: string,
@@ -50,15 +44,7 @@ export function toExternalDelivery(
     toSeq: envelope.toSeq,
     messages: envelope.messages
       .filter((message) => message.sender !== coordinatorName)
-      .map((message) => ({
-        seq: message.seq,
-        sender: message.sender,
-        kind: message.kind,
-        priority: message.priority,
-        mentions: [...message.mentions],
-        replyToSeq: message.replyToSeq,
-        body: message.body,
-      })),
+      .map(toExternalMessage),
     ...(envelope.joinCompletions?.length
       ? {
           joinCompletions: envelope.joinCompletions.map((entry) => ({
@@ -73,4 +59,38 @@ export function toExternalDelivery(
       : {}),
     deliveredAt,
   };
+}
+
+/**
+ * The coordinator is a CLI outside the mesh: the wake cannot prompt it, so the delta goes to its
+ * mailbox (collected by `swarm_wait`) and the turn settles at once. 0 model calls on the mesh side.
+ */
+export async function deliverExternalTurn(
+  host: SwarmHost,
+  rt: SwarmRuntime,
+  memberName: string,
+  envelope: SwarmTurnEnvelope,
+  external: ExternalCoordinatorChannel,
+): Promise<{ requeue: boolean; releasedWakes: SwarmPlannedWake[] }> {
+  await external.deliver(toExternalDelivery(envelope, memberName, host.timestamp()));
+  await markStructureDeltaSeen(host, rt, memberName, envelope.structureEvents ?? []);
+  const settled = await rt.store.endTurn(memberName, {
+    outcome: 'succeeded',
+    // The caller acts outside the mesh, so the anti-loop text-only heuristics must not trip on it.
+    hadExternalEvidence: true,
+    summary: `delivered board #${envelope.fromSeq}-#${envelope.toSeq} to the external caller`,
+  });
+  emitMember(host, rt, settled.member);
+  host.emit({
+    type: 'swarm_turn',
+    swarmId: rt.id,
+    memberName,
+    phase: 'settled',
+    outcome: 'succeeded',
+    hadExternalEvidence: true,
+    sessionId: null,
+    timestamp: host.timestamp(),
+  });
+  emitBudgetIfChanged(host, rt);
+  return { requeue: settled.requeue, releasedWakes: settled.releasedWakes };
 }

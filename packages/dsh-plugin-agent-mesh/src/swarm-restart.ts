@@ -5,11 +5,13 @@ import {
 } from '@agent-mesh/swarm';
 
 import { scheduleBoardRefresh } from './swarm-board-file.js';
-import { assertMemberWorktreeUsable, startExistingMemberSession } from './swarm-cold-resume.js';
+import { startExistingMemberSession } from './swarm-cold-resume.js';
+import { assertMemberWorktreeUsable } from './swarm-worktree-health.js';
 import { captureWorktreeCommit } from './swarm-history.js';
 import type { SwarmHost } from './swarm-host.js';
 import { bindMemberSession } from './swarm-members.js';
-import { emitBudgetIfChanged, emitMember, scheduleWake } from './swarm-turns.js';
+import { emitBudgetIfChanged, emitMember } from './swarm-emit.js';
+import { scheduleWake } from './swarm-turns.js';
 import type { SwarmColdMemberResumeResult, SwarmRuntime } from './swarm-types.js';
 import type { MeshSessionView } from './service.js';
 import { requireRuntime } from './swarm-util.js';
@@ -148,6 +150,7 @@ async function startRestartedMember(
       worktreePath: bound.worktreePath,
       branch: bound.branch,
       reattached: started.reattached,
+      ...(started.freshReason ? { freshReason: started.freshReason } : {}),
     };
   } catch (error) {
     await releaseFailedRestart(host, rt, memberName, view, token, error);

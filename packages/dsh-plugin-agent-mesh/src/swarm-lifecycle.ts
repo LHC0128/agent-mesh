@@ -19,8 +19,8 @@ import { flushBoardRefresh, scheduleBoardRefresh } from './swarm-board-file.js';
 import { releaseWarmSlots, restorePreferences, startPrewarm } from './swarm-members.js';
 import { createSwarmRuntime } from './swarm-runtime.js';
 import { appendSlotBlock, resolveSlotDefaults, toTrackedSlotPreference } from './swarm-slots.js';
-import { afterPost, emitMember, scheduleWakes } from './swarm-turns.js';
-import { attachExternalChannel, type ExternalCoordinatorChannel } from './swarm-external-channel.js';
+import { emitMember } from './swarm-emit.js';
+import { afterPost, scheduleWakes } from './swarm-turns.js';
 import type {
   SwarmDetailView,
   SwarmRuntime,
@@ -229,14 +229,13 @@ export interface ExternalSwarmStartInput {
   client: string;
   permissionCeiling: SwarmPermission;
   maxActiveWorkers?: number;
-  channel: ExternalCoordinatorChannel;
 }
 
 /**
  * Starts a swarm whose coordinator is an external CLI. There is no coordinator ACP session: the
- * coordinator member exists on the roster (it posts, spawns, retires), and its wakes are delivered
- * to `channel` instead of a prompt. No prewarm: an external delegation pays only for the workers it
- * actually spawns.
+ * coordinator member exists on the roster (it posts, spawns, retires), and its wakes go to the
+ * mailbox of its caller (see `attachExternalCoordinator`) instead of a prompt. No prewarm: an
+ * external delegation pays only for the workers it actually spawns.
  */
 export async function startExternal(host: SwarmHost, input: ExternalSwarmStartInput): Promise<SwarmRuntime> {
   if (host.isDisposed()) throw new Error('SwarmService has been disposed.');
@@ -277,7 +276,6 @@ export async function startExternal(host: SwarmHost, input: ExternalSwarmStartIn
     coordinatorSessionId: '',
     slotPreferences: [],
   });
-  attachExternalChannel(rt, input.channel);
   host.mountRuntime(rt);
   try {
     const swarm = rt.store.readSwarmRecord();

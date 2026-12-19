@@ -1,10 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
-import { SWARM_COORDINATOR_NAME } from '@agent-mesh/swarm';
+import { SWARM_COORDINATOR_NAME, SwarmError } from '@agent-mesh/swarm';
 import {
   EXTERNAL_CALLER_CLOSED_METHOD,
   EXTERNAL_SWARM_MCP_TOOLS,
+  RESUME_TOOL,
   SWARM_WAIT_MAX_SECONDS,
   callSwarmTool,
   validateToolArgs,
@@ -17,49 +18,61 @@ import {
 
 import type { ExternalCallerCeiling } from './config-store.js';
 import type { SwarmHost } from './swarm-host.js';
-import type { ExternalDelivery } from './swarm-external-channel.js';
+import { processAlive } from './owner-lock.js';
+import type { SwarmCatalog } from './swarm-catalog.js';
+import { EXTERNAL_IDLE_TTL_MS, ExternalSwarmDirectory, inFlight, isExternalSwarm } from './swarm-external-directory.js';
+import { ExternalMailbox, type ExternalOwner } from './swarm-external-mailbox.js';
+import { attachExternalCoordinator, interruptedMembers } from './swarm-external-resume.js';
 import { startExternal } from './swarm-lifecycle.js';
 import type { SwarmMcpGatewayRoute, SwarmMcpJsonRpcMessage } from './swarm-mcp-gateway.js';
 import type { SwarmRuntime } from './swarm-types.js';
 import { adapterChoices, type AdapterChoices } from './adapter-choices.js';
-import { errorMessage } from '@agent-mesh/wire';
+import { errorMessage, onSettled } from '@agent-mesh/wire';
 
 /** Identity the stdio bridge sends with the external token (decoded header values). */
 export interface ExternalCallerMeta {
   callerId?: string;
   cwd?: string;
   client?: string;
+  pid?: string;
 }
 
 /** Concurrent swarms owned by external callers; a runaway or recursive caller hits this first. */
 export const MAX_EXTERNAL_SWARMS = 4;
-/** A caller whose client hung up keeps its swarm this long (reconnects after a CLI compaction). */
+/** A hung-up caller keeps its swarm awake this long (clients reconnect after a compaction). */
 export const EXTERNAL_CLOSE_GRACE_MS = 2 * 60_000;
-/** A caller that stopped calling and has nothing in flight is wound down after this. */
-export const EXTERNAL_IDLE_TTL_MS = 30 * 60_000;
 const SWEEP_INTERVAL_MS = 60_000;
 const WAIT_RECHECK_MS = 500;
-
-const ACTIVE_PHASES = new Set(['scheduled', 'working', 'starting', 'pausing', 'draining']);
 
 interface ExternalCaller {
   id: string;
   cwd: string;
   client: string;
+  pid: number | null;
+  /** The swarm it coordinates; kept while that swarm sleeps, so its next call wakes it again. */
   swarmId: string | null;
+  /** Whether swarms left by this same client before a host restart were looked up already. */
+  recalled: boolean;
   creating: Promise<SwarmRuntime> | null;
-  mailbox: ExternalDelivery[];
-  notifiers: Set<() => void>;
   lastSeen: number;
   closedAt: number | null;
+}
+
+/** The connection between one live external swarm and whoever coordinates it. */
+interface Seat {
+  mailbox: ExternalMailbox;
+  notifiers: Set<() => void>;
 }
 
 export interface ExternalCallerHubOptions {
   host: SwarmHost;
   backend: SwarmMcpBackend;
   ceiling: () => ExternalCallerCeiling;
-  shutdown: (swarmId: string) => Promise<unknown>;
-  now?: () => number;
+  catalog: SwarmCatalog;
+  /** Mounts a sleeping or interrupted swarm without starting an agent. */
+  mount: (swarmId: string) => Promise<unknown>;
+  hibernate: (swarmId: string) => Promise<unknown>;
+  now: () => number;
 }
 
 function toolText(id: SwarmMcpJsonRpcMessage['id'], value: unknown, isError = false): Record<string, unknown> {
@@ -75,17 +88,24 @@ function toolText(id: SwarmMcpJsonRpcMessage['id'], value: unknown, isError = fa
 
 /**
  * Serves CLIs outside the mesh that reach the gateway through the `agent-mesh-mcp` stdio bridge.
- * One bridge process = one caller = at most one live swarm, created by its first `swarm_spawn`,
- * in which the caller is the depth-0 coordinator. Wakes of that coordinator land in the caller's
- * mailbox and are collected with `swarm_wait`.
+ * One bridge process = one caller = at most one live swarm, in which the caller is the depth-0
+ * coordinator: created by its first `swarm_spawn`, or an earlier one taken up with `swarm_resume`.
+ * Wakes of that coordinator land in the swarm's mailbox and are collected with `swarm_wait`. A
+ * swarm whose coordinator left or went quiet finishes its running work and then sleeps; only the
+ * panel closes one for good.
  */
 export class ExternalCallerHub {
   private readonly host: SwarmHost;
   private readonly backend: SwarmMcpBackend;
   private readonly ceiling: () => ExternalCallerCeiling;
-  private readonly shutdownSwarm: (swarmId: string) => Promise<unknown>;
+  private readonly directory: ExternalSwarmDirectory;
+  private readonly mount: (swarmId: string) => Promise<unknown>;
+  private readonly hibernate: (swarmId: string) => Promise<unknown>;
   private readonly now: () => number;
   private readonly callers = new Map<string, ExternalCaller>();
+  private readonly seats = new WeakMap<SwarmRuntime, Seat>();
+  /** Reattaches run one at a time, so two clients can never take the same swarm. */
+  private reattaching: Promise<void> = Promise.resolve();
   private readonly token = randomBytes(24).toString('hex');
   private discoveryFile: string | null = null;
   private published: { gatewayBaseUrl: string; discoveryFile: string } | null = null;
@@ -93,10 +113,19 @@ export class ExternalCallerHub {
 
   constructor(options: ExternalCallerHubOptions) {
     this.host = options.host;
-    this.backend = { ...options.backend, wait: (ctx, input) => this.wait(ctx, input) };
+    this.backend = options.backend;
     this.ceiling = options.ceiling;
-    this.shutdownSwarm = options.shutdown;
-    this.now = options.now ?? Date.now;
+    this.directory = new ExternalSwarmDirectory({
+      host: options.host,
+      catalog: options.catalog,
+      ceiling: options.ceiling,
+      now: options.now,
+      ownerOf: (rt) => this.ownerOf(rt),
+      presence: (callerId) => this.callers.get(callerId),
+    });
+    this.mount = options.mount;
+    this.hibernate = options.hibernate;
+    this.now = options.now;
   }
 
   /**
@@ -150,7 +179,11 @@ export class ExternalCallerHub {
 
   /** Disconnects callers and removes the discovery file only if it is still ours. */
   private async withdraw(): Promise<void> {
-    for (const caller of this.callers.values()) this.notify(caller);
+    for (const rt of this.host.runtimes.values()) {
+      this.notify(rt);
+      // Records when the coordinator was last seen, for the host that takes over.
+      await this.seats.get(rt)?.mailbox.save();
+    }
     this.callers.clear();
     const file = this.discoveryFile;
     this.discoveryFile = null;
@@ -170,11 +203,16 @@ export class ExternalCallerHub {
     return {
       kind: 'bound',
       memberName: `external:${callerId.slice(0, 8)}`,
-      dispatch: (message) => this.dispatch(callerId, meta, message),
+      dispatch: (message, hungUp) => this.dispatch(callerId, meta, message, hungUp),
       notify: (message) => {
         if (message.method !== EXTERNAL_CALLER_CLOSED_METHOD) return;
         const caller = this.callers.get(callerId);
-        if (caller) caller.closedAt = this.now();
+        if (!caller) return;
+        caller.closedAt = this.now();
+        const rt = this.ownedRuntime(caller);
+        const mailbox = rt && this.seats.get(rt)?.mailbox;
+        mailbox?.markLeft(new Date(caller.closedAt).toISOString()).catch((error: unknown) =>
+          this.host.service.reportCleanupFailure('record-external-disconnect', error));
       },
     };
   }
@@ -186,10 +224,10 @@ export class ExternalCallerHub {
         id: callerId,
         cwd: meta.cwd ?? '',
         client: meta.client?.trim() || 'external',
+        pid: meta.pid && /^\d{1,10}$/.test(meta.pid) ? Number(meta.pid) : null,
         swarmId: null,
+        recalled: false,
         creating: null,
-        mailbox: [],
-        notifiers: new Set(),
         lastSeen: this.now(),
         closedAt: null,
       };
@@ -204,6 +242,7 @@ export class ExternalCallerHub {
     callerId: string,
     meta: ExternalCallerMeta,
     message: SwarmMcpJsonRpcMessage,
+    hungUp: () => boolean,
   ): Promise<Record<string, unknown>> {
     const id = message.id;
     switch (message.method) {
@@ -231,8 +270,23 @@ export class ExternalCallerHub {
     const name = typeof message.params?.name === 'string' ? message.params.name : '';
     const args: unknown = message.params?.arguments ?? {};
     try {
-      let rt = this.liveRuntime(caller);
-      if (!rt && name === 'swarm_status') return toolText(id, this.preflightStatus(caller));
+      if (name === RESUME_TOOL.name) {
+        const { swarm_id: swarmId } = validateToolArgs(RESUME_TOOL, args);
+        return toolText(id, await this.resume(caller, String(swarmId)));
+      }
+      let rt: SwarmRuntime | undefined;
+      let reattachError: string | undefined;
+      try {
+        rt = await this.runtimeOf(caller);
+      } catch (error) {
+        if (name !== 'swarm_status') throw error;
+        reattachError = errorMessage(error);
+      }
+      // The caller came back, so it received everything the previous answer carried.
+      if (rt) await this.seats.get(rt)?.mailbox.confirm(new Date(this.now()).toISOString());
+      if (!rt && name === 'swarm_status') {
+        return toolText(id, { ...(reattachError ? { reattachError } : {}), ...await this.preflightStatus(caller) });
+      }
       if (!rt && name === 'swarm_spawn') {
         // Reject bad arguments before the first spawn creates a live swarm as a side effect.
         const spawnTool = EXTERNAL_SWARM_MCP_TOOLS.find((tool) => tool.name === name);
@@ -240,9 +294,10 @@ export class ExternalCallerHub {
         rt = await this.ensureSwarm(caller, validateToolArgs(spawnTool, args));
       }
       if (!rt) {
-        throw new Error('You have no Agent Mesh swarm yet: call swarm_spawn to start a sub-agent first.');
+        throw new Error('You have no Agent Mesh swarm yet: call swarm_spawn to start a sub-agent, or swarm_resume to continue an earlier swarm (swarm_status lists them).');
       }
-      const result = await callSwarmTool(this.backend, this.contextOf(rt), name, args);
+      const backend = { ...this.backend, wait: (ctx: SwarmMcpMemberContext, input: SwarmMcpWaitInput) => this.wait(ctx, input, hungUp) };
+      const result = await callSwarmTool(backend, this.contextOf(rt), name, args);
       if (name === 'swarm_status' && result && typeof result === 'object') {
         const allowed = rt.store.readSwarmRecord().allowedAdapters;
         return toolText(id, { ...result, adapterChoices: this.adapterChoices(allowed) });
@@ -257,14 +312,115 @@ export class ExternalCallerHub {
     return { swarmId: rt.id, memberName: SWARM_COORDINATOR_NAME, role: 'coordinator', depth: 0, host: 'external' };
   }
 
-  /** The caller's runtime while it is live; a swarm closed from the panel frees the caller. */
-  private liveRuntime(caller: ExternalCaller): SwarmRuntime | undefined {
-    if (!caller.swarmId) return undefined;
-    const rt = this.host.runtimes.get(caller.swarmId);
-    if (rt && !rt.closing) return rt;
-    caller.swarmId = null;
-    caller.mailbox = [];
-    return undefined;
+  private ownerOf(rt: SwarmRuntime): ExternalOwner | null {
+    return this.seats.get(rt)?.mailbox.owner ?? null;
+  }
+
+  /** The caller's runtime while it is awake and still the caller's. */
+  private ownedRuntime(caller: ExternalCaller): SwarmRuntime | undefined {
+    const rt = caller.swarmId ? this.host.runtimes.get(caller.swarmId) : undefined;
+    return rt && !rt.closing && this.ownerOf(rt)?.callerId === caller.id ? rt : undefined;
+  }
+
+  /**
+   * The caller's swarm, awake again if it went to sleep while the caller was quiet or the host
+   * restarted. Throws once, with the reason, when it cannot have it back; after that the caller
+   * starts from nothing.
+   */
+  private async runtimeOf(caller: ExternalCaller): Promise<SwarmRuntime | undefined> {
+    const owned = this.ownedRuntime(caller);
+    if (owned) return owned;
+    if (!caller.swarmId && !caller.recalled) {
+      caller.recalled = true;
+      caller.swarmId = await this.directory.previousSwarmOf(caller);
+    }
+    const swarmId = caller.swarmId;
+    if (!swarmId) return undefined;
+    try {
+      if (await this.directory.isClosed(swarmId)) {
+        caller.swarmId = null;
+        return undefined;
+      }
+      return await this.reattach(caller, swarmId);
+    } catch (error) {
+      caller.swarmId = null;
+      throw new Error(`Your swarm ${swarmId} could not be reattached: ${errorMessage(error)} Call swarm_status to see what you can do next.`);
+    }
+  }
+
+  private reattach(caller: ExternalCaller, swarmId: string): Promise<SwarmRuntime> {
+    const run = this.reattaching.then(() => this.takeSeat(caller, swarmId));
+    this.reattaching = new Promise<void>((resolve) => onSettled(run, resolve));
+    return run;
+  }
+
+  private async takeSeat(caller: ExternalCaller, swarmId: string): Promise<SwarmRuntime> {
+    await this.directory.assertReattachable(caller, swarmId);
+    if (!this.host.runtimes.has(swarmId)) {
+      this.assertCapacity();
+      await this.mount(swarmId);
+    }
+    const rt = this.host.runtimes.get(swarmId);
+    if (!rt || rt.closing) throw new SwarmError('STATE_CONFLICT', `Swarm ${swarmId} is closing; retry in a moment.`);
+    await this.seat(rt, caller);
+    return rt;
+  }
+
+  /** Makes the caller the coordinator of a live swarm; whatever is uncollected becomes its own. */
+  private async seat(rt: SwarmRuntime, caller: ExternalCaller): Promise<void> {
+    const owner: ExternalOwner = {
+      callerId: caller.id,
+      client: caller.client,
+      pid: caller.pid,
+      seenAt: new Date(this.now()).toISOString(),
+    };
+    caller.swarmId = rt.id;
+    const known = this.seats.get(rt);
+    if (known) {
+      await known.mailbox.setOwner(owner);
+      return;
+    }
+    const mailbox = await ExternalMailbox.open(rt.filePath, (message) => this.host.emitWarning(rt.id, message));
+    await mailbox.setOwner(owner);
+    this.seats.set(rt, { mailbox, notifiers: new Set() });
+    await attachExternalCoordinator(this.host, rt, mailbox, {
+      deliver: async (delivery) => {
+        await mailbox.add(delivery);
+        this.notify(rt);
+      },
+    });
+  }
+
+  private async resume(caller: ExternalCaller, swarmId: string): Promise<unknown> {
+    const current = this.ownedRuntime(caller);
+    if (current && current.id !== swarmId) {
+      await this.directory.assertReattachable(caller, swarmId);
+      if (inFlight(current)) {
+        throw new SwarmError('STATE_CONFLICT', `Your current swarm ${current.id} still has running work. Collect it with swarm_wait before you switch to ${swarmId}.`);
+      }
+      await this.hibernate(current.id);
+    }
+    const rt = await this.reattach(caller, swarmId);
+    const { title, boardHeadSeq, status, attentionReason } = rt.store.readSwarmRecord();
+    const interrupted = interruptedMembers(rt);
+    return {
+      swarmId: rt.id,
+      title,
+      ...(status === 'active' ? {} : { status, attentionReason }),
+      members: rt.store.listMembers()
+        .filter((member) => member.role === 'worker')
+        .map((member) => ({
+          name: member.name,
+          adapterId: member.adapterId,
+          state: member.state,
+          ...(member.lastSummary ? { lastSummary: member.lastSummary } : {}),
+        })),
+      ...(interrupted.length > 0 ? { interrupted } : {}),
+      uncollected: this.seats.get(rt)?.mailbox.size ?? 0,
+      boardHeadSeq,
+      nextStep: 'Send the next task with swarm_post mentions=[name]; its result says whether that member kept its conversation.' +
+        (interrupted.length > 0 ? ' Members under "interrupted" did not finish their last task: post to them to continue it.' : ''),
+    };
   }
 
   /** Per-adapter models, reasoning efforts and defaults a coordinator may pass to swarm_spawn. */
@@ -276,16 +432,19 @@ export class ExternalCallerHub {
       .map((adapter) => adapterChoices(adapter, settings.defaultWorkspaceMode));
   }
 
-  private preflightStatus(caller: ExternalCaller): unknown {
+  private async preflightStatus(caller: ExternalCaller): Promise<Record<string, unknown>> {
     const adapters = this.adapterChoices();
+    const resumable = await this.directory.list(caller);
     return {
       swarm: null,
       cwd: caller.cwd || null,
       permissionCeiling: this.ceiling(),
       maxActiveWorkers: this.host.service.getSettings().maxActiveWorkers,
+      ...(resumable.length > 0 ? { resumable } : {}),
       adapters,
       nextStep:
-        'Call swarm_spawn with one of these adapter ids and a brief; it creates your swarm in cwd. ' +
+        (resumable.length > 0 ? 'To continue earlier work, call swarm_resume with a swarmId from resumable. Otherwise call ' : 'Call ') +
+        'swarm_spawn with one of these adapter ids and a brief; it creates your swarm in cwd. ' +
         'model / reasoning_effort must be values listed for that adapter (omit them to use its defaults).',
     };
   }
@@ -297,11 +456,10 @@ export class ExternalCallerHub {
     if (!caller.cwd) {
       return Promise.reject(new Error('The agent-mesh bridge did not report a working directory (set AGENT_MESH_CWD).'));
     }
-    const owned = Array.from(this.callers.values()).filter((entry) => entry.swarmId && this.liveRuntime(entry));
-    if (owned.length >= MAX_EXTERNAL_SWARMS) {
-      return Promise.reject(
-        new Error(`Agent Mesh already runs ${owned.length} externally started swarms (limit ${MAX_EXTERNAL_SWARMS}); close one in the panel first.`),
-      );
+    try {
+      this.assertCapacity();
+    } catch (error) {
+      return Promise.reject(error);
     }
     const brief = typeof args.brief === 'string' ? args.brief.trim() : '';
     const creating = startExternal(this.host, {
@@ -309,15 +467,8 @@ export class ExternalCallerHub {
       goal: brief || `Delegated work from ${caller.client}`,
       client: caller.client,
       permissionCeiling: ceiling,
-      channel: {
-        deliver: (delivery) => {
-          caller.mailbox.push(delivery);
-          this.notify(caller);
-        },
-      },
-    }).then((rt) => {
-      caller.swarmId = rt.id;
-      caller.mailbox = [];
+    }).then(async (rt) => {
+      await this.seat(rt, caller);
       return rt;
     });
     caller.creating = creating;
@@ -326,19 +477,15 @@ export class ExternalCallerHub {
     });
   }
 
-  private notify(caller: ExternalCaller): void {
-    for (const wake of Array.from(caller.notifiers)) wake();
+  private assertCapacity(): void {
+    const awake = Array.from(this.host.runtimes.values()).filter((rt) => isExternalSwarm(rt)).length;
+    if (awake >= MAX_EXTERNAL_SWARMS) {
+      throw new SwarmError('STATE_CONFLICT', `Agent Mesh already runs ${awake} externally started swarms (limit ${MAX_EXTERNAL_SWARMS}); wait for one to finish or close one in the panel first.`);
+    }
   }
 
-  private callerOfSwarm(swarmId: string): ExternalCaller | undefined {
-    for (const caller of this.callers.values()) if (caller.swarmId === swarmId) return caller;
-    return undefined;
-  }
-
-  /** Whether anything can still produce a delivery: a running turn, a pending wake or a start. */
-  private inFlight(rt: SwarmRuntime): boolean {
-    if (rt.turns.size > 0) return true;
-    return rt.store.listMembers().some((member) => ACTIVE_PHASES.has(rt.members.phaseOf(member.name)));
+  private notify(rt: SwarmRuntime): void {
+    for (const wake of Array.from(this.seats.get(rt)?.notifiers ?? [])) wake();
   }
 
   private blockedOnApproval(rt: SwarmRuntime): Array<{ member: string; title: string }> {
@@ -360,18 +507,20 @@ export class ExternalCallerHub {
       .map((member) => ({ name: member.name, adapterId: member.adapterId, state: member.state }));
   }
 
-  private async wait(ctx: SwarmMcpMemberContext, input: SwarmMcpWaitInput): Promise<unknown> {
-    const caller = this.callerOfSwarm(ctx.swarmId);
-    const rt = caller ? this.liveRuntime(caller) : undefined;
-    if (!caller || !rt) throw new Error('Your swarm is no longer running.');
+  private async wait(ctx: SwarmMcpMemberContext, input: SwarmMcpWaitInput, hungUp: () => boolean): Promise<unknown> {
+    const rt = this.host.runtimes.get(ctx.swarmId);
+    const seat = rt ? this.seats.get(rt) : undefined;
+    if (!rt || !seat) throw new Error('Your swarm is no longer running.');
     // swarm_wait closes the open wake="all" batch: dispatches before it share one delivery, later
     // ones start a new batch, even when this call times out with nothing delivered.
     rt.members.ensure(SWARM_COORDINATOR_NAME).endWakeRound();
     const deadline = this.now() + waitHoldMs(input);
     for (;;) {
       const blocked = this.blockedOnApproval(rt);
-      if (caller.mailbox.length > 0) {
-        const deliveries = caller.mailbox.splice(0);
+      // Never hand anything to a request whose client is gone: it would count as received.
+      if (hungUp()) throw new Error('The client dropped this swarm_wait.');
+      if (seat.mailbox.size > 0) {
+        const deliveries = seat.mailbox.take();
         return {
           status: 'delivered',
           deliveries,
@@ -379,8 +528,8 @@ export class ExternalCallerHub {
           ...(blocked.length > 0 ? { blockedOnApproval: blocked } : {}),
         };
       }
-      if (rt.closing || !this.host.runtimes.has(rt.id)) throw new Error('Your swarm was closed.');
-      if (!this.inFlight(rt)) {
+      if (rt.closing || !this.host.runtimes.has(rt.id)) throw new Error('Your swarm stopped (closed in the panel, or the host is shutting down). Call swarm_status.');
+      if (!inFlight(rt)) {
         return {
           status: 'idle',
           roster: this.roster(rt),
@@ -401,27 +550,34 @@ export class ExternalCallerHub {
       await new Promise<void>((resolve) => {
         const done = (): void => {
           clearTimeout(timer);
-          caller.notifiers.delete(done);
+          seat.notifiers.delete(done);
           resolve();
         };
         const timer = setTimeout(done, Math.min(remaining, WAIT_RECHECK_MS));
-        caller.notifiers.add(done);
+        seat.notifiers.add(done);
       });
     }
   }
 
-  /** Winds down swarms of callers that hung up (after a grace) or went quiet with nothing running. */
-  private async sweep(): Promise<void> {
+  /**
+   * Puts swarms to sleep whose coordinator left (after a grace) or went quiet. Running work, also
+   * a worker waiting for an approval, always finishes first. Runs on a timer.
+   */
+  async sweep(): Promise<void> {
     const now = this.now();
     for (const caller of Array.from(this.callers.values())) {
-      const rt = this.liveRuntime(caller);
-      const closed = caller.closedAt !== null && now - caller.closedAt > EXTERNAL_CLOSE_GRACE_MS;
-      const stale = now - caller.lastSeen > EXTERNAL_IDLE_TTL_MS && !(rt && this.inFlight(rt));
-      if (!closed && !stale) continue;
-      this.callers.delete(caller.id);
-      if (!rt) continue;
-      await this.shutdownSwarm(rt.id).catch((error: unknown) => {
-        this.host.emitWarning(rt.id, `Could not close the swarm of external caller ${caller.client}: ${errorMessage(error)}`);
+      // A killed client sends no close notice; its process id tells.
+      if (caller.closedAt === null && caller.pid !== null && !processAlive(caller.pid)) caller.closedAt = now;
+      const gone = caller.closedAt !== null && now - caller.closedAt > EXTERNAL_CLOSE_GRACE_MS;
+      const rt = this.ownedRuntime(caller);
+      if (!rt) {
+        if (gone) this.callers.delete(caller.id);
+        continue;
+      }
+      const lastActivity = Math.max(caller.lastSeen, Date.parse(rt.store.readSwarmRecord().updatedAt));
+      if (inFlight(rt) || !(gone || now - lastActivity > EXTERNAL_IDLE_TTL_MS)) continue;
+      await this.hibernate(rt.id).catch((error: unknown) => {
+        this.host.emitWarning(rt.id, `Could not put the swarm of external caller ${caller.client} to sleep: ${errorMessage(error)}`);
       });
     }
   }

@@ -30,6 +30,8 @@ export const AGENT_MESH_MEMBER_ENV = 'AGENT_MESH_MEMBER';
 export const EXTERNAL_CALLER_HEADER = 'x-agent-mesh-caller';
 export const EXTERNAL_CWD_HEADER = 'x-agent-mesh-cwd';
 export const EXTERNAL_CLIENT_HEADER = 'x-agent-mesh-client';
+/** Bridge process id: the host uses it to tell a coordinator that is still online from a dead one. */
+export const EXTERNAL_PID_HEADER = 'x-agent-mesh-pid';
 
 export const EXTERNAL_GATEWAY_FILE_NAME = 'external-gateway.json';
 

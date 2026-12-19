@@ -9,7 +9,8 @@ import { SwarmError, assertAutonomyMode, hasPendingSwarmWake } from '@agent-mesh
 import type { SwarmHost } from './swarm-host.js';
 import { scheduleBoardRefresh } from './swarm-board-file.js';
 import { bindMemberSession, createMemberSession, failMemberSession } from './swarm-members.js';
-import { afterPost, emitBudgetIfChanged, emitMember, scheduleWake, scheduleWakes } from './swarm-turns.js';
+import { emitBudgetIfChanged, emitMember } from './swarm-emit.js';
+import { afterPost, scheduleWake, scheduleWakes } from './swarm-turns.js';
 import type {
   SwarmApproveProposalsInput,
   SwarmApproveProposalsResult,
