@@ -335,7 +335,9 @@ export function buildTurnPrompt(
   }
 
   const snapshot = options.objective;
-  if (snapshot && snapshot.objective.revision !== options.seenRevision) {
+  // An external coordinator's swarm has no goal until it records one.
+  const unset = snapshot?.goal === null && snapshot.objective.revision === 0;
+  if (snapshot && !unset && snapshot.objective.revision !== options.seenRevision) {
     sections.push(objectiveBlock(snapshot, coordinator, envelope, options.previousObjective));
   }
   const delta = [

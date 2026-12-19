@@ -221,7 +221,8 @@ export async function start(
 export interface ExternalSwarmStartInput {
   /** Absolute project directory the external CLI runs in; workers start there. */
   cwd: string;
-  goal: string;
+  /** Names the swarm in lists. Not its goal: that is shown to every worker, and this is one worker's task. */
+  firstBrief: string;
   /** MCP clientInfo name of the caller (display only). */
   client: string;
   permissionCeiling: SwarmPermission;
@@ -236,8 +237,6 @@ export interface ExternalSwarmStartInput {
  */
 export async function startExternal(host: SwarmHost, input: ExternalSwarmStartInput): Promise<SwarmRuntime> {
   if (host.isDisposed()) throw new Error('SwarmService has been disposed.');
-  const goal = input.goal.trim();
-  if (!goal) throw new ValidationError('A swarm needs a non-empty goal.');
   if (!path.isAbsolute(input.cwd)) throw new ValidationError(`Working directory must be absolute: ${input.cwd}`);
   const stat = await fs.stat(input.cwd).catch((error: unknown) => {
     throw new ValidationError(`Working directory is not accessible: ${input.cwd} (${errorMessage(error)})`);
@@ -256,8 +255,7 @@ export async function startExternal(host: SwarmHost, input: ExternalSwarmStartIn
       hostSessionId: '',
       coordinatorAdapterId: EXTERNAL_COORDINATOR_ADAPTER_ID,
       coordinatorModel: input.client,
-      title: `${input.client} · ${(goal.split('\n')[0] ?? '').slice(0, 60)}`,
-      goal,
+      title: [input.client, input.firstBrief.trim().split('\n')[0]?.slice(0, 60)].filter(Boolean).join(' · '),
       permissionCeiling: input.permissionCeiling,
       allowedAdapters: defaultAllowedAdapters(host),
       autonomyMode: 'autonomous',

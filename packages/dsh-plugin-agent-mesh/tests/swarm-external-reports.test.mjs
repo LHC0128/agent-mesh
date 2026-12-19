@@ -137,3 +137,34 @@ test('workers of a panel swarm see no report field and keep their long posts', a
     await harness.dispose();
   }
 });
+
+test('a worker never sees another worker\'s brief as the goal; a goal the coordinator records reaches all', async () => {
+  const harness = await createHarness();
+  try {
+    const client = await harness.client();
+    await spawn(client, 'w1', `FIRST-TASK-ONLY\n${call('w1', { body: 'one' })}`);
+    await collect(client);
+    await spawn(client, 'w2', call('w2', { body: 'two' }));
+    await collect(client);
+    const prompts = async () => (await readLog(harness.logDir)).filter((r) => r.type === 'prompt').map((r) => r.text);
+    const [first, second] = await prompts();
+    assert.match(first, /FIRST-TASK-ONLY/, 'its own brief');
+    assert.doesNotMatch(second, /FIRST-TASK-ONLY/);
+    for (const prompt of [first, second]) assert.doesNotMatch(prompt, /<swarm_objective/, 'nothing recorded, nothing shown');
+
+    const { json: status } = await client.call('swarm_status', {});
+    assert.equal('goal' in status, false);
+    assert.match(status.title, /Do the work\.$/, 'the first brief still names the swarm');
+
+    const updated = await client.call('swarm_update_goal', { expectedRevision: status.goalRevision, goal: 'SHARED-GOAL', reason: 'agreed' });
+    assert.equal(updated.isError, false, updated.text);
+    await client.call('swarm_post', { idempotency_key: 'more', kind: 'directive', body: 'go on', mentions: ['w1'] });
+    await collect(client);
+    await spawn(client, 'w3', call('w3', { body: 'three' }));
+    await collect(client);
+    const [, , again, third] = await prompts();
+    for (const prompt of [again, third]) assert.match(prompt, /<swarm_objective revision="1"[^]*SHARED-GOAL/);
+  } finally {
+    await harness.dispose();
+  }
+});

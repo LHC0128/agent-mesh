@@ -477,7 +477,7 @@ export class ExternalCallerHub {
     const brief = typeof args.brief === 'string' ? args.brief.trim() : '';
     const creating = startExternal(this.host, {
       cwd: caller.cwd,
-      goal: brief || `Delegated work from ${caller.client}`,
+      firstBrief: brief,
       client: caller.client,
       permissionCeiling: ceiling,
     }).then(async (rt) => {

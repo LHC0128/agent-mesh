@@ -79,7 +79,7 @@ export const EXTERNAL_TOOL_VIEWS: Readonly<Record<string, ExternalToolView>> = O
     description: 'Read board history by sequence, sender or mention. Long messages are cut in a range; from_seq=to_seq returns one whole.',
   },
   swarm_update_goal: {
-    description: 'Record a changed goal (with reason), the current focus or the final result for the panel; null clears focus or result. Revision from swarm_status.',
+    description: 'Optional: record a goal (with reason), current focus or final result for the panel. Every worker sees them as background, so never put one worker\'s task here. null clears focus or result. Revision from swarm_status.',
   },
   swarm_retire: { description: 'Stop a worker and free its slot; its worktree stays. swarm_restart brings it back.' },
   swarm_restart: {

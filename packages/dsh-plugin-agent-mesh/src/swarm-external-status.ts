@@ -60,7 +60,7 @@ export function externalSwarmStatus(host: SwarmHost, rt: SwarmRuntime): Record<s
     title: swarm.title,
     status: swarm.status,
     ...(swarm.attentionReason ? { attentionReason: swarm.attentionReason } : {}),
-    goal: goal.length > GOAL_PREVIEW_CHARS ? `${goal.slice(0, GOAL_PREVIEW_CHARS)}…` : goal,
+    ...(goal ? { goal: goal.length > GOAL_PREVIEW_CHARS ? `${goal.slice(0, GOAL_PREVIEW_CHARS)}…` : goal } : {}),
     ...(focus ? { focus } : {}),
     ...(result ? { result } : {}),
     goalRevision: revision,
