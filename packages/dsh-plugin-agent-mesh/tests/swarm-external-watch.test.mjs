@@ -89,6 +89,32 @@ test('wait exits 3 for a blocker, 6 at the maximum time and 5 once the swarm is 
   }
 });
 
+test('wait exits 7 when a worker could not do its task, also from a finished batch', async () => {
+  const harness = await createHarness();
+  try {
+    const client = await harness.client();
+    const post = (name, fields) => brief(name, `SWARM_CALL@${name}:swarm_post:${JSON.stringify({
+      idempotency_key: `r-${name}`, kind: 'result', mentions: ['coordinator'], ...fields,
+    })}`);
+    const command = await dispatch(client, post('good', { body: 'Three tests fail.', outcome: 'succeeded' }));
+    assert.equal((await runShell(command)).code, 0, 'bad findings are still a finished task');
+    const collected = await client.call('swarm_wait', { timeout_seconds: 5 });
+    assert.equal(collected.json.deliveries[0].messages[0].outcome, 'succeeded');
+
+    await dispatch(client, post('stuck', { body: 'No access to the registry.', outcome: 'failed' }));
+    const failed = await runShell(command);
+    assert.deepEqual([failed.code, /stuck could not finish the task/.test(failed.output)], [7, true], failed.output);
+    assert.equal((await client.call('swarm_wait', { timeout_seconds: 5 })).json.deliveries[0].messages[0].outcome, 'failed');
+
+    await client.call('swarm_spawn', { wake: 'all', ...post('quiet', { body: 'ok' }) });
+    await client.call('swarm_spawn', { wake: 'all', ...post('lost', { body: 'no tools', outcome: 'failed' }) });
+    const batch = await runShell(command);
+    assert.deepEqual([batch.code, /: lost could not/.test(batch.output)], [7, true], batch.output);
+  } finally {
+    await harness.dispose();
+  }
+});
+
 test('wait exits 4 for a pending approval, once per approval with --approval-seen', async () => {
   const harness = await createHarness();
   try {

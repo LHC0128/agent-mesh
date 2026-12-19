@@ -253,6 +253,9 @@ export interface SwarmReview {
   artifactRef?: string;
 }
 
+/** A worker's own verdict on its task: `failed` = it could not do it, whatever it found. */
+export type SwarmPostOutcome = 'succeeded' | 'failed';
+
 export interface SwarmBoardMessage {
   review?: SwarmReview;
   /** Audit only; a gate or routing limit refused this transition. */
@@ -269,6 +272,8 @@ export interface SwarmBoardMessage {
   mentions: string[];
   replyToSeq: number | null;
   body: string;
+  /** Only on results whose sender stated it. */
+  outcome?: SwarmPostOutcome;
   createdAt: string;
 }
 
@@ -465,22 +470,6 @@ export interface SwarmSpawnInput {
   reasoningEffort?: string | null;
   permission: SwarmPermission;
   workspaceMode?: SwarmWorkspaceMode;
-  joinGroup?: string;
-  idempotencyKey?: string;
-}
-
-export interface SwarmPostInput {
-  reviewer?: string;
-  reviewAction?: Exclude<SwarmReview['action'], 'assign'>;
-  artifactRef?: string;
-  /** Host gate suppression, never accepted from MCP. */
-  reviewGateFailed?: boolean;
-  caller: string | null;
-  kind: SwarmPostKind;
-  body: string;
-  mentions?: string[];
-  priority?: SwarmPriority;
-  replyToSeq?: number | null;
   joinGroup?: string;
   idempotencyKey?: string;
 }

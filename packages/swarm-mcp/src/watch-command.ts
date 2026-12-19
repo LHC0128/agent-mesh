@@ -17,7 +17,7 @@ import { toJsonRpcMessage } from './json-rpc.js';
 /** Private gateway method behind the command. It registers no caller and hands nothing out. */
 export const EXTERNAL_WATCH_METHOD = 'agent_mesh/watch';
 
-export type SwarmWatchState = 'result' | 'finished' | 'question' | 'approval' | 'stopped' | 'unknown' | 'working';
+export type SwarmWatchState = 'result' | 'failed' | 'finished' | 'question' | 'approval' | 'stopped' | 'unknown' | 'working';
 
 export interface SwarmWatchReply {
   state: SwarmWatchState;
@@ -34,6 +34,7 @@ export const WATCH_EXIT_CODES: Readonly<Record<Exclude<SwarmWatchState, 'working
   question: 3,
   approval: 4,
   stopped: 5,
+  failed: 7,
 });
 export const WATCH_EXIT_UNREACHABLE = 1;
 export const WATCH_EXIT_USAGE = 2;
@@ -49,7 +50,7 @@ const RETRY_MS = 1_000;
 
 export const WATCH_USAGE =
   'Usage: agent-mesh-mcp wait <swarm_id> [--max-seconds N] [--approval-seen] [--gateway-file PATH]\n' +
-  'Exit codes: 0 result or all finished, 3 question or blocker, 4 user approval pending, 5 swarm closed or asleep, 6 max time reached, 1 host unreachable, 2 wrong arguments.';
+  'Exit codes: 0 result or all finished, 3 question or blocker, 4 user approval pending, 5 swarm closed or asleep, 6 max time reached, 7 a worker could not do its task, 1 host unreachable, 2 wrong arguments.';
 
 interface WatchArgs {
   swarmId: string;

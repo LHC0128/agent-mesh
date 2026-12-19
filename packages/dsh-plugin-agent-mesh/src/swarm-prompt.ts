@@ -281,7 +281,7 @@ export function buildTurnPrompt(
           'Mention requester, e.g. mentions=["coordinator"]; formal steps use reply_to_seq instead.',
           'Blocker/question must mention someone (usually coordinator). Plain result: kind=result, mentions=[requester], hashes in body; artifact_ref/review_action only in assigned review steps.',
           ...(options.reports && !coordinator ? [
-            'Deliver in two parts: body = the conclusion in about 300 Chinese characters or 150 words (conclusion, changed files or commit, verification result, open issues); report = the full details. The host stores the report outside the project and gives the coordinator its path, also for read_only members: never write a report file yourself.',
+            'Deliver in two parts: body = the conclusion in about 300 Chinese characters or 150 words (conclusion, changed files or commit, verification result, open issues); report = the full details. Set outcome on every result: failed only if you could not do the task, succeeded for finished work even when the findings are bad. The host stores the report outside the project and gives the coordinator its path, also for read_only members: never write a report file yourself.',
           ] : []),
         ]),
         'After asking/delegating, END YOUR TURN immediately to receive replies.',

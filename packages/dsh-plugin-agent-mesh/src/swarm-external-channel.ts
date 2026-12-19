@@ -31,6 +31,7 @@ export function toExternalMessage(message: SwarmBoardMessage): ExternalMessage {
     priority: message.priority,
     mentions: [...message.mentions],
     replyToSeq: message.replyToSeq,
+    ...(message.outcome ? { outcome: message.outcome } : {}),
     body: cappedBody(message),
   };
 }

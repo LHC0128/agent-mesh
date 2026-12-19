@@ -69,6 +69,7 @@ export interface SwarmMcpPostInput {
   wake?: SwarmWakeMode;
   /** Only offered to workers of an external coordinator. */
   report?: string;
+  outcome?: 'succeeded' | 'failed';
 }
 
 export interface SwarmMcpReadBoardInput {
@@ -200,6 +201,7 @@ const REPORTING_POST_TOOL: SwarmMcpToolDefinition = deepFreeze({
     properties: {
       ...POST_TOOL.inputSchema.properties,
       body: { type: 'string', pattern: NON_BLANK, description: 'For a result, the conclusion only, about 300 Chinese characters or 150 words: conclusion, changed files or commit, verification result, open issues. A result body over 1500 characters reaches the coordinator as an excerpt.' },
+      outcome: { type: 'string', enum: ['succeeded', 'failed'], description: 'Set it on every kind=result. failed only when you could not do the task (no access, broken environment). Finished work is succeeded even if what you found is bad, e.g. failing tests: say so in body.' },
       report: { type: 'string', pattern: NON_BLANK, description: 'Full report (Markdown, any length): evidence, details, logs. The host stores it outside the project, also for read_only members, and the coordinator gets its path.' },
     },
   },

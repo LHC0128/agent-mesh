@@ -318,8 +318,8 @@ test('the project verify commands gate an external swarm, and still do after it 
     });
     const gates = [];
     harness.swarm.subscribe((event) => { if (event.type === 'swarm_gate') gates.push(event); });
-    const post = (key) =>
-      `SWARM_CALL@w1:swarm_post:${JSON.stringify({ idempotency_key: key, kind: 'result', body: 'done', mentions: ['coordinator'] })}`;
+    const post = (key, outcome = 'succeeded') =>
+      `SWARM_CALL@w1:swarm_post:${JSON.stringify({ idempotency_key: key, kind: 'result', body: `${key} done`, outcome, mentions: ['coordinator'] })}`;
 
     const client = externalClient(JSON.parse(await fs.readFile(harness.discoveryFile, 'utf8')), harness.project);
     const spawned = await client.call('swarm_spawn', {
@@ -336,6 +336,12 @@ test('the project verify commands gate an external swarm, and still do after it 
     await harness.swarm.send(swarmId, { body: post('r2'), mentions: ['w1'] });
     await harness.swarm.idle(swarmId);
     assert.deepEqual(gates.map((gate) => gate.passed), [false, false], 'the resumed swarm is gated');
+
+    await harness.swarm.send(swarmId, { body: post('r3', 'failed'), mentions: ['w1'] });
+    await harness.swarm.idle(swarmId);
+    assert.equal(gates.length, 2, 'giving up submits no work, so there is nothing to verify');
+    const results = harness.swarm.listDetails()[0].board.filter((m) => m.sender === 'w1' && m.kind === 'result');
+    assert.deepEqual(results.map((m) => [m.outcome, m.mentions]), [[undefined, []], [undefined, []], ['failed', ['coordinator']]]);
   } finally {
     await harness.dispose();
   }

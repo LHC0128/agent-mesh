@@ -34,7 +34,6 @@ import {
   type SwarmMemberStatus,
   type SwarmPermission,
   type SwarmPlannedWake,
-  type SwarmPostInput,
   type SwarmProposalResult,
   type SwarmProposalUpdateInput,
   type SwarmPostResult,
@@ -53,6 +52,7 @@ import {
   type SwarmTurnSettleResult,
 } from './contracts.js';
 import { routePost, type SwarmRouteResult } from './router.js';
+import { assertAddressed, type SwarmPostInput } from './post-rules.js';
 import { resolveReview } from './review-handoff.js';
 import {
   appendArchiveChunk,
@@ -487,6 +487,7 @@ export class SwarmStore {
           reviewAction: input.reviewAction,
           artifactRef: input.artifactRef,
           reviewGateFailed: input.reviewGateFailed,
+          ...(input.outcome ? { outcome: input.outcome } : {}),
           // The batch id is runtime-generated per owner turn: a retry in a later turn must still replay.
           ...(joinGroup !== undefined ? { batched: true } : {}),
         })
@@ -511,25 +512,7 @@ export class SwarmStore {
       (name) => this.boardReads.reviewTaskOf(name));
     const target = step && !input.reviewGateFailed ? step.target : undefined;
     const effectiveMentions = target ? [target] : mentions;
-    if (caller !== null && !input.reviewGateFailed &&
-        !SWARM_NON_WAKING_KINDS.includes(input.kind)) {
-      const addressed = effectiveMentions.filter((name) => name !== caller);
-      if (addressed.length === 0) {
-        throw new SwarmError(
-          'INVALID_REQUEST',
-          input.kind === 'blocker' || input.kind === 'question'
-            ? `A ${input.kind} must mention at least one member to wake (for example mentions: ["coordinator"]); without mentions nobody receives it.`
-            : `A ${input.kind} post must mention at least one member to wake (for example mentions: ["coordinator"]); use kind "status_update" or "ack" for a non-waking note.`,
-        );
-      }
-      if (input.kind === 'blocker' && senderMember?.role === 'worker' &&
-          !addressed.includes(SWARM_COORDINATOR_NAME)) {
-        throw new SwarmError(
-          'INVALID_REQUEST',
-          'A worker blocker must mention coordinator so the coordinator is woken to resolve it.',
-        );
-      }
-    }
+    assertAddressed(input, effectiveMentions, senderMember?.role);
     // Route the draft before committing it: routePost validates mentions and scopes before it
     // mutates anything, so a rejected post consumes no sequence, no board row and no intent key.
     const message = this.createMessage({
@@ -541,6 +524,7 @@ export class SwarmStore {
       replyToSeq: input.replyToSeq ?? null,
       body,
     });
+    if (input.outcome) message.outcome = input.outcome;
     const routed = this.route(message, caller === null);
     if (!SWARM_NON_WAKING_KINDS.includes(input.kind) && !input.reviewGateFailed &&
         routed.planned.length === 0 &&

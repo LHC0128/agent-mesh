@@ -1,5 +1,6 @@
 import { SWARM_COORDINATOR_NAME, SwarmError, type SwarmBoardMessage, type SwarmMemberRecord,
-  type SwarmPostInput, type SwarmReview } from './contracts.js';
+  type SwarmReview } from './contracts.js';
+import type { SwarmPostInput } from './post-rules.js';
 
 function invalid(reason: string): never {
   throw new SwarmError('INVALID_REQUEST', reason);

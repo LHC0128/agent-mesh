@@ -81,8 +81,15 @@ function classify(swarmId: string, deliveries: readonly ExternalDelivery[]): Pic
   if (deliveries.length === 0) return null;
   const urgent = deliveries.flatMap((delivery) => delivery.messages)
     .filter((message) => message.kind === 'question' || message.kind === 'blocker');
-  return urgent.length > 0
-    ? { state: 'question', line: `${swarmId}: ${urgent[0]?.kind} from ${urgent[0]?.sender ?? 'host'}. Read it with swarm_wait.` }
+  if (urgent.length > 0) {
+    return { state: 'question', line: `${swarmId}: ${urgent[0]?.kind} from ${urgent[0]?.sender ?? 'host'}. Read it with swarm_wait.` };
+  }
+  const failed = deliveries.flatMap((delivery) => [
+    ...delivery.messages.filter((message) => message.outcome === 'failed').map((message) => message.sender ?? 'host'),
+    ...(delivery.joinCompletions ?? []).filter((completion) => completion.outcome === 'failed').map((completion) => completion.memberName),
+  ]);
+  return failed.length > 0
+    ? { state: 'failed', line: `${swarmId}: ${Array.from(new Set(failed)).join(', ')} could not finish the task. Read why with swarm_wait.` }
     : { state: 'result', line: `${swarmId}: new from ${senders(deliveries)}. Collect it with swarm_wait.` };
 }
 

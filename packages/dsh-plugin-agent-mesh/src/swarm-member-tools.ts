@@ -220,7 +220,9 @@ export async function memberPost(
   const kind = input.kind as SwarmPostKind;
   const rawMentions = input.mentions ?? [];
   const member = rt.store.getMember(ctx.memberName);
-  const verifyCommands = member.worktreePath && (kind === 'review_request' || kind === 'result')
+  // "I could not do it" submits no code; gating it would keep the failure from the coordinator.
+  const submitsWork = kind === 'review_request' || (kind === 'result' && input.outcome !== 'failed');
+  const verifyCommands = member.worktreePath && submitsWork
     ? await verifyCommandsFor(host.service.getSettings().verifyCommands, rt.projectRoot)
     : [];
   const submittedRef = input.review_action === 'submit' ? input.artifact_ref : undefined;
@@ -284,6 +286,8 @@ export async function memberPost(
     ...(input.priority ? { priority: input.priority as SwarmPriority } : {}),
     ...(input.reply_to_seq !== undefined ? { replyToSeq: input.reply_to_seq } : {}),
     ...(wakeBatchId !== undefined ? { joinGroup: wakeBatchId } : {}),
+    // A result the host gate refused is not delivered, so it has no outcome yet.
+    ...(kind === 'result' && input.outcome && gateReport?.passed !== false ? { outcome: input.outcome } : {}),
     idempotencyKey: input.idempotency_key,
   });
   // An external coordinator is the user's own CLI, so its post may start a member again that was

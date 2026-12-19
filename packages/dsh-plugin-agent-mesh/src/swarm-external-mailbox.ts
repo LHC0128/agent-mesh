@@ -34,6 +34,8 @@ export interface ExternalMessage {
   priority: string;
   mentions: string[];
   replyToSeq: number | null;
+  /** The worker's own verdict on its task, when it stated one. */
+  outcome?: 'succeeded' | 'failed';
   body: string;
 }
 
