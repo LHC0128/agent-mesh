@@ -21,7 +21,7 @@ export const WAIT_TOOL_NAME = 'swarm_wait';
 export const WAIT_TOOL_DESCRIPTION =
   'Collect replies addressed to you (results, questions, blockers, finished batches). Returns at once when something is queued, else holds up to timeout_seconds. ' +
   'status: "delivered" carries messages (outcome "failed" = that worker could not do its task); "timeout" = still working; "idle" = nothing is running, so nothing will arrive until you post or spawn. ' +
-  'Long tasks: run waitCommand in a background shell instead of calling this repeatedly. blockedOnApproval: tell the user to approve in the Agent Mesh panel.';
+  'Long tasks: run waitCommand in a background shell instead of calling this repeatedly. blockedOnApproval: tell the user to approve in the Agent Mesh panel. silent: those workers sent nothing for that long; a long command or a hang.';
 
 export const WAIT_TOOL_SCHEMA = {
   type: 'object' as const,

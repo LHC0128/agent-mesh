@@ -238,6 +238,8 @@ async function handlePrompt(params) {
     }
   }
 
+  // HANG@member: never answers the prompt again, not even a cancel.
+  if (directiveText.match(mine('HANG', '\\b'))) await new Promise(() => {});
   // WAIT_FILE@member:<path>: block until the test creates <path> (or the turn is cancelled), so a
   // test can order "this worker reports only after X" by an event instead of a guessed sleep.
   for (const match of directiveText.matchAll(mine('WAIT_FILE', ':(\\S+)'))) {

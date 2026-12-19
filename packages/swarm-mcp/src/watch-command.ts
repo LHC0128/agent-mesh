@@ -17,14 +17,14 @@ import { toJsonRpcMessage } from './json-rpc.js';
 /** Private gateway method behind the command. It registers no caller and hands nothing out. */
 export const EXTERNAL_WATCH_METHOD = 'agent_mesh/watch';
 
-export type SwarmWatchState = 'result' | 'failed' | 'finished' | 'question' | 'approval' | 'stopped' | 'unknown' | 'working';
+export type SwarmWatchState = 'result' | 'failed' | 'finished' | 'question' | 'approval' | 'silent' | 'stopped' | 'unknown' | 'working';
 
 export interface SwarmWatchReply {
   state: SwarmWatchState;
   /** One line for a person or a model; never carries a message body. */
   line: string;
-  /** Tool calls waiting for the user right now. */
-  approvals: string[];
+  /** What the coordinator need not hear about twice: pending approvals and silent members. */
+  attention: string[];
 }
 
 export const WATCH_EXIT_CODES: Readonly<Record<Exclude<SwarmWatchState, 'working'>, number>> = Object.freeze({
@@ -35,6 +35,7 @@ export const WATCH_EXIT_CODES: Readonly<Record<Exclude<SwarmWatchState, 'working
   approval: 4,
   stopped: 5,
   failed: 7,
+  silent: 8,
 });
 export const WATCH_EXIT_UNREACHABLE = 1;
 export const WATCH_EXIT_USAGE = 2;
@@ -49,13 +50,14 @@ const HOST_GRACE_MS = 90_000;
 const RETRY_MS = 1_000;
 
 export const WATCH_USAGE =
-  'Usage: agent-mesh-mcp wait <swarm_id> [--max-seconds N] [--approval-seen] [--gateway-file PATH]\n' +
-  'Exit codes: 0 result or all finished, 3 question or blocker, 4 user approval pending, 5 swarm closed or asleep, 6 max time reached, 7 a worker could not do its task, 1 host unreachable, 2 wrong arguments.';
+  'Usage: agent-mesh-mcp wait <swarm_id> [--max-seconds N] [--seen] [--gateway-file PATH]\n' +
+  '--seen: wait on without hearing again about approvals and silent workers that are known already.\n' +
+  'Exit codes: 0 result or all finished, 3 question or blocker, 4 user approval pending, 5 swarm closed or asleep, 6 max time reached, 7 a worker could not do its task, 8 a worker sent nothing for a while, 1 host unreachable, 2 wrong arguments.';
 
 interface WatchArgs {
   swarmId: string;
   maxSeconds: number;
-  approvalSeen: boolean;
+  seen: boolean;
   gatewayFile: string | null;
 }
 
@@ -68,11 +70,11 @@ export interface WatchCommandOptions {
 }
 
 function parseArgs(args: readonly string[]): WatchArgs {
-  const parsed: WatchArgs = { swarmId: '', maxSeconds: DEFAULT_MAX_SECONDS, approvalSeen: false, gatewayFile: null };
+  const parsed: WatchArgs = { swarmId: '', maxSeconds: DEFAULT_MAX_SECONDS, seen: false, gatewayFile: null };
   const rest = [...args];
   for (let arg = rest.shift(); arg !== undefined; arg = rest.shift()) {
-    if (arg === '--approval-seen') {
-      parsed.approvalSeen = true;
+    if (arg === '--seen') {
+      parsed.seen = true;
     } else if (arg === '--max-seconds') {
       const value = Number(rest.shift());
       if (!Number.isInteger(value) || value < 1 || value > LIMIT_MAX_SECONDS) {
@@ -101,10 +103,10 @@ function parseReply(text: string): SwarmWatchReply {
       : String(message.error.message));
   }
   const reply = message?.result;
-  if (!isRecord(reply) || typeof reply.state !== 'string' || typeof reply.line !== 'string' || !Array.isArray(reply.approvals)) {
+  if (!isRecord(reply) || typeof reply.state !== 'string' || typeof reply.line !== 'string' || !Array.isArray(reply.attention)) {
     throw new WatchRefused('The Agent Mesh host sent an answer this wait command does not understand; restart the host.');
   }
-  return { state: reply.state as SwarmWatchState, line: reply.line, approvals: reply.approvals.map(String) };
+  return { state: reply.state as SwarmWatchState, line: reply.line, attention: reply.attention.map(String) };
 }
 
 /** The host answered, and asking again would not change the answer. */
@@ -129,13 +131,13 @@ export async function runWatchCommand(options: WatchCommandOptions): Promise<num
   const callerId = `watch-${randomUUID()}`;
   const deadline = Date.now() + args.maxSeconds * 1000;
   let hostSeenAt = Date.now();
-  let ignoreApprovals: string[] | null = args.approvalSeen ? null : [];
+  let known: string[] | null = args.seen ? null : [];
   let lastLine = '';
 
   while (Date.now() < deadline) {
     const left = Math.max(1, Math.ceil((deadline - Date.now()) / 1000));
-    // The first look with --approval-seen only learns which approvals the caller knows already.
-    const hold = ignoreApprovals === null ? 0 : Math.min(HOLD_SECONDS, left);
+    // The first look with --seen only learns what the caller knows already.
+    const hold = known === null ? 0 : Math.min(HOLD_SECONDS, left);
     let reply: SwarmWatchReply;
     try {
       // Read again every time: a restarted host has a new address and token.
@@ -149,7 +151,7 @@ export async function runWatchCommand(options: WatchCommandOptions): Promise<num
         },
         body: JSON.stringify({
           jsonrpc: '2.0', id: 1, method: EXTERNAL_WATCH_METHOD,
-          params: { swarm_id: args.swarmId, hold_seconds: hold, ignore_approvals: ignoreApprovals ?? [] },
+          params: { swarm_id: args.swarmId, hold_seconds: hold, ignore: known ?? [] },
         }),
         signal: AbortSignal.timeout((hold + 15) * 1000),
       });
@@ -166,9 +168,9 @@ export async function runWatchCommand(options: WatchCommandOptions): Promise<num
     }
     hostSeenAt = Date.now();
     lastLine = reply.line;
-    if (ignoreApprovals === null) {
-      ignoreApprovals = reply.approvals;
-      if (reply.state === 'approval') continue;
+    if (known === null) {
+      known = reply.attention;
+      if (reply.state === 'approval' || reply.state === 'silent') continue;
     }
     if (reply.state !== 'working') {
       options.print(reply.line);

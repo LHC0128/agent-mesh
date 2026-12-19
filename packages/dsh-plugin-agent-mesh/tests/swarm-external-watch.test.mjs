@@ -115,7 +115,7 @@ test('wait exits 7 when a worker could not do its task, also from a finished bat
   }
 });
 
-test('wait exits 4 for a pending approval, once per approval with --approval-seen', async () => {
+test('wait exits 4 for a pending approval, once per approval with --seen', async () => {
   const harness = await createHarness();
   try {
     await harness.service.updateSettings({ externalCallerCeiling: 'workspace_full', defaultPermissionPolicy: 'ask_user' });
@@ -135,16 +135,73 @@ test('wait exits 4 for a pending approval, once per approval with --approval-see
     const asked = await runShell(command);
     assert.equal(asked.code, 4, asked.output);
     assert.match(asked.output, /w1 waits for the user to approve "Run deploy\.ps1"/);
-    const again = await runShell(command.replace('3600', '1'), ' --approval-seen');
+    const again = await runShell(command.replace('3600', '1'), ' --seen');
     assert.equal(again.code, 6, 'a known approval does not end the wait again');
     looks = 0;
-    const next = runShell(command, ' --approval-seen');
+    const next = runShell(command, ' --seen');
     // One look learns what is known already, the next one waits.
     await waitFor(() => looks >= 2, { label: 'the wait is past its first look' });
     pending = [...pending, { ...pending[0], id: 'a2', title: 'Push' }];
     const second = await next;
     assert.equal(second.code, 4, second.output);
     assert.match(second.output, /"Push"/);
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('wait exits 8 once for a worker that went silent, and a new silence is reported again', async () => {
+  let offset = 0;
+  const harness = await createHarness({ now: () => new Date(Date.now() + offset) });
+  try {
+    const client = await harness.client();
+    const gate = path.join(harness.root, 'gate').replace(/\\/g, '/');
+    const command = await dispatch(client, brief('slow', `WAIT_FILE@slow:${gate}`));
+    const details = () => harness.swarm.listDetails()[0];
+    await waitFor(() => details().memberPhases.slow === 'running', { label: 'running turn' });
+    offset = 14 * 60_000;
+    assert.equal((await runShell(command.replace('3600', '1'))).code, 6, 'fourteen minutes are not reported');
+    offset = 16 * 60_000;
+    const silent = await runShell(command);
+    assert.equal(silent.code, 8, silent.output);
+    assert.match(silent.output, /slow sent nothing for 16 minutes\. .*--seen/);
+    assert.deepEqual((await client.call('swarm_status')).json.silent, [{ member: 'slow', silentMinutes: 16 }]);
+    assert.deepEqual((await client.call('swarm_wait', { timeout_seconds: 1 })).json.silent, [{ member: 'slow', silentMinutes: 16 }]);
+    assert.equal((await runShell(command.replace('3600', '1'), ' --seen')).code, 6, 'a known silence does not end the wait again');
+
+    const session = details().members.find((m) => m.name === 'slow').sessionId;
+    const real = harness.service.getSession.bind(harness.service);
+    const update = { type: 'tool_call', sessionId: session, toolCallId: 't1', title: 'pnpm  check', status: 'in_progress' };
+    harness.service.getSession = (id, options) => {
+      const view = real(id, options);
+      if (id !== session || !view) return view;
+      return { ...view, session: { ...view.session, updatedAt: new Date(Date.now() - 4 * 60_000).toISOString().slice(0, 17) + '00.000Z', recentEvents: [update] } };
+    };
+    const again = await runShell(command);
+    assert.equal(again.code, 8, again.output);
+    assert.match(again.output, /slow sent nothing for 2[01] minutes while "pnpm check" is still running/);
+
+    await fs.writeFile(gate, '');
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('a worker that ignores the cancel can still be retired and restarted', async () => {
+  const harness = await createHarness();
+  try {
+    const client = await harness.client();
+    await dispatch(client, brief('stuck', 'HANG@stuck'));
+    await waitFor(() => harness.swarm.listDetails()[0].memberPhases.stuck === 'running', { label: 'running turn' });
+    const retired = await client.call('swarm_retire', { name: 'stuck' });
+    assert.equal(retired.isError, false, retired.text);
+    const restarted = await client.call('swarm_restart', { name: 'stuck' });
+    assert.equal(restarted.isError, false, restarted.text);
+    await client.call('swarm_post', { idempotency_key: 'p', kind: 'directive', mentions: ['stuck'],
+      body: `SWARM_CALL@stuck:swarm_post:${JSON.stringify({ idempotency_key: 'r', kind: 'result', body: 'back', mentions: ['coordinator'] })}` });
+    await harness.swarm.idle();
+    const { deliveries } = (await client.call('swarm_wait', { timeout_seconds: 5 })).json;
+    assert.deepEqual(deliveries.flatMap((d) => d.messages.map((m) => m.body)), ['back']);
   } finally {
     await harness.dispose();
   }

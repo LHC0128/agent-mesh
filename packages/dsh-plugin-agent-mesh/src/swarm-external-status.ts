@@ -1,6 +1,8 @@
 import { SWARM_COORDINATOR_NAME, normalizeMaxActiveWorkers } from '@agent-mesh/swarm';
 
 import { adapterChoices, type AdapterChoices } from './adapter-choices.js';
+import { silenceView, silentMembers } from './swarm-external-silence.js';
+import { approvalsOf } from './swarm-external-watch.js';
 import type { SwarmHost } from './swarm-host.js';
 import type { SwarmRuntime } from './swarm-types.js';
 
@@ -80,6 +82,7 @@ export function externalSwarmStatus(host: SwarmHost, rt: SwarmRuntime): Record<s
         ...(member.worktreePath ? { worktreePath: member.worktreePath, branch: member.branch } : {}),
         ...(member.lastError ? { lastError: member.lastError } : {}),
       })),
+    ...silenceView(silentMembers(host, rt, new Set(approvalsOf(host, rt).map(({ member }) => member)), host.now().getTime())),
     ...(batches.length > 0 ? { batches } : {}),
     ...adapterTable(host, swarm.allowedAdapters),
   };

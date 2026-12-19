@@ -354,7 +354,14 @@ export async function retireMember(
 
   const { member, releasedWakes } = await rt.store.killMember(memberName);
   rt.members.peek(memberName)?.preparing?.abort();
-  await host.waitForMemberIdle(rt, memberName);
+  let hung = false;
+  try {
+    await host.waitForMemberIdle(rt, memberName);
+  } catch (error) {
+    if (!rt.members.peek(memberName)?.inTurn) throw error;
+    // It ignores the cancel. Closing its session below ends the process, and with it the turn.
+    hung = true;
+  }
 
   const closedSessions: string[] = [];
   const runtime = rt.members.peek(memberName);
@@ -375,6 +382,7 @@ export async function retireMember(
       host.emitWarning(rt.id, `Failed to close retired session ${sessionId} of "${memberName}": ${errorMessage(error)}`);
     }
   }
+  if (hung) await host.waitForMemberIdle(rt, memberName);
   if (releasedWakes.length > 0) scheduleWakes(host, rt, releasedWakes);
   scheduleBoardRefresh(host, rt);
 

@@ -32,6 +32,7 @@ import {
   watchSwarm,
   type ExternalSeat,
 } from './swarm-external-watch.js';
+import { silenceView, silentMembers } from './swarm-external-silence.js';
 import { startExternal } from './swarm-lifecycle.js';
 import type { SwarmMcpGatewayRoute, SwarmMcpJsonRpcMessage } from './swarm-mcp-gateway.js';
 import type { SwarmRuntime } from './swarm-types.js';
@@ -549,6 +550,7 @@ export class ExternalCallerHub {
         return {
           status: 'timeout',
           roster: this.roster(rt),
+          ...silenceView(silentMembers(this.host, rt, new Set(blocked.map(({ member }) => member)), this.now())),
           ...(blocked.length > 0 ? { blockedOnApproval: blocked } : {}),
           ...this.waitCommandOf(rt),
           nextStep: 'Members are still working. Run waitCommand in a background shell and collect once it exits; without a shell, call swarm_wait again later.',

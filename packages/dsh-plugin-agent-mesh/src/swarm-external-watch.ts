@@ -6,6 +6,7 @@ import { errorMessage } from '@agent-mesh/wire';
 
 import { inFlight, type ExternalSwarmDirectory } from './swarm-external-directory.js';
 import type { ExternalDelivery, ExternalMailbox } from './swarm-external-mailbox.js';
+import { silentMembers } from './swarm-external-silence.js';
 import type { SwarmHost } from './swarm-host.js';
 import type { SwarmRuntime } from './swarm-types.js';
 
@@ -96,18 +97,18 @@ function classify(swarmId: string, deliveries: readonly ExternalDelivery[]): Pic
 export interface WatchInput {
   swarmId: string;
   holdMs: number;
-  ignoreApprovals: ReadonlySet<string>;
+  ignore: ReadonlySet<string>;
 }
 
 export function parseWatchInput(params: Record<string, unknown> | undefined): WatchInput {
-  const { swarm_id: swarmId, hold_seconds: hold, ignore_approvals: ignored } = params ?? {};
+  const { swarm_id: swarmId, hold_seconds: hold, ignore: ignored } = params ?? {};
   if (typeof swarmId !== 'string' || typeof hold !== 'number' || !Number.isFinite(hold) || !Array.isArray(ignored)) {
-    throw new Error('swarm_id, hold_seconds and ignore_approvals are required.');
+    throw new Error('swarm_id, hold_seconds and ignore are required.');
   }
   return {
     swarmId,
     holdMs: Math.min(HOLD_MAX_SECONDS, Math.max(0, hold)) * 1000,
-    ignoreApprovals: new Set(ignored.map(String)),
+    ignore: new Set(ignored.map(String)),
   };
 }
 
@@ -130,35 +131,45 @@ export async function watchSwarm(
       try {
         const { status, deliveries } = await options.directory.atRest(swarmId);
         const waiting = status === 'closed' ? null : classify(swarmId, deliveries);
-        return { approvals: [], ...(waiting ?? {
+        return { attention: [], ...(waiting ?? {
           state: 'stopped',
           line: status === 'closed'
             ? `${swarmId} was closed in the Agent Mesh panel.`
             : `${swarmId} is asleep (idle, or the host restarted): nothing is running. Any swarm tool call wakes it again.`,
         }) };
       } catch (error) {
-        return { state: 'unknown', line: errorMessage(error), approvals: [] };
+        return { state: 'unknown', line: errorMessage(error), attention: [] };
       }
     }
     const seat = options.seatOf(rt);
     const approvals = approvalsOf(options.host, rt);
-    const fresh = approvals.find(({ id }) => !input.ignoreApprovals.has(id));
-    const ids = approvals.map(({ id }) => id);
+    const fresh = approvals.find(({ id }) => !input.ignore.has(id));
+    const silent = silentMembers(options.host, rt, new Set(approvals.map(({ member }) => member)), options.now());
+    const attention = [...approvals, ...silent].map(({ id }) => id);
     const pending = classify(swarmId, seat ? seat.mailbox.unseen : (await options.directory.atRest(swarmId)).deliveries);
-    if (pending?.state === 'question') return { ...pending, approvals: ids };
+    if (pending?.state === 'question') return { ...pending, attention };
     if (fresh) {
       return {
         state: 'approval',
-        line: `${swarmId}: ${fresh.member} waits for the user to approve "${fresh.title.replace(/\s+/g, ' ').slice(0, 120)}" in the Agent Mesh panel. Tell the user, then run this command again with --approval-seen.`,
-        approvals: ids,
+        line: `${swarmId}: ${fresh.member} waits for the user to approve "${fresh.title.replace(/\s+/g, ' ').slice(0, 120)}" in the Agent Mesh panel. Tell the user, then run this command again with --seen.`,
+        attention,
       };
     }
-    if (pending) return { ...pending, approvals: ids };
+    if (pending) return { ...pending, attention };
+    const quiet = silent.find(({ id }) => !input.ignore.has(id));
+    if (quiet) {
+      const tool = quiet.runningTool ? ` while "${quiet.runningTool}" is still running` : '';
+      return {
+        state: 'silent',
+        line: `${swarmId}: ${quiet.member} sent nothing for ${quiet.silentMinutes} minutes${tool}. If a long command explains it, run this command again with --seen; if it hangs, swarm_retire and swarm_restart it.`,
+        attention,
+      };
+    }
     const roster = rt.store.listMembers().filter(({ name }) => name !== SWARM_COORDINATOR_NAME)
-      .map(({ name, state }) => `${name} ${state === 'waiting' ? 'idle' : state}`).join(', ');
-    if (!inFlight(rt)) return { state: 'finished', line: `${swarmId}: nothing is running and nothing is uncollected (${roster}).`, approvals: ids };
+      .map(({ name, state }) => `${name} ${rt.members.phaseOf(name) === 'starting' ? 'starting' : state === 'waiting' ? 'idle' : state}`).join(', ');
+    if (!inFlight(rt)) return { state: 'finished', line: `${swarmId}: nothing is running and nothing is uncollected (${roster}).`, attention };
     const remaining = deadline - options.now();
-    if (remaining <= 0 || hungUp()) return { state: 'working', line: `${swarmId}: still working (${roster}).`, approvals: ids };
+    if (remaining <= 0 || hungUp()) return { state: 'working', line: `${swarmId}: still working (${roster}).`, attention };
     await nextChange(seat, remaining);
   }
 }

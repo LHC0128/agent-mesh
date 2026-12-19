@@ -115,6 +115,7 @@ export async function postExternalFailure(host: SwarmHost, rt: SwarmRuntime, mem
 
 /** Whether a worker that ends its turn silently would leave its external coordinator with nothing. */
 export function owesDelivery(rt: SwarmRuntime, memberName: string): boolean {
-  return isExternalSwarm(rt) && rt.store.findMember(memberName)?.role === 'worker' &&
+  const member = rt.store.findMember(memberName);
+  return isExternalSwarm(rt) && member?.role === 'worker' && member.state !== 'killed' &&
     !rt.store.readJoinGroups().some((group) => group.pendingMembers.includes(memberName));
 }
