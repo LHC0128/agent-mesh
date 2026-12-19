@@ -565,7 +565,7 @@ export async function memberSpawn(
 /** Result shape of one `swarm_spawn`; the idempotent replay path reuses it with live member state. */
 /** External coordinators are never woken: they collect replies by calling swarm_wait. */
 const EXTERNAL_COLLECT_HINT =
-  'Dispatched asynchronously. Call swarm_wait to collect replies (it returns as soon as something addressed to you arrives).';
+  'Dispatched. For a long task run waitCommand in a background shell and stop calling tools: it exits with one line when there is something to collect with swarm_wait. For a short task call swarm_wait directly.';
 
 function memberSpawnView(
   rt: SwarmRuntime,

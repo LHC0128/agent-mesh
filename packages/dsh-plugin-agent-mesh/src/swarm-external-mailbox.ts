@@ -123,6 +123,11 @@ export class ExternalMailbox {
     return this.current.deliveries.length;
   }
 
+  /** Pending deliveries this owner was not handed yet. */
+  get unseen(): ExternalDelivery[] {
+    return this.current.deliveries.filter((delivery) => !this.handedOut.includes(delivery));
+  }
+
   /** Highest board sequence a pending delivery already covers. */
   get coveredSeq(): number {
     return this.current.deliveries.reduce((max, delivery) => Math.max(max, delivery.toSeq), 0);

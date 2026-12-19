@@ -1,7 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { DEFAULT_CONFIG_FILE } from './config-store.js';
 import type { CordisLikeContext } from './dsh-bridge.js';
@@ -10,6 +9,7 @@ import { registerMeshRpc } from './mesh-rpc.js';
 import { AgentMeshService, type AgentMeshPluginConfig } from './service.js';
 import { registerStandalonePanel } from './standalone-panel.js';
 import { StandaloneWebHost } from './standalone-web-host.js';
+import { bridgeScript } from './swarm-external-watch.js';
 import { SwarmService } from './swarm-service.js';
 import { sendJson } from './web-http.js';
 import { registerDshWebPanel } from './web-panel.js';
@@ -50,14 +50,8 @@ export const HOST_TOKEN_FILE_NAME = 'host-token';
 
 /** How an external CLI registers this host (`claude mcp add …`), with this checkout's bridge path. */
 function bridgeCommand(): string | null {
-  try {
-    const entry = fileURLToPath(import.meta.resolve('@agent-mesh/swarm-mcp'));
-    const bridge = path.join(path.dirname(entry), 'cli-mcp-bridge.js');
-    return `node "${bridge}"`;
-  } catch (error) {
-    if (error instanceof Error) return null;
-    throw error;
-  }
+  const script = bridgeScript();
+  return script ? `node "${script}"` : null;
 }
 
 /** `GET /agent-mesh/api/host`: only the standalone host serves it; the panel shows its host page then. */

@@ -60,6 +60,15 @@ export class ExternalSwarmDirectory {
     return (await this.inspect(swarmId)).swarm.status === 'closed';
   }
 
+  /** A swarm that is not running: its state and what nobody collected. Throws for any other swarm. */
+  async atRest(swarmId: string) {
+    const { swarm, members } = await this.inspect(swarmId);
+    if (members.find((member) => member.role === 'coordinator')?.adapterId !== EXTERNAL_COORDINATOR_ADAPTER_ID) {
+      throw new SwarmError('NOT_FOUND', `${swarmId} was not started by an external coordinator.`);
+    }
+    return { status: swarm.status, deliveries: (await this.sidecar(swarmId)).deliveries };
+  }
+
   /** After a host restart the same client still runs: find the swarm it coordinated. */
   async previousSwarmOf(caller: CallerIdentity): Promise<string | null> {
     for (const row of await this.resumableRows(caller)) {

@@ -5,8 +5,8 @@ import { SWARM_COORDINATOR_NAME, SwarmError } from '@agent-mesh/swarm';
 import {
   EXTERNAL_CALLER_CLOSED_METHOD,
   EXTERNAL_SWARM_MCP_TOOLS,
+  EXTERNAL_WATCH_METHOD,
   RESUME_TOOL,
-  SWARM_WAIT_MAX_SECONDS,
   callSwarmTool,
   validateToolArgs,
   waitHoldMs,
@@ -23,12 +23,20 @@ import type { SwarmCatalog } from './swarm-catalog.js';
 import { EXTERNAL_IDLE_TTL_MS, ExternalSwarmDirectory, inFlight } from './swarm-external-directory.js';
 import { ExternalMailbox, type ExternalOwner } from './swarm-external-mailbox.js';
 import { attachExternalCoordinator, interruptedMembers } from './swarm-external-resume.js';
+import {
+  approvalsOf,
+  nextChange,
+  parseWatchInput,
+  waitCommand,
+  watchSwarm,
+  type ExternalSeat,
+} from './swarm-external-watch.js';
 import { startExternal } from './swarm-lifecycle.js';
 import type { SwarmMcpGatewayRoute, SwarmMcpJsonRpcMessage } from './swarm-mcp-gateway.js';
 import type { SwarmRuntime } from './swarm-types.js';
 import { isExternalSwarm } from './swarm-util.js';
 import { adapterChoices, type AdapterChoices } from './adapter-choices.js';
-import { errorMessage, onSettled } from '@agent-mesh/wire';
+import { errorMessage, isRecord, onSettled } from '@agent-mesh/wire';
 
 /** Identity the stdio bridge sends with the external token (decoded header values). */
 export interface ExternalCallerMeta {
@@ -43,7 +51,6 @@ export const MAX_EXTERNAL_SWARMS = 4;
 /** A hung-up caller keeps its swarm awake this long (clients reconnect after a compaction). */
 export const EXTERNAL_CLOSE_GRACE_MS = 2 * 60_000;
 const SWEEP_INTERVAL_MS = 60_000;
-const WAIT_RECHECK_MS = 500;
 
 interface ExternalCaller {
   id: string;
@@ -57,12 +64,6 @@ interface ExternalCaller {
   creating: Promise<SwarmRuntime> | null;
   lastSeen: number;
   closedAt: number | null;
-}
-
-/** The connection between one live external swarm and whoever coordinates it. */
-interface Seat {
-  mailbox: ExternalMailbox;
-  notifiers: Set<() => void>;
 }
 
 export interface ExternalCallerHubOptions {
@@ -104,7 +105,7 @@ export class ExternalCallerHub {
   private readonly hibernate: (swarmId: string) => Promise<unknown>;
   private readonly now: () => number;
   private readonly callers = new Map<string, ExternalCaller>();
-  private readonly seats = new WeakMap<SwarmRuntime, Seat>();
+  private readonly seats = new WeakMap<SwarmRuntime, ExternalSeat>();
   /** Reattaches run one at a time, so two clients can never take the same swarm. */
   private reattaching: Promise<void> = Promise.resolve();
   private readonly token = randomBytes(24).toString('hex');
@@ -262,6 +263,15 @@ export class ExternalCallerHub {
         return { jsonrpc: '2.0', id, result: {} };
       case 'tools/list':
         return { jsonrpc: '2.0', id, result: { tools: EXTERNAL_SWARM_MCP_TOOLS } };
+      case EXTERNAL_WATCH_METHOD: {
+        // Not a caller: a background shell must neither own a swarm nor confirm a delivery.
+        const options = { host: this.host, directory: this.directory, seatOf: (rt: SwarmRuntime) => this.seats.get(rt), now: this.now };
+        try {
+          return { jsonrpc: '2.0', id, result: await watchSwarm(options, parseWatchInput(message.params), hungUp) };
+        } catch (error) {
+          return { jsonrpc: '2.0', id, error: { code: -32602, message: errorMessage(error) } };
+        }
+      }
       case 'tools/call':
         break;
       default:
@@ -303,6 +313,9 @@ export class ExternalCallerHub {
         const allowed = rt.store.readSwarmRecord().allowedAdapters;
         return toolText(id, { ...result, adapterChoices: this.adapterChoices(allowed) });
       }
+      if ((name === 'swarm_spawn' || name === 'swarm_post') && isRecord(result) && inFlight(rt)) {
+        return toolText(id, { ...result, ...this.waitCommandOf(rt) });
+      }
       return toolText(id, result);
     } catch (error) {
       return toolText(id, errorMessage(error), true);
@@ -311,6 +324,11 @@ export class ExternalCallerHub {
 
   private contextOf(rt: SwarmRuntime): SwarmMcpMemberContext {
     return { swarmId: rt.id, memberName: SWARM_COORDINATOR_NAME, role: 'coordinator', depth: 0, host: 'external' };
+  }
+
+  private waitCommandOf(rt: SwarmRuntime): { waitCommand?: string } {
+    const command = waitCommand(rt.id, this.discoveryFile);
+    return command ? { waitCommand: command } : {};
   }
 
   private ownerOf(rt: SwarmRuntime): ExternalOwner | null {
@@ -490,15 +508,7 @@ export class ExternalCallerHub {
   }
 
   private blockedOnApproval(rt: SwarmRuntime): Array<{ member: string; title: string }> {
-    const owners = new Map<string, string>();
-    for (const member of rt.store.listMembers()) {
-      const sessionId = rt.members.sessionOf(member.name) ?? member.sessionId;
-      if (sessionId) owners.set(sessionId, member.name);
-    }
-    return this.host.service
-      .listPendingApprovals()
-      .filter((approval) => owners.has(approval.sessionId))
-      .map((approval) => ({ member: owners.get(approval.sessionId) ?? '', title: approval.title }));
+    return approvalsOf(this.host, rt).map(({ member, title }) => ({ member, title }));
   }
 
   private roster(rt: SwarmRuntime): Array<{ name: string; adapterId: string; state: string }> {
@@ -531,9 +541,11 @@ export class ExternalCallerHub {
       }
       if (rt.closing || !this.host.runtimes.has(rt.id)) throw new Error('Your swarm stopped (closed in the panel, or the host is shutting down). Call swarm_status.');
       if (!inFlight(rt)) {
+        const interrupted = interruptedMembers(rt);
         return {
           status: 'idle',
           roster: this.roster(rt),
+          ...(interrupted.length > 0 ? { interrupted } : {}),
           boardHeadSeq: rt.store.readSwarmRecord().boardHeadSeq,
           nextStep:
             'Nothing is running or scheduled, so nothing more will arrive. Post or spawn to continue; swarm_read_board shows what was said before.',
@@ -545,18 +557,11 @@ export class ExternalCallerHub {
           status: 'timeout',
           roster: this.roster(rt),
           ...(blocked.length > 0 ? { blockedOnApproval: blocked } : {}),
-          nextStep: `Members are still working. Call swarm_wait again (max ${SWARM_WAIT_MAX_SECONDS}s per call).`,
+          ...this.waitCommandOf(rt),
+          nextStep: 'Members are still working. Run waitCommand in a background shell and collect once it exits; without a shell, call swarm_wait again later.',
         };
       }
-      await new Promise<void>((resolve) => {
-        const done = (): void => {
-          clearTimeout(timer);
-          seat.notifiers.delete(done);
-          resolve();
-        };
-        const timer = setTimeout(done, Math.min(remaining, WAIT_RECHECK_MS));
-        seat.notifiers.add(done);
-      });
+      await nextChange(seat, remaining);
     }
   }
 
