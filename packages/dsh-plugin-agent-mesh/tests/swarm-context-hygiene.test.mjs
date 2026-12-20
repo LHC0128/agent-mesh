@@ -458,6 +458,14 @@ test('swarm protocol forbids ending a turn on background jobs and marks host-man
   assert.match(inheritPrompt, /ACP turns do not auto-wake on background jobs/i);
   assert.doesNotMatch(inheritPrompt, /host-managed isolated worktree/i);
 
+  // The hyphens of the server name are minus signs in the JavaScript dsh calls its tools from.
+  const call = 'tools["mcp__agent-mesh-swarm__swarm_post"]({';
+  const dshPrompt = buildTurnPrompt({ ...inheritWorker, adapterId: 'dsh' }, envelope);
+  assert.ok(dshPrompt.includes(call));
+  assert.doesNotThrow(() => new Function(`${call}})`));
+  assert.ok(!buildTurnPrompt({ ...inheritWorker, adapterId: 'qoder' }, envelope).includes('run_code'));
+  assert.ok(!buildTurnPrompt({ ...inheritWorker, adapterId: 'dsh' }, envelope, { toolView: 'none' }).includes('run_code'));
+
   const followUp = buildTurnPrompt(worktreeWorker, envelope, { includeProtocol: false });
   assert.doesNotMatch(followUp, /ACP turns do not auto-wake on background jobs/i);
   assert.doesNotMatch(followUp, /host-managed isolated worktree/i);

@@ -10,7 +10,7 @@ import {
 } from '@agent-mesh/swarm';
 import { SWARM_WAKE_DEFAULT_RULE } from '@agent-mesh/swarm-mcp';
 
-import { SWARM_TOOL_TITLE_RE, type SwarmObjectiveDelivery } from './swarm-types.js';
+import { SWARM_MCP_SERVER_NAME, SWARM_TOOL_TITLE_RE, type SwarmObjectiveDelivery } from './swarm-types.js';
 
 /** Prompt/contract text builders for swarm turns: protocol, charter, review contract, evidence. */
 
@@ -263,6 +263,10 @@ export function buildTurnPrompt(
         `<swarm_protocol role="${member.role}" name="${member.name}" depth="${member.depth}">`,
         ...(options.toolView === 'none' ? ['No swarm tools available. Report blockers in your reply.'] : [
           'Swarm only: swarm_status (roster/budget), swarm_read_board (history), swarm_post (mentions wake; always pass idempotency_key, any new string, with kind and body).',
+          // dsh calls tools from JavaScript, where the hyphens in the server name read as minus signs.
+          ...(member.adapterId === 'dsh'
+            ? [`In run_code these names need brackets, never a dot: tools["mcp__${SWARM_MCP_SERVER_NAME}__swarm_post"]({...}).`]
+            : []),
           ...(canSpawn ? [
             options.toolView === 'readonly-coordinator'
               ? 'swarm_spawn: qoder, read_only, inherit; omit model and effort.'
