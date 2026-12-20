@@ -329,29 +329,55 @@ test('an approved proposal starts on the commit its base_ref meant when it was p
   }
 });
 
-test('a project with a lock file and no setup is mentioned once per swarm', async () => {
-  const harness = await createProject();
-  try {
-    await fs.writeFile(path.join(harness.project, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n');
-    await git(harness.project, 'add', '-A');
-    await git(harness.project, 'commit', '-m', 'lock');
-    const client = await harness.client();
-    const note = async (name) => {
-      const spawned = await client.call('swarm_spawn', writer(name));
-      await waitForDelivery(client, name);
-      return spawned.json.projectNote;
-    };
-    assert.match(await note('first'), /not prepared.*pnpm-lock\.yaml found.*setup command "pnpm install"/);
-    assert.equal(await note('second'), undefined);
+/** Stands in for the real package manager: leaves a mark instead of reaching a registry. */
+async function fakePnpm(dir) {
+  await fs.mkdir(dir);
+  await fs.writeFile(path.join(dir, 'pnpm.mjs'), "import fs from 'node:fs';\nfs.writeFileSync('installed.txt', process.argv.slice(2).join(' '));\n");
+  await fs.writeFile(path.join(dir, 'pnpm.cmd'), `@"${process.execPath}" "%~dp0pnpm.mjs" %*\r\n`);
+  await fs.writeFile(path.join(dir, 'pnpm'), `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/pnpm.mjs" "$@"\n`, { mode: 0o755 });
+  const before = process.env.PATH;
+  process.env.PATH = dir + path.delimiter + before;
+  return () => {
+    process.env.PATH = before;
+  };
+}
 
-    await harness.service.updateSettings({
-      worktreeSetup: { [harness.project]: { files: ['.env'], commands: [] } },
-    });
-    const prepared = await harness.client();
-    const spawned = await prepared.call('swarm_spawn', writer('third'));
-    assert.equal(spawned.json.projectNote, undefined, 'a configured project needs no hint');
-    await waitForDelivery(prepared, 'third');
+test('without setup commands the host installs by lock file, unless the project turned that off', async () => {
+  const harness = await createProject();
+  const { project, service } = harness;
+  const restorePath = await fakePnpm(path.join(harness.root, 'bin'));
+  try {
+    const client = await harness.client();
+    const installed = async (name) => {
+      const spawned = await client.call('swarm_spawn', writer(name));
+      assert.equal(spawned.isError, false, spawned.text);
+      await waitForDelivery(client, name);
+      return fs.readFile(path.join(spawned.json.worktreePath, 'installed.txt'), 'utf8').catch(() => null);
+    };
+    assert.equal(await installed('no-lock'), null, 'nothing to install');
+    assert.doesNotMatch((await promptsOf(harness)).at(-1), /worktree_setup/);
+
+    await fs.writeFile(path.join(project, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n');
+    await git(project, 'add', '-A');
+    await git(project, 'commit', '-m', 'lock');
+    assert.equal(await installed('unconfigured'), 'install');
+    assert.match((await promptsOf(harness)).at(-1), /<worktree_setup status="done">[\s\S]*ran pnpm install/);
+
+    const configure = (setup) => service.updateSettings({ worktreeSetup: { [project]: { files: [], commands: [], ...setup } } });
+    await configure({ files: ['.env'] });
+    assert.equal(await installed('files-only'), 'install');
+    assert.match((await promptsOf(harness)).at(-1), /copied \.env; ran pnpm install/);
+    await configure({ commands: [node('install.mjs')], files: ['.env'] });
+    assert.equal(await installed('own-command'), 'TOKEN=local\n', 'configured commands replace the install');
+
+    await configure({ autoInstall: false });
+    assert.deepEqual(service.getSettings().worktreeSetup[project], { files: [], commands: [], autoInstall: false });
+    assert.equal(await installed('turned-off'), null);
+    await configure({ autoInstall: true });
+    assert.deepEqual(service.getSettings().worktreeSetup, {}, 'back to the default leaves no entry');
+    await assert.rejects(() => configure({ autoInstall: 'no' }), /autoInstall/);
   } finally {
+    restorePath();
     await harness.dispose();
   }
 });

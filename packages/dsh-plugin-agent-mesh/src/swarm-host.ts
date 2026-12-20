@@ -22,6 +22,8 @@ export interface SwarmHost {
   readonly tokens: SwarmTokenRegistry;
   readonly swarmDir: string;
   readonly now: () => Date;
+  /** How long a post waits for its checks before the call is answered (see swarm-deliveries.ts). */
+  readonly verifyWaitMs: number;
   /** Makes a fully initialized runtime addressable by its swarm id. */
   mountRuntime(rt: SwarmRuntime): void;
   /** Removes this runtime (and only this one) from the live set. */

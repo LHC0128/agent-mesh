@@ -13,6 +13,8 @@ export interface WorktreeSetup {
   files: string[];
   /** Commands run after the copy, in order; the first failure stops the rest. */
   commands: string[];
+  /** `false` turns off the install the host otherwise runs by lock file when `commands` is empty. */
+  autoInstall?: false;
 }
 
 export interface ProjectSettings {
@@ -66,6 +68,9 @@ export function assertProjectSettings(patch: { verifyCommands?: unknown; worktre
     if (!isRecord(setup) || !Array.isArray(setup.files) || !Array.isArray(setup.commands)) {
       throw new ValidationError(`worktreeSetup: "${project}" needs a file list and a command list.`);
     }
+    if (setup.autoInstall !== undefined && typeof setup.autoInstall !== 'boolean') {
+      throw new ValidationError(`worktreeSetup: autoInstall of "${project}" must be true or false.`);
+    }
     for (const file of setup.files) {
       if (!isCopyablePath(file)) {
         throw new ValidationError(`worktreeSetup: "${String(file)}" must be a path inside the repository, relative to its root.`);
@@ -103,7 +108,10 @@ export function normalizeProjectSettings(
       if (!isRecord(setup)) continue;
       const files = textList(setup.files ?? []);
       const commands = textList(setup.commands ?? []);
-      if (files.length + commands.length > 0) settings.worktreeSetup[project] = { files, commands };
+      const off = setup.autoInstall === false;
+      if (off || files.length + commands.length > 0) {
+        settings.worktreeSetup[project] = { files, commands, ...(off ? { autoInstall: false as const } : {}) };
+      }
     }
   }
   return settings;

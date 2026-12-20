@@ -498,6 +498,8 @@ export interface SwarmRuntime {
 export interface SwarmServiceOptions {
   swarmDir?: string;
   now?: () => Date;
+  /** Overrides how long a post waits for its checks before the call is answered. */
+  verifyWaitMs?: number;
   /** Diagnostics: every MCP request the gateway or the swarm MCP server handled. */
   onMcpLog?: (entry: SwarmMcpLogRecord) => void;
 }

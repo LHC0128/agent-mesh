@@ -28,6 +28,7 @@ import { emitBoardPost, emitBudgetIfChanged, emitMember } from './swarm-emit.js'
 import { toExternalMessage } from './swarm-external-channel.js';
 import { startParkedTargets } from './swarm-external-resume.js';
 import { cappedBody, storeReport } from './swarm-reports.js';
+import { deliverVerified } from './swarm-deliveries.js';
 import { afterPost, scheduleWake, scheduleWakes } from './swarm-turns.js';
 import type { SwarmGateIntentCache, SwarmRuntime, SwarmWarmSlot } from './swarm-types.js';
 import { memberContext } from './swarm-util.js';
@@ -219,13 +220,31 @@ export async function memberPost(
   const wakeBatchId = wakeBatchIdFor(rt, ctx.memberName, wake);
 
   const kind = input.kind as SwarmPostKind;
-  const rawMentions = input.mentions ?? [];
   const member = rt.store.getMember(ctx.memberName);
   // "I could not do it" submits no code; gating it would keep the failure from the coordinator.
   const submitsWork = kind === 'review_request' || (kind === 'result' && input.outcome !== 'failed');
   const verifyCommands = member.worktreePath && submitsWork
     ? await verifyCommandsFor(host.service.getSettings().verifyCommands, rt.projectRoot)
     : [];
+  if (verifyCommands.length === 0) return submitPost(host, ctx, rt, input, wakeBatchId, []);
+  const content = JSON.stringify([kind, input.body, input.mentions ?? []]);
+  return deliverVerified(host, rt, ctx.memberName, input.idempotency_key, content, (signal) =>
+    submitPost(host, ctx, rt, input, wakeBatchId, verifyCommands, signal));
+}
+
+/** Puts a validated post on the board, after the project's verify commands when it has any. */
+async function submitPost(
+  host: SwarmHost,
+  ctx: SwarmMcpMemberContext,
+  rt: SwarmRuntime,
+  input: SwarmMcpPostInput,
+  wakeBatchId: string | undefined,
+  verifyCommands: string[],
+  signal?: AbortSignal,
+): Promise<unknown> {
+  const kind = input.kind as SwarmPostKind;
+  const rawMentions = input.mentions ?? [];
+  const member = rt.store.getMember(ctx.memberName);
 
   let effectiveBody = input.body;
   let effectiveMentions = rawMentions;
@@ -246,7 +265,7 @@ export async function memberPost(
       effectiveMentions = existing.effectiveMentions;
       gateReport = existing.report;
     } else if (!existing) {
-      gateReport = await runWorktreeGate({ cwd: member.worktreePath, commands: verifyCommands });
+      gateReport = await runWorktreeGate({ cwd: member.worktreePath, commands: verifyCommands, ...(signal ? { signal } : {}) });
       host.emit({
         type: 'swarm_gate',
         swarmId: rt.id,
@@ -324,9 +343,7 @@ export async function memberPost(
     });
   }
 
-  const wakeBatch = wake === 'all' && wakeBatchId
-    ? findWakeBatch(rt, ctx.memberName, wakeBatchId)
-    : undefined;
+  const wakeBatch = findWakeBatch(rt, ctx.memberName, wakeBatchId);
   const activeWakeBatch = wakeBatch &&
     result.plannedWakes.some((planned) =>
       wakeBatch.pendingMembers.includes(planned.memberName) ||
@@ -443,7 +460,7 @@ export async function memberSpawn(
   const effectiveEffort = requestedEffort ?? defaults.reasoningEffort ?? null;
   const effectiveWorkspaceMode = chosenWorkspaceMode ?? defaults.workspaceMode;
   // Counted before the spawn: what is uncommitted now is what the new worktree does not have.
-  const projectNote = effectiveWorkspaceMode === 'worktree' ? await newWorktreeNote(host, rt, base?.commit) : null;
+  const projectNote = effectiveWorkspaceMode === 'worktree' ? await newWorktreeNote(rt, base?.commit) : null;
   // Supervised / manual_step gate: swarm_spawn is recorded as a proposal and returns before any
   // session, worktree, warm-slot claim or wake exists. The MCP tool surface is unchanged.
   if ((rt.store.readSwarmRecord().autonomyMode ?? 'autonomous') !== 'autonomous') {

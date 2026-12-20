@@ -92,7 +92,8 @@ function penetrateWorkingMember(
   rt: SwarmRuntime, memberName: string): void {
   if (rt.closing || host.isDisposed()) return;
   const runtime = rt.members.peek(memberName);
-  if (!runtime || runtime.phase !== 'working' || runtime.penetrating) return;
+  // Once the prompt returned the turn only settles, and the board cursor then starts the next one.
+  if (!runtime || runtime.phase !== 'working' || runtime.promptReturned || runtime.penetrating) return;
   const member = rt.store.tryReadMember(memberName);
   if (!member) return;
   const targetSeq = member.pendingWakeSeq;
@@ -415,6 +416,7 @@ async function executeTurn(
       scheduledAt,
     );
     journalResult = turn;
+    runtime.promptReturned = true;
     rt.protocolSentSessions.add(sessionId);
     if (handoffBlock !== null) {
       runtime.handoff = null;
@@ -428,10 +430,13 @@ async function executeTurn(
     const worktreeChanged = beforeFp !== null && afterFp !== null && beforeFp !== afterFp;
     const outcome = turn.stopReason === 'cancelled' ? 'cancelled' : 'succeeded';
     const evidence = hadExternalEvidence(turn, member, { worktreeChanged });
+    const held = await runtime.untilDelivered();
     // Before endTurn, so a Fork-Join owner released by this settle reads the relay in its delta.
     // A turn the host cut short itself (urgent interrupt, pause, close) is requeued or intended.
     const hostCut = runtime.interruptedForUrgent || runtime.isPausing || rt.closing || host.isDisposed();
-    const relayed = hostCut ? null : await relayUnpostedTurn(host, rt, {
+    // A delivery that came back goes on in the next turn, so nothing about it is missing yet.
+    const cameBack = held && hasPendingSwarmWake(rt.store.getMember(memberName));
+    const relayed = hostCut || cameBack ? null : await relayUnpostedTurn(host, rt, {
       memberName, envelope, headAtStart, text: turn.text, cancelled: outcome === 'cancelled', refused: refusals.last,
     });
     if (relayed) afterPost(host, rt, relayed);

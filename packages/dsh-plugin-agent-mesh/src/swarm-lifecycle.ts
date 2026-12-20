@@ -349,7 +349,9 @@ export async function retireMember(
   }
 
   const { member, releasedWakes } = await rt.store.killMember(memberName);
-  rt.members.peek(memberName)?.preparing?.abort();
+  const retiring = rt.members.peek(memberName);
+  retiring?.preparing?.abort();
+  for (const delivery of retiring?.deliveries.values() ?? []) delivery.abort();
   let hung = false;
   try {
     await host.waitForMemberIdle(rt, memberName);
@@ -436,6 +438,8 @@ async function performShutdown(
   await Promise.allSettled(
     Array.from(rt.members.entries(), ([, member]) => member.coldStart ?? member.preparing?.done ?? Promise.resolve()),
   );
+  await Promise.all(Array.from(rt.members.entries(), ([, member]) =>
+    Promise.all(Array.from(member.deliveries.values(), (delivery) => delivery.outcome))));
 
   // A crash during teardown is an interruption, not a successful sleep. The first durable
   // checkpoint must precede ACP teardown, the final marker must follow every successful close.

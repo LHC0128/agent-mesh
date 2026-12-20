@@ -49,7 +49,7 @@ export interface ExternalSwarmDirectoryOptions {
 
 /** Whether anything can still produce a delivery: a running turn, a pending wake or a start. */
 export function inFlight(rt: SwarmRuntime): boolean {
-  if (rt.turns.size > 0) return true;
+  if (rt.turns.size > 0 || rt.members.anyDelivering()) return true;
   return rt.store.listMembers().some((member) => ACTIVE_PHASES.has(rt.members.phaseOf(member.name)));
 }
 

@@ -220,7 +220,7 @@ export class SwarmIdleWaiters {
       ? [this.runtimes.get(swarmId)].filter((rt): rt is SwarmRuntime => Boolean(rt))
       : Array.from(this.runtimes.values());
     return runtimes.every(
-      (rt) => rt.turns.size === 0 && rt.members.count('working', 'draining', 'scheduled', 'starting') === 0,
+      (rt) => rt.turns.size === 0 && !rt.members.anyDelivering() && rt.members.count('working', 'draining', 'scheduled', 'starting') === 0,
     );
   }
 

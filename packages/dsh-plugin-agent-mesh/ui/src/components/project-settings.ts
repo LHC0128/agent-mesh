@@ -21,6 +21,7 @@ export function ProjectSettingsSection() {
   const s = useMeshStore();
   const [picked, setPicked] = React.useState('');
   const [draft, setDraft] = React.useState<Draft>({});
+  const [autoInstall, setAutoInstall] = React.useState<boolean | null>(null);
   const [msg, setMsg] = React.useState('');
   if (!s.settings) return null;
   const verifyCommands = s.settings.verifyCommands ?? {};
@@ -37,6 +38,8 @@ export function ProjectSettingsSection() {
     commands: (worktreeSetup[project]?.commands ?? []).join('\n'),
     verify: (verifyCommands[project] ?? []).join('\n'),
   };
+  const savedAuto = worktreeSetup[project]?.autoInstall !== false;
+  const auto = autoInstall ?? savedAuto;
   const textOf = (field: Field): string => draft[field] ?? saved[field];
   const save = async (): Promise<void> => {
     setMsg(tr('swarm.saving'));
@@ -45,11 +48,16 @@ export function ProjectSettingsSection() {
         verifyCommands: { ...verifyCommands, [project]: lines(textOf('verify')) },
         worktreeSetup: {
           ...worktreeSetup,
-          [project]: { files: lines(textOf('files')), commands: lines(textOf('commands')) },
+          [project]: {
+            files: lines(textOf('files')),
+            commands: lines(textOf('commands')),
+            ...(auto ? {} : { autoInstall: false as const }),
+          },
         },
       });
       if (data?.settings) store.applySnapshot({ settings: data.settings });
       setDraft({});
+      setAutoInstall(null);
       setMsg(tr('settings.saved'));
     } catch (error) {
       // A 400 names the path or command that cannot be used and how to write it instead.
@@ -84,6 +92,7 @@ export function ProjectSettingsSection() {
         onChange: (e: { target: { value: string } }) => {
           setPicked(e.target.value);
           setDraft({});
+          setAutoInstall(null);
           setMsg('');
         },
       },
@@ -93,6 +102,16 @@ export function ProjectSettingsSection() {
     hint(tr('settings.setupDesc')),
     area('files', tr('settings.setupFiles'), tr('settings.setupFilesHint')),
     area('commands', tr('settings.setupCommands'), tr('settings.setupCommandsHint')),
+    h(
+      'label',
+      { style: { display: 'flex', alignItems: 'center', gap: '6px', marginTop: '8px' } },
+      h('input', {
+        type: 'checkbox',
+        checked: auto,
+        onChange: (e: { target: { checked: boolean } }) => setAutoInstall(e.target.checked),
+      }),
+      h('span', { className: 'am-row-hint', style: { whiteSpace: 'normal' } }, tr('settings.setupAuto')),
+    ),
     h('p', { className: 'am-group-title' }, tr('settings.verifyTitle')),
     hint(tr('settings.verifyDesc')),
     area('verify', tr('settings.verifyCommands'), 'pnpm check'),
@@ -102,7 +121,7 @@ export function ProjectSettingsSection() {
       msg ? h('span', { className: 'am-notice' }, msg) : null,
       h(
         'button',
-        { type: 'button', className: 'am-btn primary', disabled: Object.keys(draft).length === 0, onClick: () => void save() },
+        { type: 'button', className: 'am-btn primary', disabled: Object.keys(draft).length === 0 && auto === savedAuto, onClick: () => void save() },
         tr('settings.saveSettings'),
       ),
     ),

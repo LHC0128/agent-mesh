@@ -39,6 +39,8 @@ export interface RunWorktreeGateOptions {
   commands: readonly string[];
   timeoutMs?: number;
   maxOutputTailBytes?: number;
+  /** Ends the running command and rejects: a check that was stopped says nothing about the work. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -450,6 +452,10 @@ export async function getWorktreeStatusFingerprint(cwd: string): Promise<string 
   return `${statusV2}\n---\n${diffStat ?? ''}`;
 }
 
+function assertNotStopped(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new Error('The host stopped the checks before they finished.');
+}
+
 /**
  * Runs deterministic host-side verification commands inside a worker's worktree (0 LLM tokens).
  * Stops on the first failing command and attaches compact git diff statistics.
@@ -485,13 +491,16 @@ export async function runWorktreeGate(
   let failedCommand: string | null = null;
 
   for (const command of commands) {
+    assertNotStopped(options.signal);
     const result = await runGateCommand(
       command,
       parseVerifyCommand(command),
       options.cwd,
       timeoutMs,
       maxOutputTailBytes,
+      options.signal,
     );
+    assertNotStopped(options.signal);
     results.push(result);
     if (result.timedOut || result.exitCode !== 0) {
       failedCommand = command;

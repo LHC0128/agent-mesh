@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { SwarmError } from '@agent-mesh/swarm';
 
+import type { RunningDelivery } from './swarm-deliveries.js';
 import type { SwarmToolView } from './swarm-permissions.js';
 import type {
   SwarmColdMemberResumeResult,
@@ -92,6 +93,11 @@ export class MemberRuntime {
   /** What that preparation did, delivered with the next successful turn. */
   setupNote: string | null = null;
   worktreeHealth: SwarmWorktreeHealth | null = null;
+  /** Deliveries the host is still verifying, by idempotency key, oldest first. */
+  readonly deliveries = new Map<string, RunningDelivery>();
+  private releaseHold: (() => void) | null = null;
+  /** The agent's prompt returned; the claimed turn only settles, so there is nothing left to cancel or steer. */
+  promptReturned = false;
   /** Conversation handoff block delivered with the next successful turn. */
   handoff: string | null = null;
   promptCursor: MemberPromptCursor | null = null;
@@ -132,7 +138,7 @@ export class MemberRuntime {
   /** Any host-side work that must keep the swarm awake. */
   get hasPendingWork(): boolean {
     return this.current !== 'idle' || this.coldStart !== null || this.hostWaits.size > 0 ||
-      this.unblockingWait || this.subagentBalance > 0 || this.handoff !== null;
+      this.unblockingWait || this.subagentBalance > 0 || this.handoff !== null || this.deliveries.size > 0;
   }
 
   private transition(event: MemberPhaseEvent): void {
@@ -162,6 +168,7 @@ export class MemberRuntime {
 
   claim(): void {
     this.transition('claim');
+    this.promptReturned = false;
   }
 
   release(): void {
@@ -182,11 +189,33 @@ export class MemberRuntime {
     const hadWake = this.pendingWake !== null;
     this.transition('beginPause');
     this.cancelTimer();
+    this.releaseHold?.();
     return hadWake;
   }
 
   endPause(): void {
     this.transition('endPause');
+  }
+
+  endDelivery(key: string): void {
+    this.deliveries.delete(key);
+    this.releaseHold?.();
+  }
+
+  /**
+   * Keeps the claimed turn open while the host verifies what the member delivered in it: nobody is
+   * told that it finished, and it starts no new turn in the worktree under test. A pause ends the
+   * wait; the delivery then finishes on its own. Returns whether there was anything to wait for.
+   */
+  async untilDelivered(): Promise<boolean> {
+    const held = this.deliveries.size > 0;
+    while (this.deliveries.size > 0 && !this.isPausing) {
+      await new Promise<void>((resolve) => {
+        this.releaseHold = resolve;
+      });
+    }
+    this.releaseHold = null;
+    return held;
   }
 
   private cancelTimer(): void {
@@ -313,6 +342,11 @@ export class MemberTable {
 
   isRecovered(name: string): boolean {
     return this.records.get(name)?.recovered ?? false;
+  }
+
+  anyDelivering(): boolean {
+    for (const record of this.records.values()) if (record.deliveries.size > 0) return true;
+    return false;
   }
 
   anyRecovered(): boolean {

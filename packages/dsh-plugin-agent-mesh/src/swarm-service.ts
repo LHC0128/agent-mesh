@@ -83,6 +83,7 @@ import {
   type SwarmBlockersForSessionOptions,
 } from './swarm-inbox-resolve.js';
 import { emitBudgetIfChanged, emitMember, saveSwarmMessage } from './swarm-emit.js';
+import { VERIFY_WAIT_MS } from './swarm-deliveries.js';
 import { afterPost } from './swarm-turns.js';
 import {
   releaseSwarmEdge,
@@ -213,9 +214,8 @@ export class SwarmService implements SessionMcpProvider {
       tokens: this.tokens,
       swarmDir: this.swarmDir,
       now: this.now,
-      mountRuntime: (rt) => {
-        this.runtimes.set(rt.id, rt);
-      },
+      verifyWaitMs: options.verifyWaitMs ?? VERIFY_WAIT_MS,
+      mountRuntime: (rt) => void this.runtimes.set(rt.id, rt),
       unmountRuntime: (rt) => {
         if (this.runtimes.get(rt.id) === rt) this.runtimes.delete(rt.id);
       },

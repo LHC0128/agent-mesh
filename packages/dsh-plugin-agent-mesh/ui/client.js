@@ -713,11 +713,12 @@
     projectTitle: "Project settings",
     projectPick: "Project",
     setupTitle: "Preparing a new worktree",
-    setupDesc: "When a member gets its own worktree, the host first copies these files, then runs the commands in order; the member starts after that. This uses no model quota. A failure does not stop the member: it is told why, and the panel shows a warning. Applies to worktrees created from now on; leave both empty to turn off.",
+    setupDesc: "When a member gets its own worktree, the host first copies these files, then runs the commands in order; the member starts after that. This uses no model quota. A failure does not stop the member: it is told why, and the panel shows a warning. Applies to worktrees created from now on.",
     setupFiles: "Files or folders to copy",
     setupFilesHint: "One per line, relative to the repository root; only Git-ignored ones are copied, e.g. .env",
     setupCommands: "Setup commands",
-    setupCommandsHint: "One per line; no pipes or other shell syntax, e.g. pnpm install",
+    setupCommandsHint: "Optional. One per line; no pipes or other shell syntax, e.g. pnpm install",
+    setupAuto: "Without setup commands, install dependencies by lock file (pnpm, npm, yarn, bun, uv, poetry)",
     verifyTitle: "Checks before delivery",
     verifyCommands: "Check commands",
     verifyDesc: "One command per line; no pipes or other shell syntax. When a member delivers a result, the host runs these in its worktree; a failure goes back to that member and wakes no one else. Applies only to members with their own worktree. Takes effect for every swarm on the project once saved; leave empty to turn off.",
@@ -1922,11 +1923,12 @@
     projectTitle: "项目设置",
     projectPick: "项目",
     setupTitle: "新工作树的准备",
-    setupDesc: "成员用独立 worktree 时，由宿主先复制文件、再依次运行命令，完成后成员才开工，不消耗模型额度。失败不会拦住成员：它会收到原因，面板也会提示。只对之后新建的工作树生效，都留空则关闭。",
+    setupDesc: "成员用独立 worktree 时，由宿主先复制文件、再依次运行命令，完成后成员才开工，不消耗模型额度。失败不会拦住成员：它会收到原因，面板也会提示。只对之后新建的工作树生效。",
     setupFiles: "复制的文件或目录",
     setupFilesHint: "每行一个，相对仓库根目录，只复制被 Git 忽略的，如 .env",
     setupCommands: "准备命令",
-    setupCommandsHint: "每行一条，不支持管道等 shell 语法，如 pnpm install",
+    setupCommandsHint: "可留空。每行一条，不支持管道等 shell 语法，如 pnpm install",
+    setupAuto: "没填准备命令时，按锁文件自动安装依赖（支持 pnpm、npm、yarn、bun、uv、poetry）",
     verifyTitle: "交付前的验证",
     verifyCommands: "验证命令",
     verifyDesc: "每行一条，不支持管道等 shell 语法。成员交付结果时，由宿主在它的工作树里依次运行；失败就退回给它修，不唤醒别人。只对使用独立 worktree 的成员生效，保存后立即用于该项目的所有协同，留空则关闭。",
@@ -20842,6 +20844,7 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
     const s = useMeshStore();
     const [picked, setPicked] = React.useState("");
     const [draft, setDraft] = React.useState({});
+    const [autoInstall, setAutoInstall] = React.useState(null);
     const [msg, setMsg] = React.useState("");
     if (!s.settings) return null;
     const verifyCommands = s.settings.verifyCommands ?? {};
@@ -20857,6 +20860,8 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
       commands: (worktreeSetup[project]?.commands ?? []).join("\n"),
       verify: (verifyCommands[project] ?? []).join("\n")
     };
+    const savedAuto = worktreeSetup[project]?.autoInstall !== false;
+    const auto = autoInstall ?? savedAuto;
     const textOf = /* @__PURE__ */ __name((field) => draft[field] ?? saved[field], "textOf");
     const save = /* @__PURE__ */ __name(async () => {
       setMsg(tr("swarm.saving"));
@@ -20865,11 +20870,16 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
           verifyCommands: { ...verifyCommands, [project]: lines(textOf("verify")) },
           worktreeSetup: {
             ...worktreeSetup,
-            [project]: { files: lines(textOf("files")), commands: lines(textOf("commands")) }
+            [project]: {
+              files: lines(textOf("files")),
+              commands: lines(textOf("commands")),
+              ...auto ? {} : { autoInstall: false }
+            }
           }
         });
         if (data?.settings) store.applySnapshot({ settings: data.settings });
         setDraft({});
+        setAutoInstall(null);
         setMsg(tr("settings.saved"));
       } catch (error) {
         setMsg(error instanceof ApiError && error.status === 400 ? error.message : describeError(error, tr("settings.saveFailed")));
@@ -20902,6 +20912,7 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
           onChange: /* @__PURE__ */ __name((e) => {
             setPicked(e.target.value);
             setDraft({});
+            setAutoInstall(null);
             setMsg("");
           }, "onChange")
         },
@@ -20911,6 +20922,16 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
       hint(tr("settings.setupDesc")),
       area("files", tr("settings.setupFiles"), tr("settings.setupFilesHint")),
       area("commands", tr("settings.setupCommands"), tr("settings.setupCommandsHint")),
+      h(
+        "label",
+        { style: { display: "flex", alignItems: "center", gap: "6px", marginTop: "8px" } },
+        h("input", {
+          type: "checkbox",
+          checked: auto,
+          onChange: /* @__PURE__ */ __name((e) => setAutoInstall(e.target.checked), "onChange")
+        }),
+        h("span", { className: "am-row-hint", style: { whiteSpace: "normal" } }, tr("settings.setupAuto"))
+      ),
       h("p", { className: "am-group-title" }, tr("settings.verifyTitle")),
       hint(tr("settings.verifyDesc")),
       area("verify", tr("settings.verifyCommands"), "pnpm check"),
@@ -20920,7 +20941,7 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
         msg ? h("span", { className: "am-notice" }, msg) : null,
         h(
           "button",
-          { type: "button", className: "am-btn primary", disabled: Object.keys(draft).length === 0, onClick: /* @__PURE__ */ __name(() => void save(), "onClick") },
+          { type: "button", className: "am-btn primary", disabled: Object.keys(draft).length === 0 && auto === savedAuto, onClick: /* @__PURE__ */ __name(() => void save(), "onClick") },
           tr("settings.saveSettings")
         )
       )

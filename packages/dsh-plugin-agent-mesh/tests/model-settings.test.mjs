@@ -347,5 +347,9 @@ test('project settings never offer a member worktree and label every field', () 
   const nodes = render(api.ProjectSettingsSection, {});
   assert.deepEqual(nodes.filter((n) => n.type === 'option').map((n) => n.props.value), ['C:\\w\\shop']);
   const fields = nodes.filter((n) => n.type === 'label').map((n) => [textOf(n).trim(), n.children[1].props.value]);
-  assert.deepEqual(fields, [['复制的文件或目录', '.env'], ['准备命令', 'pnpm install'], ['验证命令', '']]);
+  assert.deepEqual(fields.filter(([label]) => !label.startsWith('没填')), [['复制的文件或目录', '.env'], ['准备命令', 'pnpm install'], ['验证命令', '']]);
+  const autoInstall = () => render(api.ProjectSettingsSection, {}).find((n) => n.props.type === 'checkbox').props.checked;
+  assert.equal(autoInstall(), true, 'on unless the project turned it off');
+  api.store.settings.worktreeSetup['C:\\w\\shop'] = { files: [], commands: [], autoInstall: false };
+  assert.equal(autoInstall(), false);
 });

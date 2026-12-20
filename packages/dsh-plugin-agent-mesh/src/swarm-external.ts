@@ -50,6 +50,12 @@ export interface ExternalCallerMeta {
 
 /** Concurrent swarms owned by external callers; a runaway or recursive caller hits this first. */
 export const MAX_EXTERNAL_SWARMS = 4;
+/** Names the one setting that lets an external CLI start writing workers, in both panel languages. */
+const CEILING_HINT =
+  'The user\'s Agent Mesh settings allow external callers only read_only workers. For a worker that edits files or runs commands, ' +
+  'ask the user to open the Agent Mesh settings, section "外部调用 / External callers" (in DSH under the tab "主机 / Host"), and set ' +
+  '"外部 CLI 的最高权限 / Highest permission for external CLIs" to "可写工作区 / Writable workspace"; then spawn again. ' +
+  'Do not change it yourself.';
 /** A hung-up caller keeps its swarm awake this long (clients reconnect after a compaction). */
 export const EXTERNAL_CLOSE_GRACE_MS = 2 * 60_000;
 const SWEEP_INTERVAL_MS = 60_000;
@@ -306,11 +312,17 @@ export class ExternalCallerHub {
           ? externalSwarmStatus(this.host, rt)
           : { ...(reattachError ? { reattachError } : {}), ...await this.preflightStatus(caller) });
       }
-      if (!rt && name === 'swarm_spawn') {
-        // Reject bad arguments before the first spawn creates a live swarm as a side effect.
-        const spawnTool = EXTERNAL_SWARM_MCP_TOOLS.find((tool) => tool.name === name);
-        if (!spawnTool) throw new Error('swarm_spawn is not served to external callers.');
-        rt = await this.ensureSwarm(caller, validateToolArgs(spawnTool, args));
+      if (name === 'swarm_spawn') {
+        const writes = isRecord(args) && args.permission === 'workspace_full';
+        if (rt && writes && await this.outgrown(caller, rt)) rt = undefined;
+        if (!rt) {
+          // Reject bad arguments before the first spawn creates a live swarm as a side effect.
+          const spawnTool = EXTERNAL_SWARM_MCP_TOOLS.find((tool) => tool.name === name);
+          if (!spawnTool) throw new Error('swarm_spawn is not served to external callers.');
+          const valid = validateToolArgs(spawnTool, args);
+          if (writes && this.ceiling() === 'read_only') throw new Error(CEILING_HINT);
+          rt = await this.ensureSwarm(caller, valid);
+        }
       }
       if (!rt) {
         throw new Error('You have no Agent Mesh swarm yet: call swarm_spawn to start a sub-agent, or swarm_resume to continue an earlier swarm (swarm_status lists them).');
@@ -324,6 +336,21 @@ export class ExternalCallerHub {
     } catch (error) {
       return toolText(id, errorMessage(error), true);
     }
+  }
+
+  /**
+   * A swarm keeps the permission ceiling it was created with. Puts a read-only one to sleep once the
+   * user has allowed writing workers, so the spawn that needs one starts a new swarm instead.
+   */
+  private async outgrown(caller: ExternalCaller, rt: SwarmRuntime): Promise<boolean> {
+    if (rt.store.readSwarmRecord().permissionCeiling !== 'read_only') return false;
+    if (this.ceiling() !== 'workspace_full') throw new Error(CEILING_HINT);
+    if (inFlight(rt) || this.seats.get(rt)?.mailbox.size) {
+      throw new SwarmError('STATE_CONFLICT', `The user now allows workspace_full, but your swarm ${rt.id} was started read_only and still has work to collect. Collect it with swarm_wait, then spawn again: that starts a new swarm.`);
+    }
+    await this.hibernate(rt.id);
+    caller.swarmId = null;
+    return true;
   }
 
   private contextOf(rt: SwarmRuntime): SwarmMcpMemberContext {
@@ -455,6 +482,7 @@ export class ExternalCallerHub {
       maxActiveWorkers: this.host.service.getSettings().maxActiveWorkers,
       ...(resumable.length > 0 ? { resumable } : {}),
       ...adapterTable(this.host),
+      ...(this.ceiling() === 'read_only' ? { permissionNote: CEILING_HINT } : {}),
       nextStep:
         (resumable.length > 0 ? 'To continue earlier work, call swarm_resume with a swarmId from resumable. Otherwise call ' : 'Call ') +
         'swarm_spawn with one of these adapter ids and a brief; it creates your swarm in cwd. ' +

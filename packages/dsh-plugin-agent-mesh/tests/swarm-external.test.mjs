@@ -90,6 +90,40 @@ test('an external caller spawns a mesh worker and collects its reply with swarm_
   }
 });
 
+test('a refused writing worker names the setting, and raising it works without closing anything', async () => {
+  const harness = await createHarness();
+  try {
+    const client = await harness.client();
+    const spawn = (name, permission, brief = 'stay') =>
+      client.call('swarm_spawn', { idempotency_key: `s-${name}`, name, brief, adapter_id: 'worker', permission, workspace_mode: 'inherit' });
+    const hint = /外部调用 \/ External callers.*主机 \/ Host.*可写工作区 \/ Writable workspace/;
+    assert.match((await client.call('swarm_status')).json.permissionNote, hint, 'known before the first spawn');
+    const refused = await spawn('writer', 'workspace_full');
+    assert.equal(refused.isError, true);
+    assert.match(refused.text, hint);
+    assert.equal(harness.swarm.list().length, 0, 'a refused first spawn leaves no read-only swarm behind');
+
+    const reply = JSON.stringify({ idempotency_key: 'r', kind: 'result', body: 'read', mentions: ['coordinator'] });
+    assert.equal((await spawn('reader', 'read_only', `SWARM_CALL@reader:swarm_post:${reply}`)).isError, false);
+    const first = harness.swarm.list()[0].swarm.id;
+    assert.match((await spawn('writer', 'workspace_full')).text, hint);
+    await harness.service.updateSettings({ externalCallerCeiling: 'workspace_full' });
+    assert.match((await spawn('writer', 'workspace_full')).text, /still has work to collect/);
+    await waitForDelivery(client, 'reader');
+    await harness.swarm.idle();
+    const writer = await spawn('writer', 'workspace_full');
+    assert.equal(writer.isError, false, writer.text);
+    const status = (await client.call('swarm_status')).json;
+    assert.notEqual(status.swarmId, first);
+    assert.equal(status.permissionCeiling, 'workspace_full');
+    await harness.swarm.idle();
+    const resumed = await client.call('swarm_resume', { swarm_id: first });
+    assert.equal(resumed.isError, false, 'the earlier swarm only sleeps');
+  } finally {
+    await harness.dispose();
+  }
+});
+
 test('an invalid first swarm_spawn is rejected before it creates a live swarm', async () => {
   // Arguments used to be validated only after ensureSwarm() had already started the swarm.
   const harness = await createHarness();

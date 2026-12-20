@@ -11,12 +11,14 @@ import { gitOutput, parseVerifyCommand, runGateCommand } from './worktree-gate.j
 /**
  * Prepares a worker's new worktree before its first turn: a fresh checkout has no installed
  * dependencies and none of the ignored local files. 0 model calls. Commands and paths come from the
- * user's settings only, never from a file in the repository.
+ * user's settings; without commands there, the host runs the install that belongs to the lock file.
+ * The repository thus picks one of the fixed commands below and never supplies one. Only members that
+ * may run commands anyway get a worktree, so its install scripts gain nothing they did not have.
  */
 
 const MAX_LISTED_FILES = 5;
 
-/** Lock files that tell a checkout needs an install, and the usual command for each. */
+/** The install command for each lock file; the first one found counts. */
 const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
   'pnpm-lock.yaml': 'pnpm install',
   'package-lock.json': 'npm ci',
@@ -26,46 +28,24 @@ const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
   'poetry.lock': 'poetry install',
 };
 
-/** Swarms whose coordinator already heard that new worktrees are not prepared: once is enough. */
-const remindedSwarms = new WeakSet<SwarmRuntime>();
-
-/** Says that workers start without dependencies, when the project has some and no setup is configured. */
-async function missingSetupNote(host: SwarmHost, rt: SwarmRuntime): Promise<string | null> {
-  if (remindedSwarms.has(rt)) return null;
-  if (await worktreeSetupFor(host.service.getSettings().worktreeSetup, rt.projectRoot)) return null;
-  const files = new Set(await fs.readdir(rt.projectRoot));
-  const lockfile = Object.keys(INSTALL_COMMANDS).find((name) => files.has(name));
-  if (!lockfile) return null;
-  remindedSwarms.add(rt);
-  return `New worktrees of this project are not prepared, so the worker starts without installed dependencies (${lockfile} found). ` +
-    `Suggest to the user: Agent Mesh settings, "项目设置 / Project settings", setup command "${INSTALL_COMMANDS[lockfile]}". ` +
-    'Until then say in the brief whether the worker may install them itself.';
-}
-
-/** What the coordinator should know about the new worktree of a worker it just spawned. */
-export async function newWorktreeNote(
-  host: SwarmHost,
-  rt: SwarmRuntime,
-  baseCommit: string | undefined,
-): Promise<string | null> {
-  const notes = await Promise.all([
-    // With a start the coordinator chose, the project's uncommitted files are beside the point.
-    baseCommit ? null : uncommittedProjectNote(rt.projectRoot),
-    // Only a hint: it must not fail the spawn.
-    missingSetupNote(host, rt).catch((error: unknown) => {
-      host.service.reportCleanupFailure('worktree-setup-hint', error);
-      return null;
-    }),
-  ]);
-  return notes.filter(Boolean).join(' ') || null;
+/** The configured setup, completed with the install for the checkout's lock file. */
+async function plannedSetup(host: SwarmHost, rt: SwarmRuntime, worktree: ManagedWorktree): Promise<WorktreeSetup | null> {
+  const configured = await worktreeSetupFor(host.service.getSettings().worktreeSetup, rt.projectRoot);
+  if (configured && (configured.commands.length > 0 || configured.autoInstall === false)) return configured;
+  const present = new Set(await fs.readdir(worktree.worktreePath));
+  const lockfile = Object.keys(INSTALL_COMMANDS).find((name) => present.has(name));
+  const install = lockfile && INSTALL_COMMANDS[lockfile];
+  return install ? { files: configured?.files ?? [], commands: [install] } : configured;
 }
 
 /**
- * A new worktree starts from the last commit. Names what the project has beyond it, so the
- * coordinator learns that a worker cannot see those files before it trusts the result.
+ * What the coordinator should know about the new worktree of a worker it just spawned: it starts
+ * from the last commit, so this names what the project has beyond it. With a start the coordinator
+ * chose, those files are beside the point.
  */
-async function uncommittedProjectNote(projectRoot: string): Promise<string | null> {
-  const status = await gitOutput(projectRoot, ['-c', 'core.quotePath=false', 'status', '--porcelain']);
+export async function newWorktreeNote(rt: SwarmRuntime, baseCommit: string | undefined): Promise<string | null> {
+  if (baseCommit) return null;
+  const status = await gitOutput(rt.projectRoot, ['-c', 'core.quotePath=false', 'status', '--porcelain']);
   const files = (status ?? '').split(/\r?\n/).filter(Boolean).map((line) => line.slice(3));
   if (files.length === 0) return null;
   const listed = files.slice(0, MAX_LISTED_FILES).join(', ');
@@ -142,7 +122,7 @@ function setupNote({ done, problems, outputTail }: SetupReport): string {
 }
 
 /**
- * Ends the start of a member whose session is bound. Without a setup for the project `release` runs
+ * Ends the start of a member whose session is bound. With nothing to prepare `release` runs
  * at once. Otherwise the member stays in its `starting` phase, which holds back its wakes, until the
  * setup ended: an install may take minutes, and the tool call that spawned the member must not.
  * A failed setup does not stop the member; it is told, and so is the panel.
@@ -158,7 +138,7 @@ export async function releaseWhenPrepared(
     host.emitWarning(rt.id, `The worktree of "${memberName}" was not fully prepared: ${problem}`);
   let setup: WorktreeSetup | null = null;
   try {
-    setup = worktree ? await worktreeSetupFor(host.service.getSettings().worktreeSetup, rt.projectRoot) : null;
+    setup = worktree ? await plannedSetup(host, rt, worktree) : null;
   } catch (error) {
     warn(errorMessage(error));
   }

@@ -23,7 +23,7 @@ export function unblockWaitingMember(
   rt: SwarmRuntime, memberName: string): void {
   if (rt.closing || host.isDisposed()) return;
   const member = rt.members.peek(memberName);
-  if (!member?.isBlockedInHostWait()) return;
+  if (!member?.isBlockedInHostWait() || member.promptReturned) return;
   if (member.unblockingWait) return;
   const sessionId = rt.members.sessionOf(memberName);
   if (!sessionId) return;
