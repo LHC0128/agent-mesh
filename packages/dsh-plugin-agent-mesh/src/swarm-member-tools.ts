@@ -17,6 +17,7 @@ import {
   type SwarmMcpSpawnInput,
   type SwarmWakeMode,
 } from '@agent-mesh/swarm-mcp';
+import { canCreateWorktree } from '@agent-mesh/worktree-manager';
 
 import { scheduleBoardRefresh } from './swarm-board-file.js';
 import { bindMemberSession, createMemberSession, failMemberSession } from './swarm-members.js';
@@ -29,11 +30,10 @@ import { cappedBody, storeReport } from './swarm-reports.js';
 import { afterPost, scheduleWake, scheduleWakes } from './swarm-turns.js';
 import type { SwarmGateIntentCache, SwarmRuntime, SwarmWarmSlot } from './swarm-types.js';
 import { memberContext } from './swarm-util.js';
-import { releaseWhenPrepared } from './swarm-worktree-setup.js';
+import { releaseWhenPrepared, uncommittedProjectNote } from './swarm-worktree-setup.js';
 import { NotFoundError } from './mesh-errors.js';
 import { verifyCommandsFor } from './project-settings.js';
 import {
-  assertSubmittedRevision,
   formatGateEvidenceBlock,
   formatGateFailureBlocker,
   hasUnmergedChanges,
@@ -225,7 +225,6 @@ export async function memberPost(
   const verifyCommands = member.worktreePath && submitsWork
     ? await verifyCommandsFor(host.service.getSettings().verifyCommands, rt.projectRoot)
     : [];
-  const submittedRef = input.review_action === 'submit' ? input.artifact_ref : undefined;
 
   let effectiveBody = input.body;
   let effectiveMentions = rawMentions;
@@ -233,14 +232,8 @@ export async function memberPost(
   let cachedGate: SwarmGateIntentCache | undefined;
   const intentCacheKey = input.idempotency_key ? `${ctx.memberName}:${input.idempotency_key}` : null;
 
-  if (verifyCommands.length === 0 && submittedRef) {
-    await assertSubmittedRevision(member.worktreePath ?? rt.projectRoot, submittedRef, false);
-  }
   if (verifyCommands.length > 0 && member.worktreePath) {
     const existing = intentCacheKey ? rt.gateIntents.get(intentCacheKey) : undefined;
-    if (existing && existing.reviewKey !== JSON.stringify([input.reply_to_seq, input.review_action, input.artifact_ref])) {
-      throw new Error('Gate idempotency key already belongs to another review.');
-    }
     if (
       existing &&
       existing.rawKind === kind &&
@@ -252,7 +245,6 @@ export async function memberPost(
       effectiveMentions = existing.effectiveMentions;
       gateReport = existing.report;
     } else if (!existing) {
-      if (submittedRef) await assertSubmittedRevision(member.worktreePath, submittedRef, true);
       gateReport = await runWorktreeGate({ cwd: member.worktreePath, commands: verifyCommands });
       host.emit({
         type: 'swarm_gate',
@@ -279,10 +271,7 @@ export async function memberPost(
     kind,
     body: effectiveBody,
     mentions: effectiveMentions,
-    reviewer: input.reviewer,
-    reviewAction: input.review_action,
-    artifactRef: input.artifact_ref,
-    ...(gateReport && !gateReport.passed ? { reviewGateFailed: true } : {}),
+    ...(gateReport && !gateReport.passed ? { gateFailed: true } : {}),
     ...(input.priority ? { priority: input.priority as SwarmPriority } : {}),
     ...(input.reply_to_seq !== undefined ? { replyToSeq: input.reply_to_seq } : {}),
     ...(wakeBatchId !== undefined ? { joinGroup: wakeBatchId } : {}),
@@ -290,9 +279,8 @@ export async function memberPost(
     ...(kind === 'result' && input.outcome && gateReport?.passed !== false ? { outcome: input.outcome } : {}),
     idempotencyKey: input.idempotency_key,
   });
-  // An external coordinator is the user's own CLI, so its post may start a member again that was
-  // parked by a hibernation or a host restart (like the panel's send).
-  const parked = ctx.host === 'external' ? startParkedTargets(host, rt, result.plannedWakes) : null;
+  // Any post starts the parked members it wakes; the coordinator also learns how each came back.
+  const parked = member.role === 'coordinator' ? startParkedTargets(host, rt, result.plannedWakes) : null;
   afterPost(host, rt, parked ? { ...result, plannedWakes: parked.immediateWakes } : result);
 
   let blockerSeq: number | null = cachedGate?.blockerSeq ?? null;
@@ -325,7 +313,6 @@ export async function memberPost(
 
   if (gateReport && intentCacheKey && !cachedGate) {
     rt.gateIntents.set(intentCacheKey, {
-      reviewKey: JSON.stringify([input.reply_to_seq, input.review_action, input.artifact_ref]),
       rawKind: kind,
       rawBody: input.body,
       rawMentions: [...rawMentions],
@@ -350,7 +337,6 @@ export async function memberPost(
   return {
     seq: result.message.seq,
     ...(memberStarts.length > 0 ? { memberStarts } : {}),
-    ...(result.message.review ? { review: result.message.review } : {}),
     plannedWakes: result.plannedWakes,
     skipped: result.skipped,
     breakers: result.breakers,
@@ -404,7 +390,6 @@ export function memberReadBoard(
   return messages.map((message) => ({
     ...toExternalMessage(message),
     body: single ? message.body : cappedBody(message, HISTORY_BODY_MAX_CHARS),
-    ...(message.review ? { review: message.review } : {}),
   }));
 }
 
@@ -432,19 +417,19 @@ export async function memberSpawn(
   // "Follow the global default" is resolved here, not left to the CLI session: an empty
   // model/effort/workspace means the adapter override (or the workspace setting), never
   // "whatever this CLI happens to start with".
-  const defaults = resolveMemberDefaults(host.service.getSettings(), input.adapter_id);
+  const chosenWorkspaceMode = (input.workspace_mode as SwarmWorkspaceMode | undefined) ??
+    (input.permission === 'read_only' ? 'inherit' : pref?.workspaceMode);
+  // Probe Git only when the answer decides something: a slower spawn joins its wake batch later.
+  const worktreesAvailable = chosenWorkspaceMode === undefined && await canCreateWorktree(rt.projectRoot);
+  const defaults = resolveMemberDefaults(host.service.getSettings(), input.adapter_id, worktreesAvailable);
   const requestedEffort =
     trimToUndefined(input.reasoning_effort) ?? trimToUndefined(pref?.reasoningEffort);
   const effectiveModel =
     trimToUndefined(input.model) ?? trimToUndefined(pref?.model) ?? defaults.modelId ?? null;
   const effectiveEffort = requestedEffort ?? defaults.reasoningEffort ?? null;
-  const prefWorkspaceMode = input.workspace_mode ? undefined : pref?.workspaceMode;
-  const effectiveWorkspaceMode: SwarmWorkspaceMode =
-    input.permission === 'read_only' && !input.workspace_mode
-      ? 'inherit'
-      : (input.workspace_mode as SwarmWorkspaceMode | undefined) ??
-        prefWorkspaceMode ??
-        defaults.workspaceMode;
+  const effectiveWorkspaceMode = chosenWorkspaceMode ?? defaults.workspaceMode;
+  // Counted before the spawn: what is uncommitted now is what the new worktree does not have.
+  const projectNote = effectiveWorkspaceMode === 'worktree' ? await uncommittedProjectNote(rt.projectRoot) : null;
   // Supervised / manual_step gate: swarm_spawn is recorded as a proposal and returns before any
   // session, worktree, warm-slot claim or wake exists. The MCP tool surface is unchanged.
   if ((rt.store.readSwarmRecord().autonomyMode ?? 'autonomous') !== 'autonomous') {
@@ -474,6 +459,7 @@ export async function memberSpawn(
       proposed: true,
       ...(proposal.member.standby ? { standby: true } : {}),
       ...(proposal.joinGroup ? { wake: 'all' } : {}),
+      ...(projectNote ? { projectNote } : {}),
       nextStep:
         'Proposal recorded, not started: no ACP session, worktree or wake exists yet. The operator must approve it on the work graph; end your turn now.',
     };
@@ -551,7 +537,10 @@ export async function memberSpawn(
       if (hasPendingSwarmWake(current)) scheduleWake(host, rt, member.name, 0);
     });
     emitBudgetIfChanged(host, rt);
-    return memberSpawnView(rt, ctx, member, spawned.briefMessage.seq, wake, wakeBatchId);
+    return {
+      ...memberSpawnView(rt, ctx, member, spawned.briefMessage.seq, wake, wakeBatchId),
+      ...(projectNote ? { projectNote } : {}),
+    };
   } catch (error) {
     if (starting) runtime.endStart();
     // The warm entry goes back to the pool and the token is unbound, so the slot stays usable.
@@ -581,7 +570,7 @@ function memberSpawnView(
   wake: SwarmWakeMode,
   wakeBatchId: string | undefined,
   replayed = false,
-): unknown {
+): Record<string, unknown> {
   const wakeBatch = wake === 'all' && wakeBatchId
     ? findWakeBatch(rt, ctx.memberName, wakeBatchId)
     : undefined;
@@ -608,7 +597,7 @@ function memberSpawnView(
       : replayed
       ? `Idempotent replay: "${member.name}" already exists in state "${member.state}"; no new session or wake was created. Do not spawn it again.`
       : member.standby
-        ? 'Role saved without a wake. Dispatch the actual task now; a named reviewer wakes on submission.'
+        ? 'Role saved without a wake. Dispatch the actual task now.'
         : activeWakeBatch
         ? `Worker scheduled in the wake="all" batch (waiting on [${activeWakeBatch.pendingMembers.join(', ')}]). Spawn any other workers of this batch, then end your turn now (0-token sleep; do not call wait_agent or poll for swarm replies) to be woken once when all complete.`
         : 'Worker scheduled asynchronously. End your turn now (do not call wait_agent or poll for swarm replies) so the swarm runtime can wake you immediately when it posts back.',

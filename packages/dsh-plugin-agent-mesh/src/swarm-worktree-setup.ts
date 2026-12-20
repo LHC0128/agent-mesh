@@ -14,6 +14,22 @@ import { gitOutput, parseVerifyCommand, runGateCommand } from './worktree-gate.j
  * user's settings only, never from a file in the repository.
  */
 
+const MAX_LISTED_FILES = 5;
+
+/**
+ * A new worktree starts from the last commit. Names what the project has beyond it, so the
+ * coordinator learns that a worker cannot see those files before it trusts the result.
+ */
+export async function uncommittedProjectNote(projectRoot: string): Promise<string | null> {
+  const status = await gitOutput(projectRoot, ['-c', 'core.quotePath=false', 'status', '--porcelain']);
+  const files = (status ?? '').split(/\r?\n/).filter(Boolean).map((line) => line.slice(3));
+  if (files.length === 0) return null;
+  const listed = files.slice(0, MAX_LISTED_FILES).join(', ');
+  return `The worker starts from the last commit and does not have ${files.length} uncommitted project path(s): ` +
+    `${listed}${files.length > MAX_LISTED_FILES ? ', …' : ''}. If its task needs them, commit them first ` +
+    '(ask the user about changes that are not yours) or retire it and spawn with workspace_mode="inherit".';
+}
+
 const COMMAND_TIMEOUT_MS = 15 * 60_000;
 const OUTPUT_TAIL_BYTES = 2_000;
 

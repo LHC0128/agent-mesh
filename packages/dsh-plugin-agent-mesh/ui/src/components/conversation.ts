@@ -24,6 +24,7 @@ import { SWARM_COORDINATOR } from './board.js';
 import { AgentSwitch, ModelConfigSwitch, PermissionSwitch, WorktreeToggle } from './switches.js';
 import { ToastStack, NoticeRows, shorten, StatusPill, UsageMeter } from './common.js';
 import { sessionPill } from './runtime-phase.js';
+import { SwarmStrip } from './swarm-strip.js';
 import { ApprovalQueueRows, filterSessionApprovals } from './approval-card.js';
 import { PendingQuestionCard, type PendingQuestionCarrier } from './question-card.js';
 import { PlanBlock, TranscriptView } from './transcript.js';
@@ -249,6 +250,7 @@ export function MeshConversation(props: MeshConversationProps) {
       isProbing: st.probingIds.has(active),
       wsMode: st.getWorkspaceMode(sessionId),
       busy: st.busyPairs.has(pair),
+      sessionsLoaded: st.sessionsLoaded,
       diffText: st.diffByPair.get(pair),
       hasMessages: hasHistory || hasBoardResult,
       hasRewindableCursor,
@@ -337,6 +339,12 @@ export function MeshConversation(props: MeshConversationProps) {
       s.prewarmAgent(active, cwd);
     }
   }, [active, liveBoundSessionId, wsMode, cwd, s.settings?.interactiveWarmMode]);
+
+  // A sleeping swarm comes back with its conversation; nothing runs until the user sends a message.
+  const maySleep = Boolean(sessionId && snap.sessionsLoaded && !activeSwarm && !liveBoundSessionId);
+  React.useEffect(() => {
+    if (maySleep) void s.openLinkedSwarm(sessionId);
+  }, [sessionId, maySleep]);
 
   // Restoring a persisted focus (pane remount or DSH session switch) also pulls its history once.
   React.useEffect(() => {
@@ -812,50 +820,8 @@ export function MeshConversation(props: MeshConversationProps) {
           ),
         )
       : null,
-    activeSwarm && !props.inPane
-      ? h(
-          'div',
-          { className: 'am-swarm-strip' },
-          h(
-            'div',
-            { className: 'am-swarm-strip-main' },
-            h(StatusPill, {
-              status: activeSwarm.swarm.status === 'active' && progress && !progress.running
-                ? 'waiting' : activeSwarm.swarm.status,
-            }),
-            h('strong', null, shorten(activeSwarm.swarm.title || activeSwarm.swarm.goal || tr('chat.swarmFallbackTitle'), 36)),
-            h(
-              'span',
-              { className: 'am-dim' },
-              tr('swarm.swarmBarMeta', {
-                count: (activeSwarm.members || []).length,
-                used: activeSwarm.budget?.used ?? 0,
-                limit: activeSwarm.budget?.limit ?? 0,
-              }),
-            ),
-          ),
-          h(
-            'div',
-            { className: 'am-ctrl-group' },
-            h(
-              'button',
-              { type: 'button', className: 'am-btn tiny', onClick: () => openSwarmDock('graph') },
-              tr('chat.collaborationGraph'),
-            ),
-            h(
-              'button',
-              { type: 'button', className: 'am-btn tiny', onClick: () => openSwarmDock('board') },
-              tr('chat.boardCount', {
-                count: Math.max(activeSwarm.swarm.boardHeadSeq || 0, (activeSwarm.board || []).length),
-              }),
-            ),
-            h(
-              'button',
-              { type: 'button', className: 'am-btn tiny', onClick: () => openSwarmDock('activity') },
-              tr('chat.subAgentActivity'),
-            ),
-          ),
-        )
+    activeSwarm
+      ? h(SwarmStrip, { detail: activeSwarm, idle: Boolean(progress && !progress.running), inPane: Boolean(props.inPane), onOpen: openSwarmDock })
       : null,
     plan.length > 0 ? h(PlanBlock, { entries: plan }) : null,
     splitError

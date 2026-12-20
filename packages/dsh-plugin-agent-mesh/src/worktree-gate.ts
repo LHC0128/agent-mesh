@@ -451,29 +451,6 @@ export async function getWorktreeStatusFingerprint(cwd: string): Promise<string 
 }
 
 /**
- * Rejects a submission whose `artifact_ref` is not the revision under review. A hash must name a
- * commit in `cwd`. When the gate is on, the ref must also be HEAD with no uncommitted edits:
- * the gate runs on the worktree, so anything else would attach evidence to code nobody submitted.
- */
-export async function assertSubmittedRevision(cwd: string, ref: string, gated: boolean): Promise<void> {
-  if (!gated && !/^[0-9a-f]{7,40}$/i.test(ref)) return;
-  const head = (await gitOutput(cwd, ['rev-parse', '--verify', 'HEAD']))?.trim();
-  if (!head && !gated) return;
-  const commit = (await gitOutput(cwd, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]))?.trim();
-  if (!commit) {
-    throw new Error(`artifact_ref "${ref}" is not a commit in ${cwd}. Commit your work and submit that commit hash.`);
-  }
-  if (!gated) return;
-  if (commit !== head) {
-    throw new Error(`artifact_ref "${ref}" is not the HEAD of your worktree (${head}). Submit HEAD, which is what the host verifies.`);
-  }
-  const dirty = await gitOutput(cwd, ['status', '--porcelain', '--untracked-files=no']);
-  if (dirty === null || dirty.trim()) {
-    throw new Error('Your worktree has uncommitted changes to tracked files. Commit or revert them, then submit the new HEAD.');
-  }
-}
-
-/**
  * Runs deterministic host-side verification commands inside a worker's worktree (0 LLM tokens).
  * Stops on the first failing command and attaches compact git diff statistics.
  */

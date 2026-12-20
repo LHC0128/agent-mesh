@@ -2,7 +2,7 @@
 import { h } from '../runtime.js';
 import { AgentFace, displayAdapterName } from '../marks.js';
 import { StatusPill } from './common.js';
-import { memberPill, memberStartup, recoveryNode } from './runtime-phase.js';
+import { lostContext, memberPill, recoveryNode } from './runtime-phase.js';
 import { EFFORT_LABELS } from '../theme.js';
 import { localizeOption } from '../config.js';
 import { depthLabel } from '../swarm-shared.js';
@@ -35,7 +35,6 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
     compact,
     selected,
     pending,
-    coldResumeEnabled,
     selectedVersion,
     run,
     onInspect,
@@ -59,8 +58,7 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
   const paused = member.state === 'stopped';
   // Green badge only when the last gate really passed *and* work is still waiting to be merged.
   const showGreenGate = Boolean(gate?.passed && gate.unmerged && member.worktreePath && member.sessionId);
-  const recovering = coldResumeEnabled && recoveryNode(detail, member);
-  const canControl = !recovering && pausable(props);
+  const canControl = !recoveryNode(detail, member) && pausable(props);
   const lines: Array<[string, string]> = [];
   if (signals.doing) lines.push(['doing', tr('swarm.signalDoing', { doing: signals.doing })]);
   if (signals.plan) lines.push(['plan', tr('swarm.signalPlan', { plan: signals.plan })]);
@@ -85,6 +83,7 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
       tr('swarm.pausedLine'),
     ]);
   }
+  if (lostContext(member)) lines.push(['history', tr('swarm.contextLost')]);
   if (gate && !showGreenGate) {
     lines.push([
       'gate',
@@ -226,23 +225,6 @@ export function SwarmMemberCard(props: SwarmMemberCardProps) {
         },
         tr('swarm.board'),
       ),
-      recovering
-        ? h(
-            'button',
-            {
-              type: 'button',
-              className: 'am-btn tiny primary',
-              'data-action': 'resume-cold-member',
-              disabled: Boolean(pending || memberStartup(s, swarmId, member.name) || detail.memberPhases?.[member.name] === 'starting'),
-              title:
-                health && health.state !== 'ok'
-                  ? health.message || tr('swarm.worktreeBrokenContinueTitle')
-                  : tr('swarm.continueTitle'),
-              onClick: () => onResume?.(member.name),
-            },
-            tr('swarm.continue'),
-          )
-        : null,
       showGreenGate
         ? h(
             'button',

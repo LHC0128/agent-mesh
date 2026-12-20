@@ -23,13 +23,6 @@ const SKIP_WAKE_LABELS: Record<string, string> = {
   get proposed() { return tr('swarm.skipProposed'); },
 };
 
-const REVIEW_ACTION_LABELS: Record<string, string> = {
-  get assign() { return tr('swarm.reviewAssign'); },
-  get submit() { return tr('swarm.reviewSubmit'); },
-  get changes() { return tr('swarm.reviewChanges'); },
-  get pass() { return tr('swarm.reviewPass'); },
-};
-
 /** Canonical kind order for the type filter (same semantic order as the dictionaries). */
 const POST_KIND_ORDER = [
   'brief', 'directive', 'handoff', 'question', 'blocker', 'review_request', 'result', 'ack', 'status_update',
@@ -49,8 +42,7 @@ function deliveryIssues(post: SwarmBoardMessage): {
   hasDeliveryFailure: boolean;
 } {
   const skipped = (post.skippedWakes || []).filter((item) => item.reason !== 'non_waking_kind');
-  const hasDeliveryFailure =
-    Boolean(post.reviewUndelivered) || skipped.some((item) => isDeliveryFailureReason(item.reason));
+  const hasDeliveryFailure = skipped.some((item) => isDeliveryFailureReason(item.reason));
   return { skipped, hasDeliveryFailure };
 }
 
@@ -133,7 +125,6 @@ export function BoardPostCard({ post, senderMember, memberByName, setBoardMember
   const collapsed = collapsible && !expanded;
   const summary = collapsed ? boardPostSummary(post.body) : null;
   const replyToSeq = typeof post.replyToSeq === 'number' ? post.replyToSeq : null;
-  const review = post.review;
   const time = post.createdAt ? postTime(post.createdAt) : '';
   return h(
     'div',
@@ -185,32 +176,14 @@ export function BoardPostCard({ post, senderMember, memberByName, setBoardMember
           { className: 'am-post-kind', 'data-kind': post.kind || '' },
           POST_KIND_LABELS[post.kind] || post.kind,
         ),
-        review
-          ? h(
-              'span',
-              {
-                className: 'am-post-review',
-                'data-action': review.action,
-                title: tr('swarm.reviewDetail', { taskSeq: review.taskSeq, reviewer: review.reviewer }),
-              },
-              REVIEW_ACTION_LABELS[review.action] || review.action,
-            )
-          : null,
         post.priority === 'urgent' ? h(StatusPill, { tone: 'err', label: tr('swarm.urgent') }) : null,
         time ? h('span', { className: 'am-post-time', title: post.createdAt }, time) : null,
       ),
     ),
-    post.reviewUndelivered || skipped.length > 0
+    skipped.length > 0
       ? h(
           'div',
           { className: 'am-post-delivery' },
-          post.reviewUndelivered
-            ? h(
-                'span',
-                { className: 'am-delivery-pill', 'data-tone': 'err' },
-                tr('swarm.reviewUndelivered'),
-              )
-            : null,
           ...skipped.map((item) => {
             const failed = isDeliveryFailureReason(item.reason);
             const reasonLabel = SKIP_WAKE_LABELS[item.reason] || item.reason;

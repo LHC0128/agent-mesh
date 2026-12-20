@@ -32,7 +32,6 @@ function parseCommand(rawInput: string): { subcommand: string; rest: string } {
 
 function summarizeDeliverySuffix(post: SwarmBoardMessage): string {
   const parts: string[] = [];
-  if (post.reviewUndelivered) parts.push('送审未生效');
   const skipped = (post.skippedWakes ?? []).filter((item) => item.reason !== 'non_waking_kind');
   for (const item of skipped) {
     parts.push(`@${item.memberName} 未唤醒:${item.reason}`);

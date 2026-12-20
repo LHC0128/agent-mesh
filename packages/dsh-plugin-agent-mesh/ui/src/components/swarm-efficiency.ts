@@ -29,7 +29,7 @@ function timing(t: Counts): AmNode {
   );
 }
 
-function snapshot({ runtime, reviews }: SwarmMetricsView): AmNode {
+function snapshot({ runtime }: SwarmMetricsView): AmNode {
   const { totals: t } = runtime;
   const posts = t.posts + t.foldedPosts;
   const folded = posts ? t.foldedPosts / posts : 0;
@@ -69,16 +69,6 @@ function snapshot({ runtime, reviews }: SwarmMetricsView): AmNode {
         h('div', { style: { width: `${100 * folded}%` } })) : null,
       posts ? h('div', null, tr('swarm.postsDelivered', { posts: count(t.posts), folded: count(t.foldedPosts), chars: count(t.foldedBodyChars) })) : null,
     ) : h('div', { className: 'am-eff-note' }, tr('swarm.noTurnsYet')),
-    h('div', { className: 'am-eff-title' }, tr('swarm.taskReviews'), h('span', null, tr('swarm.boardHistory'))),
-    !reviews.completeHistory ? h('div', { className: 'am-eff-warning' }, tr('swarm.boardHistoryIncomplete')) : null,
-    reviews.assigned ? h(React.Fragment, null,
-      h('dl', { className: 'am-eff-stats' },
-        stat(tr('swarm.passedAssigned'), `${reviews.passed} / ${reviews.assigned}`),
-        stat(tr('swarm.pendingCount'), count(reviews.pending)), stat(tr('swarm.returnedCount'), count(reviews.returned)),
-      ),
-      h('div', null, tr('swarm.reviewSummary', { submitted: reviews.submitted, firstPass: reviews.firstPass, afterRework: reviews.passedAfterRework })),
-    ) : h('div', { className: 'am-eff-note' }, tr('swarm.noFormalReviews')),
-    reviews.undelivered ? h('div', { className: 'am-eff-warning' }, tr('swarm.undeliveredHandoffs', { count: reviews.undelivered })) : null,
   );
 }
 
@@ -102,7 +92,7 @@ function EfficiencyPanel({ swarmId }: { swarmId: string }): AmNode {
           `/agent-mesh/api/swarms/${encodeURIComponent(swarmId)}/metrics`, { signal },
         );
         if (signal.aborted) return;
-        if (data?.swarmId !== swarmId || !data.runtime?.totals || !Array.isArray(data.runtime.members) || !data.reviews) {
+        if (data?.swarmId !== swarmId || !data.runtime?.totals || !Array.isArray(data.runtime.members)) {
           throw new Error('Invalid metrics response');
         }
         setState({ data, updated: new Date().toLocaleTimeString(intlLocale(), { hour12: false }), busy: false });

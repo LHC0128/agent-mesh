@@ -95,31 +95,15 @@ describe('waking-kind post guard', () => {
     assert.equal(ack.message.kind, 'ack');
   });
 
-  it('keeps host-origin notes and gate-failed review requests postable without mentions', async () => {
+  it('keeps host-origin notes postable without mentions and stores a gate-failed post without waking', async () => {
     const { store } = await makeStore();
     await spawnWorker(store, 'w1');
-    await spawnWorker(store, 'rev', { permission: 'read_only', workspaceMode: 'inherit' });
     const host = await store.post({ caller: null, kind: 'status_update', body: 'host note', mentions: [] });
     assert.equal(host.message.sender, null);
 
-    const assignment = await store.post({
-      caller: SWARM_COORDINATOR_NAME,
-      kind: 'directive',
-      body: 'criteria',
-      mentions: ['w1'],
-      reviewer: 'rev',
-    });
-    const held = await store.post({
-      caller: 'w1',
-      kind: 'review_request',
-      reviewAction: 'submit',
-      replyToSeq: assignment.message.seq,
-      artifactRef: 'v1',
-      reviewGateFailed: true,
-      body: 'gate failed',
-    });
+    const held = await store.post({ caller: 'w1', kind: 'result', gateFailed: true, body: 'gate failed', mentions: [] });
     assert.deepEqual(held.plannedWakes, []);
-    assert.equal(held.message.review, undefined);
+    assert.equal(store.readMessage(held.message.seq).body, 'gate failed');
   });
 
   it('warns when a waking post resolves only to unreachable targets', async () => {
@@ -211,82 +195,6 @@ describe('penetration flags', () => {
       userUrgent.plannedWakes.find((wake) => wake.memberName === 'w1').penetrate,
       true,
       'an urgent operator message penetrates',
-    );
-  });
-});
-
-describe('review-step vs plain result guidance', () => {
-  it('tells the agent how to post a plain result when artifact_ref is used outside a review step', async () => {
-    const { store } = await makeStore();
-    await spawnWorker(store, 'w1');
-
-    // The #14 failure: kind=result + artifact_ref with no assigned review step.
-    await assert.rejects(
-      () => store.post({
-        caller: 'w1',
-        kind: 'result',
-        body: 'done',
-        mentions: [SWARM_COORDINATOR_NAME],
-        artifactRef: '72c74489',
-      }),
-      (error) =>
-        error.code === 'INVALID_REQUEST' &&
-        /artifact_ref only applies to a review step/.test(error.message) &&
-        /plain result/.test(error.message) &&
-        /body/.test(error.message),
-    );
-
-    // The guided retry works: hash in the body, mention coordinator, no artifact_ref.
-    const plain = await store.post({
-      caller: 'w1',
-      kind: 'result',
-      body: 'done; commits f994f968 72c74489',
-      mentions: [SWARM_COORDINATOR_NAME],
-    });
-    assert.deepEqual(plain.plannedWakes.map((wake) => wake.memberName), [SWARM_COORDINATOR_NAME]);
-    assert.equal(plain.message.review, undefined);
-  });
-
-  it('keeps review replies explicit and rejects mentions with a pointer to reply_to_seq', async () => {
-    const { store } = await makeStore();
-    await spawnWorker(store, 'w1');
-    await spawnWorker(store, 'rev', { permission: 'read_only', workspaceMode: 'inherit' });
-    const assignment = await store.post({
-      caller: SWARM_COORDINATOR_NAME,
-      kind: 'directive',
-      body: 'criteria',
-      mentions: ['w1'],
-      reviewer: 'rev',
-    });
-    const submitted = await store.post({
-      caller: 'w1',
-      kind: 'review_request',
-      reviewAction: 'submit',
-      replyToSeq: assignment.message.seq,
-      artifactRef: 'v1',
-      body: 'delivered',
-    });
-    await assert.rejects(
-      () => store.post({
-        caller: 'rev',
-        kind: 'result',
-        reviewAction: 'pass',
-        replyToSeq: submitted.message.seq,
-        body: 'ok',
-        mentions: ['w1'],
-      }),
-      (error) => error.code === 'INVALID_REQUEST' && /Review replies omit mentions/.test(error.message),
-    );
-    await assert.rejects(
-      () => store.post({
-        caller: 'rev',
-        kind: 'result',
-        reviewAction: 'pass',
-        replyToSeq: assignment.message.seq,
-        body: 'ok',
-        mentions: ['w1'],
-      }),
-      (error) => error.code === 'INVALID_REQUEST' && /omit mentions/.test(error.message),
     );
   });
 });

@@ -29,18 +29,15 @@ interface AgentSlotPopoverProps {
 
 export function AgentSlotPopover(props: AgentSlotPopoverProps) {
   const { slot, slotLabel, suggestedName, onUpdate, onRemove, onClose } = props;
-  const { adapter, isProbing, defaultWorkspaceMode } = useMeshStore((st) => ({
+  const { adapter, isProbing } = useMeshStore((st) => ({
     adapter: st.adapters.find((a) => a.id === slot.adapterId),
     isProbing: st.probingIds.has(slot.adapterId),
-    defaultWorkspaceMode: st.settings?.defaultWorkspaceMode,
   }));
   const caps = extractCaps(adapter, null);
   const headerLabel = slotLabel || slot.name || displayAdapterName(slot.adapterId, adapter?.title);
   // What "跟随全局" actually resolves to: the per-adapter override first, then the
-  // workspace-wide setting. Shown inline so an empty field never looks like "unknown".
-  const globalWorkspaceMode =
-    adapter?.workspaceMode || defaultWorkspaceMode || 'inherit';
-  const workspaceModeLabel = globalWorkspaceMode === 'worktree' ? tr('chat.wsIsolatedTitle') : tr('chat.wsInheritTitle');
+  // global default (members: their own worktree). Shown inline so an empty field never looks like "unknown".
+  const workspaceModeLabel = adapter?.workspaceMode === 'inherit' ? tr('chat.wsInheritTitle') : tr('chat.wsIsolatedTitle');
   const globalEffortId = adapter?.defaultReasoningEffort || caps.efforts?.currentId || '';
   const globalEffortOption = (caps.efforts?.options || []).find((o) => o.id === globalEffortId);
   const globalEffortLabel = globalEffortId

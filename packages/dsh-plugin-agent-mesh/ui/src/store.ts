@@ -181,7 +181,6 @@ const coreSlice = {
     }
     if (Array.isArray(data.pendingApprovals)) this.pendingApprovals = data.pendingApprovals;
     if (data.inbox) this.inbox = data.inbox;
-    if (Array.isArray(data.recovered)) this.recovered = data.recovered;
     if (data.bindings) {
       transcripts.prune(data.bindings);
       this.bindings = data.bindings;
@@ -520,7 +519,7 @@ export const store: MeshStore = {
   transcriptsLoading: null,
   swarms: [],
   inbox: null,
-  recovered: [],
+  linkedSwarmChecks: new Map(),
   swarmWarnings: new Map(),
   activityBySession: new Map(),
   listeners: new Set(),

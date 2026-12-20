@@ -155,7 +155,8 @@
     phaseError: "Session error",
     phaseMissing: "Session lost",
     phaseUnbound: "No session bound",
-    phaseParked: "Waiting to resume",
+    phaseParked: "Asleep",
+    phaseParkedTitle: "Asleep: send it a message and it carries on",
     phaseTitle: "Session status: {label}",
     queuedAdapterFull: "Queued · this agent's start slots are full",
     queuedGlobalFull: "Queued · global start slots are full",
@@ -675,7 +676,7 @@
     approvalPolicy: "Tool execution approval policy",
     approvalPolicyDesc: "Default handling when an external agent asks to edit files or run commands",
     defaultWorkspaceMode: "Default workspace mode",
-    defaultWorkspaceModeDesc: "A single task can run in the current directory; isolated worktrees are recommended for parallel work",
+    defaultWorkspaceModeDesc: "Applies only to conversations you start. Swarm members that edit files use an isolated worktree by default",
     chatPrewarm: "Chat prewarm",
     chatPrewarmDesc: 'Opens sessions ahead of time for current-directory mode only; no prompt is sent. After saving, idle processes are recycled to the limit; sessions in use are not closed. See the hit rate under "Active sessions".',
     maxActiveWorkers: "Worker limit",
@@ -717,9 +718,9 @@
     setupFilesHint: "One per line, relative to the repository root; only Git-ignored ones are copied, e.g. .env",
     setupCommands: "Setup commands",
     setupCommandsHint: "One per line; no pipes or other shell syntax, e.g. pnpm install",
-    verifyTitle: "Checks before review",
+    verifyTitle: "Checks before delivery",
     verifyCommands: "Check commands",
-    verifyDesc: "One command per line; no pipes or other shell syntax. When a member submits for review or delivers a result, the host runs these in its worktree; a failure goes back to that member and wakes no one else. Applies only to members with their own worktree. Takes effect for every swarm on the project once saved; leave empty to turn off.",
+    verifyDesc: "One command per line; no pipes or other shell syntax. When a member delivers a result, the host runs these in its worktree; a failure goes back to that member and wakes no one else. Applies only to members with their own worktree. Takes effect for every swarm on the project once saved; leave empty to turn off.",
     externalCallersTitle: "External callers",
     externalCallerCeiling: "Highest permission for external CLIs",
     externalCallerCeilingDesc: 'The most a sub-agent dispatched by Claude Code, Codex and others through agent-mesh-mcp may get. "Off" withdraws the external entry at once; changes apply to external swarms started afterwards.',
@@ -836,14 +837,6 @@
     worktreeMissing: "missing",
     worktreeInvalid: "invalid",
     worktreeNoDiagnosis: "no diagnosis provided",
-    restoreToGraph: "Restore to work graph",
-    interruptedSwarms: "Interrupted Swarms {count}",
-    interruptedHint: "Processes are not relaunched after a restart; restoring only remounts state, members and the message board",
-    interruptedPill: "Interrupted",
-    interruptedMeta: "{members} members · message #{seq} · previous status {status}",
-    interruptedAt: "Interrupted at {time} · {id} · {file}",
-    restoreTitle: "Remount the member roster, message board and any worktrees that still exist; no ACP process is started and no model request is sent",
-    restoring: "Restoring…",
     readOnlyVersion: "Read-only v{version}",
     versionSwitchTitle: "Switch session version: earlier versions are read-only replays and make no ACP calls",
     versionCurrentSuffix: " · current",
@@ -883,12 +876,6 @@
     postExpand: "Show full text ({count} chars)",
     postCollapse: "Collapse",
     jumpToPost: "Jump to post #{seq}",
-    reviewAssign: "Review assigned",
-    reviewSubmit: "Review submitted",
-    reviewChanges: "Changes requested",
-    reviewPass: "Review passed",
-    reviewDetail: "Task #{taskSeq} · @{reviewer}",
-    reviewUndelivered: "Review submission not delivered",
     undelivered: "Not delivered",
     deferred: "Deferred",
     boardComposerPlaceholder: "Post to the board (supports @member)…",
@@ -1028,7 +1015,12 @@
     noObjectiveChanges: "No objective changes yet",
     originalRequestByUser: "Original request · User",
     archiveClosed: "Ended",
-    archiveSleeping: "Sleeping",
+    archiveSleeping: "Asleep",
+    openSwarm: "Open",
+    stepOpenSwarm: "Open Swarm",
+    openSwarmTitle: "Open the work graph; no agent starts until you send a message",
+    contextLost: "The earlier context could not be restored; it started over in a new session",
+    contextLostShort: "New session",
     historyLoadFailedShort: "Failed to load history",
     loadingHistoryShort: "Loading history…",
     swarmHistory: "Swarm history",
@@ -1047,7 +1039,6 @@
     viewRecord: "View record",
     backToHistoryList: "Back to history list",
     archiveReadOnly: "Read-only · viewing does not start any agent",
-    archiveRestoreTitle: "Only restores the work graph; sessions start when you continue a member or send a message",
     archiveTabsAria: "Archived board or member conversations",
     archiveBoardTab: "Archived board · {count} members",
     archiveMemberTab: "@{name} · {adapter} conversation",
@@ -1089,8 +1080,6 @@
     addMember: "+ Member",
     liveActivity: "Live activity",
     board: "Board",
-    worktreeBrokenContinueTitle: "The worktree is broken; continuing will be refused with a diagnosis",
-    continueTitle: "Create a new ACP session for this member and pick up from its message board cursor",
     diffMergeTitle: "View the worktree diff and run a conservative merge preflight (dry-run; nothing is merged)",
     diffMerge: "Diff & merge",
     stopMemberTitle: "Stop this member and the sub-agents it dispatched (worktrees are kept)",
@@ -1162,7 +1151,7 @@
     pairCapDefault: "Pair cap {cap} (default)",
     pairCapValue: "Pair cap {cap}",
     pairCapUnlimited: "Pair cap: unlimited",
-    hibernateTitle: "Keep the board and worktrees and release running resources; restore it from Swarm history",
+    hibernateTitle: "Keep the board and worktrees and release running resources; send a message to carry on",
     hibernateSwarm: "Hibernate Swarm",
     hibernating: "Hibernating…",
     hibernate: "Hibernate",
@@ -1260,15 +1249,6 @@
     noMessages: "No messages yet",
     postsDelivered: "Delivered {posts} · folded {folded} ({chars} chars)",
     noTurnsYet: "No turns have run in this session yet.",
-    taskReviews: "Task reviews",
-    boardHistory: "Board history",
-    boardHistoryIncomplete: "The board history is incomplete; only readable records are counted below.",
-    passedAssigned: "Passed / assigned",
-    pendingCount: "Pending",
-    returnedCount: "Times sent back",
-    reviewSummary: "Submitted for review {submitted} times · passed first time {firstPass} · passed after rework {afterRework}",
-    noFormalReviews: "No formal review tasks yet.",
-    undeliveredHandoffs: "{count} handoffs were not delivered",
     metricsLoadFailed: "Cannot load collaboration efficiency",
     efficiency: "Collaboration efficiency",
     lastUpdated: "Last updated {time}",
@@ -1295,8 +1275,6 @@
     wakeSenderUser: "User",
     wakeSenderSystem: "System",
     wakeSenderSep: ", ",
-    conversationSleepingTitle: "Hibernated swarm for this chat",
-    conversationSleepingHint: "Swarms paused manually or after 30 min idle stay here; restore the work graph and board in one click.",
     bgProcessesTitle: "Background processes ({count})",
     bgHibernatePaused: "Auto-hibernate paused",
     bgRefresh: "Refresh",
@@ -1386,7 +1364,8 @@
     phaseError: "会话异常",
     phaseMissing: "会话失联",
     phaseUnbound: "未绑定会话",
-    phaseParked: "等待恢复",
+    phaseParked: "休眠中",
+    phaseParkedTitle: "休眠中：给它发消息就会接着干",
     phaseTitle: "会话状态：{label}",
     queuedAdapterFull: "排队 · 同类启动已满",
     queuedGlobalFull: "排队 · 全局启动已满",
@@ -1906,7 +1885,7 @@
     approvalPolicy: "工具执行审批策略",
     approvalPolicyDesc: "外部 Agent 请求改文件或执行命令时的默认权限处理方式",
     defaultWorkspaceMode: "默认工作区模式",
-    defaultWorkspaceModeDesc: "单任务可直接在当前目录执行，并行开发推荐独立工作树",
+    defaultWorkspaceModeDesc: "只影响你自己发起的对话。协同里会改文件的成员默认使用独立工作树",
     chatPrewarm: "对话预热",
     chatPrewarmDesc: "仅为当前目录模式提前建会话，不发送提问。保存后按额度回收空闲进程，不关闭已用会话。在「活跃会话」查看命中率。",
     maxActiveWorkers: "Worker 数量上限",
@@ -1948,9 +1927,9 @@
     setupFilesHint: "每行一个，相对仓库根目录，只复制被 Git 忽略的，如 .env",
     setupCommands: "准备命令",
     setupCommandsHint: "每行一条，不支持管道等 shell 语法，如 pnpm install",
-    verifyTitle: "送审前的验证",
+    verifyTitle: "交付前的验证",
     verifyCommands: "验证命令",
-    verifyDesc: "每行一条，不支持管道等 shell 语法。成员送审或交付结果时，由宿主在它的工作树里依次运行；失败就退回给它修，不唤醒别人。只对使用独立 worktree 的成员生效，保存后立即用于该项目的所有协同，留空则关闭。",
+    verifyDesc: "每行一条，不支持管道等 shell 语法。成员交付结果时，由宿主在它的工作树里依次运行；失败就退回给它修，不唤醒别人。只对使用独立 worktree 的成员生效，保存后立即用于该项目的所有协同，留空则关闭。",
     externalCallersTitle: "外部调用",
     externalCallerCeiling: "外部 CLI 的最高权限",
     externalCallerCeilingDesc: 'Claude Code、Codex 等通过 agent-mesh-mcp 派发的子 agent 最多能拿到的权限。"关闭"会立即撤下外部入口；改动对之后新建的外部协同生效。',
@@ -2067,14 +2046,6 @@
     worktreeMissing: "缺失",
     worktreeInvalid: "无效",
     worktreeNoDiagnosis: "未提供诊断",
-    restoreToGraph: "恢复到工作图",
-    interruptedSwarms: "中断的协同 {count}",
-    interruptedHint: "重启后不会自动拉起进程；恢复只重新挂载状态、成员与留言板",
-    interruptedPill: "已中断",
-    interruptedMeta: "{members} 成员 · 留言 #{seq} · 原状态 {status}",
-    interruptedAt: "中断于 {time} · {id} · {file}",
-    restoreTitle: "重新挂载成员名册、留言板与仍存在的 Worktree；不会启动任何 ACP 进程或发送模型请求",
-    restoring: "恢复中…",
     readOnlyVersion: "只读 v{version}",
     versionSwitchTitle: "切换会话版本：历史版本只读回看，不触发任何 ACP 调用",
     versionCurrentSuffix: " · 当前",
@@ -2114,12 +2085,6 @@
     postExpand: "展开全文（{count} 字）",
     postCollapse: "收起",
     jumpToPost: "跳到原帖 #{seq}",
-    reviewAssign: "评审指派",
-    reviewSubmit: "已提交评审",
-    reviewChanges: "评审需修改",
-    reviewPass: "评审通过",
-    reviewDetail: "任务 #{taskSeq} · @{reviewer}",
-    reviewUndelivered: "送审未生效",
     undelivered: "未送达",
     deferred: "暂缓",
     boardComposerPlaceholder: "发消息到看板（支持 @成员名）…",
@@ -2259,7 +2224,12 @@
     noObjectiveChanges: "尚无目标变更",
     originalRequestByUser: "原始诉求 · 用户",
     archiveClosed: "已结束",
-    archiveSleeping: "已休眠",
+    archiveSleeping: "休眠中",
+    openSwarm: "打开",
+    stepOpenSwarm: "打开协同",
+    openSwarmTitle: "打开工作图；发消息之前不会启动任何智能体",
+    contextLost: "之前的上下文没能恢复，已从新会话开始",
+    contextLostShort: "新会话",
     historyLoadFailedShort: "读取历史失败",
     loadingHistoryShort: "正在读取历史…",
     swarmHistory: "协同历史",
@@ -2278,7 +2248,6 @@
     viewRecord: "查看记录",
     backToHistoryList: "返回历史列表",
     archiveReadOnly: "只读 · 查看不会启动智能体",
-    archiveRestoreTitle: "仅恢复工作图；继续成员或发送消息才会启动会话",
     archiveTabsAria: "历史看板或成员对话",
     archiveBoardTab: "历史看板 · {count} 成员",
     archiveMemberTab: "@{name} · {adapter} 对话",
@@ -2320,8 +2289,6 @@
     addMember: "+ 成员",
     liveActivity: "实时过程",
     board: "看板",
-    worktreeBrokenContinueTitle: "工作树异常，继续会被拒绝并给出诊断",
-    continueTitle: "为该成员创建新 ACP 会话并衔接留言板游标",
     diffMergeTitle: "查看工作树 Diff 并做一次保守的合并预检（dry-run，不真正合并）",
     diffMerge: "Diff & 合并",
     stopMemberTitle: "停止该成员及其分发的子 Agent（保留工作树）",
@@ -2393,7 +2360,7 @@
     pairCapDefault: "对子上限 {cap}（默认）",
     pairCapValue: "对子上限 {cap}",
     pairCapUnlimited: "对子上限：不限",
-    hibernateTitle: "保留看板和工作树，释放运行资源；可从协同历史恢复",
+    hibernateTitle: "保留看板和工作树，释放运行资源；发消息就会接着干",
     hibernateSwarm: "休眠协同",
     hibernating: "休眠中…",
     hibernate: "休眠",
@@ -2491,15 +2458,6 @@
     noMessages: "暂无消息",
     postsDelivered: "投递 {posts} 条 · 折叠 {folded} 条（{chars} 字符）",
     noTurnsYet: "本次运行还没有执行回合。",
-    taskReviews: "任务验收",
-    boardHistory: "看板历史",
-    boardHistoryIncomplete: "看板历史不完整，以下仅统计可读记录。",
-    passedAssigned: "通过 / 分配",
-    pendingCount: "待完成",
-    returnedCount: "退回次数",
-    reviewSummary: "送审 {submitted} 次 · 首次通过 {firstPass} 项 · 返工后通过 {afterRework} 项",
-    noFormalReviews: "暂无正式验收任务。",
-    undeliveredHandoffs: "有 {count} 次交接未送达",
     metricsLoadFailed: "无法读取协作效率",
     efficiency: "协作效率",
     lastUpdated: "上次更新 {time}",
@@ -2526,8 +2484,6 @@
     wakeSenderUser: "用户",
     wakeSenderSystem: "系统",
     wakeSenderSep: "、",
-    conversationSleepingTitle: "本对话有已休眠的协同",
-    conversationSleepingHint: "空闲超过 30 分钟或手动休眠的协同保留在此，点一下即可恢复工作图与看板。",
     bgProcessesTitle: "后台进程 ({count})",
     bgHibernatePaused: "自动休眠已暂停",
     bgRefresh: "刷新",
@@ -5101,13 +5057,19 @@ ${data.diffText || tr("common.noCodeChanges")}`;
   }
   __name(appendWakeDivider, "appendWakeDivider");
   var SWARM_SEND_TIMEOUT_MS = 2e4;
+  function postOpenSwarm(swarmId) {
+    return apiJson(
+      `/agent-mesh/api/swarms/recovered/${encodeURIComponent(swarmId)}/resume`,
+      { method: "POST", body: JSON.stringify({}) }
+    );
+  }
+  __name(postOpenSwarm, "postOpenSwarm");
   var swarmSlice = {
     /** One request for every swarm; the detail is inlined, so there is no per-swarm follow-up. */
     async refreshSwarms() {
       try {
         const data = await apiJson("/agent-mesh/api/swarms");
         this.swarms = mergeObjectiveSnapshot(this.swarms, data.swarms || []);
-        this.recovered = data.recovered || [];
         this.pruneSwarmFocus();
         this.notify();
         this.clearErrors(tr("swarm.sourceLoadSwarm"));
@@ -5137,16 +5099,40 @@ ${data.diffText || tr("common.noCodeChanges")}`;
       this.notify();
       return detail;
     },
-    /**
-     * Explicit cold resume of one interrupted swarm. The POST is the only thing that mounts it:
-     * the scan itself never starts a process, and the returned detail replaces the recovered row.
-     */
+    async openLinkedSwarm(dshSessionId, retry = false) {
+      const known = this.linkedSwarmChecks.get(dshSessionId);
+      if (!dshSessionId || known === "opening") return;
+      this.linkedSwarmChecks.set(dshSessionId, "opening");
+      let outcome;
+      let swarmId = "";
+      try {
+        const page = await apiJson(
+          `/agent-mesh/api/swarms/history?conversationId=${encodeURIComponent(dshSessionId)}&limit=1`
+        );
+        const latest = page.items?.[0];
+        if (!latest || latest.displayStatus === "closed") return;
+        swarmId = latest.swarmId;
+        if (!retry && typeof known === "object" && known.failed === swarmId) {
+          outcome = known;
+          return;
+        }
+        this.upsertSwarm(await postOpenSwarm(swarmId));
+        this.rightSwarmBySession.set(dshSessionId, swarmId);
+        this.notify();
+        this.clearErrors(tr("swarm.stepOpenSwarm"));
+      } catch (error) {
+        if (swarmId) await this.refreshSwarms();
+        if (this.swarms.some((entry) => entry.swarm.id === swarmId)) return;
+        if (swarmId) outcome = { failed: swarmId };
+        this.reportServerError(tr("swarm.stepOpenSwarm"), error, { retry: /* @__PURE__ */ __name(() => this.openLinkedSwarm(dshSessionId, true), "retry") });
+      } finally {
+        if (outcome) this.linkedSwarmChecks.set(dshSessionId, outcome);
+        else this.linkedSwarmChecks.delete(dshSessionId);
+      }
+    },
+    /** Opens one swarm the user picked from the history and shows its graph. */
     async resumeRecoveredSwarm(swarmId, forSessionId) {
-      const detail = await apiJson(
-        `/agent-mesh/api/swarms/recovered/${encodeURIComponent(swarmId)}/resume`,
-        { method: "POST", body: JSON.stringify({}) }
-      );
-      this.recovered = this.recovered.filter((entry) => entry.swarmId !== swarmId);
+      const detail = await postOpenSwarm(swarmId);
       this.upsertSwarm(detail);
       this.setRightPaneState({
         mode: "swarm",
@@ -6277,7 +6263,6 @@ ${data.diffText || tr("common.noCodeChanges")}`;
       }
       if (Array.isArray(data.pendingApprovals)) this.pendingApprovals = data.pendingApprovals;
       if (data.inbox) this.inbox = data.inbox;
-      if (Array.isArray(data.recovered)) this.recovered = data.recovered;
       if (data.bindings) {
         transcripts.prune(data.bindings);
         this.bindings = data.bindings;
@@ -6584,7 +6569,7 @@ ${data.diffText || tr("common.noCodeChanges")}`;
     transcriptsLoading: null,
     swarms: [],
     inbox: null,
-    recovered: [],
+    linkedSwarmChecks: /* @__PURE__ */ new Map(),
     swarmWarnings: /* @__PURE__ */ new Map(),
     activityBySession: /* @__PURE__ */ new Map(),
     listeners: /* @__PURE__ */ new Set(),
@@ -7544,7 +7529,6 @@ body[data-ds-dark-theme]{
 .am-proposal-card-head{display:flex;flex-direction:column;gap:5px;cursor:pointer;border-radius:var(--am-radius-xs)}
 .am-proposal-card-head:hover{background:var(--am-fill-subtle)}
 .am-proposal-editor{display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.38))}
-.am-recovered-card{display:flex;flex-direction:column;gap:5px;padding:8px 9px;border:0.5px dashed var(--am-warn);border-radius:var(--am-radius-sm);background:transparent}
 .am-topo-roster-item[data-health="missing"],.am-topo-roster-item[data-health="invalid"]{border:0.5px dashed var(--am-danger)}
 .am-proposal-brief{font-size:var(--am-text-sm);color:var(--dsw-alias-label-secondary,#4b5563);overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;white-space:pre-wrap}
 .am-tree-row[data-proposed="true"]{border:0.5px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.48));background:var(--am-fill-subtle);opacity:.88}
@@ -7597,10 +7581,6 @@ button.am-board-pill:hover{filter:brightness(.96)}
 .am-post-toggle:hover{text-decoration:underline}
 .am-post-reply{display:inline-flex;align-items:center;height:19px;padding:0 5px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.26));border-radius:var(--am-radius-pill);background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font-family:var(--am-font-code);font-size:var(--am-text-2xs);cursor:pointer;white-space:nowrap}
 .am-post-reply:hover{color:var(--dsw-alias-label-primary,#111827);border-color:var(--dsw-alias-label-tertiary,#6b7280)}
-.am-post-review{display:inline-flex;align-items:center;height:19px;padding:0 6px;border-radius:var(--am-radius-xs);background:var(--am-fill-subtle);color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-2xs);font-weight:500;white-space:nowrap}
-.am-post-review[data-action="pass"]{background:var(--am-ok-tint);color:var(--am-ok)}
-.am-post-review[data-action="changes"]{background:var(--am-warn-tint);color:var(--am-warn)}
-.am-post-review[data-action="submit"]{background:var(--am-accent-tint);color:var(--am-accent)}
 .am-post-time{font-size:var(--am-text-2xs);color:var(--dsw-alias-label-tertiary,#9ca3af);font-variant-numeric:tabular-nums;white-space:nowrap}
 .am-post-hit{outline:2px solid var(--am-accent);outline-offset:1px}
 .am-toolbar-count{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:var(--am-radius-pill);background:var(--am-fill-subtle);color:var(--dsw-alias-label-secondary,#4b5563);font-size:var(--am-text-2xs);font-weight:500;font-variant-numeric:tabular-nums;line-height:1}
@@ -9612,7 +9592,12 @@ button.am-board-pill:hover{filter:brightness(.96)}
     const phase = status === "closed" || status === "error" ? status : view?.phase ?? fallback;
     if (!phase || !labels[phase]) return status ? h(StatusPill, { status }) : null;
     const tone = phase === "missing" ? "err" : phase === "awaiting_approval" || phase === "initializing" || phase === "starting" ? "warn" : void 0;
-    return h(StatusPill, { status: phase, tone, label: labels[phase], title: tr("chat.phaseTitle", { label: labels[phase] }) });
+    return h(StatusPill, {
+      status: phase,
+      tone,
+      label: labels[phase],
+      title: phase === "parked" ? tr("chat.phaseParkedTitle") : tr("chat.phaseTitle", { label: labels[phase] })
+    });
   }
   __name(sessionPill, "sessionPill");
   function recoveryNode(detail, member) {
@@ -9620,6 +9605,14 @@ button.am-board-pill:hover{filter:brightness(.96)}
     return Boolean(detail?.coldResume && !member.sessionId && member.state === "waiting" && (phase === "parked" || phase === "starting" || !phase && !member.brief));
   }
   __name(recoveryNode, "recoveryNode");
+  function swarmAsleep(detail) {
+    return Boolean(detail.coldResume && !detail.coordinatorSessionId && !detail.members.some((member) => member.sessionId));
+  }
+  __name(swarmAsleep, "swarmAsleep");
+  function lostContext(member) {
+    return Boolean(member.sessionId) && member.sessionHistory?.find((entry) => entry.version === member.activeVersion)?.reason === "cold_restart";
+  }
+  __name(lostContext, "lostContext");
   function memberStartup(s, swarmId, name) {
     if (!swarmId) return void 0;
     const matches = /* @__PURE__ */ __name((job) => job.swarmId === swarmId && job.memberName === name, "matches");
@@ -9636,6 +9629,45 @@ button.am-board-pill:hover{filter:brightness(.96)}
     return sessionPill(view, member.sessionId && fallback === "parked" ? void 0 : fallback);
   }
   __name(memberPill, "memberPill");
+
+  // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-strip.ts
+  function SwarmStrip({ detail, idle, inPane, onOpen }) {
+    const { swarm: swarm3, members, budget, board } = detail;
+    const coordinator = members.find((member) => member.role === "coordinator");
+    const startedOver = Boolean(coordinator && lostContext(coordinator) && (coordinator.sessionTurnCount ?? 0) <= 1);
+    const open = /* @__PURE__ */ __name((tab, label) => h("button", { type: "button", className: "am-btn tiny", onClick: /* @__PURE__ */ __name(() => onOpen(tab), "onClick") }, label), "open");
+    return h(
+      React.Fragment,
+      null,
+      inPane ? null : h(
+        "div",
+        { className: "am-swarm-strip" },
+        h(
+          "div",
+          { className: "am-swarm-strip-main" },
+          h(StatusPill, {
+            status: swarm3.status === "active" && idle ? "waiting" : swarm3.status,
+            ...swarmAsleep(detail) ? { label: tr("swarm.archiveSleeping"), title: tr("chat.phaseParkedTitle") } : {}
+          }),
+          h("strong", null, shorten(swarm3.title || swarm3.goal || tr("chat.swarmFallbackTitle"), 36)),
+          h(
+            "span",
+            { className: "am-dim" },
+            tr("swarm.swarmBarMeta", { count: members.length, used: budget?.used ?? 0, limit: budget?.limit ?? 0 })
+          )
+        ),
+        h(
+          "div",
+          { className: "am-ctrl-group" },
+          open("graph", tr("chat.collaborationGraph")),
+          open("board", tr("chat.boardCount", { count: Math.max(swarm3.boardHeadSeq || 0, (board || []).length) })),
+          open("activity", tr("chat.subAgentActivity"))
+        )
+      ),
+      startedOver ? h("div", { className: "am-notice-row", "data-severity": "warning", "data-role": "context-lost" }, tr("swarm.contextLost")) : null
+    );
+  }
+  __name(SwarmStrip, "SwarmStrip");
 
   // packages/dsh-plugin-agent-mesh/ui/src/components/approval-card.ts
   var APPROVAL_SUMMARY_MAX_CHARS = 96;
@@ -12111,15 +12143,13 @@ ${newText.slice(0, 4e3)}`);
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-composer.ts
   function AgentSlotPopover(props) {
     const { slot, slotLabel, suggestedName, onUpdate, onRemove, onClose } = props;
-    const { adapter, isProbing, defaultWorkspaceMode } = useMeshStore((st) => ({
+    const { adapter, isProbing } = useMeshStore((st) => ({
       adapter: st.adapters.find((a) => a.id === slot.adapterId),
-      isProbing: st.probingIds.has(slot.adapterId),
-      defaultWorkspaceMode: st.settings?.defaultWorkspaceMode
+      isProbing: st.probingIds.has(slot.adapterId)
     }));
     const caps = extractCaps(adapter, null);
     const headerLabel = slotLabel || slot.name || displayAdapterName(slot.adapterId, adapter?.title);
-    const globalWorkspaceMode = adapter?.workspaceMode || defaultWorkspaceMode || "inherit";
-    const workspaceModeLabel = globalWorkspaceMode === "worktree" ? tr("chat.wsIsolatedTitle") : tr("chat.wsInheritTitle");
+    const workspaceModeLabel = adapter?.workspaceMode === "inherit" ? tr("chat.wsInheritTitle") : tr("chat.wsIsolatedTitle");
     const globalEffortId = adapter?.defaultReasoningEffort || caps.efforts?.currentId || "";
     const globalEffortOption = (caps.efforts?.options || []).find((o) => o.id === globalEffortId);
     const globalEffortLabel = globalEffortId ? localizeOption(EFFORT_LABELS, globalEffortId, globalEffortOption?.label || globalEffortId) : "";
@@ -13469,7 +13499,7 @@ ${newText.slice(0, 4e3)}`);
       return tr("swarm.archiveSleeping");
     },
     get interrupted() {
-      return tr("swarm.interruptedPill");
+      return tr("swarm.archiveSleeping");
     }
   };
   var PAGE_SIZE = 10;
@@ -13593,8 +13623,9 @@ ${newText.slice(0, 4e3)}`);
               className: "am-btn tiny primary",
               "data-action": "resume-history-row",
               disabled: Boolean(props.pending),
+              title: tr("swarm.openSwarmTitle"),
               onClick: /* @__PURE__ */ __name(() => props.onResume(item.swarmId), "onClick")
-            }, props.pending || tr("swarm.restoreToGraph")) : null,
+            }, props.pending || tr("swarm.openSwarm")) : null,
             button(tr("swarm.viewRecord"), () => select(item.swarmId))
           )
         ))
@@ -13619,9 +13650,9 @@ ${newText.slice(0, 4e3)}`);
         className: "am-btn tiny primary",
         "data-action": "resume-history",
         disabled: Boolean(props.pending),
-        title: tr("swarm.archiveRestoreTitle"),
+        title: tr("swarm.openSwarmTitle"),
         onClick: /* @__PURE__ */ __name(() => props.onResume(props.swarmId), "onClick")
-      }, props.pending || tr("swarm.restoreToGraph")) : null
+      }, props.pending || tr("swarm.openSwarm")) : null
     );
     if (!data) return h(React.Fragment, null, header, notice);
     const { swarm: swarm3, members } = data.snapshot;
@@ -14191,20 +14222,6 @@ ${newText.slice(0, 4e3)}`);
       return tr("swarm.skipProposed");
     }
   };
-  var REVIEW_ACTION_LABELS = {
-    get assign() {
-      return tr("swarm.reviewAssign");
-    },
-    get submit() {
-      return tr("swarm.reviewSubmit");
-    },
-    get changes() {
-      return tr("swarm.reviewChanges");
-    },
-    get pass() {
-      return tr("swarm.reviewPass");
-    }
-  };
   var POST_KIND_ORDER = [
     "brief",
     "directive",
@@ -14224,7 +14241,7 @@ ${newText.slice(0, 4e3)}`);
   __name(isDeliveryFailureReason, "isDeliveryFailureReason");
   function deliveryIssues(post) {
     const skipped = (post.skippedWakes || []).filter((item) => item.reason !== "non_waking_kind");
-    const hasDeliveryFailure = Boolean(post.reviewUndelivered) || skipped.some((item) => isDeliveryFailureReason(item.reason));
+    const hasDeliveryFailure = skipped.some((item) => isDeliveryFailureReason(item.reason));
     return { skipped, hasDeliveryFailure };
   }
   __name(deliveryIssues, "deliveryIssues");
@@ -14275,7 +14292,6 @@ ${newText.slice(0, 4e3)}`);
     const collapsed = collapsible && !expanded;
     const summary = collapsed ? boardPostSummary(post.body) : null;
     const replyToSeq = typeof post.replyToSeq === "number" ? post.replyToSeq : null;
-    const review = post.review;
     const time = post.createdAt ? postTime(post.createdAt) : "";
     return h(
       "div",
@@ -14325,27 +14341,13 @@ ${newText.slice(0, 4e3)}`);
             { className: "am-post-kind", "data-kind": post.kind || "" },
             POST_KIND_LABELS[post.kind] || post.kind
           ),
-          review ? h(
-            "span",
-            {
-              className: "am-post-review",
-              "data-action": review.action,
-              title: tr("swarm.reviewDetail", { taskSeq: review.taskSeq, reviewer: review.reviewer })
-            },
-            REVIEW_ACTION_LABELS[review.action] || review.action
-          ) : null,
           post.priority === "urgent" ? h(StatusPill, { tone: "err", label: tr("swarm.urgent") }) : null,
           time ? h("span", { className: "am-post-time", title: post.createdAt }, time) : null
         )
       ),
-      post.reviewUndelivered || skipped.length > 0 ? h(
+      skipped.length > 0 ? h(
         "div",
         { className: "am-post-delivery" },
-        post.reviewUndelivered ? h(
-          "span",
-          { className: "am-delivery-pill", "data-tone": "err" },
-          tr("swarm.reviewUndelivered")
-        ) : null,
         ...skipped.map((item) => {
           const failed = isDeliveryFailureReason(item.reason);
           const reasonLabel = SKIP_WAKE_LABELS[item.reason] || item.reason;
@@ -14657,7 +14659,7 @@ ${newText.slice(0, 4e3)}`);
     );
   }
   __name(timing, "timing");
-  function snapshot({ runtime, reviews }) {
+  function snapshot({ runtime }) {
     const { totals: t } = runtime;
     const posts = t.posts + t.foldedPosts;
     const folded = posts ? t.foldedPosts / posts : 0;
@@ -14720,22 +14722,7 @@ ${newText.slice(0, 4e3)}`);
           h("div", { style: { width: `${100 * folded}%` } })
         ) : null,
         posts ? h("div", null, tr("swarm.postsDelivered", { posts: count(t.posts), folded: count(t.foldedPosts), chars: count(t.foldedBodyChars) })) : null
-      ) : h("div", { className: "am-eff-note" }, tr("swarm.noTurnsYet")),
-      h("div", { className: "am-eff-title" }, tr("swarm.taskReviews"), h("span", null, tr("swarm.boardHistory"))),
-      !reviews.completeHistory ? h("div", { className: "am-eff-warning" }, tr("swarm.boardHistoryIncomplete")) : null,
-      reviews.assigned ? h(
-        React.Fragment,
-        null,
-        h(
-          "dl",
-          { className: "am-eff-stats" },
-          stat(tr("swarm.passedAssigned"), `${reviews.passed} / ${reviews.assigned}`),
-          stat(tr("swarm.pendingCount"), count(reviews.pending)),
-          stat(tr("swarm.returnedCount"), count(reviews.returned))
-        ),
-        h("div", null, tr("swarm.reviewSummary", { submitted: reviews.submitted, firstPass: reviews.firstPass, afterRework: reviews.passedAfterRework }))
-      ) : h("div", { className: "am-eff-note" }, tr("swarm.noFormalReviews")),
-      reviews.undelivered ? h("div", { className: "am-eff-warning" }, tr("swarm.undeliveredHandoffs", { count: reviews.undelivered })) : null
+      ) : h("div", { className: "am-eff-note" }, tr("swarm.noTurnsYet"))
     );
   }
   __name(snapshot, "snapshot");
@@ -14752,7 +14739,7 @@ ${newText.slice(0, 4e3)}`);
             { signal }
           );
           if (signal.aborted) return;
-          if (data?.swarmId !== swarmId || !data.runtime?.totals || !Array.isArray(data.runtime.members) || !data.reviews) {
+          if (data?.swarmId !== swarmId || !data.runtime?.totals || !Array.isArray(data.runtime.members)) {
             throw new Error("Invalid metrics response");
           }
           setState({ data, updated: (/* @__PURE__ */ new Date()).toLocaleTimeString(intlLocale(), { hour12: false }), busy: false });
@@ -15440,22 +15427,7 @@ ${newText.slice(0, 4e3)}`);
                 );
               }
             } else if (isParked) {
-              if (props.coldResumeEnabled && props.onResume && recoveryNode(props.detail, member)) {
-                actions.push(
-                  h(
-                    "button",
-                    {
-                      key: "cold-resume",
-                      type: "button",
-                      className: "am-btn tiny primary",
-                      "data-action": "resume-cold-member",
-                      disabled: disabled || Boolean(memberStartup(props.s, props.detail?.swarm.id, member.name)) || props.detail?.memberPhases?.[member.name] === "starting",
-                      onClick: /* @__PURE__ */ __name((e) => stopClick(e, () => props.onResume?.(member.name)), "onClick")
-                    },
-                    tr("swarm.continue")
-                  )
-                );
-              } else if (props.onStartParked) {
+              if (props.onStartParked && !recoveryNode(props.detail, member)) {
                 actions.push(
                   h(
                     "button",
@@ -15659,6 +15631,7 @@ ${newText.slice(0, 4e3)}`);
                     title: summary.text
                   },
                   memberPill(props.s, props.detail, member),
+                  lostContext(member) ? h(StatusPill, { status: "new-context", tone: "warn", label: tr("swarm.contextLostShort"), title: tr("swarm.contextLost") }) : null,
                   showGreenGate ? h("span", { className: "am-gate-badge", "data-role": "gate" }, tr("swarm.gatePassedBadge")) : null,
                   h("span", { className: "am-topo-card-summary-text" }, summary.text)
                 ),
@@ -16294,66 +16267,6 @@ ${newText.slice(0, 4e3)}`);
   __name(SwarmObjectiveCard, "SwarmObjectiveCard");
 
   // packages/dsh-plugin-agent-mesh/ui/src/components/swarm-recovered.ts
-  function SwarmRecoveredList(props) {
-    const items = props.recovered || [];
-    if (items.length === 0) return null;
-    const busy = props.pending === tr("swarm.restoreToGraph");
-    return h(
-      "div",
-      { className: "am-proposal-panel", "data-role": "recovered-swarms" },
-      h(
-        "div",
-        { className: "am-proposal-head" },
-        h("span", { className: "am-topo-label" }, tr("swarm.interruptedSwarms", { count: items.length })),
-        h("span", { className: "am-dim" }, tr("swarm.interruptedHint"))
-      ),
-      ...items.map(
-        (view) => h(
-          "div",
-          {
-            key: view.swarmId,
-            className: "am-recovered-card",
-            "data-swarm-id": view.swarmId
-          },
-          h(
-            "div",
-            { className: "am-row-title", style: { flexWrap: "wrap" } },
-            shorten(view.title || view.goal || view.swarmId, 40),
-            h(StatusPill, { status: view.status, tone: "warn", label: tr("swarm.interruptedPill") }),
-            h(
-              "span",
-              { className: "am-dim" },
-              tr("swarm.interruptedMeta", { members: view.memberCount, seq: view.boardHeadSeq, status: view.status })
-            )
-          ),
-          view.goal ? h("div", { className: "am-proposal-brief" }, shorten(view.goal, 200)) : null,
-          h(
-            "details",
-            { className: "am-row-hint", style: { overflowWrap: "anywhere" } },
-            h("summary", { style: { cursor: "pointer" } }, view.updatedAt),
-            tr("swarm.interruptedAt", { time: view.updatedAt, id: view.swarmId, file: view.filePath })
-          ),
-          h(
-            "div",
-            { className: "am-ctrl-group" },
-            h(
-              "button",
-              {
-                type: "button",
-                className: "am-btn tiny primary",
-                "data-action": "resume-recovered",
-                disabled: Boolean(props.pending),
-                title: tr("swarm.restoreTitle"),
-                onClick: /* @__PURE__ */ __name(() => props.onResume(view), "onClick")
-              },
-              busy ? tr("swarm.restoring") : tr("swarm.restoreToGraph")
-            )
-          )
-        )
-      )
-    );
-  }
-  __name(SwarmRecoveredList, "SwarmRecoveredList");
   function SwarmWorktreeHealthRows(props) {
     const entries = Object.entries(props.health || {}).filter(([, health]) => health.state !== "ok");
     if (entries.length === 0) return null;
@@ -16537,7 +16450,6 @@ ${newText.slice(0, 4e3)}`);
       setDiffState,
       inspectMember,
       proposals,
-      coldResumeEnabled,
       editingProposalName,
       onEditProposal,
       quickAdd,
@@ -16793,7 +16705,6 @@ ${newText.slice(0, 4e3)}`);
           detail,
           s: props.s ?? null,
           pending: props.pending ?? proposals.pending,
-          coldResumeEnabled: Boolean(coldResumeEnabled),
           selectedName: editingProposalName || inspectedMember?.name || "",
           onSelectMember: handleSelectGraphNode,
           onInspectActivity: /* @__PURE__ */ __name((name) => inspectMember(name, "activity"), "onInspectActivity"),
@@ -17252,7 +17163,6 @@ ${newText.slice(0, 4e3)}`);
         detail: detail2,
         inbox: st.inbox,
         adapters: st.adapters,
-        recovered: st.recovered,
         rightSwarmTab: tab2,
         rightInspectMember,
         focusMemberName: focusMemberName2,
@@ -17291,7 +17201,6 @@ ${newText.slice(0, 4e3)}`);
     const [replaySeq, setReplaySeq] = React.useState(null);
     const [idleFoldExpanded, setIdleFoldExpanded] = React.useState(false);
     const [killedFoldExpanded, setKilledFoldExpanded] = React.useState(false);
-    const [linkedSleeping, setLinkedSleeping] = React.useState([]);
     React.useEffect(() => {
       void s.refreshSwarms();
       void s.refreshInbox();
@@ -17300,24 +17209,7 @@ ${newText.slice(0, 4e3)}`);
     const bgProcs = useSwarmBackgroundProcesses(detail?.swarm.id ?? null);
     const hasDetail = Boolean(detail);
     React.useEffect(() => {
-      if (hasDetail || !dshSessionId) {
-        setLinkedSleeping((prev) => prev.length ? [] : prev);
-        return void 0;
-      }
-      const controller = typeof AbortController === "function" ? new AbortController() : null;
-      void apiJson(
-        `/agent-mesh/api/swarms/history?conversationId=${encodeURIComponent(dshSessionId)}&limit=3`,
-        controller ? { signal: controller.signal } : void 0
-      ).then((res) => {
-        if (controller?.signal.aborted) return;
-        const rows = (res?.items || []).filter(
-          (row2) => row2.displayStatus === "sleeping" || row2.displayStatus === "interrupted"
-        );
-        setLinkedSleeping(rows);
-      }).catch(() => {
-        if (!controller?.signal.aborted) setLinkedSleeping([]);
-      });
-      return () => controller?.abort();
+      if (!hasDetail && dshSessionId) void s.openLinkedSwarm(dshSessionId);
     }, [hasDetail, dshSessionId, snap.swarmsCount]);
     const inbox = scopeInboxForSwarm(s.inbox, detail);
     const updatePane = /* @__PURE__ */ __name((patch) => {
@@ -17375,13 +17267,6 @@ ${newText.slice(0, 4e3)}`);
         setPending("");
       }
     }, "run");
-    const recovered = s.recovered || [];
-    const resumeRecovered = /* @__PURE__ */ __name((view) => {
-      void run(tr("swarm.restoreToGraph"), async () => {
-        await s.resumeRecoveredSwarm(view.swarmId, dshSessionId || void 0);
-        if (!full && dshSessionId) s.focusSwarmMember(dshSessionId, SWARM_COORDINATOR, view.swarmId);
-      });
-    }, "resumeRecovered");
     const inspectMember = /* @__PURE__ */ __name((memberName, nextTab = "activity") => {
       if (dshSessionId) s.focusSwarmMember(dshSessionId, memberName, detail?.swarm.id);
       updatePane({ tab: nextTab, memberName });
@@ -17500,7 +17385,7 @@ ${newText.slice(0, 4e3)}`);
         projectId: historyProject,
         pending,
         onBack: /* @__PURE__ */ __name(() => setHistoryProject(null), "onBack"),
-        onResume: /* @__PURE__ */ __name((id) => void run(tr("swarm.restoreToGraph"), async () => {
+        onResume: /* @__PURE__ */ __name((id) => void run(tr("swarm.stepOpenSwarm"), async () => {
           await s.resumeRecoveredSwarm(id, dshSessionId || void 0);
           if (!full && dshSessionId) s.focusSwarmMember(dshSessionId, SWARM_COORDINATOR, id);
           setHistoryProject(null);
@@ -17525,55 +17410,10 @@ ${newText.slice(0, 4e3)}`);
         }
         if (s.sseState !== "open") await s.refreshState();
       }), "closeRunningSession");
-      const recoveredIds = new Set(recovered.map((r) => r.swarmId));
-      const resumableLinked = linkedSleeping.filter((row2) => !recoveredIds.has(row2.swarmId));
-      const resumeLinked = /* @__PURE__ */ __name((id) => void run(tr("swarm.restoreToGraph"), async () => {
-        await s.resumeRecoveredSwarm(id, dshSessionId || void 0);
-        if (!full && dshSessionId) s.focusSwarmMember(dshSessionId, SWARM_COORDINATOR, id);
-      }), "resumeLinked");
       return h(
         "div",
         { className: "am-dock-body" },
         h("div", { className: "am-ctrl-group" }, historyButton),
-        resumableLinked.length > 0 ? h(
-          "div",
-          { className: "am-tree-row", "data-role": "conversation-sleeping-swarms", style: { gap: "8px" } },
-          h("div", { className: "am-row-title" }, tr("swarm.conversationSleepingTitle")),
-          h("div", { className: "am-row-hint", style: { whiteSpace: "normal" } }, tr("swarm.conversationSleepingHint")),
-          ...resumableLinked.map(
-            (row2) => h(
-              "div",
-              { key: row2.swarmId, className: "am-row" },
-              h(
-                "div",
-                { className: "am-row-text", title: row2.swarmId },
-                h("div", { className: "am-row-title" }, shorten(row2.title || row2.goal || row2.swarmId, 60)),
-                h(
-                  "div",
-                  { className: "am-dim" },
-                  tr("swarm.archiveRowMeta", {
-                    status: row2.displayStatus === "sleeping" ? tr("swarm.archiveSleeping") : tr("swarm.interruptedPill"),
-                    members: row2.memberCount,
-                    seq: row2.boardHeadSeq,
-                    time: formatAgo(row2.updatedAt)
-                  })
-                )
-              ),
-              h(
-                "button",
-                {
-                  type: "button",
-                  className: "am-btn tiny primary",
-                  "data-action": "resume-conversation-swarm",
-                  disabled: Boolean(pending),
-                  onClick: /* @__PURE__ */ __name(() => resumeLinked(row2.swarmId), "onClick")
-                },
-                pending || tr("swarm.restoreToGraph")
-              )
-            )
-          )
-        ) : null,
-        h(SwarmRecoveredList, { recovered, pending, onResume: resumeRecovered }),
         h(
           "div",
           { className: "am-empty-card" },
@@ -17669,7 +17509,7 @@ ${newText.slice(0, 4e3)}`);
       (member) => member.state === "waiting" && !member.sessionId && Boolean(member.brief) && !recoveryNode(detail, member)
     );
     const autonomyMode = swarm3.autonomyMode || "autonomous";
-    const coldResumeEnabled = Boolean(detail.coldResume);
+    const asleep = swarmAsleep(detail);
     const proposals = {
       autonomyMode,
       setAutonomyMode: /* @__PURE__ */ __name((mode) => {
@@ -17745,7 +17585,6 @@ ${newText.slice(0, 4e3)}`);
       applyMemberState(res.member);
     }), "pauseMember");
     const resumeMember = /* @__PURE__ */ __name((memberName) => void run(tr("swarm.stepResumeMember"), async () => {
-      if (!full && dshSessionId && memberName === SWARM_COORDINATOR) s.focusSwarmMember(dshSessionId, memberName, swarm3.id);
       const res = await s.swarmAction(
         swarm3.id,
         `/members/${encodeURIComponent(memberName)}/resume`,
@@ -17860,7 +17699,6 @@ ${newText.slice(0, 4e3)}`);
       onOpenBoard: openMemberBoard,
       onOpenDiff: openMemberDiff,
       onSelectVersion: selectVersion,
-      coldResumeEnabled,
       editingProposalName,
       onEditProposal: setEditingProposalName,
       quickAdd,
@@ -17971,7 +17809,7 @@ ${newText.slice(0, 4e3)}`);
             await applyEdgesReply(swarm3.id, res);
           }), "onChange")
         }),
-        h("button", {
+        asleep ? null : h("button", {
           type: "button",
           className: "am-btn tiny",
           "data-action": "hibernate-swarm",
@@ -17980,7 +17818,7 @@ ${newText.slice(0, 4e3)}`);
           onClick: /* @__PURE__ */ __name(() => void run(tr("swarm.hibernateSwarm"), async () => {
             await s.swarmAction(swarm3.id, "/hibernate", {});
             s.swarms = s.swarms.filter((entry) => entry.swarm.id !== swarm3.id);
-            setHistoryProject(swarm3.projectId);
+            if (detail.conversationId !== dshSessionId) setHistoryProject(swarm3.projectId);
             s.notify();
           }), "onClick")
         }, pending === tr("swarm.hibernateSwarm") ? tr("swarm.hibernating") : tr("swarm.hibernate")),
@@ -18018,7 +17856,6 @@ ${newText.slice(0, 4e3)}`);
         refreshing: bgProcs.refreshing,
         onRefresh: bgProcs.refresh
       }),
-      h(SwarmRecoveredList, { recovered, pending, onResume: resumeRecovered }),
       ...warnings.map(
         (msg, i) => h("div", { key: i, className: "am-notice-row", "data-severity": "warning" }, msg)
       )
@@ -18053,6 +17890,7 @@ ${newText.slice(0, 4e3)}`);
           shorten(swarm3.title || swarm3.goal || swarm3.id, 26),
           h(StatusPill, {
             status: swarm3.status,
+            ...asleep ? { label: tr("swarm.archiveSleeping") } : {},
             title: swarm3.attentionReason || STATUS_LABELS[swarm3.status] || swarm3.status
           })
         )
@@ -18818,6 +18656,7 @@ ${newText.slice(0, 4e3)}`);
         isProbing: st.probingIds.has(active2),
         wsMode: st.getWorkspaceMode(sessionId),
         busy: st.busyPairs.has(pair2),
+        sessionsLoaded: st.sessionsLoaded,
         diffText: st.diffByPair.get(pair2),
         hasMessages: hasHistory || hasBoardResult,
         hasRewindableCursor: hasRewindableCursor2,
@@ -18895,6 +18734,10 @@ ${newText.slice(0, 4e3)}`);
         s.prewarmAgent(active, cwd);
       }
     }, [active, liveBoundSessionId, wsMode, cwd, s.settings?.interactiveWarmMode]);
+    const maySleep = Boolean(sessionId && snap.sessionsLoaded && !activeSwarm && !liveBoundSessionId);
+    React.useEffect(() => {
+      if (maySleep) void s.openLinkedSwarm(sessionId);
+    }, [sessionId, maySleep]);
     React.useEffect(() => {
       if (focusedWorker?.sessionId) void s.loadSessionHistory(focusedWorker.sessionId);
     }, [focusedWorker?.sessionId]);
@@ -19303,48 +19146,7 @@ ${newText.slice(0, 4e3)}`);
           })
         )
       ) : null,
-      activeSwarm && !props.inPane ? h(
-        "div",
-        { className: "am-swarm-strip" },
-        h(
-          "div",
-          { className: "am-swarm-strip-main" },
-          h(StatusPill, {
-            status: activeSwarm.swarm.status === "active" && progress && !progress.running ? "waiting" : activeSwarm.swarm.status
-          }),
-          h("strong", null, shorten(activeSwarm.swarm.title || activeSwarm.swarm.goal || tr("chat.swarmFallbackTitle"), 36)),
-          h(
-            "span",
-            { className: "am-dim" },
-            tr("swarm.swarmBarMeta", {
-              count: (activeSwarm.members || []).length,
-              used: activeSwarm.budget?.used ?? 0,
-              limit: activeSwarm.budget?.limit ?? 0
-            })
-          )
-        ),
-        h(
-          "div",
-          { className: "am-ctrl-group" },
-          h(
-            "button",
-            { type: "button", className: "am-btn tiny", onClick: /* @__PURE__ */ __name(() => openSwarmDock("graph"), "onClick") },
-            tr("chat.collaborationGraph")
-          ),
-          h(
-            "button",
-            { type: "button", className: "am-btn tiny", onClick: /* @__PURE__ */ __name(() => openSwarmDock("board"), "onClick") },
-            tr("chat.boardCount", {
-              count: Math.max(activeSwarm.swarm.boardHeadSeq || 0, (activeSwarm.board || []).length)
-            })
-          ),
-          h(
-            "button",
-            { type: "button", className: "am-btn tiny", onClick: /* @__PURE__ */ __name(() => openSwarmDock("activity"), "onClick") },
-            tr("chat.subAgentActivity")
-          )
-        )
-      ) : null,
+      activeSwarm ? h(SwarmStrip, { detail: activeSwarm, idle: Boolean(progress && !progress.running), inPane: Boolean(props.inPane), onOpen: openSwarmDock }) : null,
       plan.length > 0 ? h(PlanBlock, { entries: plan }) : null,
       splitError ? h(
         "div",
@@ -22992,7 +22794,6 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
       compact,
       selected,
       pending,
-      coldResumeEnabled,
       selectedVersion,
       run,
       onInspect,
@@ -23012,8 +22813,7 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
     const gate = props.gate ?? detail.gates?.[member.name] ?? null;
     const paused = member.state === "stopped";
     const showGreenGate = Boolean(gate?.passed && gate.unmerged && member.worktreePath && member.sessionId);
-    const recovering = coldResumeEnabled && recoveryNode(detail, member);
-    const canControl = !recovering && pausable(props);
+    const canControl = !recoveryNode(detail, member) && pausable(props);
     const lines2 = [];
     if (signals.doing) lines2.push(["doing", tr("swarm.signalDoing", { doing: signals.doing })]);
     if (signals.plan) lines2.push(["plan", tr("swarm.signalPlan", { plan: signals.plan })]);
@@ -23038,6 +22838,7 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
         tr("swarm.pausedLine")
       ]);
     }
+    if (lostContext(member)) lines2.push(["history", tr("swarm.contextLost")]);
     if (gate && !showGreenGate) {
       lines2.push([
         "gate",
@@ -23161,18 +22962,6 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
           },
           tr("swarm.board")
         ),
-        recovering ? h(
-          "button",
-          {
-            type: "button",
-            className: "am-btn tiny primary",
-            "data-action": "resume-cold-member",
-            disabled: Boolean(pending || memberStartup(s, swarmId, member.name) || detail.memberPhases?.[member.name] === "starting"),
-            title: health && health.state !== "ok" ? health.message || tr("swarm.worktreeBrokenContinueTitle") : tr("swarm.continueTitle"),
-            onClick: /* @__PURE__ */ __name(() => onResume?.(member.name), "onClick")
-          },
-          tr("swarm.continue")
-        ) : null,
         showGreenGate ? h(
           "button",
           {
@@ -23226,7 +23015,6 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
       detail,
       orderedMembers,
       inspectedMember,
-      coldResumeEnabled,
       pending,
       selectVersion,
       run,
@@ -23526,7 +23314,6 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
           // Focus owns the highlight: the roster marks the same member the left pane shows.
           selected: inspectedMember?.name === member.name,
           pending,
-          coldResumeEnabled,
           selectedVersion: s.selectedMemberVersion(swarm3.id, member.name),
           run,
           onInspect: inspectMember,
@@ -24177,7 +23964,6 @@ ${stagedDraft}` : pendingHandoff.promptBlock;
       boardPostSummary,
       SwarmObjectiveCard,
       SwarmMembersTab,
-      SwarmRecoveredList,
       SwarmWorktreeHealthRows,
       SkillBoardTab,
       ProjectSkillCatalogSection,

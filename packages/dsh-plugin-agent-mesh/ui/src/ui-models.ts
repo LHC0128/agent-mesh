@@ -3,7 +3,7 @@
  * the API payloads the panel renders.
  * Backend DTOs are re-exported from ./contracts.js, never copied.
  */
-import type { AcpPermissionPolicy, AcpTurnEvent, AcpUsageSnapshot, AdapterDetailView, AgentMeshSettings, MeshSessionView, PendingPermissionView, PermissionResolution, RecoveredSwarmView, SessionBindingSummary, SwarmAutonomyMode, SwarmBoardMessage, SwarmBudget, SwarmDetailView, SwarmEvent, SwarmInboxView, SwarmMemberRecord, SwarmPendingRestore, SwarmPostKind, SwarmRecord, SwarmSessionVersion, SwarmStatus } from './contracts.js';
+import type { AcpPermissionPolicy, AcpTurnEvent, AcpUsageSnapshot, AdapterDetailView, AgentMeshSettings, MeshSessionView, PendingPermissionView, PermissionResolution, SessionBindingSummary, SwarmAutonomyMode, SwarmBoardMessage, SwarmBudget, SwarmDetailView, SwarmEvent, SwarmInboxView, SwarmMemberRecord, SwarmPendingRestore, SwarmPostKind, SwarmRecord, SwarmSessionVersion, SwarmStatus } from './contracts.js';
 import type { AmCost, AmDict, AmSwarmPermission, AmWorkspaceMode } from './ui-types.js';
 
 
@@ -234,7 +234,6 @@ export interface AmStateSnapshot {
   /** Metadata only: transcripts are fetched per page load, never carried by the snapshot. */
   bindings?: Record<string, SessionBindingSummary>;
   swarms?: SwarmDetailView[];
-  recovered?: RecoveredSwarmView[];
   /** Derived attention-inbox projection; also carried by every `swarm_inbox` SSE event. */
   inbox?: SwarmInboxView;
   [key: string]: unknown;
@@ -243,7 +242,6 @@ export interface AmStateSnapshot {
 
 export interface AmSwarmsResponse {
   swarms: SwarmDetailView[];
-  recovered?: RecoveredSwarmView[];
   [key: string]: unknown;
 }
 

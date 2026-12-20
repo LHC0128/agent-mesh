@@ -42,8 +42,7 @@ export function permitsSwarmCall(
       member.adapterId !== 'qoder' || member.permission !== 'read_only' || !record(args)) return false;
   if (name === 'swarm_status' || name === 'swarm_read_board') return true;
   if (name === 'swarm_post') {
-    // The board kernel enforces assignment, recipient, exact revision and single-use verdicts.
-    return member.role === 'coordinator' || (args.reviewer === undefined && args.kind !== 'directive' &&
+    return member.role === 'coordinator' || (args.kind !== 'directive' &&
       args.kind !== 'brief' && (!Array.isArray(args.mentions) || !args.mentions.includes('all')));
   }
   if (name === 'swarm_retire' || name === 'swarm_restart') {

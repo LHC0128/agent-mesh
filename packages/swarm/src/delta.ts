@@ -14,8 +14,6 @@ function isAddressedTo(
   if (message.mentions.includes(memberName) || message.mentions.includes('all')) {
     return true;
   }
-  // A review parent is a version reference, not an implicit second recipient.
-  if (message.review) return false;
   if (message.sender === null && message.mentions.length === 0) {
     return true;
   }
@@ -47,20 +45,8 @@ export function foldDelta(
     last = Math.max(last, seq);
   };
   const relevant: SwarmBoardMessage[] = [];
-  // Only accepted review transitions supersede a parent. Do not collapse by sender,
-  // revision label or recency: one artifact can have several independent reviews.
-  const advanced = new Set<number>();
-  if (audience === 'inbox') {
-    for (const step of unread) {
-      if (step.review && !step.reviewUndelivered && step.replyToSeq != null) advanced.add(step.replyToSeq);
-    }
-  }
   let chars = 0;
   for (const message of unread) {
-    if (audience === 'inbox' && (message.reviewUndelivered || (message.review && advanced.has(message.seq)))) {
-      fold(message);
-      continue;
-    }
     const coordinator = member.role === 'coordinator';
     // Board readers keep global visibility. Model turns only need direct traffic and escalations.
     const global = coordinator && (audience === 'board' || message.kind === 'blocker' ||

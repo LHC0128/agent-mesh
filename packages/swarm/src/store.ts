@@ -53,7 +53,6 @@ import {
 } from './contracts.js';
 import { routePost, type SwarmRouteResult } from './router.js';
 import { assertAddressed, type SwarmPostInput } from './post-rules.js';
-import { resolveReview } from './review-handoff.js';
 import {
   appendArchiveChunk,
   writeFileAtomically,
@@ -483,10 +482,7 @@ export class SwarmStore {
           mentions,
           priority: input.priority ?? 'normal',
           replyToSeq: input.replyToSeq ?? null,
-          reviewer: input.reviewer,
-          reviewAction: input.reviewAction,
-          artifactRef: input.artifactRef,
-          reviewGateFailed: input.reviewGateFailed,
+          gateFailed: input.gateFailed,
           ...(input.outcome ? { outcome: input.outcome } : {}),
           // The batch id is runtime-generated per owner turn: a retry in a later turn must still replay.
           ...(joinGroup !== undefined ? { batched: true } : {}),
@@ -507,12 +503,7 @@ export class SwarmStore {
       }
     }
 
-    const step = resolveReview(input, this.membersByName, this.swarm.boardHeadSeq + 1,
-      (seq) => this.readMessage(seq), (seq) => this.boardReads.reviewAdvanced(seq),
-      (name) => this.boardReads.reviewTaskOf(name));
-    const target = step && !input.reviewGateFailed ? step.target : undefined;
-    const effectiveMentions = target ? [target] : mentions;
-    assertAddressed(input, effectiveMentions, senderMember?.role);
+    assertAddressed(input, mentions, senderMember?.role);
     // Route the draft before committing it: routePost validates mentions and scopes before it
     // mutates anything, so a rejected post consumes no sequence, no board row and no intent key.
     const message = this.createMessage({
@@ -520,13 +511,13 @@ export class SwarmStore {
       senderDepth: senderMember?.depth ?? null,
       kind: input.kind,
       priority: input.priority ?? 'normal',
-      mentions: effectiveMentions,
+      mentions,
       replyToSeq: input.replyToSeq ?? null,
       body,
     });
     if (input.outcome) message.outcome = input.outcome;
     const routed = this.route(message, caller === null);
-    if (!SWARM_NON_WAKING_KINDS.includes(input.kind) && !input.reviewGateFailed &&
+    if (!SWARM_NON_WAKING_KINDS.includes(input.kind) && !input.gateFailed &&
         routed.planned.length === 0 &&
         !routed.skipped.some((item) => item.reason === 'join_barrier')) {
       const reasons = routed.skipped
@@ -535,16 +526,6 @@ export class SwarmStore {
       routed.warnings.push(
         `Woke nobody${reasons.length > 0 ? ` (${reasons.join(', ')})` : ''}. Mention a reachable member or use kind "status_update"/"ack" for a non-waking note.`,
       );
-    }
-    if (step && !target) message.reviewUndelivered = true;
-    if (step && target) {
-      const blocked = routed.skipped.find((s) => s.memberName === target && s.reason !== 'join_barrier');
-      if (!blocked) message.review = step.review;
-      else {
-        message.reviewUndelivered = true;
-        message.mentions = [];
-        routed.warnings.push(`Review not advanced (${blocked.reason}); retry with a fresh key or escalate.`);
-      }
     }
     const notableSkipped = routed.skipped.filter((item) => item.reason !== 'non_waking_kind');
     if (notableSkipped.length > 0) {

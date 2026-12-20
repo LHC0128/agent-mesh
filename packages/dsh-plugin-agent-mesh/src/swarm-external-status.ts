@@ -22,7 +22,6 @@ interface AdapterRow {
 
 /** Adapters a spawn may use now; the rest of the catalog is only named. */
 export function adapterTable(host: SwarmHost, allowed?: readonly string[]): { adapters: AdapterRow[]; unavailable?: string[] } {
-  const settings = host.service.getSettings();
   const adapters: AdapterRow[] = [];
   const unavailable: string[] = [];
   for (const adapter of host.service.listAdapterDetails({ cloneCapabilities: false })) {
@@ -30,7 +29,7 @@ export function adapterTable(host: SwarmHost, allowed?: readonly string[]): { ad
       unavailable.push(adapter.id);
       continue;
     }
-    const { id, defaultModel, unprobed } = adapterChoices(adapter, settings.defaultWorkspaceMode);
+    const { id, defaultModel, unprobed } = adapterChoices(adapter);
     adapters.push({ id, defaultModel, availability: unprobed ? 'unprobed' : 'ready' });
   }
   return { adapters, ...(unavailable.length > 0 ? { unavailable } : {}) };
@@ -44,7 +43,7 @@ export function adapterInDetail(host: SwarmHost, adapterId: string, allowed?: re
   if (!adapter.found) throw new Error(`Adapter "${adapterId}" is not installed on this machine.`);
   if (!adapter.enabled) throw new Error(`Adapter "${adapterId}" is switched off in the Agent Mesh settings.`);
   if (allowed && !allowed.includes(adapterId)) throw new Error(`Adapter "${adapterId}" is not allowed in this swarm (allowed: ${allowed.join(', ')}).`);
-  return adapterChoices(adapter, host.service.getSettings().defaultWorkspaceMode);
+  return adapterChoices(adapter);
 }
 
 /** The caller's live swarm without what it wrote itself or does not need to decide the next step. */

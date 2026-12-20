@@ -194,3 +194,56 @@ test('worktreeSetup is validated on save and empty entries are dropped', async (
     await harness.dispose();
   }
 });
+
+test('a writing worker is isolated by default and the caller hears what it cannot see', async () => {
+  const harness = await createProject();
+  try {
+    const client = await harness.client();
+    const { workspace_mode: _omitted, ...byDefault } = writer('builder');
+    const spawned = await client.call('swarm_spawn', byDefault);
+    assert.equal(spawned.isError, false, spawned.text);
+    assert.notEqual(path.resolve(spawned.json.worktreePath), path.resolve(harness.project));
+    assert.match(spawned.json.projectNote, /does not have 1 uncommitted project path\(s\): notes\.txt\./);
+    await waitForDelivery(client, 'builder');
+    assert.match((await promptsOf(harness))[0], /commit your changes before the result and name branch and commit hash/);
+
+    const { workspace_mode: _unset, ...reading } = writer('reader');
+    const modes = [{ ...reading, permission: 'read_only' }, { ...writer('shared'), workspace_mode: 'inherit' }];
+    for (const args of modes) {
+      const shared = await client.call('swarm_spawn', args);
+      assert.equal(shared.isError, false, shared.text);
+      assert.ok(!shared.json.worktreePath, `${args.name} stays in the project directory`);
+      assert.equal(shared.json.projectNote, undefined);
+      await waitForDelivery(client, args.name);
+    }
+    await git(harness.project, 'add', '-A');
+    await git(harness.project, 'commit', '-m', 'notes');
+    const { workspace_mode: _none, ...clean } = writer('clean');
+    const second = await client.call('swarm_spawn', clean);
+    assert.ok(second.json.worktreePath);
+    assert.equal(second.json.projectNote, undefined, 'nothing to warn about in a clean project');
+    await waitForDelivery(client, 'clean');
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('outside Git, or before the first commit, the default falls back to the project directory', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.service.updateSettings({ externalCallerCeiling: 'workspace_full' });
+    const client = await harness.client();
+    for (const name of ['plain', 'unborn']) {
+      if (name === 'unborn') await git(harness.project, 'init', '-b', 'main');
+      const { workspace_mode: _omitted, ...args } = writer(name);
+      const spawned = await client.call('swarm_spawn', args);
+      assert.equal(spawned.isError, false, spawned.text);
+      assert.ok(!spawned.json.worktreePath);
+      await waitForDelivery(client, name);
+    }
+    const explicit = await client.call('swarm_spawn', writer('explicit'));
+    assert.equal(explicit.isError, true, 'an explicit worktree is never silently downgraded');
+  } finally {
+    await harness.dispose();
+  }
+});

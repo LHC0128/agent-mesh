@@ -2,7 +2,7 @@ import type { AcpPrewarmedSession, McpServer } from '@agent-mesh/acp-core';
 import { getAdapterDefinition } from '@agent-mesh/adapters';
 import type { SwarmMemberRecord, SwarmWorkspaceMode } from '@agent-mesh/swarm';
 import { hasPendingSwarmWake } from '@agent-mesh/swarm';
-import { createWorktree, removeWorktree, type ManagedWorktree } from '@agent-mesh/worktree-manager';
+import { createWorktree, refreshUnusedWorktree, removeWorktree, type ManagedWorktree } from '@agent-mesh/worktree-manager';
 
 import { toAcpPermission } from './permissions.js';
 import { isContextWindowConfigId, isValidContextLimit, supportsContextLimit } from './context-limit.js';
@@ -171,7 +171,8 @@ async function takeWarmSlot(
     slot.reserved = false;
     return null;
   }
-  const { entry, token, worktree, mcpServers } = slot;
+  const { entry, token, mcpServers } = slot;
+  let { worktree } = slot;
   if (slot.failed || !entry || !token || !mcpServers) {
     slot.reserved = false;
     return null;
@@ -183,6 +184,21 @@ async function takeWarmSlot(
   if (!host.tokens.has(token)) {
     slot.reserved = false;
     return null;
+  }
+  if (worktree) {
+    // The slot was warmed when the swarm started; the project may have new commits since then.
+    try {
+      worktree = await refreshUnusedWorktree(worktree);
+      slot.worktree = worktree;
+    } catch (error) {
+      slot.reserved = false;
+      host.emitWarning(rt.id, `The prewarmed worktree for '${member.adapterId}' is not usable; "${member.name}" starts in a new one: ${errorMessage(error)}`);
+      return null;
+    }
+    if (rt.closing || host.isDisposed()) {
+      slot.reserved = false;
+      return null;
+    }
   }
   const acquired = host.service.acquireWarmSession({
     adapterId: member.adapterId,

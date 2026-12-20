@@ -53,13 +53,13 @@ function excerptOf(text: string, file: string): string {
 
 /**
  * Splits a worker post into what the coordinator reads and what the host stores. Posts another
- * member has to act on (reviews, handoffs between workers) keep their body.
+ * member has to act on (handoffs between workers) keep their body.
  */
 export async function storeReport(rt: SwarmRuntime, memberName: string, input: SwarmMcpPostInput): Promise<SwarmMcpPostInput> {
   if (!isExternalSwarm(rt) || rt.store.getMember(memberName).role !== 'worker') return input;
   const { report, ...post } = input;
   const body = post.body.trim();
-  const forCoordinator = !post.review_action &&
+  const forCoordinator =
     (post.mentions ?? []).every((name) => name === SWARM_COORDINATOR_NAME || name === memberName);
   const tooLong = forCoordinator && body.length > CONCLUSION_MAX_CHARS &&
     !mustArriveWhole({ kind: post.kind as SwarmBoardMessage['kind'], priority: post.priority === 'urgent' ? 'urgent' : 'normal' });

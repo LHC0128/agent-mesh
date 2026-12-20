@@ -4117,12 +4117,12 @@ test('the conversation takeover fills the native scrollport with the swarm strip
   );
   assert.ok(root, 'the conversation must render its takeover root');
   const stripIndex = root.children.findIndex(
-    (child) => child && child.props && child.props.className === 'am-swarm-strip',
+    (child) => child && typeof child.type === 'function' && child.type.name === 'SwarmStrip',
   );
   const transcriptIndex = root.children.findIndex(
     (child) => child && typeof child.type === 'function' && child.type.name === 'TranscriptView',
   );
-  assert.ok(stripIndex >= 0, 'an active swarm must render the status strip');
+  assert.ok(stripIndex >= 0 && elements.some((el) => el.props.className === 'am-swarm-strip'), 'an active swarm must render the status strip');
   assert.ok(transcriptIndex >= 0, 'the takeover must render the transcript');
   assert.ok(
     stripIndex < transcriptIndex,
@@ -5863,166 +5863,119 @@ test('system prompt wrappers fold into compact cards and expand to the untouched
 });
 
 
-test('the work graph lists interrupted swarms, mounts one only on click and offers 继续 per parked node', async () => {
+/** A swarm the host opened again without starting anyone: worker-a sleeps, its worktree is gone. */
+function sleepingDetail(id, conversationId) {
+  const detail = swarmDetail();
+  detail.swarm.id = id;
+  detail.conversationId = conversationId;
+  detail.coordinatorSessionId = '';
+  detail.coldResume = { resumedAt: '2026-12-11T00:20:00.000Z', archivedSessions: 2 };
+  detail.worktreeHealth = {
+    'worker-a': { state: 'missing', message: 'worktree directory D:/wt-worker-a no longer exists' },
+  };
+  detail.memberPhases = Object.fromEntries(detail.members.map((member) => [member.name, 'parked']));
+  detail.members = detail.members.map((member) => ({ ...member, sessionId: null, state: 'waiting' }));
+  return detail;
+}
+
+test('a conversation brings its sleeping swarm back by itself, without any restore or continue button', async () => {
   const moduleExports = loadClientModule();
-  const ctx = createFakeCtx(SESSION_SERVICES);
-  moduleExports.apply(ctx);
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
   const { store, RightPaneSwarm } = moduleExports.__testables;
   seedStore(store);
   store.swarms = [];
   store.rightSwarmId = null;
-
-  const recoveredView = {
-    swarmId: 'swarm_0123456789abcdef',
-    projectId: 'D:/repo',
-    title: '恢复演示',
-    goal: '恢复崩溃前的 parser 协同',
-    status: 'active',
-    displayStatus: 'interrupted',
-    boardHeadSeq: 7,
-    memberCount: 3,
-    createdAt: '2026-12-11T00:00:00.000Z',
-    updatedAt: '2026-12-11T00:10:00.000Z',
-    filePath: 'C:/swarms/swarm_0123456789abcdef.json',
-  };
-  store.recovered = [recoveredView];
-
-  const recoveredElements = renderTree(RightPaneSwarm, { sessionId: 'dsh-1' });
-  const recoveredPanel = findElement(
-    recoveredElements,
-    (element) => element.props['data-role'] === 'recovered-swarms',
-  );
-  assert.ok(recoveredPanel, 'the workspace must list interrupted swarms from the read-only scan');
-  assert.ok(
-    recoveredElements.some(
-      (element) =>
-        element.props.className === 'am-topo-label' && textOf(element) === '中断的协同 1',
-    ),
-    'the panel must count the interrupted swarms',
-  );
-  assert.ok(
-    recoveredElements.some(
-      (element) =>
-        element.props.className === 'am-proposal-brief' &&
-        textOf(element).includes('恢复崩溃前的 parser 协同'),
-    ),
-    'the row must show the goal',
-  );
-  assert.ok(
-    recoveredElements.some(
-      (element) => element.props.className === 'am-dim' && textOf(element).includes('3 成员'),
-    ),
-    'the row must show the member count',
-  );
-  assert.ok(
-    recoveredElements.some(
-      (element) =>
-        element.props.className === 'am-row-hint' &&
-        textOf(element).includes('2026-12-11T00:10:00.000Z'),
-    ),
-    'the row must show updatedAt',
-  );
-  const resumeButton = findElement(
-    recoveredElements,
-    (element) => element.type === 'button' && element.props['data-action'] === 'resume-recovered',
-  );
-  assert.ok(resumeButton, 'every interrupted swarm needs a 恢复到工作图 button');
-  assert.equal(textOf(resumeButton), '恢复到工作图');
-
-  const mountedDetail = swarmDetail();
-  mountedDetail.swarm.id = recoveredView.swarmId;
-  mountedDetail.coordinatorSessionId = '';
-  mountedDetail.coldResume = {
-    resumedAt: '2026-12-11T00:20:00.000Z',
-    archivedSessions: 2,
-  };
-  mountedDetail.worktreeHealth = {
-    'worker-a': { state: 'missing', message: 'worktree directory D:/wt-worker-a no longer exists' },
-  };
-  // A cold-resumed node has no live session and is parked in waiting.
-  mountedDetail.memberPhases = { 'worker-a': 'parked' };
-  mountedDetail.members[1] = {
-    ...mountedDetail.members[1],
-    brief: 'already delivered before interruption',
-    sessionId: null,
-    state: 'waiting',
-  };
-
+  const id = 'swarm_0123456789abcdef';
+  let displayStatus = 'interrupted';
   const fetcher = stubFetch((url) => {
-    if (url === '/agent-mesh/api/swarms') {
-      return jsonResponse({ swarms: [mountedDetail], recovered: [] });
+    if (url.includes('/swarms/history?conversationId=dsh-1')) {
+      return jsonResponse({ items: [{ swarmId: id, displayStatus }], total: 1 });
     }
-    if (url.endsWith('/members/worker-a/resume')) {
-      const started = { ...mountedDetail.members[1], sessionId: 'acp-resumed', state: 'queued' };
-      mountedDetail.members[1] = started;
-      return jsonResponse({
-        swarmId: recoveredView.swarmId,
-        member: started,
-        sessionId: 'acp-resumed',
-        worktreePath: 'D:/wt-worker-a',
-        branch: 'agent-mesh/worker-a',
-      });
-    }
-    if (url.endsWith('/resume')) return jsonResponse(mountedDetail);
+    if (url.endsWith('/resume')) return jsonResponse(sleepingDetail(id, 'dsh-1'));
     return jsonResponse({});
   });
+  const writes = () => fetcher.calls.filter((call) => call.options?.method === 'POST').map((call) => call.url);
   try {
-    resumeButton.props.onClick();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    const mountCall = fetcher.calls.find(
-      (call) => call.url === `/agent-mesh/api/swarms/recovered/${recoveredView.swarmId}/resume`,
-    );
-    assert.ok(mountCall, '恢复到工作图 must call the explicit cold-resume endpoint');
-    assert.equal(mountCall.options.method, 'POST');
-    assert.deepEqual(store.recovered, [], 'a mounted swarm leaves the interrupted list');
-    assert.ok(
-      store.swarms.some((entry) => entry.swarm.id === recoveredView.swarmId),
-      'the mounted detail enters the live swarm list',
-    );
-    assert.equal(store.rightSwarmId, recoveredView.swarmId, 'the pane switches to the mounted graph');
-    assert.equal(store.rightSwarmTab, 'graph');
+    displayStatus = 'closed';
+    await store.openLinkedSwarm('dsh-1');
+    assert.deepEqual(writes(), [], 'a closed swarm stays closed');
 
-    const graphElements = renderTree(RightPaneSwarm, { sessionId: 'dsh-1' });
-    assert.ok(graphElements.some((el) => textOf(el) === '等待恢复'));
-    const healthRows = findElement(
-      graphElements,
-      (element) => element.props['data-role'] === 'worktree-health',
-    );
-    assert.ok(healthRows, 'a missing worktree must render an explicit warning row');
-    const healthText = healthRows.children.map((child) => textOf(child)).join(' ');
-    assert.ok(healthText.includes('@worker-a'), healthText);
-    assert.ok(healthText.includes('缺失'), healthText);
-    // Product decision (2026-12-18): the cold-resume banner was removed; the parked state shows
-    // on each node ("waiting", the continue button) instead of as a standing notice.
-    assert.ok(
-      !graphElements.some((element) => element.props['data-role'] === 'cold-resume'),
-      'the graph no longer carries a cold-resume banner',
-    );
+    displayStatus = 'interrupted';
+    const tabBefore = store.rightSwarmTab;
+    await Promise.all([store.openLinkedSwarm('dsh-1'), store.openLinkedSwarm('dsh-1')]);
+    assert.deepEqual(writes(), [`/agent-mesh/api/swarms/recovered/${id}/resume`], 'two views open it once');
+    assert.equal(store.selectedSwarmForSession('dsh-1').swarm.id, id);
+    assert.equal(store.rightSwarmTab, tabBefore, 'opening by itself never switches the tab the user is on');
 
-    const continueButton = findElement(
-      graphElements,
-      (element) =>
-        element.type === 'button' && element.props['data-action'] === 'resume-cold-member',
-    );
-    assert.ok(continueButton, 'a parked recovered node must offer 继续');
-    assert.equal(textOf(continueButton), '继续');
-    continueButton.props.onClick({ stopPropagation() {} });
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    const memberCall = fetcher.calls.find(
-      (call) =>
-        call.url ===
-        `/agent-mesh/api/swarms/${recoveredView.swarmId}/members/worker-a/resume`,
-    );
-    assert.ok(memberCall, '继续 must call the lazy member resume endpoint');
-    assert.equal(memberCall.options.method, 'POST');
-    assert.equal(
-      store.swarms[0].members.find((member) => member.name === 'worker-a').sessionId,
-      'acp-resumed',
-      'the started session is patched back into the roster',
-    );
+    const graph = renderTree(RightPaneSwarm, { sessionId: 'dsh-1' });
+    assert.ok(graph.some((el) => textOf(el) === '休眠中'));
+    const health = findElement(graph, (el) => el.props['data-role'] === 'worktree-health');
+    assert.ok(health.children.map((child) => textOf(child)).join(' ').includes('缺失'));
+    assert.ok(!graph.some((el) => el.props['data-action'] === 'hibernate-swarm'), 'nothing is left to put to sleep');
+    store.rightSwarmTab = 'members';
+    for (const elements of [graph, renderTree(RightPaneSwarm, { sessionId: 'dsh-1' })]) {
+      assert.ok(!elements.some((el) => el.type === 'button' && ['继续', '恢复到工作图'].includes(textOf(el))));
+    }
   } finally {
     fetcher.restore();
   }
+});
+
+test('a swarm that cannot be opened shows the reason once and retries only when asked', async () => {
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const { store } = moduleExports.__testables;
+  seedStore(store);
+  store.swarms = [];
+  const id = 'swarm_0123456789abcdef';
+  let broken = true;
+  const fetcher = stubFetch((url) => {
+    if (url.includes('/swarms/history')) return jsonResponse({ items: [{ swarmId: id, displayStatus: 'sleeping' }], total: 1 });
+    if (url.endsWith('/resume')) {
+      return broken ? jsonResponse({ error: 'Project root D:/gone is not reachable' }, false) : jsonResponse(sleepingDetail(id, 'dsh-1'));
+    }
+    if (url === '/agent-mesh/api/swarms') return jsonResponse({ swarms: [] });
+    return jsonResponse({});
+  });
+  const opens = () => fetcher.calls.filter((call) => call.url.endsWith('/resume')).length;
+  try {
+    await store.openLinkedSwarm('dsh-1');
+    const notice = store.toasts.find((toast) => toast.source === '打开协同');
+    assert.match(notice.text ?? notice.message, /D:\/gone is not reachable/);
+    await store.openLinkedSwarm('dsh-1');
+    assert.equal(opens(), 1, 'switching back to the conversation does not nag again');
+    broken = false;
+    await notice.retry();
+    assert.equal(opens(), 2);
+    assert.equal(store.selectedSwarmForSession('dsh-1').swarm.id, id);
+    assert.ok(!store.toasts.some((toast) => toast.source === '打开协同'));
+  } finally {
+    fetcher.restore();
+  }
+});
+
+test('a member that lost its earlier conversation says so on its card, its node and in the main conversation', () => {
+  const moduleExports = loadClientModule();
+  moduleExports.apply(createFakeCtx(SESSION_SERVICES));
+  const { store, RightPaneSwarm, MeshConversation } = moduleExports.__testables;
+  seedStore(store);
+  const detail = focusedSwarmDetail();
+  store.swarms = [detail];
+  const lost = '之前的上下文没能恢复，已从新会话开始';
+  const shown = () => renderTree(RightPaneSwarm, { sessionId: 'dsh-1' })
+    .some((el) => el.props.title === lost || textOf(el) === lost);
+  const banner = () => renderTree(MeshConversation, { sessionId: 'dsh-1' })
+    .some((el) => el.props['data-role'] === 'context-lost');
+  assert.equal(shown(), false);
+  assert.equal(banner(), false);
+  for (const member of detail.members) {
+    Object.assign(member, { activeVersion: 2, sessionTurnCount: 1, sessionHistory: [
+      { version: 1, sessionId: 'old', reason: 'cold_resume' },
+      { version: 2, sessionId: member.sessionId, reason: 'cold_restart' },
+    ] });
+  }
+  assert.equal(shown(), true);
+  assert.equal(banner(), true);
 });
 
 
@@ -6656,8 +6609,6 @@ test('swarm efficiency panel reports partial usage, preserves last snapshot on e
         { name: 'tester', role: 'worker', attempts: 2, promptChars: 1200, usageTurns: 1, reportedUsage },
       ],
     },
-    reviews: { completeHistory: false, assigned: 2, passed: 1, pending: 1, returned: 3, submitted: 4,
-      firstPass: 0, passedAfterRework: 1, undelivered: 1 },
   };
   const delayed = Promise.withResolvers();
   const replies = [jsonResponse(data), jsonResponse({}, false), delayed.promise];
@@ -6681,7 +6632,7 @@ test('swarm efficiency panel reports partial usage, preserves last snapshot on e
     assert.match(text, /发送到首事件：150 ms（2 次）/);
     assert.match(text, /工具占用：暂无样本/);
     assert.match(text, /1 个回合返回全零用量，未计入统计，不代表免费/);
-    for (const label of ['未上报', '900（1/2 回合）', '1/3 回合', '折叠 75%', '历史不完整', '返工后通过 1 项', '1 次交接未送达']) {
+    for (const label of ['未上报', '900（1/2 回合）', '1/3 回合', '折叠 75%']) {
       assert.ok(text.includes(label), label);
     }
     shown.find(e => textOf(e) === '刷新').props.onClick();
@@ -8154,7 +8105,7 @@ test('SwarmBoardTab renders delivery failure badges, includes them in attention 
       priority: 'normal',
       mentions: ['coordinator'],
       body: 'submit patch',
-      reviewUndelivered: true,
+      skippedWakes: [{ memberName: 'coordinator', reason: 'review_round_cap' }],
     },
     {
       seq: 3,
@@ -8199,13 +8150,13 @@ test('SwarmBoardTab renders delivery failure badges, includes them in attention 
   assert.equal(
     undeliveredPosts.length,
     2,
-    'attention filter must surface both skipped-wake failure (#1) and reviewUndelivered (#2)',
+    'attention filter must surface every post with an undelivered wake',
   );
   const pillTexts = els
     .filter((el) => el.props.className === 'am-delivery-pill')
     .map((el) => textOf(el));
   assert.ok(pillTexts.some((t) => t.includes('未送达 @w1') && t.includes('已终止')));
-  assert.ok(pillTexts.some((t) => t.includes('送审未生效')));
+  assert.ok(pillTexts.some((t) => t.includes('未送达 @coordinator')));
 
   const scrubber = els.find((el) => el.props['data-role'] === 'timeline-scrubber');
   assert.ok(scrubber, 'timeline scrubber must render when >=2 posts exist');
@@ -8302,7 +8253,7 @@ test('board posts collapse long reference bodies to a summary while attention po
   assert.ok(questionCard.some((el) => el.props.className === 'am-post-body'));
 });
 
-test('board post header exposes reply link, review state and time', () => {
+test('board post header exposes reply link and time', () => {
   const { SwarmBoardTab } = loadClientModule().__testables;
   const members = [
     { name: 'coordinator', role: 'coordinator', depth: 0, adapterId: 'antigravity', state: 'waiting' },
@@ -8316,7 +8267,6 @@ test('board post header exposes reply link, review state and time', () => {
     priority: 'normal',
     mentions: ['coordinator'],
     replyToSeq: 5,
-    review: { taskSeq: 3, owner: 'w1', reviewer: 'coordinator', action: 'pass' },
     body: '已提交',
     createdAt: '2026-12-11T08:05:00.000Z',
   };
@@ -8343,12 +8293,6 @@ test('board post header exposes reply link, review state and time', () => {
   assert.equal(textOf(reply), '↳ #5');
   assert.equal(reply.props.title, '跳到原帖 #5');
   assert.equal(reply.type, 'button');
-
-  const review = els.find((el) => el.props.className === 'am-post-review');
-  assert.ok(review, 'a review post shows its review state');
-  assert.equal(review.props['data-action'], 'pass');
-  assert.equal(textOf(review), '评审通过');
-  assert.equal(review.props.title, '任务 #3 · @coordinator');
 
   const time = els.find((el) => el.props.className === 'am-post-time');
   assert.match(textOf(time), /^\d{2}:\d{2}$/, 'the header shows local HH:mm');

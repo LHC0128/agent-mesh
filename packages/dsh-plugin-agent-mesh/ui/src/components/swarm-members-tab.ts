@@ -16,7 +16,6 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
     detail,
     orderedMembers,
     inspectedMember,
-    coldResumeEnabled,
     pending,
     selectVersion,
     run,
@@ -340,7 +339,6 @@ export function SwarmMembersTab(props: SwarmMembersTabProps) {
         // Focus owns the highlight: the roster marks the same member the left pane shows.
         selected: inspectedMember?.name === member.name,
         pending,
-        coldResumeEnabled,
         selectedVersion: s.selectedMemberVersion(swarm.id, member.name),
         run,
         onInspect: inspectMember,

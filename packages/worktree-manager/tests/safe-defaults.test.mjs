@@ -10,6 +10,7 @@ import {
   createWorktree,
   inspectRepo,
   mergeWorktree,
+  refreshUnusedWorktree,
   removeWorktree,
 } from '../dist/index.js';
 
@@ -92,5 +93,31 @@ test('a real merge into another branch restores the branch the user had checked 
     await removeWorktree(wt, { deleteBranch: true, force: true });
   } finally {
     await fs.rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+test('refreshing an unused worktree follows the project HEAD and never touches one that holds work', async () => {
+  const { sandbox, repoDir } = await createRepo();
+  try {
+    const make = (label) => createWorktree(repoDir, { label });
+    const unused = await make('unused');
+    const edited = await make('edited');
+    const ahead = await make('ahead');
+    await fs.writeFile(path.join(edited.worktreePath, 'draft.txt'), 'draft\n', 'utf8');
+    await git(['commit', '--allow-empty', '-m', 'worker commit'], ahead.worktreePath);
+    assert.equal(await refreshUnusedWorktree(edited), edited, 'same base: nothing to do');
+
+    await git(['commit', '--allow-empty', '-m', 'project moved'], repoDir);
+    const head = await git(['rev-parse', 'HEAD'], repoDir);
+    assert.equal((await refreshUnusedWorktree(unused)).baseCommit, head);
+    assert.equal(await git(['rev-parse', 'HEAD'], unused.worktreePath), head);
+    for (const used of [edited, ahead]) {
+      const before = await git(['rev-parse', 'HEAD'], used.worktreePath);
+      await assert.rejects(() => refreshUnusedWorktree(used), /already holds work/);
+      assert.equal(await git(['rev-parse', 'HEAD'], used.worktreePath), before);
+    }
+    assert.equal(await fs.readFile(path.join(edited.worktreePath, 'draft.txt'), 'utf8'), 'draft\n');
+  } finally {
+    await fs.rm(sandbox, { recursive: true, force: true }).catch(() => {});
   }
 });

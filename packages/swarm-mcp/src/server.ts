@@ -46,7 +46,7 @@ export type SwarmWakeMode = 'each' | 'all';
  * The one default for a dispatch that omits `wake`. The runtime, the tool descriptions and the
  * member prompt all read it from here, so what the model is told is what the runtime does.
  * Fresh spawns batch (a batch with one target behaves exactly like "each"); posts wake per reply,
- * because review handoffs and replies to a working member must never be held in a batch.
+ * because handoffs and replies to a working member must never be held in a batch.
  */
 export function defaultSwarmWake(input: { op: 'spawn' | 'post'; standby?: boolean }): SwarmWakeMode {
   return input.op === 'spawn' && !input.standby ? 'all' : 'each';
@@ -57,9 +57,6 @@ export const SWARM_WAKE_DEFAULT_RULE =
   'Default wake: spawns in the same turn batch ("all": one wake after all settle; one spawn = "each"); posts and standby spawns use "each" (wake per reply), so pass wake="all" on every post of a same-turn fan-out. Urgent, blocker and question posts always wake immediately.';
 
 export interface SwarmMcpPostInput {
-  reviewer?: string;
-  review_action?: 'submit' | 'changes' | 'pass';
-  artifact_ref?: string;
   idempotency_key: string;
   kind: string;
   body: string;
@@ -177,10 +174,6 @@ const POST_TOOL: SwarmMcpToolDefinition = {
       },
       priority: { type: 'string', enum: ['normal', 'urgent'] },
       reply_to_seq: { type: 'integer', minimum: 1, description: 'Board sequence this message replies to.' },
-      reviewer: { type: 'string', pattern: NON_BLANK, description: 'Optional coordinator directive: mention one owner and name a separate read_only reviewer (a new one per task). Put acceptance criteria in body.' },
-      review_action: { type: 'string', enum: ['submit', 'changes', 'pass'],
-        description: 'For assigned reviews only: reply_to_seq=current step, omit mentions. submit=review_request, changes=handoff, pass=result.' },
-      artifact_ref: { type: 'string', pattern: NON_BLANK, description: 'Only with review_action=submit on a review step assigned by the coordinator: unique revision ID, preferably an immutable commit hash. Plain results put the hash in the body.' },
       wake: {
         type: 'string',
         enum: ['each', 'all'],
@@ -245,7 +238,7 @@ const SPAWN_TOOL: SwarmMcpToolDefinition = {
         type: 'string',
         enum: ['inherit', 'worktree'],
         description:
-          'Use "worktree" for coding workers needing an isolated Git worktree (host-managed; avoids manual git worktree add); "inherit" for read_only or shared directory.',
+          'Omit it normally. "worktree" (default for workspace_full in a Git project): an isolated host-managed Git worktree that starts from the last commit. "inherit" (read_only always): the project directory, shared with everyone, including uncommitted files.',
       },
       model: { type: 'string' },
       reasoning_effort: { type: 'string' },

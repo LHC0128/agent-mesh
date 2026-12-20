@@ -120,13 +120,20 @@ function appendWakeDivider(list: AmChatMessage[], wakeMsg: AmChatMessage): AmCha
 
 const SWARM_SEND_TIMEOUT_MS = 20_000;
 
+/** Mounts the state file on the host: no process, no model call. */
+function postOpenSwarm(swarmId: string): Promise<SwarmDetailView> {
+  return apiJson<SwarmDetailView>(
+    `/agent-mesh/api/swarms/recovered/${encodeURIComponent(swarmId)}/resume`,
+    { method: 'POST', body: JSON.stringify({}) },
+  );
+}
+
 export const swarmSlice = {
   /** One request for every swarm; the detail is inlined, so there is no per-swarm follow-up. */
   async refreshSwarms() {
     try {
       const data = await apiJson<AmSwarmsResponse>('/agent-mesh/api/swarms');
       this.swarms = mergeObjectiveSnapshot(this.swarms, data.swarms || []);
-      this.recovered = data.recovered || [];
       this.pruneSwarmFocus();
       this.notify();
       this.clearErrors(tr('swarm.sourceLoadSwarm'));
@@ -159,16 +166,43 @@ export const swarmSlice = {
     return detail;
   },
 
-  /**
-   * Explicit cold resume of one interrupted swarm. The POST is the only thing that mounts it:
-   * the scan itself never starts a process, and the returned detail replaces the recovered row.
-   */
+  async openLinkedSwarm(dshSessionId, retry = false) {
+    const known = this.linkedSwarmChecks.get(dshSessionId);
+    if (!dshSessionId || known === 'opening') return;
+    this.linkedSwarmChecks.set(dshSessionId, 'opening');
+    let outcome: { failed: string } | undefined;
+    let swarmId = '';
+    try {
+      const page = await apiJson<{ items?: Array<{ swarmId: string; displayStatus: string }> }>(
+        `/agent-mesh/api/swarms/history?conversationId=${encodeURIComponent(dshSessionId)}&limit=1`,
+      );
+      const latest = page.items?.[0];
+      // Closing the latest swarm must not bring an older one back.
+      if (!latest || latest.displayStatus === 'closed') return;
+      swarmId = latest.swarmId;
+      if (!retry && typeof known === 'object' && known.failed === swarmId) {
+        outcome = known;
+        return;
+      }
+      this.upsertSwarm(await postOpenSwarm(swarmId));
+      this.rightSwarmBySession.set(dshSessionId, swarmId);
+      this.notify();
+      this.clearErrors(tr('swarm.stepOpenSwarm'));
+    } catch (error) {
+      // Another window may have opened it in between.
+      if (swarmId) await this.refreshSwarms();
+      if (this.swarms.some((entry) => entry.swarm.id === swarmId)) return;
+      if (swarmId) outcome = { failed: swarmId };
+      this.reportServerError(tr('swarm.stepOpenSwarm'), error, { retry: () => this.openLinkedSwarm(dshSessionId, true) });
+    } finally {
+      if (outcome) this.linkedSwarmChecks.set(dshSessionId, outcome);
+      else this.linkedSwarmChecks.delete(dshSessionId);
+    }
+  },
+
+  /** Opens one swarm the user picked from the history and shows its graph. */
   async resumeRecoveredSwarm(swarmId, forSessionId) {
-    const detail = await apiJson<SwarmDetailView>(
-      `/agent-mesh/api/swarms/recovered/${encodeURIComponent(swarmId)}/resume`,
-      { method: 'POST', body: JSON.stringify({}) },
-    );
-    this.recovered = this.recovered.filter((entry) => entry.swarmId !== swarmId);
+    const detail = await postOpenSwarm(swarmId);
     this.upsertSwarm(detail);
     this.setRightPaneState({
       mode: 'swarm',

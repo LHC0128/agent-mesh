@@ -272,7 +272,6 @@ test('adapter choices list visible models, reasoning efforts and the defaults a 
         updatedAt: new Date(0).toISOString(),
       },
     },
-    'worktree',
   );
   assert.deepEqual(probed.models, [{ id: 'gpt-a', name: 'GPT A' }, { id: 'gpt-b' }]);
   assert.equal(probed.defaultModel, 'gpt-a');
@@ -294,12 +293,12 @@ test('adapter choices list visible models, reasoning efforts and the defaults a 
         updatedAt: new Date(0).toISOString(),
       },
     },
-    'inherit',
   );
   assert.deepEqual(configured.models, [{ id: 'opus', name: 'Opus' }, { id: 'sonnet', name: 'Sonnet' }], 'a model config option wins, like the panel picker');
   assert.equal(configured.defaultModel, 'opus');
+  assert.equal(configured.defaultWorkspaceMode, 'worktree', 'without a per-adapter choice a writing worker is isolated');
 
-  const unprobed = adapterChoices({ id: 'qoder', title: 'Qoder', workspaceMode: 'inherit' }, 'worktree');
+  const unprobed = adapterChoices({ id: 'qoder', title: 'Qoder', workspaceMode: 'inherit' });
   assert.deepEqual(unprobed.models, []);
   assert.equal(unprobed.reasoningEfforts, null);
   assert.equal(unprobed.defaultWorkspaceMode, 'inherit');

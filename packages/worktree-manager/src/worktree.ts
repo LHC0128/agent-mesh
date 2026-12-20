@@ -115,7 +115,7 @@ interface GitExecResult {
   stderr: string;
 }
 
-function execGit(
+export function execGit(
   args: string[],
   cwd: string,
   options?: { allowFailure?: boolean; maxBuffer?: number },
@@ -190,22 +190,6 @@ async function resolveGitToplevel(dir: string): Promise<string> {
     throw new Error(`Path "${dir}" is not inside a Git working tree.`);
   }
   return path.resolve(top);
-}
-
-/**
- * Cheap capability probe for callers that create worktrees optionally: is `dir` inside a Git
- * working tree? Never throws — a missing git binary or a non-repo directory simply means "no".
- */
-export async function isGitWorktree(dir: string): Promise<boolean> {
-  try {
-    const res = await execGit(['rev-parse', '--is-inside-work-tree'], path.resolve(dir), {
-      allowFailure: true,
-    });
-    return res.exitCode === 0 && res.stdout.trim() === 'true';
-  } catch {
-    // No usable git executable: the caller falls back to non-worktree behavior.
-    return false;
-  }
 }
 
 async function resolveCurrentBranch(cwd: string): Promise<string> {

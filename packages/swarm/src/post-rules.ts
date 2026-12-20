@@ -6,15 +6,11 @@ import {
   type SwarmPostKind,
   type SwarmPostOutcome,
   type SwarmPriority,
-  type SwarmReview,
 } from './contracts.js';
 
 export interface SwarmPostInput {
-  reviewer?: string;
-  reviewAction?: Exclude<SwarmReview['action'], 'assign'>;
-  artifactRef?: string;
   /** Host gate suppression, never accepted from MCP. */
-  reviewGateFailed?: boolean;
+  gateFailed?: boolean;
   caller: string | null;
   kind: SwarmPostKind;
   body: string;
@@ -33,7 +29,7 @@ export function assertAddressed(
   senderRole: SwarmMemberRecord['role'] | undefined,
 ): void {
   const { caller, kind } = input;
-  if (caller === null || input.reviewGateFailed || SWARM_NON_WAKING_KINDS.includes(kind)) return;
+  if (caller === null || input.gateFailed || SWARM_NON_WAKING_KINDS.includes(kind)) return;
   const addressed = mentions.filter((name) => name !== caller);
   if (addressed.length === 0) {
     throw new SwarmError(

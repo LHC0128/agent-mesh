@@ -1,6 +1,5 @@
 export {
   inspectRepo,
-  isGitWorktree,
   createWorktree,
   listWorktrees,
   diffWorktree,
@@ -25,3 +24,5 @@ export type {
   RemoveWorktreeOptions,
   RemoveWorktreeResult,
 } from './worktree.js';
+
+export { canCreateWorktree, refreshUnusedWorktree } from './worktree-base.js';

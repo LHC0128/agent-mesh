@@ -464,7 +464,7 @@ async function recoveryRace(t) {
     id: INTERRUPTED_ID, projectId: swarmDir, hostSessionId: 'old', coordinatorAdapterId: 'worker',
     allowedAdapters: ['worker'], goal: 'resume once',
   });
-  await store.proposeMember({ caller: 'coordinator', name: 'worker', adapterId: 'worker',
+  await store.spawnMember({ caller: 'coordinator', name: 'worker', adapterId: 'worker',
     permission: 'workspace_full', workspaceMode: 'inherit', brief: 'unique assignment' });
   return { service, swarm };
 }
@@ -670,7 +670,8 @@ test('explicit cold resume mounts an interrupted swarm with zero ACP, archives o
     assert.equal(typeof detail.coldResume.resumedAt, 'string');
     assert.equal(detail.members.length, 6);
     for (const member of detail.members) {
-      assert.equal(member.state, 'waiting', `member ${member.name} must be parked in waiting`);
+      const kept = { 'worker-proposal': 'proposed', 'worker-paused': 'stopped' }[member.name];
+      assert.equal(member.state, kept ?? 'waiting', `state of ${member.name} after the mount`);
       assert.equal(member.sessionId, null, `member ${member.name} must not keep a dead session id`);
       assert.equal(member.sessionTurnCount, 0);
       assert.deepEqual(
@@ -689,7 +690,7 @@ test('explicit cold resume mounts an interrupted swarm with zero ACP, archives o
     assert.equal(byName.get('worker-lost').sessionHistory[0].sessionId, 'sess-dead-lost');
     assert.equal(byName.get('worker-lost').sessionHistory[0].worktreeCommit, null);
     const proposalAfterMount = byName.get('worker-proposal');
-    assert.equal(proposalAfterMount.state, 'waiting');
+    assert.equal(proposalAfterMount.state, 'proposed', 'opening a swarm never approves a proposal');
     assert.equal(proposalAfterMount.brief, 'proposed right before the crash');
     assert.deepEqual(proposalAfterMount.sessionHistory, []);
     assert.equal(
@@ -697,11 +698,10 @@ test('explicit cold resume mounts an interrupted swarm with zero ACP, archives o
         (message) => message.kind === 'brief' && message.mentions.includes('worker-proposal'),
       ),
       false,
-      'the proposal brief must not be on the board before the explicit resume',
+      'the proposal brief must not be on the board before its approval',
     );
     const pausedAfterMount = byName.get('worker-paused');
-    // The #5 pause is operator intent for the previous process; a restart parks the node again.
-    assert.equal(pausedAfterMount.state, 'waiting');
+    assert.equal(pausedAfterMount.state, 'stopped', 'opening a swarm never lifts a pause');
     assert.equal(pausedAfterMount.sessionHistory[0].sessionId, 'sess-dead-paused');
     assert.equal(detail.worktreeHealth['worker-ok'].state, 'ok');
     assert.equal(detail.worktreeHealth['worker-ok'].message, null);
@@ -763,14 +763,13 @@ test('explicit cold resume mounts an interrupted swarm with zero ACP, archives o
     assert.deepEqual(await readAgentLog(logDir), [], 'a broken worktree must not start a process');
     assert.equal(service.listSessions().length, 0, 'a broken worktree must not fall back to the project root');
 
-    // 4b) A proposal-origin node is resumable: the explicit resume publishes its brief exactly
-    // like #3 approve-and-start, then starts the replacement session and delivers it.
+    // 4b) A proposal survives the mount as a proposal: the normal approval starts it.
     const proposalRes = await postJson(
-      `${baseUrl}/agent-mesh/api/swarms/${INTERRUPTED_ID}/members/worker-proposal/resume`,
+      `${baseUrl}/agent-mesh/api/swarms/${INTERRUPTED_ID}/proposals/approve`,
+      { names: ['worker-proposal'], mode: 'start' },
     );
     assert.equal(proposalRes.status, 200);
-    const proposalResult = await proposalRes.json();
-    assert.ok(proposalResult.sessionId, 'the proposal-origin node gets a replacement session');
+    assert.deepEqual((await proposalRes.json()).failed, []);
     await swarm.idle(INTERRUPTED_ID);
     const afterProposal = await readAgentLog(logDir);
     const proposalSessions = afterProposal.filter((record) => record.type === 'session_new');
@@ -783,7 +782,7 @@ test('explicit cold resume mounts an interrupted swarm with zero ACP, archives o
     assert.match(
       proposalPrompts[0].text,
       /proposed right before the crash/,
-      'the proposal brief is published to the board and delivered on resume',
+      'the proposal brief is published to the board and delivered on approval',
     );
     const proposalBoard = swarm.detail(INTERRUPTED_ID).board;
     assert.ok(
@@ -795,9 +794,7 @@ test('explicit cold resume mounts an interrupted swarm with zero ACP, archives o
       ),
       'the pending proposal brief must be appended to the append-only board',
     );
-    const proposalAfter = swarm
-      .detail(INTERRUPTED_ID)
-      .members.find((member) => member.name === 'worker-proposal');
+    const proposalAfter = swarm.detail(INTERRUPTED_ID).members.find((member) => member.name === 'worker-proposal');
     assert.equal(proposalAfter.state, 'waiting');
     assert.equal(proposalAfter.sessionTurnCount, 1);
     assert.equal(proposalAfter.sessionHistory.length, 1);
@@ -832,7 +829,7 @@ test('explicit cold resume mounts an interrupted swarm with zero ACP, archives o
     assert.equal(workerAfter.sessionHistory.length, 2);
     assert.equal(workerAfter.sessionHistory[0].reason, 'cold_resume');
 
-    // 5b) A MODEL-origin mention must never force a sessionless node into a turn (or start a process).
+    // 5b) A member's message cannot start a broken worktree or lift a pause; it stays unread.
     const parkedBefore = swarm
       .detail(INTERRUPTED_ID)
       .members.find((entry) => entry.name === 'worker-lost');
@@ -852,11 +849,12 @@ test('explicit cold resume mounts an interrupted swarm with zero ACP, archives o
       const after = swarm
         .detail(INTERRUPTED_ID)
         .members.find((entry) => entry.name === name);
-      assert.equal(after.state, 'waiting', `a model mention must not force a turn on ${name}`);
+      assert.equal(after.state, before.state, `the mention must not change ${name}`);
+      assert.equal(after.sessionId, null);
       assert.equal(after.lastError, null);
       assert.ok(
         after.pendingWakeSeq > before.pendingWakeSeq,
-        `the model mention for ${name} waits for the explicit operator resume`,
+        `the mention for ${name} stays unread`,
       );
     }
     assert.equal(
@@ -865,8 +863,8 @@ test('explicit cold resume mounts an interrupted swarm with zero ACP, archives o
       'only the explicitly continued members own ACP sessions',
     );
 
-    // 5c) The restart-parked (previously stopped) node resumes explicitly and delivers both its
-    // pre-crash brief and the model-origin message that accumulated while it was parked.
+    // 5c) Lifting the pause of a sleeping member with unread messages starts it and delivers both
+    // its pre-crash brief and the message that accumulated while it was paused.
     const pausedResumeRes = await postJson(
       `${baseUrl}/agent-mesh/api/swarms/${INTERRUPTED_ID}/members/worker-paused/resume`,
     );

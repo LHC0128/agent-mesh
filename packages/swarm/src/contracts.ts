@@ -245,21 +245,10 @@ export function hasPendingSwarmWake(
     (member.pendingJoinCompletions?.length ?? 0) > 0;
 }
 
-export interface SwarmReview {
-  taskSeq: number;
-  owner: string;
-  reviewer: string;
-  action: 'assign' | 'submit' | 'changes' | 'pass';
-  artifactRef?: string;
-}
-
 /** A worker's own verdict on its task: `failed` = it could not do it, whatever it found. */
 export type SwarmPostOutcome = 'succeeded' | 'failed';
 
 export interface SwarmBoardMessage {
-  review?: SwarmReview;
-  /** Audit only; a gate or routing limit refused this transition. */
-  reviewUndelivered?: true;
   /** Notable wake skips/holds produced when routing this message (excludes `non_waking_kind`). */
   skippedWakes?: SwarmSkippedWake[];
   seq: number;

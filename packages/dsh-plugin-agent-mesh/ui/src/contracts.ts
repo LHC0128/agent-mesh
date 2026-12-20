@@ -45,7 +45,6 @@ export type {
   SwarmInboxView,
 } from '../../src/swarm-inbox.js';
 export type {
-  RecoveredSwarmView,
   SwarmColdResumeView,
   SwarmDetailView,
   SwarmEvent,

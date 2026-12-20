@@ -792,17 +792,6 @@ test('swarm_post rejects headless waking posts and guides plain results', async 
     assert.match(headless.text, /must mention at least one member/);
     assert.match(headless.text, /coordinator/);
 
-    const mistakenArtifact = await mcpTool(workerEntry, 'swarm_post', {
-      idempotency_key: 'plain-result-with-artifact',
-      kind: 'result',
-      body: 'done; commits abc123',
-      mentions: ['coordinator'],
-      artifact_ref: 'abc123',
-    });
-    assert.equal(mistakenArtifact.isError, true, 'artifact_ref outside a review step is rejected');
-    assert.match(mistakenArtifact.text, /artifact_ref only applies to a review step/);
-    assert.match(mistakenArtifact.text, /plain result/);
-
     const plain = await mcpTool(workerEntry, 'swarm_post', {
       idempotency_key: 'plain-result-ok',
       kind: 'result',
@@ -2613,4 +2602,3 @@ test('a passed worktree gate with unmerged work is exposed as detail evidence, n
     await harness.dispose();
   }
 });
-

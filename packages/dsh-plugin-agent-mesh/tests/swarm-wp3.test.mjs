@@ -294,11 +294,34 @@ test('a worktree member adopts the prewarmed slot: real worktree, rebound slot t
   }
 });
 
-test('standby ACP peers start without prompts and complete a four-turn direct review', async () => {
+test('a prewarmed worktree follows commits made after the swarm started', async () => {
   const harness = await createHarness();
   try {
     const { swarmId, entry } = await startSwarm(harness);
-    const stats = () => harness.swarm.metrics(swarmId);
+    await waitFor(() => harness.service.warmPoolStats().idle >= 2, { timeoutMs: 20_000, label: 'both prewarmed slots' });
+    await fs.writeFile(path.join(harness.repo, 'later.txt'), 'later\n', 'utf8');
+    await git(harness.repo, ['add', 'later.txt']);
+    await git(harness.repo, ['commit', '-m', 'later']);
+
+    // No workspace_mode: a writing worker in a Git project gets its own worktree.
+    const { workspace_mode: _omitted, ...args } = spawnArgs('w1');
+    const spawned = await mcpTool(entry, 'swarm_spawn', args);
+    assert.equal(spawned.isError, false, spawned.text);
+    const member = harness.swarm.detail(swarmId).members.find((m) => m.name === 'w1');
+    assert.equal(harness.service.warmPoolStats().counters.hits, 1, 'the warm process is still used');
+    assert.equal(await git(member.worktreePath, ['rev-parse', 'HEAD']), await git(harness.repo, ['rev-parse', 'HEAD']));
+    assert.equal(await fs.readFile(path.join(member.worktreePath, 'later.txt'), 'utf8').then((t) => t.trim()), 'later');
+    await harness.swarm.idle(swarmId);
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('standby peers start without prompts; an ordinary review runs on plain posts', async () => {
+  const harness = await createHarness();
+  try {
+    const { swarmId, entry } = await startSwarm(harness);
+    const totals = () => harness.swarm.metrics(swarmId).runtime.totals;
     const detail = () => harness.swarm.detail(swarmId);
     const before = detail().budget.used;
     const invalid = await mcpTool(entry, 'swarm_spawn', spawnArgs('bad', { standby: 'true' }));
@@ -320,277 +343,32 @@ test('standby ACP peers start without prompts and complete a four-turn direct re
     const id = name => harness.service.getSession(detail().members.find(m => m.name === name).sessionId).session.acpSessionId;
     const actor = name => swarmEntry(logs.find(x => x.type === 'session_new' && x.sessionId === id(name)));
     const prompts = async name => (await harness.logs()).filter(x => x.type === 'prompt' && x.sessionId === id(name));
-    const post = async (from, kind, body, params) => {
-      const out = await mcpTool(from, 'swarm_post', { kind, body, idempotency_key: body, ...params });
+    const post = async (from, kind, body, mentions) => {
+      const out = await mcpTool(from, 'swarm_post', { kind, body, idempotency_key: body, mentions });
       assert.equal(out.isError, false, out.text);
       await harness.swarm.idle(swarmId);
-      return out.json.seq;
     };
-    await post(entry, 'status_update', 'quiet', { mentions: ['b'] });
-    assert.equal(stats().runtime.totals.attempts, 1);
-    const assignment = await post(entry, 'directive', 'CHECK_SUM', { mentions: ['b'], reviewer: 'c' });
+    await post(entry, 'status_update', 'quiet', ['b']);
+    assert.equal(totals().attempts, 1);
+    await post(entry, 'directive', 'CHECK_SUM', ['b']);
     const work = await prompts('b');
     assert.equal(work.length, 1);
     assert.match(work[0].text, /ROLE_b.*CHECK_SUM/s);
     assert.equal((await prompts('c')).length, 0);
-    const submission = await post(actor('b'), 'review_request', 'SUM_19', {
-      reply_to_seq: assignment, review_action: 'submit', artifact_ref: 'rev1',
-    });
+    await post(actor('b'), 'review_request', 'SUM_19', ['c']);
     const review = await prompts('c');
     assert.equal(review.length, 1);
     assert.match(review[0].text, /ROLE_c.*SUM_19.*<review_contract>/s);
-    await post(actor('c'), 'result', 'PASS_19', { reply_to_seq: submission, review_action: 'pass' });
-    assert.equal(stats().reviews.firstPass, 1);
-    assert.equal(stats().runtime.totals.attempts, 4);
-    assert.equal(stats().runtime.totals.dispatches, 4);
-    assert.equal(stats().runtime.totals.startups, 2);
-    assert.equal((await prompts('coordinator')).length, 2);
+    await post(actor('c'), 'result', 'PASS_19', ['coordinator']);
+    assert.match((await prompts('coordinator')).at(-1).text, /PASS_19/);
+    assert.equal(totals().startups, 2);
+    assert.equal(totals().inFlight, 0);
+    assert.equal(totals().promptChars, (await harness.logs())
+      .filter(row => row.type === 'prompt').reduce((n, row) => n + row.text.length, 0));
+    assert.doesNotMatch(JSON.stringify(harness.swarm.metrics(swarmId)), /CHECK_SUM|SUM_19|PASS_19/);
   } finally {
     await harness.dispose();
   }
-});
-
-test('failed criteria lookup keeps the unsent review pending for retry', async t => {
-  const harness = await createHarness();
-  try {
-    const { swarmId, entry } = await startSwarm(harness);
-    const detail = () => harness.swarm.detail(swarmId);
-    for (const name of ['owner', 'judge']) {
-      const r = await mcpTool(entry, 'swarm_spawn', spawnArgs(name, { permission: 'read_only', standby: true }));
-      assert.equal(r.isError, false, r.text);
-    }
-    const sessionOf = name => detail().members.find(m => m.name === name).sessionId;
-    const nativeId = name => harness.service.getSession(sessionOf(name)).session.acpSessionId;
-    const actor = async name => {
-      const id = nativeId(name);
-      return swarmEntry((await harness.logs()).find(x => x.type === 'session_new' && x.sessionId === id));
-    };
-    const post = async (from, kind, body, options) => {
-      const r = await mcpTool(from, 'swarm_post', { kind, body, idempotency_key: body, ...options });
-      assert.equal(r.isError, false, r.text);
-      await harness.swarm.idle(swarmId);
-      return r.json.seq;
-    };
-    const task = await post(entry, 'directive', 'verify retry', { mentions: ['owner'], reviewer: 'judge' });
-    const store = harness.swarm.runtimes.get(swarmId).store;
-    const judge = () => store.getMember('judge');
-    const before = judge().deliveredSeq;
-    const native = nativeId('judge');
-    const prompts = async () => (await harness.logs()).filter(x => x.type === 'prompt' && x.sessionId === native);
-    const read = store.readMessage.bind(store);
-    const lookup = t.mock.method(store, 'readMessage', seq => {
-      if (seq === task && judge().state === 'working') throw new Error('criteria archive unavailable');
-      return read(seq);
-    });
-    const step = await post(await actor('owner'), 'review_request', 'evidence-retry', {
-      review_action: 'submit', reply_to_seq: task, artifact_ref: 'v1',
-    });
-    lookup.mock.restore();
-    assert.match(judge().lastError, /criteria archive unavailable/);
-    assert.equal((await prompts()).length, 0);
-    assert.equal(judge().deliveredSeq, before);
-    await post(entry, 'directive', 'please retry', { mentions: ['judge'] });
-    const delivered = await prompts();
-    assert.equal(delivered.length, 1);
-    assert.match(delivered[0].text, /verify retry/);
-    assert.match(delivered[0].text, /evidence-retry/);
-    assert.ok(delivered[0].text.includes(`reply_to_seq=${step}`));
-  } finally {
-    await harness.dispose();
-  }
-});
-
-test('two owners and three independent reviewers see their own evidence, not peer reasoning', async () => {
-  const harness = await createHarness();
-  try {
-    const { swarmId, entry } = await startSwarm(harness);
-    const detail = () => harness.swarm.detail(swarmId);
-    for (const name of ['owner1', 'owner2', 'judge1', 'judge2', 'judge3']) {
-      const r = await mcpTool(entry, 'swarm_spawn', spawnArgs(name, { permission: 'read_only', standby: true }));
-      assert.equal(r.isError, false, r.text);
-    }
-    const sessionOf = name => detail().members.find(m => m.name === name).sessionId;
-    const nativeId = name => harness.service.getSession(sessionOf(name)).session.acpSessionId;
-    const actor = async name => {
-      const id = nativeId(name);
-      return swarmEntry((await harness.logs()).find(x => x.type === 'session_new' && x.sessionId === id));
-    };
-    const post = async (from, kind, body, options) => {
-      const r = await mcpTool(from, 'swarm_post', { kind, body, idempotency_key: body, ...options });
-      assert.equal(r.isError, false, r.text);
-      await harness.swarm.idle(swarmId);
-      return r.json.seq;
-    };
-    const checks = [
-      ['owner1', 'judge1', 'functional'],
-      ['owner2', 'judge3', 'integration'],
-      ['owner1', 'judge2', 'compatibility'],
-    ];
-    for (const [owner, reviewer, scope] of checks) {
-      const task = await post(entry, 'directive', `criteria-${scope}`, { mentions: [owner], reviewer });
-      const submit = await post(await actor(owner), 'review_request', `work-${scope}`, {
-        review_action: 'submit', reply_to_seq: task, artifact_ref: `${owner}-v1`,
-      });
-      await post(await actor(reviewer), 'result', `pass-${scope}`, { review_action: 'pass', reply_to_seq: submit });
-    }
-    const reused = await mcpTool(entry, 'swarm_post', {
-      kind: 'directive', body: 'criteria-again', idempotency_key: 'again', mentions: ['owner2'], reviewer: 'judge1',
-    });
-    assert.equal(reused.isError, true);
-    assert.match(reused.text, /assign a new read_only worker/);
-    const trace = await harness.logs();
-    const prompts = name => {
-      const id = harness.service.getSession(detail().members.find(m => m.name === name).sessionId).session.acpSessionId;
-      return trace.filter(x => x.type === 'prompt' && x.sessionId === id).map(x => x.text);
-    };
-    const [first, second] = [prompts('judge1'), prompts('judge3')].map((turns) => {
-      assert.equal(turns.length, 1);
-      return turns[0];
-    });
-    assert.match(second, /<review_contract>/);
-    assert.match(first, /criteria-functional/);
-    assert.match(second, /criteria-integration/);
-    assert.doesNotMatch(second, /criteria-functional|work-functional|pass-functional/);
-    const [independent] = prompts('judge2');
-    assert.match(independent, /criteria-compatibility/);
-    assert.match(independent, /work-compatibility/);
-    assert.doesNotMatch(independent, /(?:pass|work|criteria)-(?:functional|integration)/);
-    assert.doesNotMatch(prompts('coordinator').join(' '), /work-(?:functional|integration|compatibility)/);
-    const reviews = harness.swarm.metrics(swarmId).reviews;
-    assert.equal(reviews.firstPass, 3);
-    assert.equal(reviews.pending, 0);
-    assert.equal(detail().members.length, 6);
-  } finally {
-    await harness.dispose();
-  }
-});
-
-async function runReviewPath(viaCoordinator, rounds = 2) {
-  const harness = await createHarness();
-  try {
-    // Only the extended fixture opts into extra reviews. Keep all production defaults and breakers.
-    const policy = rounds > 2 ? { maxReviewRoundsPerPair: rounds } : undefined;
-    const { swarmId, entry, coordinator } = await startSwarm(harness, policy);
-    const idle = () => harness.swarm.idle(swarmId);
-    for (const name of ['b', 'c']) {
-      const args = spawnArgs(name, name === 'c' ? { permission: 'read_only' } : {});
-      const created = await mcpTool(entry, 'swarm_spawn', args);
-      assert.equal(created.isError, false, created.text);
-    }
-    await idle();
-    const logs = await harness.logs();
-    const id = (name) => harness.service.getSession(harness.swarm.detail(swarmId).members
-      .find((m) => m.name === name).sessionId).session.acpSessionId;
-    const token = (name) => swarmEntry(logs.find((r) => r.type === 'session_new' && r.sessionId === id(name)));
-    const b = token('b'), c = token('c');
-    const post = async (actor, body, kind, fields) => {
-      const result = await mcpTool(actor, 'swarm_post', { idempotency_key: body, kind, body, ...fields });
-      assert.equal(result.isError, false, result.text);
-      await idle();
-      return result.json;
-    };
-    const prompts = async (sessionId) => (await harness.logs()).filter((r) => r.type === 'prompt' && r.sessionId === sessionId);
-    const coord = coordinator.session.acpSessionId;
-    const before = (await prompts(coord)).length;
-    const metrics = () => harness.swarm.metrics(swarmId);
-    const coordStats = () => metrics().runtime.members.find((m) => m.role === 'coordinator');
-    const sample = () => ({
-      sends: metrics().runtime.totals.attempts,
-      prompts: metrics().runtime.totals.promptChars,
-      coordinator: coordStats()?.attempts ?? 0,
-      coordinatorChars: coordStats()?.promptChars ?? 0,
-      coordinatorBody: coordStats()?.bodyChars ?? 0,
-    });
-    const difference = (initial) => Object.fromEntries(Object.entries(sample()).map(([k,v]) => [k, v - initial[k]]));
-    const initial = sample();
-    // Simulate independent checks on the long path; use identical payloads on both routes.
-    const submission = (n) => `PRIVATE_rev${n}${rounds > 2 ? ' NATIVE_TOOL@c' : ''}`;
-    const defect = (n) => rounds > 2 ? `PRIVATE_DEFECT_${n} NATIVE_TOOL@coordinator` : 'PRIVATE_DEFECT';
-    if (viaCoordinator) {
-      const forward = async (actor, to, kind, body, key) => post(actor, body, kind, {
-        mentions: [to], idempotency_key: key,
-      });
-      await forward(entry, 'b', 'directive', 'CHECK_LOGIN', 'assign');
-      for (let n = 1; n <= rounds; n++) {
-        await forward(b, 'coordinator', 'result', submission(n), `v${n}`);
-        await forward(entry, 'c', 'review_request', submission(n), `relay${n}`);
-        if (n === rounds) break;
-        await forward(c, 'coordinator', 'handoff', defect(n), `defect${n}`);
-        await forward(entry, 'b', 'handoff', defect(n), `relay-defect${n}`);
-      }
-      await forward(c, 'coordinator', 'result', 'CHECK_PASSED', 'pass');
-      const relay = difference(initial);
-      assert.equal(relay.sends, 4 * rounds);
-      assert.equal(relay.coordinator, 2 * rounds);
-      assert.match((await prompts(coord)).at(-1).text, /CHECK_PASSED/);
-      return relay;
-    }
-    const task = await post(entry, 'CHECK_LOGIN', 'directive', { mentions: ['b'], reviewer: 'c' });
-    let step = task;
-    for (let n = 1; n <= rounds; n++) {
-      step = await post(b, submission(n), 'review_request', {
-        reply_to_seq: step.seq, review_action: 'submit', artifact_ref: `rev${n}`,
-      });
-      assert.deepEqual(step.plannedWakes.map((w) => w.memberName), ['c']);
-      const reviewPrompt = (await prompts(id('c'))).at(-1).text;
-      assert.ok(reviewPrompt.includes(`Review #${task.seq} submit b→c revision=rev${n}`));
-      assert.ok(reviewPrompt.includes('review_action=pass'));
-      assert.ok(reviewPrompt.includes(`reply_to_seq=${step.seq}`));
-      assert.ok(reviewPrompt.includes(`criteria #${task.seq}`));
-      assert.ok(reviewPrompt.includes('review_action=changes'));
-      assert.equal(reviewPrompt.includes('Burden of proof'), n === 1);
-      assert.equal(reviewPrompt.includes('Recheck read-only'), n > 1);
-      assert.equal((await prompts(coord)).length, before);
-      if (n === rounds) break;
-      step = await post(c, defect(n), 'handoff', { reply_to_seq: step.seq, review_action: 'changes' });
-      assert.deepEqual(step.plannedWakes.map((w) => w.memberName), ['b']);
-    }
-    const result = await post(c, 'CHECK_PASSED', 'result', { reply_to_seq: step.seq, review_action: 'pass' });
-    assert.deepEqual(result.plannedWakes.map((w) => w.memberName), ['coordinator']);
-    const turns = await prompts(coord);
-    assert.equal(turns.length, before + 1);
-    assert.match(turns.at(-1).text, new RegExp(`revision=rev${rounds}\\b.*CHECK_PASSED`, 's'));
-    assert.doesNotMatch(turns.at(-1).text, /PRIVATE_/);
-    const original = await mcpTool(c, 'swarm_read_board', { from_seq: task.seq, to_seq: task.seq });
-    assert.equal(original.json[0].body, 'CHECK_LOGIN');
-    const direct = difference(initial);
-    assert.equal(direct.sends, 2 * rounds + 1);
-    assert.equal(direct.coordinator, 1);
-    assert.equal(direct.coordinatorBody, 'CHECK_PASSED'.length);
-    const { reviews, runtime } = metrics();
-    assert.equal(reviews.passedAfterRework, 1);
-    assert.equal(reviews.firstPass, 0);
-    assert.equal(reviews.submitted, rounds);
-    assert.equal(reviews.returned, rounds - 1);
-    assert.equal(reviews.pending, 0);
-    assert.ok(reviews.meanAssignmentToPassMs >= 0);
-    assert.equal(runtime.totals.reportedUsage, null);
-    assert.equal(runtime.totals.inFlight, 0);
-    assert.doesNotMatch(JSON.stringify(metrics()), /CHECK_LOGIN|PRIVATE_|CHECK_PASSED/);
-    assert.equal(coordStats().promptChars, turns.reduce((n, turn) => n + turn.text.length, 0));
-    assert.equal(runtime.totals.promptChars, (await harness.logs())
-      .filter((row) => row.type === 'prompt').reduce((n, row) => n + row.text.length, 0));
-    return direct;
-  } finally {
-    await harness.dispose();
-  }
-}
-
-test('assigned MCP review delivers revision and feedback only to peers, then wakes coordinator once', async () => {
-  const direct = await runReviewPath(false);
-  const relay = await runReviewPath(true);
-  assert.ok(direct.coordinatorBody < relay.coordinatorBody);
-  assert.ok(direct.prompts < 4591, 'same one-return fixture before protocol compaction');
-  console.info('METRICS_SAMPLE', JSON.stringify({ direct, relay }));
-});
-
-test('three returns keep review traffic between peers until the exact last revision passes', async () => {
-  const direct = await runReviewPath(false, 4);
-  const relay = await runReviewPath(true, 4);
-  assert.ok(direct.coordinatorBody < relay.coordinatorBody);
-  assert.ok(direct.prompts < 8803, 'same three-return fixture before protocol compaction');
-  assert.ok(direct.prompts < relay.prompts);
-  console.info('REWORK_SAMPLE', JSON.stringify({ direct, relay }));
 });
 
 test('three concurrent swarm_spawn calls create their sessions in parallel', async () => {

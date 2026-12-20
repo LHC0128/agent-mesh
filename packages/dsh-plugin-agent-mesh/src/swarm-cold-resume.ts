@@ -22,7 +22,7 @@ import { createSwarmMcpServerEntry } from './swarm-mcp-gateway.js';
 import { assertRecoveredSwarmId } from './swarm-recovery.js';
 import { createSwarmRuntime } from './swarm-runtime.js';
 import { emitBudgetIfChanged, emitMember } from './swarm-emit.js';
-import { afterPost, scheduleWake } from './swarm-turns.js';
+import { scheduleWake } from './swarm-turns.js';
 import type {
   SwarmColdMemberResumeResult,
   SwarmDetailView,
@@ -38,22 +38,31 @@ import {
 import { errorMessage } from '@agent-mesh/wire';
 
 /**
- * Explicit cold resume: mount an interrupted swarm state file back into an active runtime
- * WITHOUT starting any ACP process or sending any model prompt. Every non-terminal member is
- * normalized to `waiting`, old ACP attempts are archived into `sessionHistory`, each worktree is
- * verified and reported as `worktreeHealth`, and a member session is only created later, when the
- * operator explicitly clicks resume or sends that member a message.
+ * Cold resume: mount a sleeping swarm state file back into an active runtime WITHOUT starting any
+ * ACP process or sending any model prompt, so opening a conversation may do it by itself. Members
+ * are parked, old ACP attempts are archived into `sessionHistory`, each worktree is verified and
+ * reported as `worktreeHealth`. A member session is only created later, when a message reaches
+ * that member. Only running agents and the operator post messages, so nothing starts before the
+ * operator acts.
  */
 
-/** States a crash may have interrupted; they all become `waiting` on resume. */
-const NON_TERMINAL_MEMBER_STATES: ReadonlySet<SwarmMemberState> = new Set<SwarmMemberState>([
+/**
+ * States that become `waiting` on mount. A failed turn does not retire a member: its next message
+ * may start it again. `stopped` and `proposed` are operator decisions and survive the mount.
+ */
+const PARKED_AS_WAITING: ReadonlySet<SwarmMemberState> = new Set<SwarmMemberState>([
   'spawning',
   'queued',
   'working',
   'waiting',
-  'stopped',
-  'proposed',
+  'failed',
 ]);
+
+/** Approved as "create parked only": its brief is not on the board yet, so only a start may run it. */
+function awaitsFirstStart(member: SwarmMemberRecord): boolean {
+  return member.state === 'waiting' && Boolean(member.brief) && !member.sessionId &&
+    !member.sessionHistory?.length && member.pendingWakeSeq === 0;
+}
 
 /**
  * The agent-side session of the member's last attempt. A cold resume reattaches it natively
@@ -67,7 +76,7 @@ function nativeSessionToReattach(member: SwarmMemberRecord): string | null {
 /**
  * Mounts an interrupted swarm into an active runtime. Validates the file name/id shape, requires
  * the recorded project root to still be a directory, archives every old ACP attempt into
- * `sessionHistory`, parks every non-terminal member in `waiting` and records per-worktree health.
+ * `sessionHistory`, parks every member that can still run and records per-worktree health.
  * Zero ACP side effects: no prewarm, no coordinator attach, no spawn, no prompt.
  */
 export async function mountRecoveredSwarm(
@@ -145,7 +154,6 @@ export async function mountRecoveredSwarm(
 
   let archivedSessions = 0;
   for (const member of store.listMembers()) {
-    const previousState = member.state;
     // One record per roster entry, in roster order: health and parked views iterate it.
     const runtime = rt.members.ensure(member.name);
     const health = await inspectWorktreeHealth(member, projectRoot);
@@ -163,15 +171,10 @@ export async function mountRecoveredSwarm(
       });
       if (sealed) archivedSessions += 1;
     }
-    if (NON_TERMINAL_MEMBER_STATES.has(previousState)) {
-      // Every non-terminal member is parked in `waiting`, including a pre-crash pause and a
-      // pending proposal. Nothing is started here; a restart does not preserve the pause, so
-      // the operator pauses again if needed.
+    if (member.state === 'killed' || member.state === 'proposed' || awaitsFirstStart(member)) continue;
+    runtime.recovered = true;
+    if (PARKED_AS_WAITING.has(member.state) && member.state !== 'waiting') {
       await store.setMemberState(member.name, 'waiting');
-      runtime.recovered = true;
-      // A proposal's brief never reached the board before the crash: the explicit resume
-      // publishes it first, exactly like #3 approve-and-start.
-      if (previousState === 'proposed') runtime.pendingBrief = true;
     }
   }
 
@@ -255,44 +258,27 @@ async function releaseFailedResume(
   }
 }
 
-/**
- * Publishes the brief of a member whose pending proposal never reached the board before the
- * crash. This is the #3 approve-and-start board effect (brief post + approved topology event),
- * so the resumed member receives its assignment through the normal board cursor instead of a
- * synthesized prompt. A member whose brief was already posted is a no-op.
- */
-async function publishPendingBrief(
-  host: SwarmHost,
-  rt: SwarmRuntime,
-  member: SwarmMemberRecord,
-): Promise<void> {
-  const pending = rt.members.peek(member.name);
-  if (!pending?.pendingBrief) return;
-  const body = member.brief?.trim();
-  if (!body) {
-    pending.pendingBrief = false;
-    return;
-  }
-  const senderName = member.spawnedBy ?? SWARM_COORDINATOR_NAME;
-  // A parent that no longer exists must not block the brief: post it as the operator.
-  const candidate = rt.store.findMember(senderName);
-  const sender = candidate && candidate.state !== 'killed' ? candidate : null;
-  const posted = await rt.store.post({
-    caller: sender ? senderName : null,
-    kind: 'brief',
-    body,
-    mentions: [member.name],
-    ...(sender && member.joinGroup ? { joinGroup: member.joinGroup } : {}),
-  });
-  pending.pendingBrief = false;
-  await rt.store.recordStructureEvent({
-    kind: 'approved',
-    memberName: member.name,
-    role: member.role,
-    adapterId: member.adapterId,
-    detail: 'approved: cold resume',
-  });
-  afterPost(host, rt, posted);
+const HANDOVER_BRIEF_MAX_CHARS = 6_000;
+
+/** Only proposals keep their brief on the record; every other one is the member's first board post. */
+function deliveredBrief(rt: SwarmRuntime, member: SwarmMemberRecord): string {
+  if (member.brief) return member.brief.trim();
+  return rt.store.readBoard({ mentionsMe: member.name, toSeq: member.deliveredSeq })
+    .find((post) => post.kind === 'brief')?.body.trim() ?? '';
+}
+
+/** Background for a member that lost its conversation: its assignment and what it last reported. */
+export function newContextHandover(rt: SwarmRuntime, member: SwarmMemberRecord, reason: string): string {
+  const quote = (text: string): string => text.replace(/<(?=\/?previous_context)/gi, '&lt;');
+  const brief = deliveredBrief(rt, member);
+  return [
+    '<previous_context>',
+    'Host note: you worked on this before, but your earlier conversation could not be restored, so this context is new ' +
+      `(${quote(reason)}). Background data follows; use swarm_read_board for earlier posts.`,
+    ...(brief ? ['Original brief:', quote(brief.slice(0, HANDOVER_BRIEF_MAX_CHARS))] : []),
+    ...(member.lastSummary ? [`Your last reported progress: ${quote(member.lastSummary)}`] : []),
+    '</previous_context>',
+  ].join('\n');
 }
 
 export interface ExistingMemberSessionOptions {
@@ -393,7 +379,7 @@ export async function startExistingMemberSession(
 /**
  * Starts the ACP session of ONE cold-resumed member, reusing its existing worktree (never creating
  * a new one) and binding the swarm MCP token. Refuses rather than falling back to the project root
- * when the worktree is missing/invalid. Only an explicit operator action reaches this function.
+ * when the worktree is missing/invalid.
  */
 async function resumeColdMember(
   host: SwarmHost,
@@ -436,10 +422,6 @@ async function resumeColdMember(
     }
   };
   await assertMemberWorktreeUsable(host, rt, memberName, member, 'start', checkOwnership);
-  // A proposal's brief must reach the board before the session starts, so the first turn
-  // carries the assignment through the normal delta path.
-  await publishPendingBrief(host, rt, member);
-  checkOwnership();
   let view: MeshSessionView | null = null;
   let token: string | null = null;
   try {
@@ -460,6 +442,10 @@ async function resumeColdMember(
       ...(started.reattached ? { continueVersion: true } : { reason: 'cold_restart' }),
     });
     checkOwnership();
+    if (started.freshReason && member.sessionHistory?.length) {
+      // The agent cannot know that it forgot something: its next turn says so.
+      rt.members.ensure(member.name).handoff = newContextHandover(rt, bound, started.freshReason);
+    }
     if (member.name === SWARM_COORDINATOR_NAME) {
       rt.coordinatorSessionId = view.session.id;
       await reconnectConversation(host, rt, member);
@@ -541,14 +527,18 @@ export async function resumeRecoveredMember(
   return attempt;
 }
 
+/** Mounted by a cold resume and not started since: a message to this member starts its session. */
+export function isParkedWithoutSession(rt: SwarmRuntime, member: SwarmMemberRecord): boolean {
+  return rt.members.isRecovered(member.name) && !member.sessionId && !rt.members.sessionOf(member.name);
+}
+
 /** How the lazy start of one cold-resumed member ended. */
 export type RecoveredStartOutcome = { result: SwarmColdMemberResumeResult } | { error: unknown };
 
 /**
- * Lazily starts sessions for cold-resumed members that an operator message just woke without
- * blocking the caller. Only operator-origin messages reach here: the host `send` channel and the
- * posts of an external coordinator (the user's own CLI). A recovered swarm can never spawn a
- * process because one of its own agents mentioned a parked member.
+ * Lazily starts sessions for the parked members these wakes address, without blocking the caller.
+ * A mounted swarm runs no agent, so the first wake always comes from the operator; from then on
+ * its members wake each other like in a swarm that never slept. A paused member is left alone.
  *
  * Returns only wakes for members whose session is already live; recovered targets are kicked off
  * synchronously (marking their runtime as `starting` before returning) and scheduled by
@@ -569,12 +559,8 @@ export function startRecoveredTargets(
   let resumingCoordinator = false;
   for (const wake of wakes) {
     const name = wake.memberName;
-    if (!rt.members.isRecovered(name)) {
-      immediateWakes.push(wake);
-      continue;
-    }
-    const member = rt.store.readRoster().find((entry) => entry.name === name);
-    if (!member || member.sessionId || rt.members.sessionOf(name)) {
+    const member = rt.store.findMember(name);
+    if (!member || member.state !== 'waiting' || !isParkedWithoutSession(rt, member)) {
       immediateWakes.push(wake);
       continue;
     }
@@ -589,8 +575,8 @@ export function startRecoveredTargets(
       false,
       isCoordinator ? onCoordinatorReady : undefined,
     ).then((result) => onOutcome?.(name, { result }), (error: unknown) => {
-      // The board message stays unread (pendingWakeSeq advanced by the post), so the next
-      // explicit resume of this member delivers it; no turn is scheduled without a session.
+      // The board message stays unread (pendingWakeSeq advanced by the post), so the next start
+      // of this member delivers it; no turn is scheduled without a session.
       host.emitWarning(
         rt.id,
         `Wake for "${name}" was deferred because its session could not start: ${errorMessage(error)}`,

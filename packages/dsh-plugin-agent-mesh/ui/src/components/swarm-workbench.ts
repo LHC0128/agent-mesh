@@ -18,8 +18,7 @@ import {
 } from '../swarm-shared.js';
 import { parseMentionedMembers, sortMembersTree } from './editor.js';
 import { extractCaps, pickableCaps } from '../config.js';
-import { apiJson, decideApproval, describeError, describeMerge, loadSessionDiff, mergeSession } from '../api.js';
-import { formatAgo } from '../host-ui.js';
+import { decideApproval, describeError, describeMerge, loadSessionDiff, mergeSession } from '../api.js';
 import { appCtx, getSessionsService, standaloneHost } from '../host.js';
 import { SwarmArchive } from './swarm-archive.js';
 import {
@@ -33,7 +32,7 @@ import {
 } from '../actions.js';
 import { AgentFace, displayAdapterName } from '../marks.js';
 import { shorten, StatusPill } from './common.js';
-import { recoveryNode, sessionPill } from './runtime-phase.js';
+import { recoveryNode, sessionPill, swarmAsleep } from './runtime-phase.js';
 import { STATUS_LABELS } from '../theme.js';
 import type { SwarmDiffState, SwarmQuickAddProps } from '../swarm-pane-types.js';
 import type { AmRightPanePatch } from '../ui-composer-types.js';
@@ -52,12 +51,10 @@ import { SwarmGraphTab } from './swarm-graph-tab.js';
 import { AttentionInbox } from './attention-inbox.js';
 import { scopeInboxForSwarm } from '../swarm-inbox-scope.js';
 import { PairCapSelect } from './pair-cap-select.js';
-import { SwarmRecoveredList } from './swarm-recovered.js';
 import { BackgroundProcessesStrip, useSwarmBackgroundProcesses } from './swarm-context-cards.js';
 import { WorkbenchSplit } from './workbench-split.js';
 import { buildHistoryFeed } from '../swarm-history.js';
 import { canMergePreview, isCleanMergeResult, postRecipients } from '../swarm-safety.js';
-import type { RecoveredSwarmView } from '../contracts.js';
 import { tr } from '../i18n/index.js';
 
 export interface SwarmWorkbenchProps {
@@ -140,7 +137,6 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
       detail,
       inbox: st.inbox,
       adapters: st.adapters,
-      recovered: st.recovered,
       rightSwarmTab: tab,
       rightInspectMember,
       focusMemberName,
@@ -179,15 +175,6 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   const [replaySeq, setReplaySeq] = React.useState<number | null>(null);
   const [idleFoldExpanded, setIdleFoldExpanded] = React.useState(false);
   const [killedFoldExpanded, setKilledFoldExpanded] = React.useState(false);
-  const [linkedSleeping, setLinkedSleeping] = React.useState<Array<{
-    swarmId: string;
-    title: string | null;
-    goal: string | null;
-    memberCount: number;
-    boardHeadSeq: number;
-    updatedAt: string;
-    displayStatus: 'sleeping' | 'interrupted' | 'closed';
-  }>>([]);
 
   React.useEffect(() => {
     void s.refreshSwarms();
@@ -200,26 +187,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   const bgProcs = useSwarmBackgroundProcesses(detail?.swarm.id ?? null);
   const hasDetail = Boolean(detail);
   React.useEffect(() => {
-    if (hasDetail || !dshSessionId) {
-      setLinkedSleeping((prev) => (prev.length ? [] : prev));
-      return undefined;
-    }
-    const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    void apiJson<{ items?: typeof linkedSleeping }>(
-      `/agent-mesh/api/swarms/history?conversationId=${encodeURIComponent(dshSessionId)}&limit=3`,
-      controller ? { signal: controller.signal } : undefined,
-    )
-      .then((res) => {
-        if (controller?.signal.aborted) return;
-        const rows = (res?.items || []).filter(
-          (row) => row.displayStatus === 'sleeping' || row.displayStatus === 'interrupted',
-        );
-        setLinkedSleeping(rows);
-      })
-      .catch(() => {
-        if (!controller?.signal.aborted) setLinkedSleeping([]);
-      });
-    return () => controller?.abort();
+    if (!hasDetail && dshSessionId) void s.openLinkedSwarm(dshSessionId);
   }, [hasDetail, dshSessionId, snap.swarmsCount]);
   // The inbox is pushed globally over SSE; scope it to the swarm selected in this workbench
   // (including a manual dropdown switch) so other swarms' pending items never appear or count.
@@ -299,15 +267,6 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     } finally {
       setPending('');
     }
-  };
-
-  // The read-only startup scan only lists interrupted files; this button is the explicit mount.
-  const recovered = s.recovered || [];
-  const resumeRecovered = (view: RecoveredSwarmView) => {
-    void run(tr('swarm.restoreToGraph'), async () => {
-      await s.resumeRecoveredSwarm(view.swarmId, dshSessionId || undefined);
-      if (!full && dshSessionId) s.focusSwarmMember(dshSessionId, SWARM_COORDINATOR, view.swarmId);
-    });
   };
 
   const inspectMember = (memberName: string, nextTab = 'activity') => {
@@ -457,7 +416,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
   if (historyProject !== null) {
     return h(SwarmArchive, {
       projectId: historyProject, pending, onBack: () => setHistoryProject(null),
-      onResume: (id: string) => void run(tr('swarm.restoreToGraph'), async () => {
+      onResume: (id: string) => void run(tr('swarm.stepOpenSwarm'), async () => {
         await s.resumeRecoveredSwarm(id, dshSessionId || undefined);
         if (!full && dshSessionId) s.focusSwarmMember(dshSessionId, SWARM_COORDINATOR, id);
         setHistoryProject(null);
@@ -482,59 +441,10 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
         if (s.sseState !== 'open') await s.refreshState();
       });
 
-    const recoveredIds = new Set(recovered.map((r) => r.swarmId));
-    const resumableLinked = linkedSleeping.filter((row) => !recoveredIds.has(row.swarmId));
-    const resumeLinked = (id: string) =>
-      void run(tr('swarm.restoreToGraph'), async () => {
-        await s.resumeRecoveredSwarm(id, dshSessionId || undefined);
-        if (!full && dshSessionId) s.focusSwarmMember(dshSessionId, SWARM_COORDINATOR, id);
-      });
-
     return h(
       'div',
       { className: 'am-dock-body' },
       h('div', { className: 'am-ctrl-group' }, historyButton),
-      resumableLinked.length > 0
-        ? h(
-            'div',
-            { className: 'am-tree-row', 'data-role': 'conversation-sleeping-swarms', style: { gap: '8px' } },
-            h('div', { className: 'am-row-title' }, tr('swarm.conversationSleepingTitle')),
-            h('div', { className: 'am-row-hint', style: { whiteSpace: 'normal' } }, tr('swarm.conversationSleepingHint')),
-            ...resumableLinked.map((row) =>
-              h(
-                'div',
-                { key: row.swarmId, className: 'am-row' },
-                h(
-                  'div',
-                  { className: 'am-row-text', title: row.swarmId },
-                  h('div', { className: 'am-row-title' }, shorten(row.title || row.goal || row.swarmId, 60)),
-                  h(
-                    'div',
-                    { className: 'am-dim' },
-                    tr('swarm.archiveRowMeta', {
-                      status: row.displayStatus === 'sleeping' ? tr('swarm.archiveSleeping') : tr('swarm.interruptedPill'),
-                      members: row.memberCount,
-                      seq: row.boardHeadSeq,
-                      time: formatAgo(row.updatedAt),
-                    }),
-                  ),
-                ),
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'am-btn tiny primary',
-                    'data-action': 'resume-conversation-swarm',
-                    disabled: Boolean(pending),
-                    onClick: () => resumeLinked(row.swarmId),
-                  },
-                  pending || tr('swarm.restoreToGraph'),
-                ),
-              ),
-            ),
-          )
-        : null,
-      h(SwarmRecoveredList, { recovered, pending, onResume: resumeRecovered }),
       h(
         'div',
         { className: 'am-empty-card' },
@@ -647,7 +557,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
       member.state === 'waiting' && !member.sessionId && Boolean(member.brief) && !recoveryNode(detail, member),
   );
   const autonomyMode = swarm.autonomyMode || 'autonomous';
-  const coldResumeEnabled = Boolean(detail.coldResume);
+  const asleep = swarmAsleep(detail);
 
   const proposals = {
     autonomyMode,
@@ -730,7 +640,6 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
 
   const resumeMember = (memberName: string) =>
     void run(tr('swarm.stepResumeMember'), async () => {
-      if (!full && dshSessionId && memberName === SWARM_COORDINATOR) s.focusSwarmMember(dshSessionId, memberName, swarm.id);
       const res = await s.swarmAction(
         swarm.id,
         `/members/${encodeURIComponent(memberName)}/resume`,
@@ -867,7 +776,6 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
     onOpenBoard: openMemberBoard,
     onOpenDiff: openMemberDiff,
     onSelectVersion: selectVersion,
-    coldResumeEnabled,
     editingProposalName,
     onEditProposal: setEditingProposalName,
     quickAdd,
@@ -981,14 +889,15 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
             await applyEdgesReply(swarm.id, res);
           }),
       }),
-      h('button', {
+      asleep ? null : h('button', {
         type: 'button', className: 'am-btn tiny', 'data-action': 'hibernate-swarm',
         title: tr('swarm.hibernateTitle'),
         disabled: Boolean(pending),
         onClick: () => void run(tr('swarm.hibernateSwarm'), async () => {
           await s.swarmAction(swarm.id, '/hibernate', {});
           s.swarms = s.swarms.filter((entry) => entry.swarm.id !== swarm.id);
-          setHistoryProject(swarm.projectId);
+          // This conversation's own swarm stays in view, asleep; any other one is found in the history.
+          if (detail.conversationId !== dshSessionId) setHistoryProject(swarm.projectId);
           s.notify();
         }),
       }, pending === tr('swarm.hibernateSwarm') ? tr('swarm.hibernating') : tr('swarm.hibernate')),
@@ -1027,7 +936,6 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
       refreshing: bgProcs.refreshing,
       onRefresh: bgProcs.refresh,
     }),
-    h(SwarmRecoveredList, { recovered, pending, onResume: resumeRecovered }),
     ...warnings.map((msg, i) =>
       h('div', { key: i, className: 'am-notice-row', 'data-severity': 'warning' }, msg),
     ),
@@ -1064,6 +972,7 @@ export function SwarmWorkbench(props: SwarmWorkbenchProps) {
             shorten(swarm.title || swarm.goal || swarm.id, 26),
             h(StatusPill, {
               status: swarm.status,
+              ...(asleep ? { label: tr('swarm.archiveSleeping') } : {}),
               title: swarm.attentionReason || STATUS_LABELS[swarm.status] || swarm.status,
             }),
           ),

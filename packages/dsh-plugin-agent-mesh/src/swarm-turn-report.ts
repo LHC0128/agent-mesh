@@ -113,8 +113,7 @@ function relayBody(
  * nothing at all. The host then posts a non-waking status note addressed to the requester that
  * carries the worker's own final reply, so the result and the reason are never lost. It wakes
  * nobody, so wake batching, loop edges and the wake budget are untouched; a Fork-Join owner
- * still wakes through its completion notice and finds the note in its delta. Review steps are
- * left to the review protocol. An external coordinator has no other way to learn of it, so for it
+ * still wakes through its completion notice and finds the note in its delta. An external coordinator has no other way to learn of it, so for it
  * the note is a delivery, unless the member's batch reports the completion anyway.
  */
 export async function relayUnpostedTurn(
@@ -132,9 +131,6 @@ export async function relayUnpostedTurn(
 ): Promise<SwarmPostResult | null> {
   const member = rt.store.findMember(input.memberName);
   if (!member || member.role !== 'worker' || member.state === 'killed') return null;
-  // An assigned review keeps its steps between owner and reviewer, and the coordinator sees only
-  // the verdict: relaying a review turn would leak the owner's work or add noise to the exchange.
-  if (input.envelope.messages.some((message) => message.review && message.mentions.includes(member.name))) return null;
   const posted = rt.store.readBoard({ fromSeq: input.headAtStart + 1, sender: member.name, limit: 1 });
   if (posted.length > 0) return null;
   try {

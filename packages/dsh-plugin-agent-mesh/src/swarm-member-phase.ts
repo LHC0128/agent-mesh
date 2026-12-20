@@ -74,7 +74,6 @@ export interface MemberPromptCursor {
   sessionId: string;
   toolView: SwarmToolView;
   revision: number;
-  reviewTask: number | undefined;
   /** Objective fields the member has seen; unchanged fields are not re-sent on later revisions. */
   objective: SwarmObjectiveDelivery;
 }
@@ -86,14 +85,12 @@ export class MemberRuntime {
   pauseOp: Promise<SwarmPauseResult> | null = null;
   /** Shared by operator resumes and board wakes of a cold-resumed member, including pause rollback. */
   coldStart: Promise<SwarmColdMemberResumeResult> | null = null;
-  /** Mounted by cold resume: only an explicit operator action may start its ACP session. */
+  /** Mounted by cold resume: its ACP session starts with the next message it receives. */
   recovered = false;
   /** The host prepares the new worktree; the phase stays `starting` until this settles. */
   preparing: { done: Promise<void>; abort: () => void } | null = null;
   /** What that preparation did, delivered with the next successful turn. */
   setupNote: string | null = null;
-  /** Cold-resumed from a pending proposal whose brief never reached the board. */
-  pendingBrief = false;
   worktreeHealth: SwarmWorktreeHealth | null = null;
   /** Conversation handoff block delivered with the next successful turn. */
   handoff: string | null = null;
@@ -135,7 +132,7 @@ export class MemberRuntime {
   /** Any host-side work that must keep the swarm awake. */
   get hasPendingWork(): boolean {
     return this.current !== 'idle' || this.coldStart !== null || this.hostWaits.size > 0 ||
-      this.unblockingWait || this.subagentBalance > 0 || this.handoff !== null || this.pendingBrief;
+      this.unblockingWait || this.subagentBalance > 0 || this.handoff !== null;
   }
 
   private transition(event: MemberPhaseEvent): void {

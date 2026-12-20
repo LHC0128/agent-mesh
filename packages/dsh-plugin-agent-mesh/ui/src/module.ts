@@ -42,7 +42,7 @@ import { SwarmObjectiveCard } from './components/swarm-objective-card.js';
 import { SwarmMembersTab } from './components/swarm-members-tab.js';
 import { SwarmMemberCard } from './components/swarm-member-card.js';
 import { SwarmProposalCard } from './components/swarm-proposal-card.js';
-import { SwarmRecoveredList, SwarmWorktreeHealthRows } from './components/swarm-recovered.js';
+import { SwarmWorktreeHealthRows } from './components/swarm-recovered.js';
 import { AgentSwitch, ModelConfigSwitch, PermissionSwitch, WorktreeToggle } from './components/switches.js';
 import { ExecutionLog, PlanBlock, TranscriptView, getToolRow, groupTranscriptItems, groupTranscriptTurns } from './components/transcript.js';
 import { renderMeshMenu } from './components/menu.js';
@@ -209,7 +209,6 @@ function buildTestables(): Record<string, unknown> {
     boardPostSummary,
     SwarmObjectiveCard,
     SwarmMembersTab,
-    SwarmRecoveredList,
     SwarmWorktreeHealthRows,
     SkillBoardTab,
     ProjectSkillCatalogSection,

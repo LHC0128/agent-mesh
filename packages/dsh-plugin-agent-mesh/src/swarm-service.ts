@@ -17,6 +17,7 @@ import {
   type SwarmSnapshot,
 } from '@agent-mesh/swarm';
 import { EXTERNAL_GATEWAY_FILE_NAME, type SwarmMcpBackend } from '@agent-mesh/swarm-mcp';
+import { canCreateWorktree } from '@agent-mesh/worktree-manager';
 
 import { toSwarmPermission } from './permissions.js';
 import type { AgentMeshService, SessionMcpAttachment, SessionMcpProvider } from './service.js';
@@ -26,7 +27,6 @@ import { DEFAULT_CONFIG_FILE } from './config-store.js';
 import { ExternalCallerHub } from './swarm-external.js';
 import { SwarmIdle, SwarmIdleWaiters } from './swarm-idle.js';
 import { journalUser, readJournal } from './swarm-journal.js';
-import { reviewStats } from './swarm-metrics.js';
 import { recordRestore } from './swarm-members.js';
 import {
   SwarmMcpGateway,
@@ -64,7 +64,7 @@ import { mountRecoveredSwarm, startRecoveredTargets } from './swarm-cold-resume.
 import {
   appendSlotBlock,
   normalizeMemberName,
-  resolveMemberDefaults,
+  defaultMemberPermission,
   resolveSlotDefaults,
   toTrackedSlotPreference,
 } from './swarm-slots.js';
@@ -228,6 +228,7 @@ export class SwarmService implements SessionMcpProvider {
       ensureGateway: () => this.ensureGateway(),
       detail: (swarmId) => this.detail(swarmId),
       send: (swarmId, input) => this.send(swarmId, input),
+      startParked: (rt, wakes) => startRecoveredTargets(this.host, rt, wakes).immediateWakes,
       waitForMemberIdle: (rt, memberName) => this.idleWaiters.untilMemberIdle(rt, memberName, {
         cancel: (sessionId) => this.service.cancel(sessionId),
         reportCleanupFailure: (scope, error) => this.service.reportCleanupFailure(scope, error),
@@ -636,7 +637,7 @@ export class SwarmService implements SessionMcpProvider {
 
   metrics(swarmId: string) {
     const rt = this.requireHistoryRuntime(swarmId);
-    return { swarmId, runtime: rt.metrics.snapshot(), reviews: reviewStats(rt.store) };
+    return { swarmId, runtime: rt.metrics.snapshot() };
   }
 
   /** Lists living background child processes for the coordinator and every active worker in one scan. */
@@ -691,9 +692,9 @@ export class SwarmService implements SessionMcpProvider {
   }
 
   /**
-   * Explicit cold resume: re-mounts an interrupted state file as a live runtime with zero ACP
-   * processes and zero model prompts. Every non-terminal member is parked in `waiting`; worktree
-   * health and archived session attempts are reported on the returned detail view.
+   * Cold resume: re-mounts a sleeping state file as a live runtime with zero ACP processes and zero
+   * model prompts, so opening its conversation may call this by itself. Worktree health and
+   * archived session attempts are reported on the returned detail view.
    */
   async resumeRecoveredSwarm(swarmId: string): Promise<SwarmDetailView> {
     if (this.runtimes.get(swarmId)?.closing) throw new SwarmError('STATE_CONFLICT', '协同正在关闭。');
@@ -763,9 +764,10 @@ export class SwarmService implements SessionMcpProvider {
     const rt = this.requireRuntime(swarmId);
     if (rt.closing || this.disposed) throw new SwarmError('STATE_CONFLICT', '协同正在关闭。');
     const settings = this.service.getSettings();
+    const worktreesAvailable = Boolean(input.slots?.length) && await canCreateWorktree(rt.projectRoot);
     const slots = (input.slots ?? [])
       .filter((slot) => slot && slot.adapterId?.trim())
-      .map((slot) => resolveSlotDefaults(settings, slot));
+      .map((slot) => resolveSlotDefaults(settings, slot, worktreesAvailable));
     for (const slot of slots) {
       rt.slotPreferences.push(toTrackedSlotPreference(slot));
     }
@@ -778,8 +780,7 @@ export class SwarmService implements SessionMcpProvider {
       ...(input.replyToSeq !== undefined ? { replyToSeq: input.replyToSeq } : {}),
       ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
     });
-    // Operator-origin only: a message to a cold-resumed member is an explicit request to bring it
-    // back. Kick off its session without blocking `/send`; the resume completion hook saves any
+    // Kick off the session of a parked recipient without blocking `/send`; the completion hook saves any
     // conversation-origin user message once bound and schedules the pending wake.
     const persistConversation =
       input.fromConversation === true
@@ -795,13 +796,7 @@ export class SwarmService implements SessionMcpProvider {
       await persistConversation();
     }
     await journalUser(this.host, rt, input.body, result);
-    afterPost(
-      this.host,
-      rt,
-      immediateWakes.length === result.plannedWakes.length
-        ? result
-        : { ...result, plannedWakes: immediateWakes },
-    );
+    afterPost(this.host, rt, { ...result, plannedWakes: immediateWakes });
     return result;
   }
 
@@ -838,10 +833,9 @@ export class SwarmService implements SessionMcpProvider {
     // Permission stays a cap: never exceed the swarm ceiling. Everything the caller left out is
     // resolved by memberSpawn against the adapter/global defaults, so a host-dispatched member
     // honours "跟随全局" exactly like one the coordinator spawns.
-    const defaults = resolveMemberDefaults(this.service.getSettings(), adapterId);
     const permission: SwarmPermission =
       input.permission ??
-      (swarm.permissionCeiling === 'read_only' ? 'read_only' : defaults.permission);
+      (swarm.permissionCeiling === 'read_only' ? 'read_only' : defaultMemberPermission(this.service.getSettings(), adapterId));
 
     return memberSpawn(
       this.host,

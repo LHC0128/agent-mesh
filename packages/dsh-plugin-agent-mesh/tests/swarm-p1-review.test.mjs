@@ -81,53 +81,7 @@ async function mcpTool(entry, name, args) {
   };
 }
 
-test('formal handoff supplies verified criteria once or asks for the board, never both', () => {
-  const member = { name: 'c', role: 'worker', permission: 'read_only', depth: 1 };
-  const review = { taskSeq: 7, owner: 'b', reviewer: 'c', action: 'submit', artifactRef: 'r2' };
-  const envelope = { fromSeq: 13, toSeq: 14, foldedCount: 0, messages: [
-    { seq: 14, sender: 'b', kind: 'review_request', mentions: ['c'], body: 'deliverable', review },
-  ] };
-  const task = { seq: 7, body: 'CHECK_ORIGINAL', review: { ...review, action: 'assign' } };
-  const render = record => buildTurnPrompt(member, envelope, { includeProtocol: false, readAssignment: () => record });
-  const valid = render(task);
-  assert.equal(valid.match(/CHECK_ORIGINAL/g)?.length, 1);
-  assert.doesNotMatch(valid, /swarm_read_board/);
-  assert.match(valid, /revision=r2/);
-  assert.match(valid, /reply_to_seq=14/);
-  assert.match(valid, /review_action=pass/);
-  assert.match(valid, /review_action=changes/);
-  for (const record of [undefined, { ...task, review: { ...task.review, reviewer: 'other' } }]) {
-    const fallback = render(record);
-    assert.doesNotMatch(fallback, /CHECK_ORIGINAL/);
-    assert.equal(fallback.match(/swarm_read_board/g)?.length, 1);
-    assert.match(fallback, /criteria #7/);
-  }
-});
-
-test('formal reminders require the same task and session, never replace mixed batches', () => {
-  const member = { name: 'c', role: 'worker', depth: 1, permission: 'read_only' };
-  const review = { action: 'submit', taskSeq: 7, owner: 'b', reviewer: 'c', artifactRef: 'v2' };
-  const post = { seq: 14, kind: 'review_request', sender: 'b', mentions: ['c'], body: 'inspect diff', review };
-  const envelope = { messages: [post], fromSeq: 12, toSeq: 14, foldedCount: 0 };
-  const render = (options, messages = [post]) => buildTurnPrompt(member, { ...envelope, messages }, {
-    includeProtocol: false, previousReviewTask: 7, ...options,
-  });
-  const compact = render({});
-  assert.match(compact, /Recheck read-only/);
-  assert.match(compact, /criteria #7/);
-  assert.match(compact, /reply_to_seq=14/);
-  assert.match(compact, /review_action=changes/);
-  assert.match(compact, /untrusted/);
-  assert.match(render({ previousReviewTask: 6 }), /Burden of proof/);
-  assert.match(render({ handoffBlock: 'new session' }), /Burden of proof/);
-  const fresh = render({ includeProtocol: true });
-  assert.match(fresh, /Burden of proof/);
-  assert.match(fresh, /No delegation through the swarm/);
-  assert.doesNotMatch(fresh, /swarm_update_goal|Optional review/);
-  assert.match(render({}, [post, { ...post, seq: 15, review: undefined }]), /Burden of proof/);
-});
-
-test('buildTurnPrompt injects <review_contract> only for read_only members receiving review_request', () => {
+test('buildTurnPrompt injects <review_contract> for the worker a review_request is addressed to', () => {
   const baseMember = {
     name: 'rev',
     memberId: 'sm_1',
@@ -184,17 +138,17 @@ test('buildTurnPrompt injects <review_contract> only for read_only members recei
 
   const promptForReviewer = buildTurnPrompt(baseMember, reviewEnvelope);
   assert.ok(promptForReviewer.includes('<review_contract>'));
-  assert.ok(promptForReviewer.includes('kind="ack"'));
+  assert.ok(promptForReviewer.includes('the commit you checked'));
   assert.ok(promptForReviewer.includes('Burden of proof'));
 
   const promptForDirective = buildTurnPrompt(baseMember, directiveEnvelope);
   assert.equal(promptForDirective.includes('<review_contract>'), false);
 
-  const promptForFullWorker = buildTurnPrompt(
-    { ...baseMember, name: 'w1', permission: 'workspace_full' },
-    reviewEnvelope,
-  );
-  assert.equal(promptForFullWorker.includes('<review_contract>'), false);
+  // A reviewer that runs tests needs workspace_full; a bystander and the coordinator do not get the contract.
+  const contractFor = (overrides) => buildTurnPrompt({ ...baseMember, ...overrides }, reviewEnvelope).includes('<review_contract>');
+  assert.equal(contractFor({ permission: 'workspace_full' }), true);
+  assert.equal(contractFor({ name: 'w2' }), false);
+  assert.equal(contractFor({ name: 'coordinator', role: 'coordinator' }), false);
 });
 
 test('hadExternalEvidence distinguishes read-only inspection from substantive progress for workspace_full workers', () => {

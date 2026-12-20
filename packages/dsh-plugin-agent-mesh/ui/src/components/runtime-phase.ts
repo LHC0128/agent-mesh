@@ -24,13 +24,25 @@ export function sessionPill(view: MeshSessionView | null | undefined, fallback?:
   if (!phase || !labels[phase]) return status ? h(StatusPill, { status }) : null;
   const tone = phase === 'missing' ? 'err' :
     phase === 'awaiting_approval' || phase === 'initializing' || phase === 'starting' ? 'warn' : undefined;
-  return h(StatusPill, { status: phase, tone, label: labels[phase], title: tr('chat.phaseTitle', { label: labels[phase] }) });
+  return h(StatusPill, { status: phase, tone, label: labels[phase],
+    title: phase === 'parked' ? tr('chat.phaseParkedTitle') : tr('chat.phaseTitle', { label: labels[phase] }) });
 }
 
 export function recoveryNode(detail: SwarmDetailView | null | undefined, member: SwarmMemberRecord): boolean {
   const phase = detail?.memberPhases?.[member.name];
   return Boolean(detail?.coldResume && !member.sessionId && member.state === 'waiting' &&
     (phase === 'parked' || phase === 'starting' || (!phase && !member.brief)));
+}
+
+/** Mounted, but no member has a session: nothing runs until the user sends a message. */
+export function swarmAsleep(detail: SwarmDetailView): boolean {
+  return Boolean(detail.coldResume && !detail.coordinatorSessionId && !detail.members.some((member) => member.sessionId));
+}
+
+/** The member woke up without its earlier conversation, so it started over in an empty context. */
+export function lostContext(member: SwarmMemberRecord): boolean {
+  return Boolean(member.sessionId) &&
+    member.sessionHistory?.find((entry) => entry.version === member.activeVersion)?.reason === 'cold_restart';
 }
 
 export function memberStartup(s: MeshStore | null | undefined, swarmId: string | undefined, name: string) {

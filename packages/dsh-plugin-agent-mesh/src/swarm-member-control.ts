@@ -1,7 +1,7 @@
 import { SwarmError, type SwarmMemberRecord } from '@agent-mesh/swarm';
 import type { SwarmMcpMemberContext, SwarmMcpRestartInput, SwarmMcpRetireInput } from '@agent-mesh/swarm-mcp';
 
-import { newContextHandover } from './swarm-external-resume.js';
+import { newContextHandover } from './swarm-cold-resume.js';
 import type { SwarmHost } from './swarm-host.js';
 import { retireMember } from './swarm-lifecycle.js';
 import { requireMemberContext } from './swarm-member-tools.js';
@@ -79,7 +79,7 @@ export async function memberRestart(
   }
   const result = await restartMember(host, rt.id, target.name);
   if (ctx.host === 'external' && !result.reattached) {
-    rt.members.ensure(target.name).handoff = newContextHandover(result.member, result.freshReason ?? 'the CLI cannot restore sessions');
+    rt.members.ensure(target.name).handoff = newContextHandover(rt, result.member, result.freshReason ?? 'the CLI cannot restore sessions');
   }
   return {
     swarmId: result.swarmId,

@@ -3,6 +3,7 @@ import type { AcpPromptTurnResult } from '@agent-mesh/acp-core';
 import {
   SWARM_COORDINATOR_NAME,
   SwarmError,
+  hasPendingSwarmWake,
   openCoordinatorBlockers,
   type SwarmMemberRecord,
   type SwarmPlannedWake,
@@ -176,8 +177,7 @@ export type WakeBlocker =
  * the persisted member, because a wake must never be armed for a member that cannot run:
  * - terminal (`killed`/`stopped`) members never wake;
  * - a pause in flight freezes wakes, or a cancelled turn's requeue would resurrect the member;
- * - a cold-resumed (parked) member has no session until the operator explicitly starts it, so a
- *   model-origin mention keeps the message on the retained board cursor instead of forcing a turn;
+ * - a parked member has no session yet: `wakeMembers` starts one, which then schedules the wake;
  * - a member still creating its ACP session gets its wake from the spawn path once bound;
  * - a working member is never interrupted: the kernel cursor delivers the backlog next turn.
  */
@@ -305,8 +305,13 @@ async function runTurn(
     }
     // The requeue is scheduled only after the member left the working state, so the
     // wake is never dropped by the "never interrupt a working member" guard.
-    if (requeue) scheduleWake(host, rt, memberName, 0);
-    if (releasedWakes.length > 0) scheduleWakes(host, rt, releasedWakes);
+    // A message may also have landed while the finished turn was still being recorded: its wake was
+    // dropped by that same guard, so read the board cursor again.
+    const latest = rt.store.findMember(memberName);
+    if (requeue || (latest && latest.state !== 'failed' && hasPendingSwarmWake(latest))) {
+      scheduleWake(host, rt, memberName, 0);
+    }
+    wakeMembers(host, rt, releasedWakes);
     unblockOwnersOfSettledBatches(host, rt);
   })();
   rt.turns.add(turn);
@@ -376,14 +381,6 @@ async function executeTurn(
       member.role === 'coordinator' && snapshot.permissionCeiling === 'read_only');
     const includeProtocol = !rt.protocolSentSessions.has(sessionId) || last?.toolView !== toolView;
     const cursor = !includeProtocol && last?.sessionId === sessionId ? last : undefined;
-    // Consume on dispatch: interruption, errors and intervening turns invalidate the reminder.
-    const priorTask = cursor?.reviewTask;
-    if (cursor) cursor.reviewTask = undefined;
-    const requests = envelope.messages.filter((m) => m.kind === 'review_request');
-    const request = requests.length === 1 ? requests[0] : undefined;
-    const reviewTask = member.permission === 'read_only' &&
-      request?.review?.action === 'submit' && request.mentions.includes(memberName)
-      ? request.review.taskSeq : undefined;
     const interrupted = runtime.interruptedForUrgent;
     runtime.interruptedForUrgent = false;
     const interruptNote = interrupted
@@ -394,9 +391,7 @@ async function executeTurn(
       toolView,
       charterBlock: includeProtocol ? formatSwarmCharterBlock(snapshot, memberName) : null,
       objective: snapshot,
-      readAssignment: seq => rt.store.readMessage(seq),
       ...(cursor ? { seenRevision: cursor.revision, previousObjective: cursor.objective } : {}),
-      ...(reviewTask !== undefined && priorTask !== undefined ? { previousReviewTask: priorTask } : {}),
       handoffBlock,
       ...(interruptNote ? { interruptNote } : {}),
       boardPath: includeProtocol ? rt.boardRelativePath : null,
@@ -456,7 +451,6 @@ async function executeTurn(
       runtime.promptCursor = {
         sessionId,
         revision: snapshot.objective.revision,
-        reviewTask,
         toolView,
         objective: {
           goal: snapshot.goal,
@@ -554,10 +548,15 @@ async function settleFailed(
   return releasedWakes;
 }
 
+/** Wakes what a message or a finished turn addresses; a member that still sleeps is started first. */
+function wakeMembers(host: SwarmHost, rt: SwarmRuntime, wakes: SwarmPlannedWake[]): void {
+  scheduleWakes(host, rt, host.startParked(rt, wakes));
+}
+
 export function afterPost(
   host: SwarmHost,
   rt: SwarmRuntime, result: SwarmPostResult): void {
   emitBoardPost(host, rt, result);
-  scheduleWakes(host, rt, result.plannedWakes);
+  wakeMembers(host, rt, result.plannedWakes);
   emitBudgetIfChanged(host, rt);
 }

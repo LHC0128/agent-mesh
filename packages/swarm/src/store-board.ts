@@ -88,22 +88,6 @@ export class SwarmBoardReads {
     return found ? cloneMessage(found) : null;
   }
 
-  /** Only accepted transitions consume a step; old tasks can span an archive rotation. */
-  reviewAdvanced(seq: number): boolean {
-    const consumed = (m: SwarmBoardMessage) => m.replyToSeq === seq && m.review !== undefined;
-    if (this.deps.board.some(consumed)) return true;
-    const boundary = this.deps.archivedThroughSeq;
-    return seq < boundary && this.archive().some((m) => m.seq <= boundary && consumed(m));
-  }
-
-  /** The formal review a reviewer is already bound to, including archived assignments. */
-  reviewTaskOf(reviewer: string): number | null {
-    const assigned = (m: SwarmBoardMessage) => m.review?.action === 'assign' && m.review.reviewer === reviewer;
-    const found = this.deps.board.find(assigned) ??
-      (this.deps.archivedThroughSeq > 0 ? this.archive().find((m) => m.seq <= this.deps.archivedThroughSeq && assigned(m)) : undefined);
-    return found?.seq ?? null;
-  }
-
   readBoard(query: SwarmBoardQuery = {}): SwarmBoardMessage[] {
     const limit = Math.min(200, Math.max(1, query.limit ?? 50));
     const fromSeq = query.fromSeq ?? 1;

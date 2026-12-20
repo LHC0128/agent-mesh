@@ -13,8 +13,17 @@ import { trimToUndefined } from '@agent-mesh/wire';
 /** User @Agent slot preferences: rendering into prompts and one-shot claiming per spawn. */
 
 /**
+ * Where a writing worker runs unless somebody chose otherwise: its own worktree, so parallel
+ * workers never edit the same files. `defaultWorkspaceMode` is about the user's own conversations.
+ */
+export function memberWorkspaceMode(adapterOverride: SwarmWorkspaceMode | undefined): SwarmWorkspaceMode {
+  return adapterOverride ?? 'worktree';
+}
+
+/**
  * Effective defaults a member inherits when the user (or the coordinator) leaves a field at
- * "follow the global default": the per-adapter override wins, then the workspace-wide setting.
+ * "follow the global default": the per-adapter override wins, then the global default. Without
+ * `worktreesAvailable` (no Git, no commit yet) a default never picks a worktree that cannot exist.
  *
  * Members used to fall back to the raw CLI session default instead, so a member that was
  * configured as "跟随全局" silently ran with a different model/effort/workspace than the
@@ -27,9 +36,16 @@ export interface SwarmMemberDefaults {
   workspaceMode: SwarmWorkspaceMode;
 }
 
+export function defaultMemberPermission(settings: AgentMeshSettings | undefined, adapterId: string): SwarmPermission {
+  return toSwarmPermission(
+    settings?.adapters?.[adapterId]?.permissionPolicy ?? settings?.defaultPermissionPolicy ?? 'ask_user',
+  );
+}
+
 export function resolveMemberDefaults(
   settings: AgentMeshSettings | undefined,
   adapterId: string,
+  worktreesAvailable: boolean,
 ): SwarmMemberDefaults {
   const override = settings?.adapters?.[adapterId];
   return {
@@ -37,8 +53,8 @@ export function resolveMemberDefaults(
     ...(override?.defaultReasoningEffort
       ? { reasoningEffort: override.defaultReasoningEffort }
       : {}),
-    permission: toSwarmPermission(override?.permissionPolicy ?? settings?.defaultPermissionPolicy ?? 'ask_user'),
-    workspaceMode: override?.workspaceMode ?? settings?.defaultWorkspaceMode ?? 'inherit',
+    permission: defaultMemberPermission(settings, adapterId),
+    workspaceMode: worktreesAvailable ? memberWorkspaceMode(override?.workspaceMode) : 'inherit',
   };
 }
 
@@ -52,8 +68,9 @@ export function resolveMemberDefaults(
 export function resolveSlotDefaults(
   settings: AgentMeshSettings | undefined,
   slot: SwarmSlotPreference,
+  worktreesAvailable: boolean,
 ): SwarmSlotPreference {
-  const defaults = resolveMemberDefaults(settings, slot.adapterId?.trim() ?? '');
+  const defaults = resolveMemberDefaults(settings, slot.adapterId?.trim() ?? '', worktreesAvailable);
   const permission = slot.permission ?? defaults.permission;
   const { model: rawModel, reasoningEffort: rawEffort, ...rest } = slot;
   const model = trimToUndefined(rawModel);

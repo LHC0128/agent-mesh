@@ -81,11 +81,8 @@ export async function pauseMember(
  * to `waiting`, then one wake is re-armed only when a message is still undelivered
  * (`pendingWakeSeq > deliveredSeq`), so the paused backlog is pushed forward exactly once.
  *
- * A cold-resumed node (#8) owns no ACP session at all, so an explicit operator resume is also the
- * action that connects it: the session is started through the cold-resume path (existing
- * worktree, member token, retained board cursor) and the pause transition runs first when the
- * node was stopped. A failed start restores the stopped state instead of leaving a sessionless
- * `waiting` node behind.
+ * A sleeping member (#8) owns no ACP session. Lifting its pause only starts one when a message is
+ * waiting for it; otherwise the next message does. A failed start restores the stopped state.
  */
 export async function resumeMember(
   host: SwarmHost,
@@ -95,11 +92,9 @@ export async function resumeMember(
   const rt = requirePausableRuntime(host, swarmId);
   const member = rt.store.getMember(memberName);
   const runtime = rt.members.peek(memberName);
-  if (
-    rt.coldResumedAt &&
-    runtime?.recovered &&
-    (runtime.coldStart || (!member.sessionId && !rt.members.sessionOf(memberName)))
-  ) {
+  const asleep = Boolean(rt.coldResumedAt && runtime?.recovered &&
+    (runtime.coldStart || (!member.sessionId && !rt.members.sessionOf(memberName))));
+  if (asleep && (member.state !== 'stopped' || hasPendingSwarmWake(member))) {
     return resumeColdResumedMember(host, rt, memberName);
   }
   assertControllable(member, 'resumed');

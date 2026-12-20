@@ -97,8 +97,6 @@ export interface SwarmGraphTabProps extends SwarmMemberNodeActions {
   proposals: SwarmProposalActions;
   orderedMembers: SwarmMemberRecord[];
   inspectedMember: SwarmMemberRecord | null;
-  /** True when this runtime was mounted by explicit cold resume (enables the parked-node 继续). */
-  coldResumeEnabled?: boolean;
   /** Proposal card currently expanded for inline editing right below/beside the graph. */
   editingProposalName?: string | null;
   onEditProposal?: (memberName: string | null) => void;
@@ -158,8 +156,6 @@ export interface SwarmMemberCardProps extends SwarmMemberNodeActions {
   compact: boolean;
   selected: boolean;
   pending: string;
-  /** True when this runtime was mounted by explicit cold resume (enables the parked-node 继续). */
-  coldResumeEnabled?: boolean;
   /** Session version the operator is currently viewing (active or a pinned historical one). */
   selectedVersion: number;
   /** Optional explicit gate evidence; defaults to `detail.gates[member.name]` from the backend. */
@@ -178,7 +174,6 @@ export interface SwarmMembersTabProps extends SwarmMemberNodeActions {
   proposals: SwarmProposalActions;
   orderedMembers: SwarmMemberRecord[];
   inspectedMember: SwarmMemberRecord | null;
-  coldResumeEnabled?: boolean;
   tab: string;
   pending: string;
   selectVersion: (memberName: string, version: number) => void;

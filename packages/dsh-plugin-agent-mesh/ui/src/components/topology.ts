@@ -6,8 +6,8 @@ import type { AmDomEvent, AmTopoBox, AmTopoEdge, MeshStore } from '../ui-types.j
 import { AgentFace, displayAdapterName } from '../marks.js';
 import { h, memoComponent, React } from '../runtime.js';
 import { STATUS_LABELS } from '../theme.js';
-import { shorten } from './common.js';
-import { memberPill, recoveryNode, memberStartup } from './runtime-phase.js';
+import { shorten, StatusPill } from './common.js';
+import { lostContext, memberPill, recoveryNode } from './runtime-phase.js';
 import { memberSignals } from '../swarm-signals.js';
 import { memberScene } from '../portrait-state.js';
 import type { SwarmDetailView, SwarmMemberGate, SwarmMemberRecord } from '../contracts.js';
@@ -84,7 +84,6 @@ export interface SwarmTopologyProps {
   detail?: SwarmDetailView | null;
   s?: MeshStore | null;
   pending?: string;
-  coldResumeEnabled?: boolean;
   selectedName?: string;
   onSelectMember?: (name: string) => void;
   onInspectActivity?: (name: string) => void;
@@ -677,22 +676,8 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
             );
           }
         } else if (isParked) {
-          if (props.coldResumeEnabled && props.onResume && recoveryNode(props.detail, member)) {
-            actions.push(
-              h(
-                'button',
-                {
-                  key: 'cold-resume',
-                  type: 'button',
-                  className: 'am-btn tiny primary',
-                  'data-action': 'resume-cold-member',
-                  disabled: disabled || Boolean(memberStartup(props.s, props.detail?.swarm.id, member.name)) || props.detail?.memberPhases?.[member.name] === 'starting',
-                  onClick: (e: AmDomEvent) => stopClick(e, () => props.onResume?.(member.name)),
-                },
-                tr('swarm.continue'),
-              ),
-            );
-          } else if (props.onStartParked) {
+          // A sleeping member needs no button: the next message to it starts it.
+          if (props.onStartParked && !recoveryNode(props.detail, member)) {
             actions.push(
               h(
                 'button',
@@ -924,6 +909,9 @@ const SwarmTopologyInner = function SwarmTopology(props: SwarmTopologyProps) {
                     title: summary.text,
                   },
                   memberPill(props.s, props.detail, member),
+                  lostContext(member)
+                    ? h(StatusPill, { status: 'new-context', tone: 'warn', label: tr('swarm.contextLostShort'), title: tr('swarm.contextLost') })
+                    : null,
                   showGreenGate
                     ? h('span', { className: 'am-gate-badge', 'data-role': 'gate' }, tr('swarm.gatePassedBadge'))
                     : null,

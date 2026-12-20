@@ -9,7 +9,6 @@ import { promisify } from 'node:util';
 import {
   AgentMeshService,
   SwarmService,
-  assertSubmittedRevision,
   normalizeSettings,
   parseVerifyCommand,
   resolveVerifySpawnPlan,
@@ -503,29 +502,6 @@ test('verifyCommands are validated on save and looked up by project, including f
     assert.deepEqual(normalizeSettings({ verifyCommands: { [repo]: 'pnpm check' } }).verifyCommands, { [repo]: ['pnpm check'] });
   } finally {
     await service.dispose().catch(() => {});
-    await fs.rm(root, { recursive: true, force: true }).catch(() => {});
-  }
-});
-
-test('a submitted revision must exist, and under the gate must be the clean HEAD that gets verified', async () => {
-  const { root, repo } = await createTempRepo();
-  try {
-    const first = await git(repo, ['rev-parse', 'HEAD']);
-    await fs.writeFile(path.join(repo, 'app.txt'), 'second\n', 'utf8');
-    await git(repo, ['commit', '-am', 'second']);
-    const head = await git(repo, ['rev-parse', 'HEAD']);
-
-    await assertSubmittedRevision(repo, 'v1', false);
-    await assertSubmittedRevision(repo, first, false);
-    await assertSubmittedRevision(root, head, false); // outside Git there is nothing to check against
-    await assert.rejects(() => assertSubmittedRevision(repo, 'deadbeef', false), /is not a commit/);
-
-    await assertSubmittedRevision(repo, head.slice(0, 10), true);
-    await assert.rejects(() => assertSubmittedRevision(repo, 'v1', true), /is not a commit/);
-    await assert.rejects(() => assertSubmittedRevision(repo, first, true), /is not the HEAD/);
-    await fs.writeFile(path.join(repo, 'app.txt'), 'uncommitted\n', 'utf8');
-    await assert.rejects(() => assertSubmittedRevision(repo, head, true), /uncommitted changes/);
-  } finally {
     await fs.rm(root, { recursive: true, force: true }).catch(() => {});
   }
 });

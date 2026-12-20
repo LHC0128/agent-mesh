@@ -27,7 +27,6 @@ const pendingWork = {
   unblockingWait: [m => { m.unblockingWait = true; }, m => { m.unblockingWait = false; }],
   subagentBalance: [m => m.recordSubagentSpawn('busy', 'pending'), m => m.clearSubagentTracking()],
   handoff: [m => { m.handoff = 'next'; }, m => { m.handoff = null; }],
-  pendingBrief: [m => { m.pendingBrief = true; }, m => { m.pendingBrief = false; }],
 };
 
 function setup(t, hibernate) {
@@ -107,6 +106,15 @@ test('work, scheduling, approvals and cold starts prevent sleep until settled', 
   policy.onMesh({ type: 'session_status', sessionId: approval.sessionId });
   assert.equal(timers.size, 0);
   assert.deepEqual(calls, []);
+});
+
+test('a mounted swarm without any session is never put to sleep: it holds no process', t => {
+  const { policy, rt, timers } = setup(t);
+  rt.coordinatorSessionId = '';
+  rt.members.unbindSession('lead');
+  rt.store.listMembers()[0].sessionId = null;
+  policy.reconcile();
+  assert.equal(timers.size, 0);
 });
 
 test('expiry rechecks pending work, detached runtimes and closing before hibernating', t => {

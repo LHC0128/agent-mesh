@@ -80,6 +80,8 @@ export class SwarmIdle {
       if (member.state !== 'waiting' || hasPendingSwarmWake(member)) return false;
       if (member.sessionId) sessions.add(member.sessionId);
     }
+    // Mounted but never started: it holds no process, so there is nothing to put to sleep.
+    if (sessions.size === 0) return false;
     if (this.host.service.listPendingApprovals().some(a => sessions.has(a.sessionId))) return false;
     for (const id of sessions) {
       const view = this.host.service.getSession(id, { includeEvents: false });

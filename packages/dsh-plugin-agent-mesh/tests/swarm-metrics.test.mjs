@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { SwarmMetrics, reviewStats } from '../dist/swarm-metrics.js';
+import { SwarmMetrics } from '../dist/swarm-metrics.js';
 
 test('stage timing counts first signal, combines parallel tools and closes interrupted spans', async () => {
   let tick = 20;
@@ -87,26 +87,4 @@ test('a returned turn can contain failed tools and zero placeholder usage withou
   await measure(valid, []);
   assert.equal(metrics.snapshot().totals.usageTurns, 1);
   assert.deepEqual(metrics.snapshot().totals.reportedUsage, valid);
-});
-
-test('review summaries cross page boundaries without counting rejected attempts or ordinary results', () => {
-  const posts = Array.from({ length: 206 }, (_, index) => ({
-    seq: index + 1, kind: 'result', createdAt: new Date(index * 100).toISOString(),
-  }));
-  posts[0].review = { taskSeq: 1, action: 'assign' };
-  posts[1].reviewUndelivered = true;
-  posts[2].review = { taskSeq: 3, action: 'assign' };
-  posts[199].review = { taskSeq: 1, action: 'submit' };
-  posts[201].review = { taskSeq: 1, action: 'pass' };
-  const store = {
-    readBoardStats: () => ({ headSeq: 206 }),
-    readBoard: ({ fromSeq, limit }) => posts.filter((m) => m.seq >= fromSeq).slice(0, limit),
-  };
-  assert.deepEqual(reviewStats(store), {
-    headSeq: 206, completeHistory: true, assigned: 2, submitted: 1, returned: 0, undelivered: 1,
-    passed: 1, firstPass: 1, passedAfterRework: 0, pending: 1, meanAssignmentToPassMs: 20100,
-  });
-  posts.shift();
-  assert.equal(reviewStats(store).completeHistory, false);
-  assert.equal(reviewStats(store).meanAssignmentToPassMs, null);
 });

@@ -55,10 +55,8 @@ export const EXTERNAL_TOOL_VIEWS: Readonly<Record<string, ExternalToolView>> = O
     params: {
       body: 'Max 16000 characters.',
       mentions: 'Members to wake; "all" for everyone.',
-      reviewer: 'With kind=directive, mentions=[owner] and criteria in body: a separate read_only worker that must pass the result (a new one per task).',
       wake: '"each" (default): deliver every reply by itself. "all": one delivery after all "all" dispatches since your last swarm_wait settled. Questions, blockers and urgent posts never wait.',
     },
-    omit: ['review_action', 'artifact_ref'],
   },
   swarm_spawn: {
     description:
@@ -70,7 +68,7 @@ export const EXTERNAL_TOOL_VIEWS: Readonly<Record<string, ExternalToolView>> = O
       standby: 'Role-only brief: start without running; post the task later.',
       adapter_id: 'An id from swarm_status.',
       permission: 'read_only can only read and search: edits and most shell commands (rg, git, tests) are refused and may end its turn. workspace_full when the task needs them.',
-      workspace_mode: '"worktree": an isolated Git worktree, for coding workers. "inherit": your directory.',
+      workspace_mode: 'Omit normally. "worktree" (default for workspace_full in a Git project): its own checkout of the last commit; it delivers a commit that you check, merge and clean up. "inherit" (read_only always): your directory with uncommitted files, shared with everyone.',
       model: 'Omit for the default; values: swarm_status adapter_id=...',
       wake: 'As in swarm_post, but "all" is the default.',
     },

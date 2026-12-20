@@ -9,7 +9,7 @@ import {
   assertAutonomyMode,
   type SwarmPermission,
 } from '@agent-mesh/swarm';
-import { isGitWorktree } from '@agent-mesh/worktree-manager';
+import { canCreateWorktree } from '@agent-mesh/worktree-manager';
 
 import { toAcpPermission } from './permissions.js';
 import type { MeshSessionView } from './service.js';
@@ -111,9 +111,10 @@ export async function start(
   // Resolve "跟随全局" once, up front, so the prompt block, the prewarm target and the runtime all
   // agree on permission/workspace instead of each layer inventing its own default.
   const settings = host.service.getSettings();
+  const worktreesAvailable = await canCreateWorktree(view.session.cwd);
   const slots = (input.slots ?? [])
     .filter((slot) => slot && slot.adapterId?.trim())
-    .map((slot) => resolveSlotDefaults(settings, slot));
+    .map((slot) => resolveSlotDefaults(settings, slot, worktreesAvailable));
   const allowedAdapters = Array.from(
     new Set([
       view.session.adapterId,
@@ -168,9 +169,6 @@ export async function start(
   host.mountRuntime(rt);
 
   try {
-    // Worktree prewarm only makes sense inside a Git working tree. Outside one, probing once
-    // keeps every unassigned adapter from failing createWorktree and warning the operator.
-    const worktreesAvailable = await isGitWorktree(rt.projectRoot);
     // Fire and forget: the coordinator's first turn must never wait for worker processes.
     startPrewarm(host, rt, allowedAdapters, slots, { worktreesAvailable });
     await attachCoordinator(host, rt, view);

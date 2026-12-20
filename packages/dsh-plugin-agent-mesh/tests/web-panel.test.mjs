@@ -933,7 +933,6 @@ test('worker session model and permission routes sync to swarm member and enforc
     assert.equal(metricsRes.status, 200);
     const metrics = await metricsRes.json();
     assert.equal(metrics.swarmId, swarmId);
-    assert.equal(metrics.reviews.assigned, 0);
     assert.equal(metrics.runtime.totals.reportedUsage, null);
     assert.doesNotMatch(JSON.stringify(metrics), /sync model and permission/);
 

@@ -12,7 +12,7 @@ import { formatAgo } from '../host-ui.js';
 const STATUS = {
   get closed() { return tr('swarm.archiveClosed'); },
   get sleeping() { return tr('swarm.archiveSleeping'); },
-  get interrupted() { return tr('swarm.interruptedPill'); },
+  get interrupted() { return tr('swarm.archiveSleeping'); },
 };
 type ArchiveStatus = keyof typeof STATUS;
 type HistoryRow = Pick<SwarmRecord, 'projectId' | 'goal' | 'title' | 'updatedAt' | 'boardHeadSeq'> & {
@@ -125,9 +125,9 @@ export function SwarmArchive(props: ArchiveProps) {
           item.displayStatus === 'sleeping' || item.displayStatus === 'interrupted'
             ? h('button', {
                 type: 'button', className: 'am-btn tiny primary', 'data-action': 'resume-history-row',
-                disabled: Boolean(props.pending),
+                disabled: Boolean(props.pending), title: tr('swarm.openSwarmTitle'),
                 onClick: () => props.onResume(item.swarmId),
-              }, props.pending || tr('swarm.restoreToGraph'))
+              }, props.pending || tr('swarm.openSwarm'))
             : null,
           button(tr('swarm.viewRecord'), () => select(item.swarmId)),
         ),
@@ -148,8 +148,8 @@ function ArchiveDetail(props: ArchiveProps & { swarmId: string }) {
     h('span', { className: 'am-dim' }, tr('swarm.archiveReadOnly')),
     data && (data.displayStatus === 'sleeping' || data.displayStatus === 'interrupted')
       ? h('button', { type: 'button', className: 'am-btn tiny primary', 'data-action': 'resume-history',
-          disabled: Boolean(props.pending), title: tr('swarm.archiveRestoreTitle'),
-          onClick: () => props.onResume(props.swarmId) }, props.pending || tr('swarm.restoreToGraph'))
+          disabled: Boolean(props.pending), title: tr('swarm.openSwarmTitle'),
+          onClick: () => props.onResume(props.swarmId) }, props.pending || tr('swarm.openSwarm'))
       : null,
   );
   if (!data) return h(React.Fragment, null, header, notice);

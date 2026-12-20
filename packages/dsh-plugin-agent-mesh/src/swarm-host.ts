@@ -1,4 +1,4 @@
-import type { SwarmPostResult } from '@agent-mesh/swarm';
+import type { SwarmPlannedWake, SwarmPostResult } from '@agent-mesh/swarm';
 
 import type { AgentMeshService } from './service.js';
 import type { SwarmTokenRegistry } from './swarm-tokens.js';
@@ -39,5 +39,7 @@ export interface SwarmHost {
   ensureGateway(): Promise<string>;
   detail(swarmId: string): SwarmDetailView;
   send(swarmId: string, input: SwarmHostPostInput): Promise<SwarmPostResult>;
+  /** Starts the parked members among these wakes; returns the wakes that can be scheduled now. */
+  startParked(rt: SwarmRuntime, wakes: SwarmPlannedWake[]): SwarmPlannedWake[];
   waitForMemberIdle(rt: SwarmRuntime, memberName: string): Promise<void>;
 }

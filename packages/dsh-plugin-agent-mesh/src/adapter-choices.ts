@@ -1,4 +1,5 @@
 import type { AdapterDetailView } from './adapter-catalog.js';
+import { memberWorkspaceMode } from './swarm-slots.js';
 
 /** Enough for a coordinator to pick; the full catalog stays in the panel. */
 const MAX_CHOICES = 40;
@@ -13,8 +14,8 @@ export interface AdapterChoices {
   /** null = the agent exposes no reasoning-effort option. */
   reasoningEfforts: string[] | null;
   defaultReasoningEffort: string | null;
-  /** Used when swarm_spawn omits `workspace_mode` for a writing worker. */
-  defaultWorkspaceMode: 'inherit' | 'worktree' | null;
+  /** Used when swarm_spawn omits `workspace_mode` for a writing worker in a Git project. */
+  defaultWorkspaceMode: 'inherit' | 'worktree';
   /** The agent has not been probed yet: models are unknown until it ran once (panel: refresh). */
   unprobed?: true;
 }
@@ -50,10 +51,7 @@ function effortOption(options: readonly unknown[] | null | undefined): unknown {
   });
 }
 
-export function adapterChoices(
-  adapter: AdapterDetailView,
-  globalWorkspaceMode: 'inherit' | 'worktree',
-): AdapterChoices {
+export function adapterChoices(adapter: AdapterDetailView): AdapterChoices {
   const caps = adapter.capabilities;
   const visible = new Set(adapter.visibleModelIds ?? []);
   const modelCfg = modelOption(caps?.configOptions);
@@ -80,7 +78,7 @@ export function adapterChoices(
     reasoningEfforts: efforts.length > 0 ? efforts : null,
     defaultReasoningEffort:
       adapter.defaultReasoningEffort ?? (typeof currentEffort === 'string' ? currentEffort : null),
-    defaultWorkspaceMode: adapter.workspaceMode ?? globalWorkspaceMode,
+    defaultWorkspaceMode: memberWorkspaceMode(adapter.workspaceMode),
     ...(caps ? {} : { unprobed: true as const }),
   };
 }

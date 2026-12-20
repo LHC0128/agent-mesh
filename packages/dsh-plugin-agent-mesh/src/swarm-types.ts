@@ -437,7 +437,6 @@ export interface SwarmWarmSlot {
 }
 
 export interface SwarmGateIntentCache {
-  reviewKey: string;
   rawKind: string;
   rawBody: string;
   rawMentions: string[];
