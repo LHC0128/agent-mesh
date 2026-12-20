@@ -69,6 +69,25 @@ let cursorCounter = 0;
 const sessions = new Map();
 const pendingTurns = new Map();
 
+/** A turn that runs until it is cancelled or `ms` pass. */
+async function holdTurn(conn, sessionId, thought, ms) {
+  // Cancellable before anything is awaited: a cancel sent right after the prompt must not be dropped.
+  const turn = new Promise((resolve) => {
+    const finish = (stopReason) => {
+      clearTimeout(timer);
+      pendingTurns.delete(sessionId);
+      resolve({ stopReason });
+    };
+    const timer = setTimeout(() => finish('end_turn'), ms);
+    pendingTurns.set(sessionId, { steered: [], cancel: () => finish('cancelled') });
+  });
+  await conn.sessionUpdate({
+    sessionId,
+    update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: thought } },
+  });
+  return turn;
+}
+
 function createDefaultSessionState(cwd) {
   return {
     cwd,
@@ -342,53 +361,13 @@ new AgentSideConnection(
       }
 
       if (promptText.includes('SLOW_CANCEL')) {
-        await conn.sessionUpdate({
-          sessionId: params.sessionId,
-          update: {
-            sessionUpdate: 'agent_thought_chunk',
-            content: { type: 'text', text: 'working...' },
-          },
-        });
-        return new Promise((resolve) => {
-          const steered = [];
-          const timer = setTimeout(() => {
-            pendingTurns.delete(params.sessionId);
-            resolve({ stopReason: 'end_turn' });
-          }, 5000);
-          pendingTurns.set(params.sessionId, {
-            steered,
-            cancel() {
-              clearTimeout(timer);
-              pendingTurns.delete(params.sessionId);
-              resolve({ stopReason: 'cancelled' });
-            },
-          });
-        });
+        return holdTurn(conn, params.sessionId, 'working...', 5000);
       }
 
       // A turn that outlives a heartbeat interval, so the panel's streamed `/ask` response can
       // be observed while it is still running (5s is too short for a 15s heartbeat).
       if (promptText.includes('SLOW_HOLD')) {
-        await conn.sessionUpdate({
-          sessionId: params.sessionId,
-          update: {
-            sessionUpdate: 'agent_thought_chunk',
-            content: { type: 'text', text: 'holding...' },
-          },
-        });
-        return new Promise((resolve) => {
-          const timer = setTimeout(() => {
-            pendingTurns.delete(params.sessionId);
-            resolve({ stopReason: 'end_turn' });
-          }, 20_000);
-          pendingTurns.set(params.sessionId, {
-            cancel() {
-              clearTimeout(timer);
-              pendingTurns.delete(params.sessionId);
-              resolve({ stopReason: 'cancelled' });
-            },
-          });
-        });
+        return holdTurn(conn, params.sessionId, 'holding...', 20_000);
       }
 
       if (promptText.includes('NEED_PERMISSION_WRITE')) {
