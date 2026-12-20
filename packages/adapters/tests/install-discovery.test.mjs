@@ -18,7 +18,9 @@ import {
 } from '../dist/index.js';
 
 async function withTmp(prefix, fn) {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
+  // realpath: os.tmpdir() may be an 8.3 short path (C:\Users\RUNNER~1 on CI), which discovery keeps
+  // and fs.realpath expands, so the same file would compare unequal.
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), prefix)));
   try {
     return await fn(dir);
   } finally {

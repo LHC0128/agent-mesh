@@ -30,7 +30,8 @@ async function git(cwd, args) {
 }
 
 async function createTempRepo(prefix = 'agent-mesh-gate-') {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
+  // realpath: os.tmpdir() may be an 8.3 short path (C:\Users\RUNNER~1 on CI) while git reports the long one.
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), prefix)));
   const repo = path.join(root, 'repo 空间');
   await fs.mkdir(repo, { recursive: true });
   await git(repo, ['init', '-b', 'main']);
