@@ -16,11 +16,55 @@ import { gitOutput, parseVerifyCommand, runGateCommand } from './worktree-gate.j
 
 const MAX_LISTED_FILES = 5;
 
+/** Lock files that tell a checkout needs an install, and the usual command for each. */
+const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
+  'pnpm-lock.yaml': 'pnpm install',
+  'package-lock.json': 'npm ci',
+  'yarn.lock': 'yarn install',
+  'bun.lock': 'bun install',
+  'uv.lock': 'uv sync',
+  'poetry.lock': 'poetry install',
+};
+
+/** Swarms whose coordinator already heard that new worktrees are not prepared: once is enough. */
+const remindedSwarms = new WeakSet<SwarmRuntime>();
+
+/** Says that workers start without dependencies, when the project has some and no setup is configured. */
+async function missingSetupNote(host: SwarmHost, rt: SwarmRuntime): Promise<string | null> {
+  if (remindedSwarms.has(rt)) return null;
+  if (await worktreeSetupFor(host.service.getSettings().worktreeSetup, rt.projectRoot)) return null;
+  const files = new Set(await fs.readdir(rt.projectRoot));
+  const lockfile = Object.keys(INSTALL_COMMANDS).find((name) => files.has(name));
+  if (!lockfile) return null;
+  remindedSwarms.add(rt);
+  return `New worktrees of this project are not prepared, so the worker starts without installed dependencies (${lockfile} found). ` +
+    `Suggest to the user: Agent Mesh settings, "项目设置 / Project settings", setup command "${INSTALL_COMMANDS[lockfile]}". ` +
+    'Until then say in the brief whether the worker may install them itself.';
+}
+
+/** What the coordinator should know about the new worktree of a worker it just spawned. */
+export async function newWorktreeNote(
+  host: SwarmHost,
+  rt: SwarmRuntime,
+  baseCommit: string | undefined,
+): Promise<string | null> {
+  const notes = await Promise.all([
+    // With a start the coordinator chose, the project's uncommitted files are beside the point.
+    baseCommit ? null : uncommittedProjectNote(rt.projectRoot),
+    // Only a hint: it must not fail the spawn.
+    missingSetupNote(host, rt).catch((error: unknown) => {
+      host.service.reportCleanupFailure('worktree-setup-hint', error);
+      return null;
+    }),
+  ]);
+  return notes.filter(Boolean).join(' ') || null;
+}
+
 /**
  * A new worktree starts from the last commit. Names what the project has beyond it, so the
  * coordinator learns that a worker cannot see those files before it trusts the result.
  */
-export async function uncommittedProjectNote(projectRoot: string): Promise<string | null> {
+async function uncommittedProjectNote(projectRoot: string): Promise<string | null> {
   const status = await gitOutput(projectRoot, ['-c', 'core.quotePath=false', 'status', '--porcelain']);
   const files = (status ?? '').split(/\r?\n/).filter(Boolean).map((line) => line.slice(3));
   if (files.length === 0) return null;

@@ -85,6 +85,7 @@ export interface SwarmMcpSpawnInput {
   adapter_id: string;
   permission: string;
   workspace_mode?: string;
+  base_ref?: string;
   model?: string;
   reasoning_effort?: string;
   wake?: SwarmWakeMode;
@@ -92,6 +93,7 @@ export interface SwarmMcpSpawnInput {
 
 export interface SwarmMcpRetireInput {
   name: string;
+  remove_worktree?: boolean;
 }
 
 export interface SwarmMcpRestartInput {
@@ -240,6 +242,12 @@ const SPAWN_TOOL: SwarmMcpToolDefinition = {
         description:
           'Omit it normally. "worktree" (default for workspace_full in a Git project): an isolated host-managed Git worktree that starts from the last commit. "inherit" (read_only always): the project directory, shared with everyone, including uncommitted files.',
       },
+      base_ref: {
+        type: 'string',
+        pattern: NON_BLANK,
+        description:
+          'Commit or branch the worker\'s own worktree starts from instead of the last project commit, e.g. the commit to review or a branch to continue. Implies workspace_mode="worktree".',
+      },
       model: { type: 'string' },
       reasoning_effort: { type: 'string' },
       wake: {
@@ -257,11 +265,16 @@ const SPAWN_TOOL: SwarmMcpToolDefinition = {
 const RETIRE_TOOL: SwarmMcpToolDefinition = {
   name: 'swarm_retire',
   description:
-    'Coordinator only. Retire a worker you spawned: closes its ACP session, frees its active-worker slot and keeps its worktree. Retired members stay on the roster and can be brought back with swarm_restart.',
+    'Coordinator only. Retire a worker you spawned: closes its ACP session, frees its active-worker slot and keeps its worktree unless remove_worktree is set. Retired members stay on the roster and can be brought back with swarm_restart while their worktree exists.',
   inputSchema: {
     type: 'object',
     properties: {
       name: { type: 'string', pattern: NON_BLANK, description: 'Worker you spawned.' },
+      remove_worktree: {
+        type: 'boolean',
+        description:
+          'Also delete its worktree and branch, e.g. after you merged its commits. Refused, with the reason, while it holds uncommitted changes or commits that are on no other branch. Works on an already retired worker too. Default false.',
+      },
     },
     required: ['name'],
     additionalProperties: false,
@@ -388,7 +401,7 @@ function toolResult(value: unknown, isError = false): Record<string, unknown> {
 function parseMemberTarget(
   args: Record<string, unknown>,
   toolName: string,
-): SwarmMcpRetireInput {
+): SwarmMcpRestartInput {
   if (!args || typeof args !== 'object' || Array.isArray(args)) {
     throw new Error(`${toolName} arguments must be an object.`);
   }
@@ -425,7 +438,7 @@ function validated<T>(args: Record<string, unknown>): T {
 
 /**
  * Tools whose optional fields always read null as "not set". Everything else is strict: in
- * swarm_update_goal null means "clear", and retire/restart take exactly one name.
+ * swarm_update_goal null means "clear", and retire/restart take no null.
  */
 const NULL_AS_OMITTED_TOOLS: ReadonlySet<string> = new Set([STATUS_TOOL_NAME, 'swarm_post', 'swarm_read_board', 'swarm_spawn', WAIT_TOOL_NAME]);
 
@@ -452,8 +465,13 @@ export async function callSwarmTool(
       return backend.readBoard(ctx, validated<SwarmMcpReadBoardInput>(args));
     case 'swarm_spawn':
       return backend.spawn(ctx, validated<SwarmMcpSpawnInput>(args));
-    case 'swarm_retire':
-      return backend.retire(ctx, parseMemberTarget(args, 'swarm_retire'));
+    case 'swarm_retire': {
+      const { remove_worktree: removeWorktree, ...target } = args;
+      return backend.retire(ctx, {
+        ...parseMemberTarget(target, 'swarm_retire'),
+        ...(removeWorktree === true ? { remove_worktree: true } : {}),
+      });
+    }
     case 'swarm_restart':
       return backend.restart(ctx, parseMemberTarget(args, 'swarm_restart'));
     case WAIT_TOOL_NAME:

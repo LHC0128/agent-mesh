@@ -29,8 +29,10 @@ function journalMessage(item: JournalItem, index: number): AmChatMessage {
   const id = `journal:${index}:${item.timestamp}`;
   if (item.role !== 'tool') return { id, role: item.role, text: item.text };
   // Tool rows are journaled as "<kind> · <status>" summaries; titles and payloads are never kept.
-  const [kind, status] = item.text.split(' · ');
-  return { id, role: 'tool', text: kind || tr('chat.toolCall'), kind: kind || undefined, status: status || 'completed' };
+  // A swarm call the host refused carries its reason as a third part.
+  const [kind, status, ...reason] = item.text.split(' · ');
+  const text = [kind || tr('chat.toolCall'), ...reason].join(' · ');
+  return { id, role: 'tool', text, kind: kind || undefined, status: status || 'completed' };
 }
 
 /** Posts the member received (from the coordinator, peers or the system) and the ones it posted. */

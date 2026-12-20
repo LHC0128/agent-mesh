@@ -28,8 +28,8 @@
     "packages/dsh-plugin-agent-mesh/ui/src/theme.ts": 1029,
     "packages/dsh-plugin-agent-mesh/ui/src/ui-types.ts": 672,
     "packages/skill-sync/src/sync.ts": 668,
-    "packages/swarm/src/contracts.ts": 578,
-    "packages/swarm/src/store-members.ts": 946,
+    "packages/swarm/src/contracts.ts": 551,
+    "packages/swarm/src/store-members.ts": 868,
     "packages/swarm/src/store.ts": 780,
     "packages/swarm/tests/swarm.test.mjs": 991,
     "packages/worktree-manager/src/worktree.ts": 577

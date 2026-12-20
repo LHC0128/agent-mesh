@@ -26,7 +26,7 @@ import { SwarmCatalog } from './swarm-catalog.js';
 import { DEFAULT_CONFIG_FILE } from './config-store.js';
 import { ExternalCallerHub } from './swarm-external.js';
 import { SwarmIdle, SwarmIdleWaiters } from './swarm-idle.js';
-import { journalUser, readJournal } from './swarm-journal.js';
+import { journalRefusedCall, journalUser, readJournal } from './swarm-journal.js';
 import { recordRestore } from './swarm-members.js';
 import {
   SwarmMcpGateway,
@@ -242,7 +242,7 @@ export class SwarmService implements SessionMcpProvider {
       (error) => this.service.reportCleanupFailure('history-catalog', error),
     );
     this.backend = this.createBackend();
-    this.dispatch = createSwarmMcpDispatcher(this.backend);
+    this.dispatch = createSwarmMcpDispatcher(this.backend, (ctx, tool, reason) => journalRefusedCall(this.runtimes.get(ctx.swarmId), ctx.memberName, tool, reason));
     this.external = new ExternalCallerHub({
       host: this.host,
       backend: this.backend,

@@ -199,6 +199,8 @@ export interface SwarmMemberRecord {
   sessionId: string | null;
   worktreePath: string | null;
   branch: string | null;
+  /** Commit the coordinator chose as the start of this member's worktree. */
+  baseCommit?: string | null;
   state: SwarmMemberState;
   deliveredSeq: number;
   ackedSeq: number;
@@ -449,6 +451,12 @@ export interface SwarmCreateInput {
   loopPolicy?: SwarmLoopPolicy;
 }
 
+/** A start revision as the coordinator named it, and the commit it meant at that moment. */
+export interface SwarmSpawnBase {
+  ref: string;
+  commit: string;
+}
+
 export interface SwarmSpawnInput {
   caller: string;
   name: string;
@@ -459,6 +467,8 @@ export interface SwarmSpawnInput {
   reasoningEffort?: string | null;
   permission: SwarmPermission;
   workspaceMode?: SwarmWorkspaceMode;
+  /** Where the member's own worktree starts; without it, at the project's last commit. */
+  base?: SwarmSpawnBase;
   joinGroup?: string;
   idempotencyKey?: string;
 }
@@ -509,57 +519,6 @@ export interface SwarmPostResult {
 export interface SwarmSpawnResult {
   member: SwarmMemberRecord;
   briefMessage: SwarmBoardMessage;
-  plannedWakes: SwarmPlannedWake[];
-  skipped: SwarmSkippedWake[];
-}
-
-/**
- * Result of recording a proposal in supervised / manual_step mode. Nothing is posted, no session
- * is created and no wake is planned; the brief stays on the member until approval.
- */
-export interface SwarmProposalResult {
-  member: SwarmMemberRecord;
-  /** Fork-Join barrier id carried by the proposal, registered only on approval. */
-  joinGroup: string | null;
-}
-
-/** Operator edit of a still-unapproved proposal (the approve round extends this). */
-export interface SwarmProposalUpdateInput {
-  brief?: string;
-  adapterId?: string;
-  model?: string | null;
-  reasoningEffort?: string | null;
-  permission?: SwarmPermission;
-  workspaceMode?: SwarmWorkspaceMode;
-}
-
-export interface SwarmApproveInput {
-  /** Proposed member names; omitted approves every pending proposal. */
-  names?: string[];
-  /** start creates sessions and posts the briefs immediately; waiting parks the members. */
-  mode: 'start' | 'waiting';
-}
-
-export interface SwarmApproveResult {
-  approved: SwarmMemberRecord[];
-  /** Briefs posted by this approval (only start posts; parked members keep their brief). */
-  briefMessages: SwarmBoardMessage[];
-  plannedWakes: SwarmPlannedWake[];
-  skipped: SwarmSkippedWake[];
-  joinGroupIds: string[];
-}
-
-export interface SwarmDiscardInput {
-  /** Proposed (or parked) member names; omitted discards every pending proposal. */
-  names?: string[];
-  /** Optional operator feedback delivered to the proposer as a directive so it can re-plan. */
-  feedback?: string | null;
-}
-
-export interface SwarmDiscardResult {
-  discarded: SwarmMemberRecord[];
-  /** Directive posted back to the proposer; null when no feedback was attached. */
-  directiveMessage: SwarmBoardMessage | null;
   plannedWakes: SwarmPlannedWake[];
   skipped: SwarmSkippedWake[];
 }

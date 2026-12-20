@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { journalUser, readJournal, turnJournal } from '../dist/swarm-journal.js';
+import { journalRefusedCall, journalUser, readJournal, turnJournal } from '../dist/swarm-journal.js';
 
 const swarmId = 'swarm_0123456789abcdef';
 const timestamp = '2026-01-02T00:00:00Z';
@@ -55,6 +55,23 @@ test('journal persists only operator/visible text and one safe tool summary per 
   await worker.finish();
   assert.equal((await readJournal({ ...query, memberName: 'worker', version: 2 })).items[0].text, 'partial reply');
   assert.deepEqual(await readJournal(query), page);
+});
+
+test('a refused swarm call keeps the reason of the host, redacted, and only while its turn runs', async t => {
+  const { host, rt, query } = await fixture(t);
+  const member = rt.store.getMember(query.memberName);
+  const turn = turnJournal(host, rt, member);
+  turn.observe({ type: 'text_delta', text: 'posting', sessionId });
+  journalRefusedCall(rt, member.name, 'swarm_post', 'idempotency_key is required;\n token=hidden_token');
+  journalRefusedCall(rt, member.name, 'hidden_tool', 'x'.repeat(5000));
+  journalRefusedCall(rt, 'someone-else', 'swarm_post', 'not this member');
+  journalRefusedCall(undefined, member.name, 'swarm_post', 'no such swarm');
+  await turn.finish();
+  journalRefusedCall(rt, member.name, 'swarm_post', 'after the turn');
+  const { items } = await readJournal(query);
+  assert.deepEqual(items.map(item => item.text), [
+    'posting', 'swarm_post · failed · idempotency_key is required; [redacted]', `swarm tool · failed · ${'x'.repeat(300)}`,
+  ]);
 });
 
 test('backwards cursor crosses UTF-8 chunk boundaries and survives concurrent appends and torn tails', async t => {

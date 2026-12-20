@@ -7,6 +7,7 @@ import {
   type SwarmMemberRecord,
   type SwarmPostKind,
   type SwarmPriority,
+  type SwarmSpawnBase,
   type SwarmWorkspaceMode,
 } from '@agent-mesh/swarm';
 import {
@@ -17,7 +18,7 @@ import {
   type SwarmMcpSpawnInput,
   type SwarmWakeMode,
 } from '@agent-mesh/swarm-mcp';
-import { canCreateWorktree } from '@agent-mesh/worktree-manager';
+import { canCreateWorktree, resolveCommit } from '@agent-mesh/worktree-manager';
 
 import { scheduleBoardRefresh } from './swarm-board-file.js';
 import { bindMemberSession, createMemberSession, failMemberSession } from './swarm-members.js';
@@ -30,7 +31,7 @@ import { cappedBody, storeReport } from './swarm-reports.js';
 import { afterPost, scheduleWake, scheduleWakes } from './swarm-turns.js';
 import type { SwarmGateIntentCache, SwarmRuntime, SwarmWarmSlot } from './swarm-types.js';
 import { memberContext } from './swarm-util.js';
-import { releaseWhenPrepared, uncommittedProjectNote } from './swarm-worktree-setup.js';
+import { newWorktreeNote, releaseWhenPrepared } from './swarm-worktree-setup.js';
 import { NotFoundError } from './mesh-errors.js';
 import { verifyCommandsFor } from './project-settings.js';
 import {
@@ -393,6 +394,18 @@ export function memberReadBoard(
   }));
 }
 
+/** Resolves `base_ref` before anything is created, so a typo fails the call and not the worker. */
+async function resolveSpawnBase(rt: SwarmRuntime, input: SwarmMcpSpawnInput): Promise<SwarmSpawnBase | undefined> {
+  const ref = input.base_ref?.trim();
+  if (!ref) return undefined;
+  if (input.permission === 'read_only' || input.workspace_mode === 'inherit') {
+    throw new Error('base_ref needs a worker with its own worktree: use permission "workspace_full" and omit workspace_mode.');
+  }
+  const commit = await resolveCommit(rt.projectRoot, ref);
+  if (!commit) throw new Error(`base_ref "${ref}" names no commit in ${rt.projectRoot}.`);
+  return { ref, commit };
+}
+
 export async function memberSpawn(
   host: SwarmHost,
   ctx: SwarmMcpMemberContext, input: SwarmMcpSpawnInput): Promise<unknown> {
@@ -412,13 +425,14 @@ export async function memberSpawn(
     defaultSwarmWake({ op: 'spawn', standby: input.standby === true }),
   );
   const wakeBatchId = wakeBatchIdFor(rt, ctx.memberName, wake);
+  const base = await resolveSpawnBase(rt, input);
 
   const pref = matchSlotPreference(rt.slotPreferences, input.adapter_id, input.name);
   // "Follow the global default" is resolved here, not left to the CLI session: an empty
   // model/effort/workspace means the adapter override (or the workspace setting), never
   // "whatever this CLI happens to start with".
   const chosenWorkspaceMode = (input.workspace_mode as SwarmWorkspaceMode | undefined) ??
-    (input.permission === 'read_only' ? 'inherit' : pref?.workspaceMode);
+    (input.permission === 'read_only' ? 'inherit' : base ? 'worktree' : pref?.workspaceMode);
   // Probe Git only when the answer decides something: a slower spawn joins its wake batch later.
   const worktreesAvailable = chosenWorkspaceMode === undefined && await canCreateWorktree(rt.projectRoot);
   const defaults = resolveMemberDefaults(host.service.getSettings(), input.adapter_id, worktreesAvailable);
@@ -429,7 +443,7 @@ export async function memberSpawn(
   const effectiveEffort = requestedEffort ?? defaults.reasoningEffort ?? null;
   const effectiveWorkspaceMode = chosenWorkspaceMode ?? defaults.workspaceMode;
   // Counted before the spawn: what is uncommitted now is what the new worktree does not have.
-  const projectNote = effectiveWorkspaceMode === 'worktree' ? await uncommittedProjectNote(rt.projectRoot) : null;
+  const projectNote = effectiveWorkspaceMode === 'worktree' ? await newWorktreeNote(host, rt, base?.commit) : null;
   // Supervised / manual_step gate: swarm_spawn is recorded as a proposal and returns before any
   // session, worktree, warm-slot claim or wake exists. The MCP tool surface is unchanged.
   if ((rt.store.readSwarmRecord().autonomyMode ?? 'autonomous') !== 'autonomous') {
@@ -442,6 +456,7 @@ export async function memberSpawn(
       reasoningEffort: effectiveEffort,
       permission: input.permission,
       workspaceMode: effectiveWorkspaceMode,
+      ...(base ? { base } : {}),
       ...(input.standby !== undefined ? { standby: input.standby } : {}),
       ...(wakeBatchId !== undefined ? { joinGroup: wakeBatchId } : {}),
       idempotencyKey: input.idempotency_key,
@@ -455,6 +470,7 @@ export async function memberSpawn(
       adapterId: proposal.member.adapterId,
       permission: proposal.member.permission,
       workspaceMode: proposal.member.workspaceMode,
+      ...(base ? { baseCommit: base.commit } : {}),
       state: proposal.member.state,
       proposed: true,
       ...(proposal.member.standby ? { standby: true } : {}),
@@ -485,6 +501,7 @@ export async function memberSpawn(
       reasoningEffort: effectiveEffort,
       permission: input.permission,
       workspaceMode: effectiveWorkspaceMode,
+      ...(base ? { base } : {}),
       ...(input.standby !== undefined ? { standby: input.standby } : {}),
       ...(wakeBatchId !== undefined ? { joinGroup: wakeBatchId } : {}),
       idempotencyKey: input.idempotency_key,
@@ -587,6 +604,7 @@ function memberSpawnView(
     workspaceMode: member.workspaceMode,
     worktreePath: member.worktreePath,
     branch: member.branch,
+    ...(member.baseCommit ? { baseCommit: member.baseCommit } : {}),
     state: member.state,
     briefSeq,
     ...(member.standby ? { standby: true } : {}),

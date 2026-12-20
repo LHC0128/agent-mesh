@@ -17,14 +17,12 @@ import {
   assertPostBody,
   normalizeAutonomyMode,
   sanitizeSwarmText,
-  type SwarmApproveResult,
   type SwarmAutonomyMode,
   type SwarmBoardMessage,
   type SwarmBoardQuery,
   type SwarmBoardStats,
   type SwarmBudget,
   type SwarmCreateInput,
-  type SwarmDiscardResult,
   type SwarmGoalActor,
   type SwarmGoalUpdate,
   type SwarmJoinGroup,
@@ -34,8 +32,6 @@ import {
   type SwarmMemberStatus,
   type SwarmPermission,
   type SwarmPlannedWake,
-  type SwarmProposalResult,
-  type SwarmProposalUpdateInput,
   type SwarmPostResult,
   type SwarmRecord,
   type SwarmRosterEntry,
@@ -51,6 +47,12 @@ import {
   type SwarmTurnSettleInput,
   type SwarmTurnSettleResult,
 } from './contracts.js';
+import type {
+  SwarmApproveResult,
+  SwarmDiscardResult,
+  SwarmProposalResult,
+  SwarmProposalUpdateInput,
+} from './proposal-contracts.js';
 import { routePost, type SwarmRouteResult } from './router.js';
 import { assertAddressed, type SwarmPostInput } from './post-rules.js';
 import {

@@ -60,15 +60,16 @@ export const EXTERNAL_TOOL_VIEWS: Readonly<Record<string, ExternalToolView>> = O
   },
   swarm_spawn: {
     description:
-      'Start a sub-agent (another CLI) with a brief; the brief dispatches the work. The first call creates your swarm in your working directory. ' +
-      'Adapters, your permission ceiling and the worker quota: swarm_status. swarm_retire frees a slot.',
+      'Start a sub-agent (another CLI) on a brief. The first call creates your swarm in your working directory. ' +
+      'Adapters, your permission ceiling and the worker quota: swarm_status.',
     params: {
       name: 'Lowercase, e.g. "frontend".',
       brief: 'The whole assignment; the agent knows nothing else. Max 16000 characters.',
       standby: 'Role-only brief: start without running; post the task later.',
       adapter_id: 'An id from swarm_status.',
       permission: 'read_only can only read and search: edits and most shell commands (rg, git, tests) are refused and may end its turn. workspace_full when the task needs them.',
-      workspace_mode: 'Omit normally. "worktree" (default for workspace_full in a Git project): its own checkout of the last commit; it delivers a commit that you check, merge and clean up. "inherit" (read_only always): your directory with uncommitted files, shared with everyone.',
+      workspace_mode: 'Omit normally. "worktree" (default for workspace_full in a Git project): its own checkout of the last commit; it delivers a commit that you check and merge. "inherit" (read_only always): your directory with uncommitted files, shared with everyone.',
+      base_ref: 'Commit or branch its worktree starts at, e.g. one to review.',
       model: 'Omit for the default; values: swarm_status adapter_id=...',
       wake: 'As in swarm_post, but "all" is the default.',
     },
@@ -79,7 +80,12 @@ export const EXTERNAL_TOOL_VIEWS: Readonly<Record<string, ExternalToolView>> = O
   swarm_update_goal: {
     description: 'Optional: record a goal (with reason), current focus or final result for the panel. Every worker sees them as background, so never put one worker\'s task here. null clears focus or result. Revision from swarm_status.',
   },
-  swarm_retire: { description: 'Stop a worker and free its slot; its worktree stays. swarm_restart brings it back.' },
+  swarm_retire: {
+    description: 'Stop a worker and free its slot; its worktree stays. swarm_restart brings it back.',
+    params: {
+      remove_worktree: 'Also delete worktree and branch. Refused if work would be lost.',
+    },
+  },
   swarm_restart: {
     description: 'Restart a retired worker in its worktree. The result says whether it kept its conversation. Then give it work with swarm_post.',
   },

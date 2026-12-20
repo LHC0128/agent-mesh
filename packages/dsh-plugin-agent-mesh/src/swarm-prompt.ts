@@ -262,7 +262,7 @@ export function buildTurnPrompt(
       [
         `<swarm_protocol role="${member.role}" name="${member.name}" depth="${member.depth}">`,
         ...(options.toolView === 'none' ? ['No swarm tools available. Report blockers in your reply.'] : [
-          'Swarm only: swarm_status (roster/budget), swarm_read_board (history), swarm_post (mentions wake).',
+          'Swarm only: swarm_status (roster/budget), swarm_read_board (history), swarm_post (mentions wake; always pass idempotency_key, any new string, with kind and body).',
           ...(canSpawn ? [
             options.toolView === 'readonly-coordinator'
               ? 'swarm_spawn: qoder, read_only, inherit; omit model and effort.'
@@ -280,7 +280,7 @@ export function buildTurnPrompt(
         ...(member.workspaceMode === 'worktree' || member.worktreePath
           ? [
               'Already in a host-managed isolated worktree; work directly in cwd and do not run git worktree add.',
-              'It starts from the project\'s last commit. Others see only what you commit: commit your changes before the result and name branch and commit hash in it.',
+              `It starts from ${member.baseCommit ? `commit ${member.baseCommit.slice(0, 12)}, which the coordinator chose` : 'the project\'s last commit'}. Others see only what you commit: commit your changes before the result and name branch and commit hash in it.`,
             ]
           : []),
         ...(member.permission === 'read_only'
@@ -290,8 +290,8 @@ export function buildTurnPrompt(
           'Only you ask users. No worker wake on final reports.',
           ...(canSpawn ? [
             'Delegate by expertise and scope.',
-            ...(options.toolView ? [] : ['Writing workers get their own worktree by default and deliver commits: check the diff, merge it into the project yourself, retire the worker, then git worktree remove and git branch -d (never force). workspace_mode="inherit" only when a task must see uncommitted files.']),
-            `Review on user request or real risk: a new worker that did not write the code${options.toolView ? '' : ', workspace_full if it must run tests'}. Brief it with the criteria and the commit to check out, not with peer verdicts; its result names the commit it checked.`,
+            ...(options.toolView ? [] : ['Writing workers get their own worktree by default and deliver commits: check the diff, merge it into the project yourself, then swarm_retire with remove_worktree=true (it refuses to lose work; never force it with git). workspace_mode="inherit" only when a task must see uncommitted files.']),
+            `Review on user request or real risk: a new worker that did not write the code${options.toolView ? '' : ', workspace_full if it must run tests'}. Brief it with the criteria${options.toolView ? ' and the commit to check' : ', start it on the commit with base_ref'}, not with peer verdicts; its result names the commit it checked.`,
             'Role only: standby=true, no wake="all". Assign before ending the turn.',
             'swarm_retire: retire a worker you spawned. swarm_restart: bring a retired worker back (reattaches its session when possible).',
           ] : []),

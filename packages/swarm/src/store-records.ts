@@ -7,6 +7,7 @@ import {
   SWARM_PAIR_HARD_CAP_UNLIMITED,
   normalizeAutonomyMode,
   normalizeMaxActiveWorkers,
+  summarizeBriefScope,
   type SwarmBoardMessage,
   type SwarmBreaker,
   type SwarmCreateInput,
@@ -14,6 +15,7 @@ import {
   type SwarmLoopEdge,
   type SwarmLoopPolicy,
   type SwarmMemberRecord,
+  type SwarmMemberState,
   type SwarmPermission,
   type SwarmPlannedWake,
   type SwarmRecord,
@@ -21,6 +23,8 @@ import {
   type SwarmSessionVersion,
   type SwarmStructureEvent,
   type SwarmSkippedWake,
+  type SwarmSpawnInput,
+  type SwarmWorkspaceMode,
 } from './contracts.js';
 import { cloneJoinCompletion } from './join-completions.js';
 
@@ -190,6 +194,75 @@ export function buildCoordinatorMember(
     updatedAt: iso,
   };
 }
+/** What makes two spawn requests with one idempotency key the same request. */
+export function spawnIntentPayload(
+  input: SwarmSpawnInput,
+  body: string,
+  workspaceMode: SwarmWorkspaceMode,
+  joinGroup: string | undefined,
+): Record<string, unknown> {
+  return {
+    caller: input.caller,
+    name: input.name,
+    brief: body,
+    adapterId: input.adapterId,
+    model: input.model ?? null,
+    reasoningEffort: input.reasoningEffort ?? null,
+    permission: input.permission,
+    workspaceMode,
+    ...(input.standby ? { standby: true } : {}),
+    // The name, not the commit: a branch may move between a request and its retry.
+    ...(input.base ? { baseRef: input.base.ref } : {}),
+    // The batch id is runtime-generated per owner turn: a retry in a later turn must still replay.
+    ...(joinGroup !== undefined ? { batched: true } : {}),
+  };
+}
+
+/** A new depth-1 worker without a session, as a spawn or a proposal first records it. */
+export function buildWorkerMember(
+  input: SwarmSpawnInput,
+  seed: {
+    parent: string;
+    body: string;
+    workspaceMode: SwarmWorkspaceMode;
+    headSeq: number;
+    iso: string;
+    state: SwarmMemberState;
+  },
+): SwarmMemberRecord {
+  return {
+    name: input.name,
+    memberId: `sm_${randomUUID().replace(/-/g, '').slice(0, 16)}`,
+    role: 'worker',
+    depth: 1,
+    spawnedBy: seed.parent,
+    adapterId: input.adapterId,
+    model: input.model ?? null,
+    reasoningEffort: input.reasoningEffort ?? null,
+    permission: input.permission,
+    workspaceMode: seed.workspaceMode,
+    sessionId: null,
+    worktreePath: null,
+    branch: null,
+    ...(input.base ? { baseCommit: input.base.commit } : {}),
+    state: seed.state,
+    deliveredSeq: seed.headSeq,
+    ackedSeq: seed.headSeq,
+    pendingWakeSeq: seed.headSeq,
+    wakeCountedSeq: seed.headSeq,
+    recentWakeAt: [],
+    lastTurnHadExternalEvidence: true,
+    sessionTurnCount: 0,
+    scopeSummary: summarizeBriefScope(seed.body) || null,
+    ...(input.standby ? { standby: true } : {}),
+    activeVersion: 1,
+    sessionHistory: [],
+    lastError: null,
+    createdAt: seed.iso,
+    updatedAt: seed.iso,
+  };
+}
+
 /** Fields the store owns when appending a board message; the sequence is derived from the head. */
 export interface SwarmBoardMessageInput {
   sender: string | null;

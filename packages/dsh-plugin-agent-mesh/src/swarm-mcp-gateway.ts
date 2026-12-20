@@ -147,7 +147,10 @@ function dispatchIdle(message: SwarmMcpJsonRpcMessage, view?: SwarmToolView): Re
  * In-process JSON-RPC dispatch for a bound member. It mirrors `SwarmMcpHttpServer`, so the
  * gateway can answer member tool calls without a second HTTP hop.
  */
-export function createSwarmMcpDispatcher(backend: SwarmMcpBackend): SwarmMcpDispatcher {
+export function createSwarmMcpDispatcher(
+  backend: SwarmMcpBackend,
+  onRefusedCall?: (ctx: SwarmMcpMemberContext, tool: string, reason: string) => void,
+): SwarmMcpDispatcher {
   return async (ctx, message) => {
     const id = message.id as string | number;
     const params = (message.params ?? {}) as Record<string, unknown>;
@@ -184,6 +187,7 @@ export function createSwarmMcpDispatcher(backend: SwarmMcpBackend): SwarmMcpDisp
           };
         } catch (error) {
           const text = errorMessage(error);
+          onRefusedCall?.(ctx, name, text);
           return { jsonrpc: '2.0', id, result: toolResult(text, true) };
         }
       }

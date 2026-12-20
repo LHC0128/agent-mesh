@@ -2,6 +2,7 @@ import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import type { AcpPromptTurnResult, AcpTurnEvent } from '@agent-mesh/acp-core';
 import { SwarmError, SWARM_COORDINATOR_NAME, type SwarmMemberRecord, type SwarmPostResult } from '@agent-mesh/swarm';
+import { SWARM_MCP_TOOLS } from '@agent-mesh/swarm-mcp';
 import type { SwarmHost } from './swarm-host.js';
 import type { SwarmRuntime } from './swarm-types.js';
 import { assertRecoveredSwarmId } from './swarm-recovery.js';
@@ -74,6 +75,18 @@ export async function journalUser(host: SwarmHost, rt: SwarmRuntime, body: strin
   }));
 }
 
+const REFUSAL_MAX_CHARS = 300;
+type RefusalSink = (tool: string, reason: string) => void;
+const openTurns = new WeakMap<SwarmRuntime, Map<string, RefusalSink>>();
+
+/**
+ * Records why the host refused a swarm_* call of a running turn. These are the host's own words, so
+ * unlike the output of any other tool they may be kept, redacted and cut.
+ */
+export function journalRefusedCall(rt: SwarmRuntime | undefined, memberName: string, tool: string, reason: string): void {
+  if (rt) openTurns.get(rt)?.get(memberName)?.(tool, reason);
+}
+
 // Keep the original turn version even if the member is retired during teardown.
 // Never retain the assembled ACP prompt, tool payloads, tool titles, thoughts or notices.
 export function turnJournal(host: SwarmHost, rt: SwarmRuntime, member: SwarmMemberRecord) {
@@ -96,6 +109,15 @@ export function turnJournal(host: SwarmHost, rt: SwarmRuntime, member: SwarmMemb
     items.push(item);
     tools.set(id, { item, kind });
   };
+  const refused: RefusalSink = (tool, reason) => {
+    flush();
+    const why = cleanHistoryText(reason).replace(/\s+/g, ' ').trim().slice(0, REFUSAL_MAX_CHARS);
+    // The name comes from the agent: only one the host serves is written down.
+    const name = SWARM_MCP_TOOLS.some((known) => known.name === tool) ? tool : 'swarm tool';
+    items.push({ role: 'tool', text: `${name} · failed · ${why}`, timestamp: host.timestamp() });
+  };
+  const turns = openTurns.get(rt) ?? new Map<string, RefusalSink>();
+  openTurns.set(rt, turns.set(member.name, refused));
   return {
     observe(event: AcpTurnEvent) {
       if (event.type === 'text_delta') text += event.text;
@@ -103,6 +125,7 @@ export function turnJournal(host: SwarmHost, rt: SwarmRuntime, member: SwarmMemb
       if (event.type === 'tool_update') update(event.toolCallId, undefined, event.status);
     },
     async finish(turn?: AcpPromptTurnResult) {
+      if (turns.get(member.name) === refused) turns.delete(member.name);
       try {
         for (const call of turn?.toolCalls ?? []) update(call.toolCallId, call.kind, call.status);
         flush();

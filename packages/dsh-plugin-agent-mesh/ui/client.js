@@ -13840,8 +13840,9 @@ ${newText.slice(0, 4e3)}`);
   function journalMessage(item, index) {
     const id = `journal:${index}:${item.timestamp}`;
     if (item.role !== "tool") return { id, role: item.role, text: item.text };
-    const [kind, status] = item.text.split(" · ");
-    return { id, role: "tool", text: kind || tr("chat.toolCall"), kind: kind || void 0, status: status || "completed" };
+    const [kind, status, ...reason] = item.text.split(" · ");
+    const text = [kind || tr("chat.toolCall"), ...reason].join(" · ");
+    return { id, role: "tool", text, kind: kind || void 0, status: status || "completed" };
   }
   __name(journalMessage, "journalMessage");
   function boardMessages(member, members, board, since) {

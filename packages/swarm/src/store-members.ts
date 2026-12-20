@@ -2,7 +2,6 @@
  * Member lifecycle and Fork-Join barrier writes. The store keeps the state and the single write
  * queue; this module owns the transitions and the ordering of their board and join-group effects.
  */
-import { randomUUID } from 'node:crypto';
 import {
   SWARM_COORDINATOR_NAME,
   SwarmError,
@@ -15,12 +14,8 @@ import {
   permissionRank,
   sanitizeMemberSummary,
   summarizeBriefScope,
-  type SwarmApproveResult,
   type SwarmAutonomyMode,
   type SwarmBoardMessage,
-  type SwarmDiscardResult,
-  type SwarmProposalResult,
-  type SwarmProposalUpdateInput,
   type SwarmJoinGroup,
   type SwarmMemberRecord,
   type SwarmMemberState,
@@ -37,6 +32,12 @@ import {
   type SwarmTurnSettleInput,
   type SwarmTurnSettleResult,
 } from './contracts.js';
+import type {
+  SwarmApproveResult,
+  SwarmDiscardResult,
+  SwarmProposalResult,
+  SwarmProposalUpdateInput,
+} from './proposal-contracts.js';
 import {
   appendJoinCompletions,
   clearJoinCompletion,
@@ -49,11 +50,13 @@ import {
 import type { SwarmBoardReads } from './store-board.js';
 import type { SwarmRouteResult } from './router.js';
 import {
+  buildWorkerMember,
   cloneMember,
   cloneMessage,
   cloneSkipped,
   cloneSwarm,
   cloneWake,
+  spawnIntentPayload,
   type SwarmBoardMessageInput,
 } from './store-records.js';
 import type { SwarmBoardLogEntry, SwarmIntentRecord } from './store-types.js';
@@ -108,19 +111,7 @@ export class SwarmMemberOps {
 
     const intentKey = input.idempotencyKey ? `${input.caller}:${input.idempotencyKey}` : null;
     const requestHash = intentKey
-      ? this.deps.hashRequest({
-          caller: input.caller,
-          name: input.name,
-          brief: body,
-          adapterId: input.adapterId,
-          model: input.model ?? null,
-          reasoningEffort: input.reasoningEffort ?? null,
-          permission: input.permission,
-          workspaceMode,
-          ...(input.standby ? { standby: true } : {}),
-          // The batch id is runtime-generated per owner turn: a retry in a later turn must still replay.
-          ...(joinGroup !== undefined ? { batched: true } : {}),
-        })
+      ? this.deps.hashRequest(spawnIntentPayload(input, body, workspaceMode, joinGroup))
       : '';
     if (intentKey) {
       const existing = this.deps.intents.get(intentKey);
@@ -146,36 +137,7 @@ export class SwarmMemberOps {
 
     const iso = this.deps.now().toISOString();
     const headSeq = this.deps.swarm.boardHeadSeq;
-    const member: SwarmMemberRecord = {
-      name: input.name,
-      memberId: `sm_${randomUUID().replace(/-/g, '').slice(0, 16)}`,
-      role: 'worker',
-      depth: 1,
-      spawnedBy: parent.name,
-      adapterId: input.adapterId,
-      model: input.model ?? null,
-      reasoningEffort: input.reasoningEffort ?? null,
-      permission: input.permission,
-      workspaceMode,
-      sessionId: null,
-      worktreePath: null,
-      branch: null,
-      state: 'spawning',
-      deliveredSeq: headSeq,
-      ackedSeq: headSeq,
-      pendingWakeSeq: headSeq,
-      wakeCountedSeq: headSeq,
-      recentWakeAt: [],
-      lastTurnHadExternalEvidence: true,
-      sessionTurnCount: 0,
-      scopeSummary: summarizeBriefScope(body) || null,
-      ...(input.standby ? { standby: true } : {}),
-      activeVersion: 1,
-      sessionHistory: [],
-      lastError: null,
-      createdAt: iso,
-      updatedAt: iso,
-    };
+    const member = buildWorkerMember(input, { parent: parent.name, body, workspaceMode, headSeq, iso, state: 'spawning' });
     this.deps.members.push(member);
     this.deps.membersByName.set(member.name, member);
     // Record the spawn before fixing the new member's cursor, so the member does not receive
@@ -317,19 +279,7 @@ export class SwarmMemberOps {
 
     const intentKey = input.idempotencyKey ? `${input.caller}:${input.idempotencyKey}` : null;
     const requestHash = intentKey
-      ? this.deps.hashRequest({
-          caller: input.caller,
-          name: input.name,
-          brief: body,
-          adapterId: input.adapterId,
-          model: input.model ?? null,
-          reasoningEffort: input.reasoningEffort ?? null,
-          permission: input.permission,
-          workspaceMode,
-          ...(input.standby ? { standby: true } : {}),
-          // The batch id is runtime-generated per owner turn: a retry in a later turn must still replay.
-          ...(joinGroup !== undefined ? { batched: true } : {}),
-        })
+      ? this.deps.hashRequest(spawnIntentPayload(input, body, workspaceMode, joinGroup))
       : '';
     if (intentKey) {
       const existing = this.deps.intents.get(intentKey);
@@ -360,36 +310,9 @@ export class SwarmMemberOps {
     const iso = this.deps.now().toISOString();
     const headSeq = this.deps.swarm.boardHeadSeq;
     const member: SwarmMemberRecord = {
-      name: input.name,
-      memberId: `sm_${randomUUID().replace(/-/g, '').slice(0, 16)}`,
-      role: 'worker',
-      depth: 1,
-      spawnedBy: parent.name,
-      adapterId: input.adapterId,
-      model: input.model ?? null,
-      reasoningEffort: input.reasoningEffort ?? null,
-      permission: input.permission,
-      workspaceMode,
-      sessionId: null,
-      worktreePath: null,
-      branch: null,
-      state: 'proposed',
-      deliveredSeq: headSeq,
-      ackedSeq: headSeq,
-      pendingWakeSeq: headSeq,
-      wakeCountedSeq: headSeq,
-      recentWakeAt: [],
-      lastTurnHadExternalEvidence: true,
-      sessionTurnCount: 0,
-      scopeSummary: summarizeBriefScope(body) || null,
+      ...buildWorkerMember(input, { parent: parent.name, body, workspaceMode, headSeq, iso, state: 'proposed' }),
       brief: body,
-      ...(input.standby ? { standby: true } : {}),
       joinGroup: joinGroup ?? null,
-      activeVersion: 1,
-      sessionHistory: [],
-      lastError: null,
-      createdAt: iso,
-      updatedAt: iso,
     };
     this.deps.members.push(member);
     this.deps.membersByName.set(member.name, member);

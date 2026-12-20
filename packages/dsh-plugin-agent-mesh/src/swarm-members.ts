@@ -188,7 +188,7 @@ async function takeWarmSlot(
   if (worktree) {
     // The slot was warmed when the swarm started; the project may have new commits since then.
     try {
-      worktree = await refreshUnusedWorktree(worktree);
+      worktree = await refreshUnusedWorktree(worktree, member.baseCommit ?? undefined);
       slot.worktree = worktree;
     } catch (error) {
       slot.reserved = false;
@@ -271,6 +271,7 @@ export async function createMemberSession(
     adapterId: member.adapterId,
     cwd: rt.projectRoot,
     workspaceMode: member.workspaceMode,
+    ...(member.baseCommit ? { baseRef: member.baseCommit } : {}),
     label: `swarm-${member.name}`,
     permissionPolicy: toAcpPermission(member.permission),
     mcpServers: [createSwarmMcpServerEntry({ baseUrl, token, adapterId: member.adapterId })],

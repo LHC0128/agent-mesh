@@ -247,3 +247,128 @@ test('outside Git, or before the first commit, the default falls back to the pro
     await harness.dispose();
   }
 });
+
+test('base_ref starts a worker on the chosen commit, and retiring cleans up without losing work', async () => {
+  const harness = await createProject();
+  const { project } = harness;
+  const head = async (dir) => (await git(dir, 'rev-parse', 'HEAD')).stdout.trim();
+  try {
+    const client = await harness.client();
+    const { workspace_mode: _omitted, ...author } = writer('author');
+    const authored = (await client.call('swarm_spawn', author)).json;
+    await waitForDelivery(client, 'author');
+    assert.equal(authored.baseCommit, undefined);
+    await fs.writeFile(path.join(authored.worktreePath, 'feature.txt'), 'feature');
+    await git(authored.worktreePath, 'add', '-A');
+    await git(authored.worktreePath, 'commit', '-m', 'feature');
+    const work = await head(authored.worktreePath);
+
+    const { workspace_mode: _unset, ...reviewer } = writer('reviewer');
+    for (const [patch, why] of [
+      [{ base_ref: 'no-such-branch' }, /names no commit/],
+      [{ base_ref: work, permission: 'read_only' }, /needs a worker with its own worktree/],
+      [{ base_ref: work, workspace_mode: 'inherit' }, /needs a worker with its own worktree/],
+    ]) {
+      const refused = await client.call('swarm_spawn', { ...reviewer, ...patch });
+      assert.equal(refused.isError, true);
+      assert.match(refused.text, why);
+    }
+    const request = { ...reviewer, base_ref: authored.branch };
+    const reviewed = (await client.call('swarm_spawn', request)).json;
+    assert.equal(reviewed.baseCommit, work);
+    assert.equal(reviewed.projectNote, undefined, 'uncommitted project files do not matter for a chosen start');
+    assert.equal(await head(reviewed.worktreePath), work);
+    await waitForDelivery(client, 'reviewer');
+    assert.match((await promptsOf(harness)).at(-1), new RegExp(`starts from commit ${work.slice(0, 12)}, which the coordinator chose`));
+    assert.equal((await client.call('swarm_spawn', request)).json.replayed, true);
+    const other = await client.call('swarm_spawn', { ...request, base_ref: 'HEAD' });
+    assert.match(other.text, /already used with a different payload/);
+
+    const retire = async (name) => (await client.call('swarm_retire', { name, remove_worktree: true })).json;
+    const first = await retire('author');
+    assert.deepEqual(first.retired, ['author']);
+    // The reviewer's branch holds the same commit, so the first of the two may go.
+    assert.equal(first.keptReason, undefined);
+    const kept = await retire('reviewer');
+    assert.deepEqual(kept.retired, ['reviewer']);
+    assert.match(kept.keptReason, /is on no other branch; merge it first/);
+    assert.equal(await head(reviewed.worktreePath), work);
+
+    await git(project, 'merge', '--no-ff', '-m', 'merge', reviewed.branch);
+    const removed = await retire('reviewer');
+    assert.equal(removed.alreadyRetired, true);
+    assert.equal(path.resolve(removed.removedWorktree), path.resolve(reviewed.worktreePath));
+    assert.deepEqual(removed.keptWorktrees, []);
+    await assert.rejects(fs.access(reviewed.worktreePath));
+    assert.equal((await git(project, 'branch', '--list', '*reviewer*', '*author*')).stdout, '');
+    const restarted = await client.call('swarm_restart', { name: 'reviewer' });
+    assert.equal(restarted.isError, true, 'a removed worktree is never replaced by the project directory');
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('an approved proposal starts on the commit its base_ref meant when it was proposed', async () => {
+  const harness = await createProject();
+  try {
+    const client = await harness.client();
+    await client.call('swarm_spawn', writer('opener'));
+    await waitForDelivery(client, 'opener');
+    const swarmId = harness.swarm.list()[0].swarm.id;
+    await harness.swarm.setAutonomyMode(swarmId, 'supervised');
+    const proposed = await client.call('swarm_spawn', { ...writer('builder'), base_ref: 'main' });
+    assert.equal(proposed.json.proposed, true, proposed.text);
+    await git(harness.project, 'commit', '--allow-empty', '-m', 'later');
+    const approved = await harness.swarm.approveProposals(swarmId, { mode: 'start' });
+    assert.deepEqual(approved.failed, []);
+    const [member] = approved.members;
+    assert.equal((await git(member.worktreePath, 'rev-parse', 'HEAD')).stdout.trim(), proposed.json.baseCommit);
+    await waitForDelivery(client, 'builder');
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('a project with a lock file and no setup is mentioned once per swarm', async () => {
+  const harness = await createProject();
+  try {
+    await fs.writeFile(path.join(harness.project, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n');
+    await git(harness.project, 'add', '-A');
+    await git(harness.project, 'commit', '-m', 'lock');
+    const client = await harness.client();
+    const note = async (name) => {
+      const spawned = await client.call('swarm_spawn', writer(name));
+      await waitForDelivery(client, name);
+      return spawned.json.projectNote;
+    };
+    assert.match(await note('first'), /not prepared.*pnpm-lock\.yaml found.*setup command "pnpm install"/);
+    assert.equal(await note('second'), undefined);
+
+    await harness.service.updateSettings({
+      worktreeSetup: { [harness.project]: { files: ['.env'], commands: [] } },
+    });
+    const prepared = await harness.client();
+    const spawned = await prepared.call('swarm_spawn', writer('third'));
+    assert.equal(spawned.json.projectNote, undefined, 'a configured project needs no hint');
+    await waitForDelivery(prepared, 'third');
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test('the host writes down why it refused a swarm call of a worker', async () => {
+  const harness = await createProject();
+  try {
+    const client = await harness.client();
+    const { brief, ...args } = writer('builder');
+    await client.call('swarm_spawn', { ...args, brief: `SWARM_CALL@builder:swarm_post:{"kind":"result","body":"x"}\n${brief}` });
+    await waitForDelivery(client, 'builder');
+    assert.match((await promptsOf(harness))[0], /swarm_post \(mentions wake; always pass idempotency_key/);
+    const swarmId = harness.swarm.list()[0].swarm.id;
+    const file = path.join(harness.swarmDir, `${swarmId}.sessions`, 'builder-v1.jsonl');
+    const journal = await waitFor(() => fs.readFile(file, 'utf8').catch(() => ''), { label: 'journal' });
+    assert.match(journal, /swarm_post · failed · [^"]*idempotency_key is required/);
+  } finally {
+    await harness.dispose();
+  }
+});
