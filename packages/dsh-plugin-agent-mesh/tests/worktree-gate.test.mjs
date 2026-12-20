@@ -14,6 +14,7 @@ import {
   resolveVerifySpawnPlan,
   runWorktreeGate,
   verifyCommandsFor,
+  worktreeSetupFor,
 } from '../dist/index.js';
 
 const execFileAsync = promisify(execFile);
@@ -474,6 +475,26 @@ test('verify commands can run .cmd batch shims without opening a shell to arbitr
     assert.match(relativePlan.args[3], /verify-shim\.cmd/);
     const relativeReport = await runWorktreeGate({ cwd: repo, commands: ['verify-shim.cmd'] });
     assert.equal(relativeReport.passed, true, 'a relative .cmd name runs from the worktree cwd');
+  } finally {
+    await fs.rm(root, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test('project settings saved under another spelling of the directory still apply in its worktrees', async () => {
+  const { root, repo } = await createTempRepo();
+  try {
+    // Stands in for every second spelling (8.3 short name, junction, mapped drive): Git reports the real one.
+    const alias = path.join(root, 'alias');
+    await fs.symlink(repo, alias, 'junction');
+    const linked = path.join(root, 'linked');
+    await git(repo, ['worktree', 'add', '-b', 'side', linked]);
+    const setup = { files: ['.env'], commands: [] };
+    const gone = path.join(root, 'deleted-project');
+    for (const dir of [repo, linked, alias]) {
+      assert.deepEqual(await verifyCommandsFor({ [gone]: ['node -p 1'], [alias]: ['node -v'] }, dir), ['node -v'], dir);
+      assert.deepEqual(await worktreeSetupFor({ [alias]: setup }, dir), setup, dir);
+    }
+    assert.deepEqual(await verifyCommandsFor({ [gone]: ['node -v'] }, gone), ['node -v'], 'a missing directory matches as written');
   } finally {
     await fs.rm(root, { recursive: true, force: true }).catch(() => {});
   }

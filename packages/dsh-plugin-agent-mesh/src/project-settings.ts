@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { errorMessage, isRecord } from '@agent-mesh/wire';
 
@@ -108,20 +109,28 @@ export function normalizeProjectSettings(
   return settings;
 }
 
-function projectKey(dir: string): string {
-  const resolved = path.resolve(dir);
+/**
+ * One key per directory on disk: an 8.3 short name, junction or mapped drive is the project Git reports
+ * under its real path. A directory that cannot be read keeps its written path, so one stale entry does
+ * not block the other projects.
+ */
+async function projectKey(dir: string): Promise<string> {
+  const written = path.resolve(dir);
+  const resolved = await fs.realpath(written).catch(() => written);
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
 /** The entry of the project `root` belongs to; a subfolder or linked worktree counts as its main checkout. */
 async function entryFor<T>(setting: Readonly<Record<string, T>>, root: string): Promise<T | undefined> {
-  const byKey = new Map(Object.entries(setting).map(([dir, entry]) => [projectKey(dir), entry]));
+  const byKey = new Map(
+    await Promise.all(Object.entries(setting).map(async ([dir, entry]) => [await projectKey(dir), entry] as const)),
+  );
   if (byKey.size === 0) return undefined;
-  const direct = byKey.get(projectKey(root));
+  const direct = byKey.get(await projectKey(root));
   if (direct) return direct;
   const commonDir = (await gitOutput(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']))?.trim();
   if (!commonDir) throw new Error(`Cannot tell which project ${root} belongs to, so its project settings are unknown.`);
-  return byKey.get(projectKey(path.dirname(commonDir)));
+  return byKey.get(await projectKey(path.dirname(commonDir)));
 }
 
 export async function verifyCommandsFor(

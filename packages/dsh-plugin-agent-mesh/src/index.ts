@@ -28,7 +28,7 @@ export * from './web-panel.js';
 export * from './swarm-mcp-gateway.js';
 export * from './swarm-service.js';
 export * from './worktree-gate.js';
-export { verifyCommandsFor } from './project-settings.js';
+export { verifyCommandsFor, worktreeSetupFor } from './project-settings.js';
 export * from './owner-lock.js';
 
 function isDshSessionStore(value: unknown): value is DshSessionStoreLike {
