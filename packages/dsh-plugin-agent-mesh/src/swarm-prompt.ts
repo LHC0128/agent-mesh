@@ -8,7 +8,7 @@ import {
   type SwarmStructureEvent,
   type SwarmTurnEnvelope,
 } from '@agent-mesh/swarm';
-import { SWARM_WAKE_DEFAULT_RULE } from '@agent-mesh/swarm-mcp';
+import { SWARM_MCP_TOOLS, SWARM_WAKE_DEFAULT_RULE } from '@agent-mesh/swarm-mcp';
 
 import { SWARM_MCP_SERVER_NAME, SWARM_TOOL_TITLE_RE, type SwarmObjectiveDelivery } from './swarm-types.js';
 
@@ -247,6 +247,19 @@ export function formatWorkingBoardNotice(fromSeq: number, toSeq: number): string
   ].join('\n');
 }
 
+/**
+ * How dsh calls the swarm tools. It does so from JavaScript, where the hyphens in the server name read
+ * as minus signs, and without seeing the schemas, so it would guess camelCase argument names.
+ */
+function dshCallRule(): string {
+  const signatures = ['swarm_post', 'swarm_read_board'].map((name) => {
+    const tool = SWARM_MCP_TOOLS.find((candidate) => candidate.name === name);
+    return `${name}({${Object.keys(tool?.inputSchema.properties ?? {}).join(', ')}})`;
+  });
+  return `In run_code these names need brackets, never a dot: tools["mcp__${SWARM_MCP_SERVER_NAME}__swarm_post"]({...}). ` +
+    `Arguments are snake_case: ${signatures.join(', ')}.`;
+}
+
 /** Renders one turn prompt: optional protocol & charter headers, optional handoff, board delta, and on-demand review contract. */
 export function buildTurnPrompt(
   member: SwarmMemberRecord,
@@ -263,10 +276,7 @@ export function buildTurnPrompt(
         `<swarm_protocol role="${member.role}" name="${member.name}" depth="${member.depth}">`,
         ...(options.toolView === 'none' ? ['No swarm tools available. Report blockers in your reply.'] : [
           'Swarm only: swarm_status (roster/budget), swarm_read_board (history), swarm_post (mentions wake; always pass idempotency_key, any new string, with kind and body).',
-          // dsh calls tools from JavaScript, where the hyphens in the server name read as minus signs.
-          ...(member.adapterId === 'dsh'
-            ? [`In run_code these names need brackets, never a dot: tools["mcp__${SWARM_MCP_SERVER_NAME}__swarm_post"]({...}).`]
-            : []),
+          ...(member.adapterId === 'dsh' ? [dshCallRule()] : []),
           ...(canSpawn ? [
             options.toolView === 'readonly-coordinator'
               ? 'swarm_spawn: qoder, read_only, inherit; omit model and effort.'

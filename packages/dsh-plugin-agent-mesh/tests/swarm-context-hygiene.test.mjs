@@ -463,6 +463,9 @@ test('swarm protocol forbids ending a turn on background jobs and marks host-man
   const dshPrompt = buildTurnPrompt({ ...inheritWorker, adapterId: 'dsh' }, envelope);
   assert.ok(dshPrompt.includes(call));
   assert.doesNotThrow(() => new Function(`${call}})`));
+  // It does not see the schemas either, and guessed fromSeq, toSeq and replyToSeq.
+  assert.match(dshPrompt, /swarm_post\(\{idempotency_key, kind, body, [^}]*reply_to_seq/);
+  assert.match(dshPrompt, /swarm_read_board\(\{from_seq, to_seq, limit, sender, mentions_me\}\)/);
   assert.ok(!buildTurnPrompt({ ...inheritWorker, adapterId: 'qoder' }, envelope).includes('run_code'));
   assert.ok(!buildTurnPrompt({ ...inheritWorker, adapterId: 'dsh' }, envelope, { toolView: 'none' }).includes('run_code'));
 
