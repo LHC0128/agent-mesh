@@ -303,7 +303,9 @@ test('a reattach is refused with the reason: project, origin, ceiling, online co
     await harness.service.updateSettings({ externalCallerCeiling: 'read_only' });
     await resume(await harness.client(), /permission ceiling "workspace_full", above the current limit "read_only"/);
 
-    const panel = await harness.swarm.start({ goal: 'panel work', coordinatorAdapterId: 'worker', cwd: harness.project });
+    const panel = await harness.swarm.start({
+      goal: 'panel work', coordinatorAdapterId: 'worker', cwd: harness.project, allowedAdapters: ['worker'],
+    });
     await resume(await harness.client(), /not started by an external coordinator/, panel.swarm.id);
 
     await harness.service.updateSettings({ externalCallerCeiling: 'workspace_full' });

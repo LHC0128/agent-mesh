@@ -124,7 +124,7 @@ test('workers of a panel swarm see no report field and keep their long posts', a
       goal: `SWARM_CALL@coordinator:swarm_spawn:${JSON.stringify({
         idempotency_key: 's1', name: 'w1', adapter_id: 'worker', permission: 'read_only', brief: call('w1', { body: `LONG ${'x'.repeat(3_000)}` }),
       })}`,
-      coordinatorAdapterId: 'worker', cwd: harness.project,
+      coordinatorAdapterId: 'worker', cwd: harness.project, allowedAdapters: ['worker'],
     });
     await harness.swarm.idle(started.swarm.id);
     const { board } = harness.swarm.listDetails()[0];

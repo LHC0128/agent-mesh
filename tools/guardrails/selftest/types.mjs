@@ -92,6 +92,34 @@ expectClean(
   'waitFor, a single tick, a short yield and fixture agents pass',
 );
 
+// tests/own-worktree-parent: a repo directly in os.tmpdir() or a delete of the shared worktree folder is rejected.
+expectViolation(
+  'tests/own-worktree-parent',
+  ctxFor({ tests: [{ rel: T + 'flat.test.mjs', text:
+    "async function mk() {\n  const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'r-'));\n  await git(repo, ['init', '-b', 'main']);\n  return repo;\n}\n" }] }),
+  'a git repo made directly in os.tmpdir() must be rejected',
+);
+expectViolation(
+  'tests/own-worktree-parent',
+  ctxFor({ tests: [{ rel: T + 'exec.test.mjs', text:
+    "const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'r-')));\nexecFileSync('git', ['init'], { cwd: dir });\n" }] }),
+  'execFile git init with cwd in os.tmpdir() must be rejected',
+);
+expectViolation(
+  'tests/own-worktree-parent',
+  ctxFor({ tests: [{ rel: T + 'wipe.test.mjs', text:
+    "await fs.rm(path.join(path.dirname(repo), '.agent-mesh-worktrees'), { recursive: true, force: true });\n" }] }),
+  'deleting the shared .agent-mesh-worktrees folder must be rejected',
+);
+expectClean(
+  'tests/own-worktree-parent',
+  ctxFor({ tests: [{ rel: T + 'nested.test.mjs', text:
+    "async function mk() {\n  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'r-'));\n  const repo = path.join(root, 'repo');\n" +
+    "  await git(repo, ['init', '-b', 'main']);\n  return { root, repo };\n}\n" +
+    "async function other() {\n  const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'cfg-'));\n  return repo;\n}\nawait fs.rm(root, { recursive: true, force: true });\n" }] }),
+  'a repo under its own root, and a tmpdir child that is never git-initialized, pass',
+);
+
 // types/no-double-cast
 expectViolation(
   'types/no-double-cast',

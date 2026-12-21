@@ -16,7 +16,7 @@
     "packages/dsh-plugin-agent-mesh/tests/swarm-autonomy.test.mjs": 1169,
     "packages/dsh-plugin-agent-mesh/tests/swarm-recovery.test.mjs": 853,
     "packages/dsh-plugin-agent-mesh/tests/swarm-service.test.mjs": 2354,
-    "packages/dsh-plugin-agent-mesh/tests/web-panel.test.mjs": 912,
+    "packages/dsh-plugin-agent-mesh/tests/web-panel.test.mjs": 910,
     "packages/dsh-plugin-agent-mesh/ui/src/actions.ts": 923,
     "packages/dsh-plugin-agent-mesh/ui/src/components/composer.ts": 831,
     "packages/dsh-plugin-agent-mesh/ui/src/components/conversation.ts": 1030,
