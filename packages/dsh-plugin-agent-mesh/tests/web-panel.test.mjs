@@ -25,14 +25,18 @@ async function git(cwd, args) {
 }
 
 async function createTempRepo() {
-  const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-web-repo-'));
+  // The repo gets a parent of its own: worktrees land in `<dirname(repo)>/.agent-mesh-worktrees`,
+  // which would otherwise be the os.tmpdir() folder every parallel test file shares.
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-web-root-'));
+  const repo = path.join(root, 'repo');
+  await fs.mkdir(repo);
   await git(repo, ['init', '-b', 'main']);
   await git(repo, ['config', 'user.name', 'Agent Mesh Web Test']);
   await git(repo, ['config', 'user.email', 'web@agent-mesh.local']);
   await fs.writeFile(path.join(repo, 'README.md'), '# Web Panel Test\n', 'utf8');
   await git(repo, ['add', 'README.md']);
   await git(repo, ['commit', '-m', 'init']);
-  return repo;
+  return { root, repo };
 }
 
 function createFakeWebHost() {
@@ -85,7 +89,7 @@ function createFakeWebHost() {
 }
 
 test('web-panel serves UI, rejects untrusted Host, streams SSE, resolves ask_user approvals, diffs, and merges', async () => {
-  const repo = await createTempRepo();
+  const { root, repo } = await createTempRepo();
   const { server, ctx, disposers } = createFakeWebHost();
 
   const cfgDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-web-cfg-'));
@@ -425,11 +429,7 @@ test('web-panel serves UI, rejects untrusted Host, streams SSE, resolves ask_use
     for (const fn of disposers) await fn();
     await service.dispose().catch(() => {});
     await new Promise((resolve) => server.close(resolve));
-    await fs.rm(path.join(path.dirname(repo), '.agent-mesh-worktrees'), {
-      recursive: true,
-      force: true,
-    }).catch(() => {});
-    await fs.rm(repo, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(root, { recursive: true, force: true }).catch(() => {});
     await fs.rm(cfgDir, { recursive: true, force: true }).catch(() => {});
   }
 });
@@ -891,7 +891,7 @@ test('worker session model and permission routes sync to swarm member and enforc
   const { server, ctx, disposers } = createFakeWebHost();
   const cfgDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-web-cfg-'));
   const configFile = path.join(cfgDir, 'config.json');
-  const repo = await createTempRepo();
+  const { root, repo } = await createTempRepo();
 
   const service = apply(ctx, {
     configFile,
@@ -1023,7 +1023,7 @@ test('worker session model and permission routes sync to swarm member and enforc
     await service.dispose().catch(() => {});
     await new Promise((resolve) => server.close(resolve));
     await fs.rm(cfgDir, { recursive: true, force: true }).catch(() => {});
-    await fs.rm(repo, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(root, { recursive: true, force: true }).catch(() => {});
   }
 });
 

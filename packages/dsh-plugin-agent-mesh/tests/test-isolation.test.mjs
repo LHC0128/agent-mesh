@@ -58,3 +58,53 @@ test('tests never construct the mesh service without an explicit configFile', as
     }
   }
 });
+
+/** The `{ … }` object literal opening at `openBraceIndex`; strings, template literals included, are skipped. */
+function objectLiteralAt(source, openBraceIndex) {
+  let depth = 0;
+  let quote = null;
+  for (let i = openBraceIndex; i < source.length; i += 1) {
+    const char = source[i];
+    if (quote) {
+      if (char === '\\') i += 1;
+      else if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'" || char === '`') quote = char;
+    else if (char === '{') depth += 1;
+    else if (char === '}' && --depth === 0) return source.slice(openBraceIndex, i + 1);
+  }
+  return null;
+}
+
+test('tests never start a swarm that allows every agent CLI installed on the machine', async () => {
+  const entries = await fs.readdir(here);
+  const files = entries.filter((name) => name.endsWith('.test.mjs') && name !== selfName);
+  let starts = 0;
+  const offenders = [];
+  for (const name of files) {
+    const source = await fs.readFile(path.join(here, name), 'utf8');
+    // SwarmService.start({ … }) and the POST /agent-mesh/api/swarms body are the two ways a test starts one.
+    const openers = [
+      ...source.matchAll(/\.start\(\s*\{/g),
+      ...source.matchAll(/\/api\/swarms`\s*,\s*\{[^}]*?JSON\.stringify\(\s*\{/g),
+    ];
+    for (const match of openers) {
+      const input = objectLiteralAt(source, match.index + match[0].length - 1);
+      if (!input || !/\bgoal\s*:/.test(input)) continue;
+      starts += 1;
+      if (!/\ballowedAdapters\b/.test(input)) {
+        const line = source.slice(0, match.index).split('\n').length;
+        offenders.push(`${name}:${line}`);
+      }
+    }
+  }
+  assert.ok(starts > 20, `only ${starts} swarm start inputs found: the scan lost track of how tests start swarms`);
+  assert.deepEqual(
+    offenders,
+    [],
+    'A swarm start without allowedAdapters allows every agent CLI installed on the machine and prewarms each in a ' +
+      'worktree: real processes that slow the test down and keep its temp folder locked at teardown. ' +
+      "Pass allowedAdapters with the test's own fake adapters.",
+  );
+});

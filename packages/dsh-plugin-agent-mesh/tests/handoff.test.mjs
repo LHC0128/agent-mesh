@@ -32,8 +32,11 @@ async function git(cwd, args) {
   return stdout.trim();
 }
 
+/** A repo inside a parent of its own; remove it with `fs.rm(path.dirname(repo))`. */
 async function createTempRepo() {
-  const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-handoff-repo-'));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-handoff-root-'));
+  const repo = path.join(root, 'repo');
+  await fs.mkdir(repo);
   await git(repo, ['init', '-b', 'main']);
   await git(repo, ['config', 'user.name', 'Agent Mesh Handoff Test']);
   await git(repo, ['config', 'user.email', 'handoff@agent-mesh.local']);
@@ -255,9 +258,9 @@ test('prepareConversationHandoff handles short inline, long file, symlink refusa
     assert.ok(warnings.some((w) => /symbolic link/i.test(w)));
 
     await fs.rm(symlinkTarget, { recursive: true, force: true });
-    await fs.rm(symlinkRepo, { recursive: true, force: true });
+    await fs.rm(path.dirname(symlinkRepo), { recursive: true, force: true });
   } finally {
-    await fs.rm(repo, { recursive: true, force: true });
+    await fs.rm(path.dirname(repo), { recursive: true, force: true });
     await fs.rm(cfgDir, { recursive: true, force: true });
   }
 });
@@ -392,6 +395,7 @@ test('web routes: /handoff, /ask with handoffContext (no session reuse), and /sw
         cwd: repo,
         goal: 'Execute plan',
         coordinatorHandoff: 'x'.repeat(30_000),
+        allowedAdapters: ['fake-coord', 'fake-acp'],
       }),
     });
     assert.equal(badSwarm.status, 400);
@@ -404,6 +408,9 @@ test('web routes: /handoff, /ask with handoffContext (no session reuse), and /sw
         cwd: repo,
         goal: 'Execute plan',
         coordinatorHandoff: handoffJson.handoff.promptBlock,
+        // Without a list the swarm allows, and prewarms in worktrees, every agent CLI installed
+        // on the machine: real processes this test never uses, slow to start and to tear down.
+        allowedAdapters: ['fake-coord', 'fake-acp'],
       }),
     });
     assert.equal(swarmRes.status, 201);
@@ -440,7 +447,7 @@ test('web routes: /handoff, /ask with handoffContext (no session reuse), and /sw
   } finally {
     await new Promise((resolve) => server.close(resolve));
     for (const dispose of disposers) await dispose();
-    await fs.rm(repo, { recursive: true, force: true });
+    await fs.rm(path.dirname(repo), { recursive: true, force: true });
     await fs.rm(cfgDir, { recursive: true, force: true });
   }
 });
@@ -524,7 +531,7 @@ test('extractDshSurfaceMessages and prepareConversationHandoff read sessionQuery
     assert.match(fallbackBundle.promptBlock, /Live fallback question/);
     assert.ok(warnings.some((w) => /cold corpus unavailable/.test(w)));
   } finally {
-    await fs.rm(repo, { recursive: true, force: true });
+    await fs.rm(path.dirname(repo), { recursive: true, force: true });
     await fs.rm(cfgDir, { recursive: true, force: true });
   }
 });
@@ -628,7 +635,7 @@ test('plugin entry uses injected sessionQuery without triggering direct Cordis A
   } finally {
     await new Promise((resolve) => server.close(resolve));
     for (const dispose of disposers) await dispose();
-    await fs.rm(repo, { recursive: true, force: true });
+    await fs.rm(path.dirname(repo), { recursive: true, force: true });
     await fs.rm(cfgDir, { recursive: true, force: true });
   }
 });

@@ -22,18 +22,22 @@ async function git(cwd, args) {
 }
 
 async function createTempRepo() {
-  const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-e2e-repo-'));
+  // The repo gets a parent of its own: worktrees land in `<dirname(repo)>/.agent-mesh-worktrees`,
+  // which would otherwise be the os.tmpdir() folder every parallel test file shares.
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-e2e-root-'));
+  const repo = path.join(root, 'repo');
+  await fs.mkdir(repo);
   await git(repo, ['init', '-b', 'main']);
   await git(repo, ['config', 'user.name', 'Agent Mesh Test']);
   await git(repo, ['config', 'user.email', 'test@agent-mesh.local']);
   await fs.writeFile(path.join(repo, 'README.md'), '# Test Repo\n', 'utf8');
   await git(repo, ['add', 'README.md']);
   await git(repo, ['commit', '-m', 'init']);
-  return repo;
+  return { root, repo };
 }
 
 test('full DSH plugin orchestration: subagents, parallel worktrees, diff, merge, cleanup', async () => {
-  const repo = await createTempRepo();
+  const { root, repo } = await createTempRepo();
 
   const disposers = [];
   const registeredProviders = new Map();
@@ -250,10 +254,6 @@ test('full DSH plugin orchestration: subagents, parallel worktrees, diff, merge,
     for (const fn of disposers) await fn();
     assert.equal(registeredProviders.size, 0);
     assert.equal(registeredTools.size, 0);
-    await fs.rm(path.join(path.dirname(repo), '.agent-mesh-worktrees'), {
-      recursive: true,
-      force: true,
-    }).catch(() => {});
-    await fs.rm(repo, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(root, { recursive: true, force: true }).catch(() => {});
   }
 });

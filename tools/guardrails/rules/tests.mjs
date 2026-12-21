@@ -4,6 +4,55 @@ import ts from 'typescript';
 import { inLoop, parsedTest, sleepMs } from '../test-sleep.mjs';
 import { TEST_FIXED_SLEEP_MS } from '../config.mjs';
 
+/** `await fs.mkdtemp(path.join(os.tmpdir(), …))`, optionally inside `fs.realpath(…)`. */
+function isTmpdirMkdtemp(expr) {
+  let node = expr;
+  for (;;) {
+    if (ts.isAwaitExpression(node) || ts.isParenthesizedExpression(node)) node = node.expression;
+    else if (ts.isCallExpression(node) && /^realpath(Sync)?$/.test(calleeName(node)) && node.arguments[0]) node = node.arguments[0];
+    else break;
+  }
+  if (!ts.isCallExpression(node) || !/^mkdtemp(Sync)?$/.test(calleeName(node))) return false;
+  const joined = node.arguments[0];
+  if (!joined || !ts.isCallExpression(joined) || calleeName(joined) !== 'join') return false;
+  const first = joined.arguments[0];
+  return Boolean(first && ts.isCallExpression(first) && calleeName(first) === 'tmpdir');
+}
+
+function calleeName(call) {
+  const callee = call.expression;
+  if (ts.isIdentifier(callee)) return callee.text;
+  if (ts.isPropertyAccessExpression(callee)) return callee.name.text;
+  return '';
+}
+
+function enclosingFunction(node) {
+  let cur = node.parent;
+  while (cur && !ts.isFunctionLike(cur) && !ts.isSourceFile(cur)) cur = cur.parent;
+  return cur;
+}
+
+/** The identifier a `git(<dir>, ['init', …])` / `execFile('git', ['init'], { cwd: <dir> })` call initializes, or null. */
+function gitInitTarget(call) {
+  const initsRepo = call.arguments.some(function (arg) {
+    return ts.isArrayLiteralExpression(arg) && arg.elements[0] && ts.isStringLiteralLike(arg.elements[0]) &&
+      arg.elements[0].text === 'init';
+  });
+  if (!initsRepo) return null;
+  for (const arg of call.arguments) {
+    if (ts.isIdentifier(arg)) return arg.text;
+    if (ts.isObjectLiteralExpression(arg)) {
+      for (const prop of arg.properties) {
+        if (prop.name && ts.isIdentifier(prop.name) && prop.name.text === 'cwd') {
+          if (ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.initializer)) return prop.initializer.text;
+          if (ts.isShorthandPropertyAssignment(prop)) return 'cwd';
+        }
+      }
+    }
+  }
+  return null;
+}
+
 export default [
   {
     id: 'tests/pretest-build',
@@ -58,6 +107,43 @@ export default [
               out.push(violation(target, ruleId, node, { detail: 'hand-rolled poll loop: use waitFor()' }));
             } else if (ms !== null && ms >= TEST_FIXED_SLEEP_MS) {
               out.push(violation(target, ruleId, node, { detail: 'fixed ' + ms + 'ms sleep waits for an outcome by guessing: use waitFor()' }));
+            }
+          }
+          ts.forEachChild(node, visit);
+        })(sf);
+      }
+      return out;
+    },
+  },
+  {
+    id: 'tests/own-worktree-parent',
+    title: '测试仓库必须有自己的父目录，不碰共享的 .agent-mesh-worktrees',
+    why: 'createWorktree 默认把 worktree 放在 <dirname(repo)>/.agent-mesh-worktrees。仓库直接建在 os.tmpdir() 下时，所有并行测试文件共用 tmpdir/.agent-mesh-worktrees；web-panel 与 orchestration 测试在 finally 里整删它，满载时删掉对方正在建的 worktree，spawn 偶发 500。',
+    fix: "const root = await fs.mkdtemp(path.join(os.tmpdir(), 'x-root-')); const repo = path.join(root, 'repo'); 在 repo 里 git init，清理时只删 root。不要删除 .agent-mesh-worktrees。",
+    check(ctx) {
+      const ruleId = this.id;
+      const out = [];
+      for (const file of ctx.testFiles) {
+        const sf = parsedTest(file);
+        const target = { ...file, sf };
+        const tmpChildren = new Map(); // enclosing function → names of dirs made directly in os.tmpdir()
+        (function collect(node) {
+          if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && isTmpdirMkdtemp(node.initializer)) {
+            const fn = enclosingFunction(node);
+            if (!tmpChildren.has(fn)) tmpChildren.set(fn, new Set());
+            tmpChildren.get(fn).add(node.name.text);
+          }
+          ts.forEachChild(node, collect);
+        })(sf);
+        (function visit(node) {
+          if (ts.isCallExpression(node)) {
+            const name = gitInitTarget(node);
+            const names = name && tmpChildren.get(enclosingFunction(node));
+            if (names && names.has(name)) {
+              out.push(violation(target, ruleId, node, { detail: 'git repo "' + name + '" is a direct child of os.tmpdir(): its worktrees share tmpdir/.agent-mesh-worktrees with every parallel test' }));
+            }
+            if (/^rm(Sync)?$/.test(calleeName(node)) && node.arguments.some(function (arg) { return arg.getText(sf).includes('.agent-mesh-worktrees'); })) {
+              out.push(violation(target, ruleId, node, { detail: 'deletes a .agent-mesh-worktrees folder, which other repos in the same parent use too: delete the test\'s own root' }));
             }
           }
           ts.forEachChild(node, visit);
