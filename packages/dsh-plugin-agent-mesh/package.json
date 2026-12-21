@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "DeepSeek Harness plugin for native ACP multi-agent orchestration.",
+  "license": "MIT",
   "keywords": [
     "dsh",
     "dsh-plugin",
