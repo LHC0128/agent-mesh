@@ -115,3 +115,36 @@ export async function removeFinishedWorktree(
   if (tip) await execGit(['branch', '-D', branch], repoRoot);
   return null;
 }
+
+/**
+ * Removes a worktree the host made ahead of time and never handed to anyone (an unclaimed prewarm
+ * slot), with its branch. Returns null then, or the reason it touched nothing: a branch with commits
+ * past `baseCommit` holds work. Unlike removeWorktree it finishes what Git gave up halfway. On
+ * Windows a process still running in the directory makes `git worktree remove` drop Git's own record
+ * and then fail on the directory, so a second `git worktree remove` no longer knows the path and the
+ * directory and branch would stay forever. Throws while the directory is still in use; calling again
+ * once that process is gone completes the removal.
+ */
+export async function removeUnusedWorktree(
+  worktree: Pick<ManagedWorktree, 'repoRoot' | 'worktreePath' | 'branch' | 'baseCommit'>,
+): Promise<string | null> {
+  const { repoRoot, branch } = worktree;
+  const directory = path.resolve(worktree.worktreePath);
+  const tip = await resolveCommit(repoRoot, `refs/heads/${branch}`);
+  if (tip && tip !== worktree.baseCommit) return `branch ${branch} has commit ${tip.slice(0, 12)} of its own`;
+  // Only a directory with its own `.git` is asked about, so Git never answers for an enclosing repository.
+  const gitDir = (await exists(path.join(directory, '.git')))
+    ? await execGit(['rev-parse', '--absolute-git-dir'], directory, { allowFailure: true })
+    : null;
+  if (gitDir?.exitCode === 0) {
+    const removed = await execGit(['worktree', 'remove', '--force', directory], repoRoot, { allowFailure: true });
+    if (removed.exitCode !== 0 && (await exists(gitDir.stdout.trim()))) {
+      throw new Error(`Git refused to remove ${directory}: ${removed.stderr.trim()}`);
+    }
+  }
+  // Fails with EBUSY/EPERM while a process still holds the directory; nothing in it is Git's any more.
+  await fs.rm(directory, { recursive: true, force: true });
+  await execGit(['worktree', 'prune'], repoRoot);
+  if (tip) await execGit(['branch', '-D', branch], repoRoot);
+  return null;
+}

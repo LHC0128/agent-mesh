@@ -18,6 +18,7 @@ import { journalUser } from './swarm-journal.js';
 import { flushBoardRefresh, scheduleBoardRefresh } from './swarm-board-file.js';
 import { releaseWarmSlots, restorePreferences, startPrewarm } from './swarm-members.js';
 import { createSwarmRuntime } from './swarm-runtime.js';
+import { sweepWarmLeftovers } from './swarm-warm-cleanup.js';
 import { appendSlotBlock, resolveSlotDefaults, toTrackedSlotPreference } from './swarm-slots.js';
 import { emitMember } from './swarm-emit.js';
 import { afterPost, scheduleWakes } from './swarm-turns.js';
@@ -171,6 +172,8 @@ export async function start(
   try {
     // Fire and forget: the coordinator's first turn must never wait for worker processes.
     startPrewarm(host, rt, allowedAdapters, slots, { worktreesAvailable });
+    // Warm worktrees an earlier release could not remove, because they were still in use, go now.
+    sweepWarmLeftovers(host).catch((error) => host.service.reportCleanupFailure('sweep-warm-worktree-leftovers', error));
     await attachCoordinator(host, rt, view);
     const coordinatorHandoff = input.coordinatorHandoff?.trim();
     if (coordinatorHandoff) {
