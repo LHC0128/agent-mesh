@@ -1,6 +1,14 @@
+import path from 'node:path';
 import type { ManagedAcpSession, ManagedSessionEvent } from '@agent-mesh/acp-core';
 import { findAdapter } from '@agent-mesh/adapters';
-import { upsertCatalogSkills } from '@agent-mesh/skill-sync';
+import {
+  readCatalogEntry,
+  refreshCatalog,
+  upsertCatalogSkills,
+  type RefreshCatalogOptions,
+  type SkillCatalogEntry,
+} from '@agent-mesh/skill-sync';
+import { DEFAULT_CONFIG_FILE } from './config-store.js';
 
 /** The part of an ACP command announce the catalog persists; skill-sync derives the rest. */
 interface AdvertisedSkillCommand {
@@ -10,6 +18,7 @@ interface AdvertisedSkillCommand {
 }
 
 interface SkillCatalogUpsertInput {
+  catalogPath: string;
   adapterId: string;
   cwd: string;
   skills: AdvertisedSkillCommand[];
@@ -18,7 +27,42 @@ interface SkillCatalogUpsertInput {
 }
 
 export interface SkillCatalogCaptureOptions {
+  /** The service's configFile; the catalog lives beside it, and `null` persists nothing. */
+  configFile: string | null | undefined;
   reportCleanupFailure: (scope: string, error: unknown) => void;
+}
+
+/**
+ * The skill-catalog cache sits beside the config file, like every other piece of mesh state, so
+ * a service given a temp configFile never reaches the real ~/.dsh cache. skill-sync's own default
+ * is the home directory, so every plugin catalog call goes through this path, never around it.
+ * An in-memory config (`null`) has no catalog at all.
+ */
+export function resolveSkillCatalogFile(configFile: string | null | undefined): string | null {
+  if (configFile === null) return null;
+  return path.join(path.dirname(configFile ?? DEFAULT_CONFIG_FILE), 'skill-catalog.json');
+}
+
+/** Read-only catalog lookup for the service's configFile; an in-memory config has no entries. */
+export async function readSkillCatalogEntry(
+  configFile: string | null | undefined,
+  adapterId: string,
+  cwd: string,
+  onWarning: (message: string) => void,
+): Promise<SkillCatalogEntry | null> {
+  const catalogPath = resolveSkillCatalogFile(configFile);
+  return catalogPath ? readCatalogEntry(adapterId, cwd, { catalogPath, onWarning }) : null;
+}
+
+/** Scan + merge + write for the service's configFile; an in-memory config has nothing to refresh. */
+export async function refreshSkillCatalog(
+  configFile: string | null | undefined,
+  adapterId: string,
+  cwd: string,
+  options: Omit<RefreshCatalogOptions, 'catalogPath' | 'homeDir'>,
+): Promise<SkillCatalogEntry | null> {
+  const catalogPath = resolveSkillCatalogFile(configFile);
+  return catalogPath ? refreshCatalog(adapterId, cwd, { ...options, catalogPath }) : null;
 }
 
 /** Keeps the announced name byte-for-byte; normalizeSkillName only affects displayName. */
@@ -44,8 +88,11 @@ function toAdvertisedSkillCommands(
  */
 export class SkillCatalogCapture {
   private writeChain: Promise<void> = Promise.resolve();
+  private readonly catalogPath: string | null;
 
-  constructor(private readonly options: SkillCatalogCaptureOptions) {}
+  constructor(private readonly options: SkillCatalogCaptureOptions) {
+    this.catalogPath = resolveSkillCatalogFile(options.configFile);
+  }
 
   /**
    * Adapter-declared announce capability. Only a measured `false` hides slash commands; an
@@ -120,10 +167,12 @@ export class SkillCatalogCapture {
    * Appends one catalog upsert to the serialized chain. The returned promise resolves after
    * this write settles and never rejects: the failure is reported, the caller keeps going.
    */
-  private queueWrite(scope: string, input: SkillCatalogUpsertInput): Promise<void> {
+  private queueWrite(scope: string, input: Omit<SkillCatalogUpsertInput, 'catalogPath'>): Promise<void> {
+    const catalogPath = this.catalogPath;
+    if (catalogPath === null) return this.writeChain;
     const run = this.writeChain.then(async () => {
       try {
-        await upsertCatalogSkills(input);
+        await upsertCatalogSkills({ ...input, catalogPath });
       } catch (error) {
         this.options.reportCleanupFailure(scope, error);
       }

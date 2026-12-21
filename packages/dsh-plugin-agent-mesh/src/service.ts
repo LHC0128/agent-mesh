@@ -138,9 +138,7 @@ export class AgentMeshService {
   private readonly asks: QuickAsks;
   private readonly meshListeners = new Set<(event: MeshEvent) => void>();
   private readonly pendingApprovals = new Map<string, PendingApprovalRecord>();
-  private readonly skillCatalog = new SkillCatalogCapture({
-    reportCleanupFailure: (scope, error) => this.reportCleanupFailure(scope, error),
-  });
+  private readonly skillCatalog: SkillCatalogCapture;
   private readonly capabilities: CapabilityCache;
   private readonly quotas: QuotaCache;
   private readonly unsubManager: () => void;
@@ -150,6 +148,8 @@ export class AgentMeshService {
   private disposal?: Promise<void>;
 
   constructor(readonly config: AgentMeshPluginConfig = {}, private readonly questions = false) {
+    const reportCleanupFailure = (scope: string, error: unknown) => this.reportCleanupFailure(scope, error);
+    this.skillCatalog = new SkillCatalogCapture({ configFile: config.configFile, reportCleanupFailure });
     this.warmPool = new AcpWarmPool({
       maxTotal: config.warmPoolLimits?.maxTotal ?? DEFAULT_MESH_WARM_POOL_MAX_TOTAL,
       ...(config.warmPoolLimits?.maxPerAdapter !== undefined
