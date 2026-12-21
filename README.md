@@ -265,3 +265,7 @@ pnpm skills:sync sync --apply # 真正建立软链 / Junction
 - [ROADMAP.md](ROADMAP.md) — 分阶段路线图与已交付里程碑（Phase 0 – Phase 6）
 - [docs/ADAPTER_MATRIX.md](docs/ADAPTER_MATRIX.md) — 本机实测能力矩阵与真机验收记录
 - [tools/guardrails/](tools/guardrails/) — 架构红线/危险默认值/AI 文档预算的机器强制实现（存量欠债见 `baseline.json`）
+
+## 许可证
+
+[MIT](LICENSE)

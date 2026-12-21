@@ -1,6 +1,5 @@
 # Agent 互联（Agent Mesh）路线图
 
-> **开发目录**：`D:\Code\Agent 互联`  
 > **核心宿主**：DeepSeek Harness（DSH）Cordis 插件生态  
 > **首要协同阵容**：**DSH + Qoder CLI CN + Antigravity (`agy`)**（预留 Codex / Claude 官方 ACP 适配器扩展槽）
 
@@ -53,7 +52,7 @@ flowchart TB
 ## 4. 分阶段路线图
 
 ### Phase 0：地基与真实环境探明
-- **目标**：在 `D:\Code\Agent 互联` 建立 monorepo，完成标准 ACP v1 Client 核心与本机 CLI 发现/只读探针，并在本机实测验证 `DSH + Qoder + Antigravity` 三方只读握手。
+- **目标**：建立 monorepo，完成标准 ACP v1 Client 核心与本机 CLI 发现/只读探针，并在本机实测验证 `DSH + Qoder + Antigravity` 三方只读握手。
 - **交付**：
   - `packages/acp-core`（进程生命周期、stdio NDJSON `ClientSideConnection`、超时/树清理、权限策略、`probeAcpAgent` + Fake ACP 测试套件）
   - `packages/adapters`（`DSH` / `Qoder` / `Antigravity` 本地发现 + `pnpm probe` 只读探针 CLI）

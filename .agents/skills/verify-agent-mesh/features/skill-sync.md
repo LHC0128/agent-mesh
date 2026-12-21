@@ -21,8 +21,8 @@ Preconditions:
 
 - `verify.mjs doctor` 全 PASS；项目作用域用本仓库根作为 `projectDir`。
 
-- **看状态**：运行 `verify.mjs http GET "/agent-mesh/api/skills/status?scope=project&projectDir=D:\\Code\\Agent 互联" --out skills-status.json`。`sourceDir` 是 `<repo>\.agents\skills`；`skills` 含 `verify-agent-mesh`；`issues` 为空。
-- **dry-run**：运行 `verify.mjs http POST /agent-mesh/api/skills/sync --body '{"scope":"project","projectDir":"D:\\Code\\Agent 互联","dryRun":true}' --out skills-sync.json`。返回计划动作，目标目录不新增链接；再跑一次 status 对比 `links` 不变。
+- **看状态**：运行 `verify.mjs http GET "/agent-mesh/api/skills/status?scope=project&projectDir=<项目绝对路径>" --out skills-status.json`。`sourceDir` 是 `<repo>\.agents\skills`；`skills` 含 `verify-agent-mesh`；`issues` 为空。
+- **dry-run**：运行 `verify.mjs http POST /agent-mesh/api/skills/sync --body '{"scope":"project","projectDir":"<项目绝对路径>","dryRun":true}' --out skills-sync.json`。返回计划动作，目标目录不新增链接；再跑一次 status 对比 `links` 不变。
 - **apply（仅在用户要求时）**：同一请求改 `"dryRun":false`。随后 status 对应目标变 `linked`；`prune:true` 只在明确要求时加。
 - **Proof**：`skills-status.json`、`skills-sync.json`、目标目录前后 `Get-ChildItem` 输出；dry-run 证明必须包含「文件系统未变」。
 

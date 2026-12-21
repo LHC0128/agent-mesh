@@ -22,7 +22,7 @@ Preconditions:
 - `verify.mjs doctor` 全 PASS；`cwd` 用真实仓库路径（worktree 模式要求它是 git 仓库）。
 - 真实提问必须先拿到用户明确授权；没有授权时只跑建会话/看状态/关闭，把 `/ask` 记为未跑。
 
-- **建会话（零推理）**：运行 `verify.mjs http POST /agent-mesh/api/sessions --body '{"adapterId":"dsh","cwd":"D:\\Code\\Agent 互联","workspaceMode":"inherit","permissionPolicy":"read_only"}' --out session.json`。状态 201；`session.status === 'idle'`；`session.agentInfo.name` 有值；`workspaceMode === 'inherit'`。
+- **建会话（零推理）**：运行 `verify.mjs http POST /agent-mesh/api/sessions --body '{"adapterId":"dsh","cwd":"<项目绝对路径>","workspaceMode":"inherit","permissionPolicy":"read_only"}' --out session.json`。状态 201；`session.status === 'idle'`；`session.agentInfo.name` 有值；`workspaceMode === 'inherit'`。
 - **看状态**：运行 `verify.mjs http GET /agent-mesh/api/sessions/<session.id>`。状态 200，`status` 仍为 `idle`（或 `running`，若刚提问）。
 - **真实提问（需授权）**：运行 `verify.mjs http POST /agent-mesh/api/ask --body '{"adapterId":"dsh","prompt":"只回复 OK","sessionId":"<session.id>","permissionPolicy":"read_only"}' --out ask.json`。`turn.stopReason` 为 `end_turn`；在 `notes.md` 记模型与耗时。
 - **关闭**：运行 `verify.mjs http POST /agent-mesh/api/sessions/<session.id>/close --body '{}'`。返回 `{ok:true}`；随后 `state?lite=1` 的 `sessions` 不再含该 id。

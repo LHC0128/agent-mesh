@@ -22,7 +22,7 @@ Preconditions:
 - 用户已明确授权真实多 Agent 推理与工作区写入；没有授权就记录「跳过，原因：计费/写入未授权」。
 - 仓库 `git status` 干净或在专用 worktree 里跑；`verify.mjs doctor` 全 PASS。
 
-- **启动**：运行 `verify.mjs http POST /agent-mesh/api/swarms --body '{"coordinatorAdapterId":"antigravity","cwd":"D:\\Code\\Agent 互联","goal":"<小目标>","permissionCeiling":"read_only","slots":[{"adapterId":"qoder","name":"worker-a","workspaceMode":"worktree"}]}' --out swarm.json`。状态 201；返回 `swarmId` 与统筹者会话。
+- **启动**：运行 `verify.mjs http POST /agent-mesh/api/swarms --body '{"coordinatorAdapterId":"antigravity","cwd":"<项目绝对路径>","goal":"<小目标>","permissionCeiling":"read_only","slots":[{"adapterId":"qoder","name":"worker-a","workspaceMode":"worktree"}]}' --out swarm.json`。状态 201；返回 `swarmId` 与统筹者会话。
 - **看板**：运行 `verify.mjs http GET /agent-mesh/api/swarms --out swarms.json`。`swarms` 里出现该 id，成员状态、boardHeadSeq 随回合增长。
 - **发帖**：运行 `verify.mjs http POST /agent-mesh/api/swarms/<id>/send --body '{"body":"@worker-a 报告结果","mentions":["worker-a"]}'`。返回 seq；`GET api/swarms/:id` 能看到该帖。
 - **关闭**：运行 `verify.mjs http POST /agent-mesh/api/swarms/<id>/shutdown --body '{}'`。返回关闭结果；`GET api/swarms` 不再列为 active。
