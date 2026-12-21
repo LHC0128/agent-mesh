@@ -58,8 +58,10 @@ function createFakeWebHost() {
 }
 
 /**
- * The catalog cache lives under the user's home. Every case points HOME/USERPROFILE/DSH_HOME at
- * a throwaway directory, so a Fake ACP run can never write into the real ~/.dsh cache.
+ * The catalog cache lives beside the service's configFile. HOME/USERPROFILE/DSH_HOME still point
+ * at a throwaway directory, because the refresh scan reads the home `.agents/skills` layer, and
+ * so a regression back to the home-directory default lands in the throwaway home, where the
+ * cases below look for it, instead of the real ~/.dsh cache.
  */
 async function withCatalogHome(fn) {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-skill-catalog-home-'));
@@ -81,9 +83,12 @@ async function withCatalogHome(fn) {
 
 async function createFixture(options = {}) {
   const project = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-skill-catalog-project-'));
+  const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-skill-catalog-state-'));
+  const configFile = options.inMemory ? null : path.join(stateDir, 'config.json');
+  const catalogPath = path.join(stateDir, 'skill-catalog.json');
   const { server, ctx, disposers } = createFakeWebHost();
   const service = apply(ctx, {
-    configFile: null,
+    configFile,
     customSpecs: {
       [CATALOG_ADAPTER]: {
         id: CATALOG_ADAPTER,
@@ -100,7 +105,7 @@ async function createFixture(options = {}) {
     server.listen(0, '127.0.0.1', resolve);
   });
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
-  return { project, server, service, disposers, baseUrl };
+  return { project, stateDir, catalogPath, server, service, disposers, baseUrl };
 }
 
 async function destroyFixture(fixture) {
@@ -108,12 +113,21 @@ async function destroyFixture(fixture) {
   await fixture.service.dispose();
   await new Promise((resolve) => fixture.server.close(resolve));
   await fs.rm(fixture.project, { recursive: true, force: true });
+  await fs.rm(fixture.stateDir, { recursive: true, force: true });
 }
 
-async function waitForCatalog(adapterId, cwd, predicate) {
+async function assertHomeCatalogUntouched(home) {
+  await assert.rejects(
+    () => fs.access(path.join(home, '.dsh', 'agent-mesh', 'skill-catalog.json')),
+    /ENOENT/,
+    'the service must write the catalog beside its configFile, never under the home directory',
+  );
+}
+
+async function waitForCatalog(catalogPath, adapterId, cwd, predicate) {
   return waitFor(
     async () => {
-      const entry = await readCatalogEntry(adapterId, cwd);
+      const entry = await readCatalogEntry(adapterId, cwd, { catalogPath });
       return entry && predicate(entry) && entry;
     },
     { label: `${adapterId} catalog entry to match` },
@@ -121,7 +135,7 @@ async function waitForCatalog(adapterId, cwd, predicate) {
 }
 
 test('a probe report writes the announced commands into the catalog as expected evidence', async () => {
-  await withCatalogHome(async () => {
+  await withCatalogHome(async (home) => {
     const fixture = await createFixture();
     try {
       const report = await fixture.service.probeAdapter(CATALOG_ADAPTER, fixture.project);
@@ -130,8 +144,9 @@ test('a probe report writes the announced commands into the catalog as expected 
       assert.ok(announced.includes('help'), JSON.stringify(announced));
       assert.ok(announced.includes('review'), JSON.stringify(announced));
 
-      const entry = await readCatalogEntry(CATALOG_ADAPTER, fixture.project);
-      assert.ok(entry, 'a probe capture must create a catalog entry');
+      const entry = await readCatalogEntry(CATALOG_ADAPTER, fixture.project, { catalogPath: fixture.catalogPath });
+      assert.ok(entry, 'a probe capture must create a catalog entry beside the configFile');
+      await assertHomeCatalogUntouched(home);
       const help = entry.skills.find((skill) => skill.rawName === 'help');
       assert.ok(help, JSON.stringify(entry.skills));
       assert.equal(help.displayName, 'help');
@@ -153,7 +168,7 @@ test('a probe report writes the announced commands into the catalog as expected 
 });
 
 test('a live session announcement upgrades the entry to confirmed and closing keeps it', async () => {
-  await withCatalogHome(async () => {
+  await withCatalogHome(async (home) => {
     const fixture = await createFixture();
     try {
       const view = await fixture.service.spawnSession({
@@ -163,14 +178,15 @@ test('a live session announcement upgrades the entry to confirmed and closing ke
       });
       const isConfirmed = (entry) =>
         entry.skills.some((skill) => skill.rawName === 'help' && skill.confidence === 'confirmed');
-      await waitForCatalog(CATALOG_ADAPTER, fixture.project, isConfirmed);
+      await waitForCatalog(fixture.catalogPath, CATALOG_ADAPTER, fixture.project, isConfirmed);
 
       await fixture.service.closeSession(view.session.id);
-      const afterClose = await readCatalogEntry(CATALOG_ADAPTER, fixture.project);
+      const afterClose = await readCatalogEntry(CATALOG_ADAPTER, fixture.project, { catalogPath: fixture.catalogPath });
       assert.ok(
         afterClose && isConfirmed(afterClose),
         'closing the session must keep the cached announcement',
       );
+      await assertHomeCatalogUntouched(home);
     } finally {
       await destroyFixture(fixture);
     }
@@ -217,7 +233,7 @@ test('GET without a cache returns an empty list and dsh declares no command anno
 });
 
 test('POST refresh delegates to the catalog engine and returns the catalog payload', async () => {
-  await withCatalogHome(async () => {
+  await withCatalogHome(async (home) => {
     const fixture = await createFixture();
     try {
       const skillDir = path.join(fixture.project, '.agents', 'skills', 'scanned-skill');
@@ -239,6 +255,11 @@ test('POST refresh delegates to the catalog engine and returns the catalog paylo
       assert.equal(body.advertisesCommands, false);
       assert.ok(Array.isArray(body.skills));
       assert.equal(typeof body.updatedAt, 'string', JSON.stringify(body));
+      assert.ok(
+        await readCatalogEntry('dsh', fixture.project, { catalogPath: fixture.catalogPath }),
+        'refresh must write the catalog beside the configFile',
+      );
+      await assertHomeCatalogUntouched(home);
 
       const missing = await fetch(`${fixture.baseUrl}/agent-mesh/api/skills/catalog/refresh`, {
         method: 'POST',
@@ -267,6 +288,37 @@ test('POST refresh with probe:true captures native commands and inputHints', asy
       const dollar = body.skills.find((s) => s.rawName === '$fake-skill');
       assert.equal(help?.inputHint, '[topic]');
       assert.equal(dollar?.kind, 'skill');
+    } finally {
+      await destroyFixture(fixture);
+    }
+  });
+});
+
+test('an in-memory service (configFile: null) persists no catalog anywhere', async () => {
+  await withCatalogHome(async (home) => {
+    const fixture = await createFixture({ inMemory: true });
+    try {
+      const report = await fixture.service.probeAdapter(CATALOG_ADAPTER, fixture.project);
+      assert.equal(report.ok, true, JSON.stringify(report.error));
+      await assertHomeCatalogUntouched(home);
+      await assert.rejects(() => fs.access(fixture.catalogPath), /ENOENT/);
+
+      const read = await fetch(
+        `${fixture.baseUrl}/agent-mesh/api/skills/catalog?adapterId=${CATALOG_ADAPTER}&cwd=${encodeURIComponent(fixture.project)}`,
+      );
+      assert.equal(read.status, 200);
+      assert.deepEqual((await read.json()).skills, []);
+
+      const refresh = await fetch(`${fixture.baseUrl}/agent-mesh/api/skills/catalog/refresh`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ adapterId: 'dsh', cwd: fixture.project }),
+      });
+      assert.equal(refresh.status, 200);
+      const refreshed = await refresh.json();
+      assert.equal(refreshed.updatedAt, null, 'an in-memory config has no catalog to refresh into');
+      assert.deepEqual(refreshed.skills, []);
+      await assertHomeCatalogUntouched(home);
     } finally {
       await destroyFixture(fixture);
     }

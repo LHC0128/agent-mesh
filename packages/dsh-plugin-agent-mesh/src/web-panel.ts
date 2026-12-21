@@ -16,12 +16,11 @@ import {
   type PermissionResolution,
 } from './service.js';
 import { buildSkillCatalogPayload } from './skill-catalog-view.js';
+import { readSkillCatalogEntry, refreshSkillCatalog } from './skill-catalog-capture.js';
 import type { SwarmService } from './swarm-service.js';
 import { currentModelId } from './swarm-util.js';
 import {
   inspectSkillSync,
-  readCatalogEntry,
-  refreshCatalog,
   syncSkills,
   type SkillSyncScope,
 } from '@agent-mesh/skill-sync';
@@ -973,7 +972,7 @@ export function registerDshWebPanel(
         const cwd = (url.searchParams.get('cwd') ?? '').trim();
         if (!cwd) throw new HttpError(400, "Missing required query parameter 'cwd'.");
         // Read-only: a cache miss must not spawn an agent or rescan skill directories.
-        const entry = await readCatalogEntry(adapterId, cwd, { onWarning: reportCatalogWarning });
+        const entry = await readSkillCatalogEntry(service.config.configFile, adapterId, cwd, reportCatalogWarning);
         sendJson(res, 200, buildSkillCatalogPayload(adapterId, cwd, service.adapterAdvertisesSkillCommands(adapterId), entry));
       },
     },
@@ -988,7 +987,7 @@ export function registerDshWebPanel(
         const advertises = service.adapterAdvertisesSkillCommands(adapterId);
         const report = probe && advertises ? await service.probeAdapter(adapterId, cwd) : null;
         // skill-sync owns scan + merge + the single write; orchestration stays out of the route.
-        const entry = await refreshCatalog(adapterId, cwd, {
+        const entry = await refreshSkillCatalog(service.config.configFile, adapterId, cwd, {
           ...(report?.ok && report.availableCommands ? { probe: report.availableCommands } : {}),
           onWarning: reportCatalogWarning,
         });
