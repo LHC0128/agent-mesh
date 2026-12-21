@@ -57,15 +57,18 @@ flowchart TB
         A2["Qoder CLI CN<br/>(qoderclicn --acp)"]
         A3["Antigravity<br/>(agy acp --stdio)"]
         A4["官方 ACP 适配器扩展<br/>codex-acp / claude-agent-acp / 自定义"]
+        A5["MiniMax Code<br/>(mcode acp)"]
+        A6["OpenCode<br/>(opencode acp)"]
+        A7["Pi（社区适配器）<br/>(pi-acp → pi --mode rpc)<br/>不转发 MCP"]
     end
 
     UI <--> API
     API & Bridge --> MeshSvc & SwarmSvc
     SwarmSvc --> MeshSvc & Pool & Gate & Gw & SwarmCore & WT
     MeshSvc --> AcpCore & Adapters & WT & SkillSync
-    AcpCore <-->|"ACP v1: initialize / session/new / prompt / update / cancel / permission"| A1 & A2 & A3 & A4
-    Gw -.->|"每成员 Bearer 令牌 HTTP MCP (增量挂载)"| A1 & A2 & A3 & A4
-    A1 & A2 & A3 & A4 -->|"100% 原生工具直连真实目录"| Repo["本机 Git 仓库 / 独立 Worktree"]
+    AcpCore <-->|"ACP v1: initialize / session/new / prompt / update / cancel / permission"| A1 & A2 & A3 & A4 & A5 & A6 & A7
+    Gw -.->|"每成员 Bearer 令牌 HTTP MCP (增量挂载)"| A1 & A2 & A3 & A4 & A5 & A6
+    A1 & A2 & A3 & A4 & A5 & A6 & A7 -->|"100% 原生工具直连真实目录"| Repo["本机 Git 仓库 / 独立 Worktree"]
 ```
 
 ---
