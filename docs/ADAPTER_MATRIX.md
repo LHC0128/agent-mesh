@@ -10,12 +10,12 @@
 | `qoder` | Qoder CLI CN (`1.1.110`) | `qoderclicn.exe --acp` | **通过** (`5547ms`) | `1` | `qoder-cli-cn 1.1.110` | `loadSession: true`; `sessionCapabilities`: `additionalDirectories, close, delete, fork, list, resume`; `promptCapabilities`: `image, embeddedContext`; `mcpCapabilities`: `http, sse`; `modes`: `default, acceptEdits, auto, dontAsk, yolo`; `models`: 16 个模型; 原生命令正常发现 | 未传 `--tools ""`，未调用 `set_config_option`（避免修改用户持久化默认模型） |
 | `antigravity` | Antigravity CLI (`agy.exe`) | `agy.exe acp --stdio` (`AGY_CLI_DISABLE_AUTO_UPDATE=true`) | **通过** (`4605ms`) | `1` | `Antigravity ACP Server 1.5.28` | `loadSession: true`; `sessionCapabilities`: `resume, close, load, list, additionalDirectories, fork`; `promptCapabilities`: `image, audio, embeddedContext`; `mcpCapabilities`: `http`; `modes`: `default, accept-edits, auto, plan`; `models`: 20 个模型 (`gemini-4-*`, `claude-*-5-5`); `tier`: `Google AI Pro`; 原生 Skills 正常发现 | 使用真实 `HOME` 与默认自定义配置，保留全部用户原生 Skills |
 
-## 预留扩展槽（后续阶段按需启用）
+## 官方 ACP 适配器扩展
 
 | Agent ID | 推荐官方 ACP 入口 | 状态 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `codex` | `@agentclientprotocol/codex-acp`（本地 `codex-acp`） | 本机已安装适配器（`2.14.0`），静态发现就绪；**未实机探针/未推理调用** | 按用户要求不调用个人订阅账号；支持 PATH 与标准全局目录兜底发现 |
-| `claude` | `@agentclientprotocol/claude-agent-acp`（本地 `claude-agent-acp`） | 本机已安装适配器（`0.117.1`），静态发现就绪；**未实机探针/未推理调用** | 按用户要求不调用个人订阅账号；支持 PATH 与标准全局目录兜底发现 |
+| `codex` | `@agentclientprotocol/codex-acp`（本地 `codex-acp`） | 本机已安装适配器（`2.14.0`）；**真实 Swarm 协作已实测**（维护者，见下方 2026-12-21 记录） | 支持 PATH 与标准全局目录兜底发现 |
+| `claude` | `@agentclientprotocol/claude-agent-acp`（本地 `claude-agent-acp`） | 本机已安装适配器（`0.117.1`）；**真实 Swarm 协作已实测**（维护者，见下方 2026-12-21 记录） | 支持 PATH 与标准全局目录兜底发现 |
 
 ## 隔离 DSH Profile 真机挂载验证（2026-12-11，零推理）
 
@@ -149,7 +149,13 @@
   - `availableCommands`: 11 条内置斜杠命令（`help`, `new`, `model`, `status`, `doctor`, `context`, `skills`, `mcp`, `usage`, `compact`, `btw`）
   - `initMeta`: 声明 `promptQueueing.supported: true`、`sideQuestion.supported: true` 及 `mcode/session/*` 扩展列表
 - **共享 Skill 来源探针（零推理）**：在 `~/.agents/skills` 与临时 Git 仓库 `<tmp>/.agents/skills` 放置临时探针技能 `zz-agent-mesh-probe-minimax` 后实测，两轮 `available_commands_update` 均仅返回上述 11 条内置命令、**不含**探针技能（因此 `minimax` 未声明 `nativeSkillSourceScopes`，`skillDirs` 指向 `~/.minimax/skills` 与 `<project>/.minimax/skills` 且 `optional: true`）。
-- **未实测项**：真实 `session/prompt` 模型推理、HTTP MCP 网关工具实际调用、`session/set_model` / `session/set_config_option` 是否持久化修改用户默认配置、以及插件面板内 `mcode` 会话与 Swarm 协同。
+- **未实测项**：HTTP MCP 网关工具实际调用的单独记录、`session/set_model` / `session/set_config_option` 是否持久化修改用户默认配置。真实推理与 Swarm 协同见下方 2026-12-21 记录。
+
+## Codex / Claude / MiniMax 真实 Swarm 协作（2026-12-21 记录，真实推理）
+
+- **来源**：维护者在本机实际运行 Swarm，确认 `codex`、`claude`、`minimax` 均能作为成员参与真实协作。
+- **证据边界**：本条为维护者实测结论，未附回合数、角色、模型、分支与提交；补录时按上方「Swarm 三方真实协同实机验收」的格式写明。
+- **仍未实测**：三家切模型是否持久化修改用户默认配置；`opencode`、`pi` 的 Swarm 协作。
 
 ## OpenCode (`opencode`) 零推理实机探针（2026-12-18）
 

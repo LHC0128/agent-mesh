@@ -126,9 +126,9 @@ flowchart TB
 | `dsh` | 原生 ACP（`dsh --profile acp`） | 已完成本机只读探针、统一工作台与真实三方 Swarm 协同验收 |
 | `qoder` | 原生 ACP（`qoderclicn --acp`） | 已完成本机只读探针、多模态对话与真实三方 Swarm 协同验收（含模型偏好自动恢复） |
 | `antigravity` | 原生 ACP（`agy acp --stdio`） | 已完成本机只读探针与真实三方 Swarm 统筹验收 |
-| `codex` | 官方 ACP 适配器（`@agentclientprotocol/codex-acp`） | 扩展槽已接入静态发现（PATH + 全局目录兜底）；未做订阅账号实机调用，按需启用 |
-| `claude` | 官方 ACP 适配器（`@agentclientprotocol/claude-agent-acp`） | 扩展槽已接入静态发现（PATH + 全局目录兜底）；未做订阅账号实机调用，按需启用 |
-| `minimax` | MiniMax Code CLI（`mcode acp`） | 已通过本机零推理探针；真实模型协作未实测 |
+| `codex` | 官方 ACP 适配器（`@agentclientprotocol/codex-acp`） | 已完成本机真实 Swarm 协作验收（维护者实测）；静态发现支持 PATH + 全局目录兜底 |
+| `claude` | 官方 ACP 适配器（`@agentclientprotocol/claude-agent-acp`） | 已完成本机真实 Swarm 协作验收（维护者实测）；静态发现支持 PATH + 全局目录兜底 |
+| `minimax` | MiniMax Code CLI（`mcode acp`） | 已通过本机零推理探针与真实 Swarm 协作验收（维护者实测） |
 | `opencode` | OpenCode CLI 原生 ACP（`opencode acp`） | 已通过本机零推理探针；真实模型协作未实测 |
 | `pi` | 社区 ACP 适配器（`pi-acp`，驱动 `pi --mode rpc`） | 已通过本机零推理探针；`pi-acp` 不转发 MCP、内置工具不走 ACP 权限请求，Swarm 协作未实测 |
 
