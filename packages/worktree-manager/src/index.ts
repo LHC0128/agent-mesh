@@ -29,5 +29,6 @@ export {
   canCreateWorktree,
   refreshUnusedWorktree,
   removeFinishedWorktree,
+  removeUnusedWorktree,
   resolveCommit,
 } from './worktree-base.js';

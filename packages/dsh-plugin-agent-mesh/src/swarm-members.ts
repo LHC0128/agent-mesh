@@ -2,7 +2,7 @@ import type { AcpPrewarmedSession, McpServer } from '@agent-mesh/acp-core';
 import { getAdapterDefinition } from '@agent-mesh/adapters';
 import type { SwarmMemberRecord, SwarmWorkspaceMode } from '@agent-mesh/swarm';
 import { hasPendingSwarmWake } from '@agent-mesh/swarm';
-import { createWorktree, refreshUnusedWorktree, removeWorktree, type ManagedWorktree } from '@agent-mesh/worktree-manager';
+import { createWorktree, refreshUnusedWorktree, type ManagedWorktree } from '@agent-mesh/worktree-manager';
 
 import { toAcpPermission } from './permissions.js';
 import { isContextWindowConfigId, isValidContextLimit, supportsContextLimit } from './context-limit.js';
@@ -12,6 +12,7 @@ import type { SwarmHost } from './swarm-host.js';
 import { createSwarmMcpServerEntry } from './swarm-mcp-gateway.js';
 import { emitMember } from './swarm-emit.js';
 import { scheduleWakes } from './swarm-turns.js';
+import { removeWarmWorktree } from './swarm-warm-cleanup.js';
 import type {
   SwarmPendingRestore,
   SwarmRestoreFailure,
@@ -135,12 +136,7 @@ export function startPrewarm(
           rt.id,
           `Prewarm for '${adapterId}' failed; its members cold-start instead: ${errorMessage(error)}`,
         );
-        if (failedWorktree) {
-          await removeWorktree(failedWorktree, { deleteBranch: true, force: true }).catch(
-            (cleanupError) =>
-              host.service.reportCleanupFailure('remove-failed-warm-slot-worktree', cleanupError),
-          );
-        }
+        if (failedWorktree) await removeWarmWorktree(host, failedWorktree, 'remove-failed-warm-slot-worktree');
       }
     })();
     rt.warmSlots.set(slotKey, slot);
@@ -224,13 +220,11 @@ export async function releaseWarmSlots(
       // A claimed slot belongs to a live member: its session and worktree are that member's.
       if (slot.claimed) return;
       await slot.ready;
+      if (slot.claimed) return;
       if (slot.token) host.tokens.revoke(slot.token);
       if (slot.entry) await host.service.destroyWarmSession(slot.entry);
-      if (slot.worktree) {
-        await removeWorktree(slot.worktree, { deleteBranch: true, force: true }).catch((error) =>
-          host.service.reportCleanupFailure('remove-warm-slot-worktree', error),
-        );
-      }
+      // terminate() can return while part of the agent's tree still runs in the worktree.
+      if (slot.worktree) await removeWarmWorktree(host, slot.worktree, 'remove-warm-slot-worktree');
     }),
 );
 }

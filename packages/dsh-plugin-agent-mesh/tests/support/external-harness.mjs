@@ -28,9 +28,10 @@ export async function readLog(logDir) {
 
 /**
  * One Agent Mesh host with external callers enabled and fake agents only. `root` + `keep` let a
- * test dispose a host and start the next one on the same state, like a restart of dsh web.
+ * test dispose a host and start the next one on the same state, like a restart of dsh web. `specs`
+ * adds fake agents next to `worker`.
  */
-export async function createHarness({ root: existingRoot, now, verifyWaitMs } = {}) {
+export async function createHarness({ root: existingRoot, now, verifyWaitMs, specs = {} } = {}) {
   const root = existingRoot ?? await fs.mkdtemp(path.join(os.tmpdir(), 'agent-mesh-external-'));
   const project = path.join(root, '项目 dir');
   const logDir = path.join(root, 'log');
@@ -48,6 +49,7 @@ export async function createHarness({ root: existingRoot, now, verifyWaitMs } = 
         command: process.execPath,
         args: [fakeSwarmAgent],
       },
+      ...specs,
     },
   });
   const swarm = new SwarmService(service, {
